@@ -1,6 +1,7 @@
 //! Units of the workspace root: where they are, what kind they are, the
-//! hidden repository of a plain directory, and what makes a unit unsafe
-//! to touch (a lock, a rebase in progress).
+//! hidden repository of a plain directory, what a unit's sync refs are
+//! called, and what makes a unit unsafe to touch (a lock, a rebase in
+//! progress).
 
 use std::{
     collections::BTreeMap,
@@ -11,7 +12,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 
 use super::{
-    UnitKind,
+    DIVERGED_REFS, HELD_REFS, SYNC_REFS, TIPS_REFS, UnitKind,
     git::{Git, Opts, Repo},
 };
 
@@ -64,34 +65,153 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The directory of the unit `id`: the one place it is decided.
     pub fn unit_dir(&self, id: &str) -> PathBuf {
         self.root.join(id)
     }
 
-    /// The hidden repository of a plain unit.
-    pub fn hidden_git(&self, id: &str) -> PathBuf {
-        self.state.join(format!("{id}.git"))
+    /// The unit `id` as it is on this machine.
+    pub fn site(&self, id: &str, kind: UnitKind) -> Site {
+        Site {
+            kind,
+            dir: self.unit_dir(id),
+            scratch: self.state.join(format!("{id}.ccdash")),
+            hidden_git: self.state.join(format!("{id}.git")),
+            refs: RefNames::default(),
+        }
+    }
+}
+
+/// What a unit's sync refs are called in its repository on this machine.
+/// On the hub they are `refs/sync/<host>` and `refs/sync-tips/<host>/…`
+/// whatever they are called here; `default()` gives the same names.
+///
+/// # Examples
+///
+/// ```ignore
+/// let refs = RefNames::default();
+/// assert_eq!(refs.chain("navi"), "refs/sync/navi");
+/// assert_eq!(refs.diverged("flat", "refs/heads/main"), "refs/sync/diverged/flat/main");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefNames {
+    /// Under it one chain of snapshots per host, and `diverged/` and
+    /// `held/`.
+    chain: String,
+    /// Under it the other hosts' branch tips, tags and stashes.
+    tips: String,
+}
+
+impl Default for RefNames {
+    fn default() -> Self {
+        Self {
+            chain: SYNC_REFS.into(),
+            tips: TIPS_REFS.into(),
+        }
+    }
+}
+
+impl RefNames {
+    /// Names under other prefixes than the hub's.
+    #[cfg(test)]
+    pub(crate) fn under(chain: &str, tips: &str) -> Self {
+        Self {
+            chain: chain.into(),
+            tips: tips.into(),
+        }
     }
 
+    /// The chain of `host`'s snapshots.
+    pub fn chain(&self, host: &str) -> String {
+        format!("{}/{host}", self.chain)
+    }
+
+    /// The snapshot of `host` the held guard stopped.
+    pub fn held(&self, host: &str) -> String {
+        format!("{}/held/{host}", self.chain)
+    }
+
+    /// Where `host`'s tip of `branch` (`refs/heads/<name>`) is kept when
+    /// the branch moved on both sides.
+    pub fn diverged(&self, host: &str, branch: &str) -> String {
+        let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        format!("{}/diverged/{host}/{short}", self.chain)
+    }
+
+    /// The prefix the chains are listed under.
+    pub fn chains(&self) -> String {
+        format!("{}/", self.chain)
+    }
+
+    /// The host whose chain the ref `name` is; None for any other ref
+    /// (the diverged tips and the held snapshots among them).
+    pub fn chain_host<'a>(&self, name: &'a str) -> Option<&'a str> {
+        name.strip_prefix(self.chain.as_str())?
+            .strip_prefix('/')
+            .filter(|host| !host.is_empty() && !host.contains('/'))
+    }
+
+    /// The refspecs that fetch the other hosts' chains and tips from the
+    /// hub into this repository; `me` is this host, whose own are left
+    /// out.
+    pub fn fetch(&self, me: &str) -> Vec<String> {
+        vec![
+            format!("+{SYNC_REFS}/*:{}/*", self.chain),
+            format!("^{SYNC_REFS}/{me}"),
+            format!("^{DIVERGED_REFS}/*"),
+            format!("^{HELD_REFS}/*"),
+            format!("+{TIPS_REFS}/*:{}/*", self.tips),
+            format!("^{TIPS_REFS}/{me}/*"),
+        ]
+    }
+
+    /// The refspecs that push this host's chain to the hub, with its
+    /// branch tips, tags, remote-tracking refs and the stashes (`stash`:
+    /// number and commit) so their objects travel.
+    pub fn push(&self, me: &str, stash: &[(u32, String)]) -> Vec<String> {
+        let mut specs = vec![
+            format!("+{}:{SYNC_REFS}/{me}", self.chain(me)),
+            format!("+refs/heads/*:{TIPS_REFS}/{me}/heads/*"),
+            format!("+refs/tags/*:{TIPS_REFS}/{me}/tags/*"),
+            format!("+refs/remotes/*:{TIPS_REFS}/{me}/remotes/*"),
+        ];
+        for (n, sha) in stash {
+            specs.push(format!("+{sha}:{TIPS_REFS}/{me}/stash/{n}"));
+        }
+        specs
+    }
+}
+
+/// A unit as it is on this machine: its directory, where its repository
+/// and its scratch files are, and what its sync refs are called. Made by
+/// `Layout::site`; what touches a unit takes these from here.
+#[derive(Debug, Clone)]
+pub struct Site {
+    pub kind: UnitKind,
+    /// The working tree.
+    pub dir: PathBuf,
     /// Temporary index files and the unit's excludes file.
-    pub fn scratch(&self, id: &str) -> PathBuf {
-        self.state.join(format!("{id}.ccdash"))
-    }
+    pub scratch: PathBuf,
+    /// The hidden repository of a plain unit.
+    pub hidden_git: PathBuf,
+    pub refs: RefNames,
+}
 
-    /// The git dir of a unit: `.git` under it (a directory, or a file
+impl Site {
+    /// The git dir of the unit: `.git` under it (a directory, or a file
     /// pointing at one), or the hidden one.
     ///
     /// # Errors
     ///
     /// A `.git` file that cannot be followed, or a linked worktree (its
     /// refs are shared with another unit).
-    pub fn git_dir(&self, id: &str, kind: UnitKind) -> Result<PathBuf> {
-        match kind {
-            UnitKind::Plain => Ok(self.hidden_git(id)),
+    pub fn git_dir(&self) -> Result<PathBuf> {
+        match self.kind {
+            UnitKind::Plain => Ok(self.hidden_git.clone()),
             UnitKind::Git => {
-                let dot = self.unit_dir(id).join(".git");
+                let dot = self.dir.join(".git");
                 let meta = fs::symlink_metadata(&dot)
-                    .with_context(|| format!("{} has no .git", self.unit_dir(id).display()))?;
+                    .with_context(|| format!("{} has no .git", self.dir.display()))?;
                 if meta.is_dir() {
                     return Ok(dot);
                 }
@@ -105,7 +225,7 @@ impl Layout {
                 let target = if Path::new(target).is_absolute() {
                     PathBuf::from(target)
                 } else {
-                    self.unit_dir(id).join(target)
+                    self.dir.join(target)
                 };
                 if target.components().any(|c| c.as_os_str() == "worktrees") {
                     // NOTE: its refs live in the main repository; it cannot be a unit
@@ -126,15 +246,15 @@ impl Layout {
         }
     }
 
-    /// The repository to run git in for a unit.
+    /// The repository to run git in for the unit.
     ///
     /// # Errors
     ///
     /// As `git_dir`.
-    pub fn repo(&self, id: &str, kind: UnitKind) -> Result<Repo> {
+    pub fn repo(&self) -> Result<Repo> {
         Ok(Repo {
-            git_dir: self.git_dir(id, kind)?,
-            work_tree: self.unit_dir(id),
+            git_dir: self.git_dir()?,
+            work_tree: self.dir.clone(),
         })
     }
 
@@ -143,10 +263,10 @@ impl Layout {
     /// # Errors
     ///
     /// git fails.
-    pub fn ensure_hidden(&self, git: &Git, id: &str) -> Result<Repo> {
+    pub fn ensure_hidden(&self, git: &Git) -> Result<Repo> {
         let repo = Repo {
-            git_dir: self.hidden_git(id),
-            work_tree: self.unit_dir(id),
+            git_dir: self.hidden_git.clone(),
+            work_tree: self.dir.clone(),
         };
         fs::create_dir_all(&repo.work_tree)?;
         if repo.git_dir.join("HEAD").is_file() {
@@ -172,14 +292,14 @@ impl Layout {
     /// # Errors
     ///
     /// The directory holds a repository with commits, or git fails.
-    pub fn create_git(&self, git: &Git, id: &str) -> Result<(Repo, bool)> {
-        let dir = self.unit_dir(id);
+    pub fn create_git(&self, git: &Git) -> Result<(Repo, bool)> {
+        let dir = &self.dir;
         let repo = Repo {
             git_dir: dir.join(".git"),
             work_tree: dir.clone(),
         };
         let had_files = dir.exists()
-            && fs::read_dir(&dir)?
+            && fs::read_dir(dir)?
                 .flatten()
                 .any(|e| e.file_name() != ".git");
         if repo.git_dir.join("HEAD").is_file() {
@@ -188,14 +308,14 @@ impl Layout {
             }
             return Ok((repo, had_files));
         }
-        fs::create_dir_all(&dir)?;
+        fs::create_dir_all(dir)?;
         git.ok(Some(&repo), &["init", "-q"], &Opts::default())?;
         Ok((repo, had_files))
     }
 
-    /// Whether a unit's directory holds files (besides `.git`).
-    pub fn has_files(&self, id: &str) -> bool {
-        fs::read_dir(self.unit_dir(id))
+    /// Whether the unit's directory holds files (besides `.git`).
+    pub fn has_files(&self) -> bool {
+        fs::read_dir(&self.dir)
             .map(|d| d.flatten().any(|e| e.file_name() != ".git"))
             .unwrap_or(false)
     }
@@ -438,17 +558,23 @@ mod tests {
             state: root.join("state"),
         };
         assert_eq!(
-            layout.git_dir("tsandrini/ccdash", UnitKind::Git).unwrap(),
+            layout
+                .site("tsandrini/ccdash", UnitKind::Git)
+                .git_dir()
+                .unwrap(),
             root.join("tsandrini/ccdash/.git")
         );
         assert_eq!(
-            layout.git_dir("tsandrini/notes", UnitKind::Plain).unwrap(),
+            layout
+                .site("tsandrini/notes", UnitKind::Plain)
+                .git_dir()
+                .unwrap(),
             root.join("state/tsandrini/notes.git")
         );
         fs::create_dir_all(root.join("main/.git/worktrees/wt")).unwrap();
         fs::create_dir_all(root.join("wt")).unwrap();
         fs::write(root.join("wt/.git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
-        assert!(layout.git_dir("wt", UnitKind::Git).is_err());
+        assert!(layout.site("wt", UnitKind::Git).git_dir().is_err());
         let wt = discover(&root, 1)
             .into_iter()
             .find(|f| f.id == "wt")
@@ -467,7 +593,7 @@ mod tests {
         fs::create_dir_all(root.join("main/sub")).unwrap();
         fs::write(root.join("main/sub/.git"), "gitdir: ../.git/modules/sub\n").unwrap();
         assert_eq!(
-            layout.git_dir("main/sub", UnitKind::Git).unwrap(),
+            layout.site("main/sub", UnitKind::Git).git_dir().unwrap(),
             root.join("main/sub/../.git/modules/sub")
         );
         let (files, bytes) = size_of(&root.join("meteopress/tmp"), &["x".into()]);
@@ -497,6 +623,71 @@ mod tests {
         );
         assert_eq!(blocker(&root.join("tsandrini/ccdash/.git")), None);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The default names are the ones the sync has always used, and the
+    /// hub's side of every refspec stays the same under other names.
+    #[test]
+    fn ref_names_default_to_the_hubs_and_map_others_onto_them() {
+        let refs = RefNames::default();
+        assert_eq!(refs.chain("navi"), "refs/sync/navi");
+        assert_eq!(refs.held("navi"), "refs/sync/held/navi");
+        assert_eq!(
+            refs.diverged("flat", "refs/heads/fix/a"),
+            "refs/sync/diverged/flat/fix/a"
+        );
+        assert_eq!(refs.chains(), "refs/sync/");
+        assert_eq!(refs.chain_host("refs/sync/flat"), Some("flat"));
+        for other in [
+            "refs/sync/diverged/flat/main",
+            "refs/sync/held/navi",
+            "refs/sync-tips/flat/heads/main",
+            "refs/sync/",
+            "refs/heads/main",
+        ] {
+            assert_eq!(refs.chain_host(other), None, "{other}");
+        }
+        assert_eq!(
+            refs.fetch("navi"),
+            [
+                "+refs/sync/*:refs/sync/*",
+                "^refs/sync/navi",
+                "^refs/sync/diverged/*",
+                "^refs/sync/held/*",
+                "+refs/sync-tips/*:refs/sync-tips/*",
+                "^refs/sync-tips/navi/*",
+            ]
+        );
+        assert_eq!(
+            refs.push("navi", &[(0, "abc".into())]),
+            [
+                "+refs/sync/navi:refs/sync/navi",
+                "+refs/heads/*:refs/sync-tips/navi/heads/*",
+                "+refs/tags/*:refs/sync-tips/navi/tags/*",
+                "+refs/remotes/*:refs/sync-tips/navi/remotes/*",
+                "+abc:refs/sync-tips/navi/stash/0",
+            ]
+        );
+
+        let own = RefNames::under("refs/worktree/sync", "refs/worktree/sync-tips");
+        assert_eq!(own.chain("navi"), "refs/worktree/sync/navi");
+        assert_eq!(own.held("navi"), "refs/worktree/sync/held/navi");
+        assert_eq!(own.chain_host("refs/worktree/sync/flat"), Some("flat"));
+        assert_eq!(own.chain_host("refs/sync/flat"), None);
+        assert_eq!(
+            own.fetch("navi")[0],
+            "+refs/sync/*:refs/worktree/sync/*",
+            "the hub's names on the left"
+        );
+        assert_eq!(own.fetch("navi")[1], "^refs/sync/navi");
+        assert_eq!(
+            own.fetch("navi")[4],
+            "+refs/sync-tips/*:refs/worktree/sync-tips/*"
+        );
+        assert_eq!(
+            own.push("navi", &[])[0],
+            "+refs/worktree/sync/navi:refs/sync/navi"
+        );
     }
 
     #[test]

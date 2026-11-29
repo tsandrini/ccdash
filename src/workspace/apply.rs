@@ -22,12 +22,11 @@ use anyhow::{Context, Result, bail};
 use tracing::debug;
 
 use super::{
-    ConflictMode, ConflictReport, DIVERGED_REFS, Diverged, EMPTY_TREE, Rules, SYNC_REFS, Side,
-    UnitKind,
+    ConflictMode, ConflictReport, Diverged, EMPTY_TREE, Rules, Side, UnitKind,
     git::{Conflicted, Git, Opts, Repo},
     remotes,
     snapshot::{Local, Meta, expand, left_alone, set_left_alone, work_index},
-    units::{blocker, worktree_branches},
+    units::{RefNames, blocker, worktree_branches},
 };
 use crate::util::now_ms;
 
@@ -38,9 +37,9 @@ const EMPTY_OID: &str = "0000000000000000000000000000000000000000";
 pub enum Outcome {
     /// The remote snapshot is already in this host's chain.
     Ahead,
-    /// Adopted as is: `refs/sync/<host>` is the remote snapshot now.
+    /// Adopted as is: the host's chain is the remote snapshot now.
     FastForward { commit: String },
-    /// Merged: `refs/sync/<host>` is a two-parent commit to push.
+    /// Merged: the host's chain is a two-parent commit to push.
     Merged { commit: String },
     /// Not now (a lock, a file changed underneath); why.
     Retry(String),
@@ -70,6 +69,8 @@ pub struct Apply<'a> {
     pub scratch: &'a Path,
     pub excludes: Option<&'a Path>,
     pub rules: &'a Rules,
+    /// What the unit's sync refs are called in `repo`.
+    pub refs: &'a RefNames,
     pub host: &'a str,
     /// This host's fresh snapshot; None for a unit being created.
     pub local: Option<&'a Local>,
@@ -416,7 +417,7 @@ pub fn apply(a: &Apply) -> Result<Report> {
         ));
         return Ok(report);
     }
-    set_staged(a, &written_work, &target_index)?;
+    set_staged(a.git, a.repo, &written_work, &target_index)?;
     for dir in &target_meta.dirs {
         if !dir.contains("..") {
             let _ = fs::create_dir_all(a.repo.work_tree.join(dir));
@@ -474,13 +475,9 @@ pub fn apply(a: &Apply) -> Result<Report> {
         set_left_alone(a.scratch, &left)?;
     }
     for d in &report.diverged {
-        let short = d.branch.strip_prefix("refs/heads/").unwrap_or(&d.branch);
         if a.git.rev(a.repo, &d.remote)?.is_some() {
-            a.git.update_ref(
-                a.repo,
-                &format!("{DIVERGED_REFS}/{}/{short}", d.host),
-                &d.remote,
-            )?;
+            a.git
+                .update_ref(a.repo, &a.refs.diverged(&d.host, &d.branch), &d.remote)?;
         }
     }
     set_head(a, &target_meta)?;
@@ -537,7 +534,7 @@ pub fn apply(a: &Apply) -> Result<Report> {
     }
 
     // this host's snapshot
-    let own = format!("{SYNC_REFS}/{}", a.host);
+    let own = a.refs.chain(a.host);
     if fast_forward {
         a.git.update_ref(a.repo, &own, a.remote)?;
         report.outcome = Outcome::FastForward {
@@ -675,8 +672,8 @@ fn preferred(
 }
 
 fn labels(a: &Apply, local: &Local, remote: &str) -> Result<(String, String)> {
-    let own = format!("{SYNC_REFS}/{}", a.host);
-    let theirs = format!("{SYNC_REFS}/{}", a.other);
+    let own = a.refs.chain(a.host);
+    let theirs = a.refs.chain(a.other);
     let ours = if a.git.rev(a.repo, &own)?.as_deref() == Some(local.commit.as_str()) {
         own
     } else {
@@ -923,12 +920,12 @@ fn merge_head(
 
 /// Sets the real index (which lists the working tree after the checkout)
 /// to the staged state: only the entries that differ lose their stat data.
-fn set_staged(a: &Apply, work_tree: &str, index_tree: &str) -> Result<()> {
+fn set_staged(git: &Git, repo: &Repo, work_tree: &str, index_tree: &str) -> Result<()> {
     if work_tree == index_tree {
         return Ok(());
     }
-    let out = a.git.ok(
-        Some(a.repo),
+    let out = git.ok(
+        Some(repo),
         &["diff-tree", "-r", "-z", work_tree, index_tree],
         &Opts::default(),
     )?;
@@ -951,8 +948,8 @@ fn set_staged(a: &Apply, work_tree: &str, index_tree: &str) -> Result<()> {
     if info.is_empty() {
         return Ok(());
     }
-    a.git.ok(
-        Some(a.repo),
+    git.ok(
+        Some(repo),
         &["update-index", "-z", "--index-info"],
         &Opts {
             stdin: Some(&info),
@@ -1001,6 +998,7 @@ pub fn create(
     repo: &Repo,
     scratch: &Path,
     rules: &Rules,
+    refs: &RefNames,
     host: &str,
     other: &str,
     remote: &str,
@@ -1012,6 +1010,7 @@ pub fn create(
         scratch,
         excludes: None,
         rules,
+        refs,
         host,
         local: None,
         other,
@@ -1117,7 +1116,6 @@ pub fn roll_back(
     git: &Git,
     repo: &Repo,
     scratch: &Path,
-    rules: &Rules,
     held_work: &str,
     previous: &Local,
 ) -> Result<()> {
@@ -1142,22 +1140,7 @@ pub fn roll_back(
                 .trim()
         );
     }
-    let a = Apply {
-        git,
-        repo,
-        scratch,
-        excludes: None,
-        rules,
-        host: &git.host,
-        local: Some(previous),
-        other: "",
-        remote: "",
-        busy: &|_| None,
-        prefer: None,
-        // NOTE: only set_staged reads this Apply
-        kind: UnitKind::Plain,
-    };
-    set_staged(&a, &previous.work, &previous.index)
+    set_staged(git, repo, &previous.work, &previous.index)
 }
 
 /// Writes one side of a conflict over the file: `mine` the local blob,
@@ -1199,9 +1182,10 @@ pub fn has_markers(path: &Path) -> bool {
         && text.lines().any(|l| l.starts_with(">>>>>>> "))
 }
 
-/// `refs/sync/<host>` read back as this host's snapshot (after a restart).
-pub fn own_snapshot(git: &Git, repo: &Repo, host: &str) -> Result<Option<Local>> {
-    let Some(commit) = git.rev(repo, &format!("{SYNC_REFS}/{host}"))? else {
+/// The host's chain (`refs/sync/<host>`) read back as this host's snapshot
+/// (after a restart).
+pub fn own_snapshot(git: &Git, repo: &Repo, refs: &RefNames, host: &str) -> Result<Option<Local>> {
+    let Some(commit) = git.rev(repo, &refs.chain(host))? else {
         return Ok(None);
     };
     let snap = read_snapshot(git, repo, &commit)?;
@@ -1306,7 +1290,9 @@ mod tests {
     /// This host's snapshot as it stands, with the scratch work index
     /// refreshed (what the scheduler does before every apply).
     fn fresh(git: &Git, repo: &Repo, scratch: &Path) -> Local {
-        let own = own_snapshot(git, repo, &git.host).unwrap().unwrap();
+        let own = own_snapshot(git, repo, &RefNames::default(), &git.host)
+            .unwrap()
+            .unwrap();
         snapshot(git, repo, scratch, Some(&own))
     }
 
@@ -1336,6 +1322,7 @@ mod tests {
             scratch,
             excludes: None,
             rules: &rules(),
+            refs: &RefNames::default(),
             host: &git.host,
             local: Some(local),
             other,
@@ -1880,6 +1867,7 @@ mod tests {
             &krup,
             &ks,
             &rules(),
+            &RefNames::default(),
             "krup",
             "navi",
             &n0.commit,
@@ -1918,6 +1906,7 @@ mod tests {
             scratch: &ks,
             excludes: None,
             rules: &rules(),
+            refs: &RefNames::default(),
             host: "krup",
             local: Some(&k0),
             other: "navi",
@@ -1961,6 +1950,7 @@ mod tests {
             scratch,
             excludes: None,
             rules: &rules(),
+            refs: &RefNames::default(),
             host: &git.host,
             children: &[],
             previous: Some(prev),
@@ -2006,6 +1996,7 @@ mod tests {
             &krup,
             &ks,
             &rules(),
+            &RefNames::default(),
             "krup",
             "navi",
             &n0.commit,
@@ -2090,6 +2081,7 @@ mod tests {
             &plain,
             &ps,
             &rules(),
+            &RefNames::default(),
             "krup",
             "navi",
             &n1.commit,
@@ -2098,6 +2090,113 @@ mod tests {
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
         assert!(r.added.is_empty() && config_of(&krup_git, &plain).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every sync ref of a unit is named by the names it is given:
+    /// snapshots, a merge with a conflict and a branch moved on both
+    /// sides, under other names, leave nothing under the usual ones.
+    #[test]
+    fn a_unit_keeps_to_the_ref_names_it_is_given() {
+        let names = RefNames::under("refs/worktree/sync", "refs/worktree/sync-tips");
+        let (dir, navi_git, navi) = fixture("names");
+        let (flat_git, flat) = clone_as(&navi_git, &navi, &dir, "flat");
+        let (ns, fsx) = (dir.join("scratch-navi"), dir.join("scratch-flat"));
+        let take = |git: &Git, repo: &Repo, scratch: &Path| -> Local {
+            let previous = own_snapshot(git, repo, &names, &git.host).unwrap();
+            let report = crate::workspace::snapshot::take(&crate::workspace::snapshot::Take {
+                git,
+                repo,
+                scratch,
+                excludes: None,
+                rules: &rules(),
+                refs: &names,
+                host: &git.host,
+                children: &[],
+                previous: previous.as_ref(),
+                busy: &|_| None,
+                resync: false,
+            })
+            .unwrap();
+            match report.outcome {
+                Snap::Taken(local) => *local,
+                Snap::Unchanged => previous.unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        // a fresh snapshot here, the other's chain and tips as a fetch from
+        // the hub lands them, then the apply
+        let pull = |git: &Git, repo: &Repo, scratch: &Path, from: &Repo, other: &str| -> Report {
+            let local = take(git, repo, scratch);
+            let chain = names.chain(other);
+            git.ok(
+                Some(repo),
+                &[
+                    "fetch",
+                    "-q",
+                    &from.git_dir.to_string_lossy(),
+                    &format!("+{chain}:{chain}"),
+                    &format!("+refs/heads/*:refs/worktree/sync-tips/{other}/heads/*"),
+                ],
+                &Opts::default(),
+            )
+            .unwrap();
+            let remote = git.rev(repo, &chain).unwrap().unwrap();
+            apply(&Apply {
+                git,
+                repo,
+                scratch,
+                excludes: None,
+                rules: &rules(),
+                refs: &names,
+                host: &git.host,
+                local: Some(&local),
+                other,
+                remote: &remote,
+                busy: &|_| None,
+                prefer: None,
+                kind: UnitKind::Git,
+            })
+            .unwrap()
+        };
+        take(&navi_git, &navi, &ns);
+        pull(&flat_git, &flat, &fsx, &navi, "navi");
+        pull(&navi_git, &navi, &ns, &flat, "flat");
+        assert_eq!(
+            take(&navi_git, &navi, &ns).commit,
+            take(&flat_git, &flat, &fsx).commit
+        );
+
+        // the same line edited on both, and main committed on both
+        let first = navi_git.rev(&navi, "HEAD").unwrap().unwrap();
+        let tree = navi_git.tree_of(&navi, &first).unwrap();
+        for (git, repo, name) in [(&navi_git, &navi, "navi"), (&flat_git, &flat, "flat")] {
+            fs::write(repo.work_tree.join("a.txt"), format!("{name}\n")).unwrap();
+            let moved = git.commit_tree(repo, &tree, &[&first], name).unwrap();
+            git.update_ref(repo, "refs/heads/main", &moved).unwrap();
+        }
+        take(&navi_git, &navi, &ns);
+        let r = pull(&flat_git, &flat, &fsx, &navi, "navi");
+        assert!(matches!(r.outcome, Outcome::Merged { .. }), "{r:?}");
+        assert_eq!((r.conflicts.len(), r.diverged.len()), (1, 1), "{r:?}");
+        let text = fs::read_to_string(flat.work_tree.join("a.txt")).unwrap();
+        assert!(
+            text.contains("<<<<<<< refs/worktree/sync/flat")
+                && text.contains(">>>>>>> refs/worktree/sync/navi"),
+            "{text}"
+        );
+        assert!(
+            flat_git
+                .rev(&flat, "refs/worktree/sync/diverged/navi/main")
+                .unwrap()
+                .is_some()
+        );
+        for (git, repo) in [(&navi_git, &navi), (&flat_git, &flat)] {
+            assert!(git.rev(repo, &names.chain(&git.host)).unwrap().is_some());
+            for usual in ["refs/sync/", "refs/sync-tips/"] {
+                assert_eq!(git.refs(repo, usual).unwrap(), [], "{usual}");
+            }
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2117,7 +2216,8 @@ mod tests {
         /// A pass's apply of `from`'s snapshot, after a fresh one here.
         fn try_pull(&self, from: &Self) -> Result<Report> {
             let local = self.fresh();
-            let remote = own_snapshot(&from.git, &from.repo, &from.git.host)?.unwrap();
+            let names = RefNames::default();
+            let remote = own_snapshot(&from.git, &from.repo, &names, &from.git.host)?.unwrap();
             carry(&from.repo, &self.repo, &self.git, &from.git.host);
             apply(&Apply {
                 git: &self.git,
@@ -2125,6 +2225,7 @@ mod tests {
                 scratch: &self.scratch,
                 excludes: None,
                 rules: &rules(),
+                refs: &RefNames::default(),
                 host: &self.git.host,
                 local: Some(&local),
                 other: &from.git.host,

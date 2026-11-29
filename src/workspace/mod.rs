@@ -701,9 +701,10 @@ pub const IN_SCOPE: &str = "((:host IS NULL OR x.host = :host)
     WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
         OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value))))";
 
-/// Local ref of this host's snapshots in every unit repository, pushed to
-/// the hub under the same name; other hosts' snapshots are fetched under
-/// theirs. Only the host writes its own ref.
+/// A host's chain of snapshots in a unit's repository on the hub:
+/// `<prefix>/<host>`, written only by that host. A unit's repository on a
+/// machine uses the same names for this and the three below unless it
+/// names its refs otherwise (`units::RefNames`).
 pub const SYNC_REFS: &str = "refs/sync";
 /// Branch tips, tags and stashes of a host, mirrored so their objects
 /// travel with the snapshot (`<prefix>/<host>/heads/*`, `tags/*`,

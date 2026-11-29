@@ -16,10 +16,10 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    EMPTY_TREE, HELD_FILES, HELD_SHARE, HeldReport, Rules, SYNC_REFS,
+    EMPTY_TREE, HELD_FILES, HELD_SHARE, HeldReport, Rules,
     git::{Git, Opts, Repo},
     remotes::{self, Setting},
-    units::blocker,
+    units::{RefNames, blocker},
 };
 use crate::util::now_ms;
 
@@ -173,7 +173,8 @@ pub enum Outcome {
     Skipped(String),
     /// Nothing changed since `previous`.
     Unchanged,
-    /// Too many files added or deleted: kept under `refs/sync/held/<host>`.
+    /// Too many files added or deleted: kept as the host's held snapshot
+    /// (`refs/sync/held/<host>`).
     Held(HeldReport),
     Taken(Box<Local>),
 }
@@ -199,6 +200,8 @@ pub struct Take<'a> {
     /// The unit's excludes file, when its rules add to the defaults.
     pub excludes: Option<&'a Path>,
     pub rules: &'a Rules,
+    /// What the unit's sync refs are called in `repo`.
+    pub refs: &'a RefNames,
     pub host: &'a str,
     /// Directories of nested units, relative to this one: left out of
     /// the tree.
@@ -250,7 +253,7 @@ pub fn set_left_alone(scratch: &Path, branches: &BTreeSet<String>) -> Result<()>
         .with_context(|| format!("writing {}", path.display()))
 }
 
-/// Takes the snapshot: `Taken` moves `refs/sync/<host>`.
+/// Takes the snapshot: `Taken` moves the host's chain (`refs/sync/<host>`).
 ///
 /// # Errors
 ///
@@ -485,7 +488,7 @@ pub fn take(t: &Take) -> Result<Report> {
         let share =
             prev.tracked >= HELD_MIN_TRACKED && churn as f64 > HELD_SHARE * prev.tracked as f64;
         if churn > HELD_FILES || share {
-            let held_ref = format!("{}/{}", super::HELD_REFS, t.host);
+            let held_ref = t.refs.held(t.host);
             // NOTE: the same tree keeps its commit: the panel names the commit it
             // showed, and a new id every pass made every choice stale
             let kept = t
@@ -521,8 +524,7 @@ pub fn take(t: &Take) -> Result<Report> {
     let commit = t
         .git
         .commit_tree(t.repo, &tree, &parents, &meta.message(t.host))?;
-    t.git
-        .update_ref(t.repo, &format!("{SYNC_REFS}/{}", t.host), &commit)?;
+    t.git.update_ref(t.repo, &t.refs.chain(t.host), &commit)?;
     report.outcome = Outcome::Taken(Box::new(Local {
         commit,
         tree,
@@ -676,6 +678,7 @@ pub(crate) mod tests {
             scratch,
             excludes: None,
             rules,
+            refs: &RefNames::default(),
             host: &git.host,
             children: &[],
             previous,
@@ -711,6 +714,7 @@ pub(crate) mod tests {
             scratch: &dir.join("scratch"),
             excludes: None,
             rules: &rules(),
+            refs: &RefNames::default(),
             host: &git.host,
             children: &children,
             previous: None,

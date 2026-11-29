@@ -29,12 +29,12 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use tracing::{debug, info, warn};
 
 use super::{
-    ConflictMode, ConflictReport, Cost, Diverged, HELD_REFS, HeldAction, HeldReport, IgnoredDir,
-    Rules, SYNC_REFS, SeenUnit, Side, TIPS_REFS, UnitKind, UnitState, UnitStatus, WorkspaceConfig,
-    WorkspaceSetup, WorkspaceStatus, apply,
+    ConflictMode, ConflictReport, Cost, Diverged, HeldAction, HeldReport, IgnoredDir, Rules,
+    SeenUnit, Side, UnitKind, UnitState, UnitStatus, WorkspaceConfig, WorkspaceSetup,
+    WorkspaceStatus, apply,
     git::{Git, Opts, Repo},
     snapshot::{self, Local, Outcome as Snap},
-    units::{self, Layout},
+    units::{self, Layout, RefNames, Site},
     watch::{self, Event, Registry},
 };
 use crate::{protocol::ToHub, util::now_ms};
@@ -319,8 +319,9 @@ impl Shared {
         format!("{}{unit}.git", self.hub_base)
     }
 
-    /// The unit's excludes file when its rules add to the defaults.
-    fn excludes(&self, unit: &str, rules: &Rules) -> Option<PathBuf> {
+    /// The unit's excludes file, kept in its scratch directory, when its
+    /// rules add to the defaults.
+    fn excludes(&self, scratch: &Path, rules: &Rules) -> Option<PathBuf> {
         let defaults: Vec<String> = fs::read_to_string(&self.git.excludes_file)
             .unwrap_or_default()
             .lines()
@@ -329,9 +330,8 @@ impl Shared {
         if rules.always_exclude == defaults {
             return None;
         }
-        let scratch = self.layout.scratch(unit);
-        fs::create_dir_all(&scratch).ok()?;
-        self.git.excludes_for(&scratch, &rules.always_exclude).ok()
+        fs::create_dir_all(scratch).ok()?;
+        self.git.excludes_for(scratch, &rules.always_exclude).ok()
     }
 }
 
@@ -379,7 +379,6 @@ enum Job {
     Held {
         unit: String,
         kind: UnitKind,
-        rules: Rules,
         action: HeldAction,
         local: Box<Option<Local>>,
     },
@@ -806,7 +805,6 @@ impl Scheduler {
                 let _ = self.jobs.send(Job::Held {
                     unit: id.clone(),
                     kind: e.kind,
-                    rules: e.rules.clone(),
                     action,
                     local: Box::new(e.local.clone()),
                 });
@@ -1059,7 +1057,8 @@ impl Scheduler {
         for (id, e) in &mut self.units {
             let rules = self.setup.config.rules(id);
             if rules != e.rules {
-                e.excludes = self.shared.excludes(id, &rules);
+                let scratch = self.shared.layout.site(id, e.kind).scratch;
+                e.excludes = self.shared.excludes(&scratch, &rules);
                 e.rules = rules;
                 e.due_fetch = true;
                 e.due_apply = true;
@@ -1139,7 +1138,8 @@ impl Scheduler {
             let kind = if is_here { local_kind } else { kind };
             if !self.units.contains_key(&id) {
                 let rules = self.setup.config.rules(&id);
-                let excludes = self.shared.excludes(&id, &rules);
+                let scratch = self.shared.layout.site(&id, kind).scratch;
+                let excludes = self.shared.excludes(&scratch, &rules);
                 let mut e = Entry::new(kind, rules, excludes);
                 if let Ok(saved) = self.db.load(&id) {
                     e.adopted = saved.adopted;
@@ -1723,7 +1723,7 @@ fn worker(shared: &Shared, rx: &Arc<Mutex<Receiver<Job>>>, tx: &Sender<Msg>) {
                 selected,
                 fresh,
             } => {
-                let dir = shared.layout.unit_dir(&unit);
+                let dir = shared.layout.site(&unit, kind).dir;
                 let mut m = units::measure(&dir, &always_exclude, true);
                 if fresh {
                     // NOTE: a directory being copied in is measured once it stops growing
@@ -1762,7 +1762,8 @@ fn worker(shared: &Shared, rx: &Arc<Mutex<Receiver<Job>>>, tx: &Sender<Msg>) {
             } => {
                 let error = shared
                     .layout
-                    .repo(&unit, kind)
+                    .site(&unit, kind)
+                    .repo()
                     .and_then(|repo| apply::resolve(&shared.git, &repo, &path, &blob))
                     .err()
                     .map(|e| format!("{e:#}"));
@@ -1776,11 +1777,10 @@ fn worker(shared: &Shared, rx: &Arc<Mutex<Receiver<Job>>>, tx: &Sender<Msg>) {
             Job::Held {
                 unit,
                 kind,
-                rules,
                 action,
                 local,
             } => {
-                let result = held(shared, &unit, kind, &rules, action, (*local).as_ref())
+                let result = held(shared, &unit, kind, action, (*local).as_ref())
                     .map_err(|e| format!("{e:#}"));
                 Done::Held { unit, result }
             }
@@ -1829,43 +1829,16 @@ fn rss_kb() -> u64 {
 }
 
 /// Hosts with a snapshot in the repository and their commits.
-fn remotes(shared: &Shared, repo: &Repo) -> Result<BTreeMap<String, String>> {
+fn remotes(shared: &Shared, repo: &Repo, refs: &RefNames) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
-    for (name, sha) in shared.git.refs(repo, &format!("{SYNC_REFS}/"))? {
-        let Some(host) = name.strip_prefix(&format!("{SYNC_REFS}/")) else {
-            continue;
-        };
-        if host == shared.host || host.contains('/') {
-            continue;
+    for (name, sha) in shared.git.refs(repo, &refs.chains())? {
+        if let Some(host) = refs.chain_host(&name)
+            && host != shared.host
+        {
+            out.insert(host.to_owned(), sha);
         }
-        out.insert(host.to_owned(), sha);
     }
     Ok(out)
-}
-
-fn fetch_refspecs(shared: &Shared) -> Vec<String> {
-    vec![
-        format!("+{SYNC_REFS}/*:{SYNC_REFS}/*"),
-        format!("^{SYNC_REFS}/{}", shared.host),
-        format!("^{SYNC_REFS}/diverged/*"),
-        format!("^{SYNC_REFS}/held/*"),
-        format!("+{TIPS_REFS}/*:{TIPS_REFS}/*"),
-        format!("^{TIPS_REFS}/{}/*", shared.host),
-    ]
-}
-
-fn push_refspecs(shared: &Shared, local: &Local) -> Vec<String> {
-    let me = &shared.host;
-    let mut specs = vec![
-        format!("+{SYNC_REFS}/{me}:{SYNC_REFS}/{me}"),
-        format!("+refs/heads/*:{TIPS_REFS}/{me}/heads/*"),
-        format!("+refs/tags/*:{TIPS_REFS}/{me}/tags/*"),
-        format!("+refs/remotes/*:{TIPS_REFS}/{me}/remotes/*"),
-    ];
-    for (n, sha) in &local.meta.stash {
-        specs.push(format!("+{sha}:{TIPS_REFS}/{me}/stash/{n}"));
-    }
-    specs
 }
 
 /// Whether a fetch failed because the hub has no repository for the unit.
@@ -1932,23 +1905,24 @@ fn pass(shared: &Shared, job: &PassJob) -> PassResult {
 }
 
 fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> {
-    if !shared.layout.unit_dir(&job.unit).is_dir() {
+    let site = shared.layout.site(&job.unit, job.kind);
+    if !site.dir.is_dir() {
         res.missing = true;
         res.state = Some(UnitState::Missing);
         res.detail = Some("the directory is not here".into());
         return Ok(());
     }
     let repo = match job.kind {
-        UnitKind::Plain => shared.layout.ensure_hidden(&shared.git, &job.unit)?,
-        UnitKind::Git => shared.layout.repo(&job.unit, job.kind)?,
+        UnitKind::Plain => site.ensure_hidden(&shared.git)?,
+        UnitKind::Git => site.repo()?,
     };
-    let scratch = shared.layout.scratch(&job.unit);
-    fs::create_dir_all(&scratch)?;
-    let excludes = shared.excludes(&job.unit, &job.rules);
+    let (scratch, refs) = (&site.scratch, &site.refs);
+    fs::create_dir_all(scratch)?;
+    let excludes = shared.excludes(scratch, &job.rules);
     let url = shared.url(&job.unit);
     let mut local = match &job.local {
         Some(l) => Some(l.clone()),
-        None => apply::own_snapshot(&shared.git, &repo, &shared.host)?,
+        None => apply::own_snapshot(&shared.git, &repo, refs, &shared.host)?,
     };
     let needs_open_files = job
         .rules
@@ -1959,7 +1933,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
     let busy = |dir: &Path| open.as_ref().and_then(|o| o.holder(dir));
 
     if job.fetch {
-        match shared.git.fetch(&repo, &url, &fetch_refspecs(shared)) {
+        match shared.git.fetch(&repo, &url, &refs.fetch(&shared.host)) {
             Ok(()) => {}
             Err(e) if no_repo(&e) => res.seeding = true,
             Err(e) => {
@@ -1968,7 +1942,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             }
         }
     }
-    let mut remotes_now = remotes(shared, &repo)?;
+    let mut remotes_now = remotes(shared, &repo, refs)?;
     let mut from_hub = false;
     if !job.adopt_said && !remotes_now.is_empty() {
         // a copy the hub never saw: no snapshot yet, or a first snapshot
@@ -1996,7 +1970,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
         };
         if !unseen {
             // the hub knows this copy
-        } else if local.is_none() && !shared.layout.has_files(&job.unit) {
+        } else if local.is_none() && !site.has_files() {
             // NOTE: nothing here to adopt (an empty directory or repository):
             // the hub's snapshot becomes the first content, as on a new machine
             from_hub = true;
@@ -2015,7 +1989,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
     if !job.lagging.is_empty()
         && let Some(l) = local.as_ref()
     {
-        match apply::catch_up(&shared.git, &repo, &scratch, l, &job.lagging, &busy) {
+        match apply::catch_up(&shared.git, &repo, scratch, l, &job.lagging, &busy) {
             Ok(done) => {
                 if !done.is_empty() {
                     info!("workspace {}: {} caught up", job.unit, done.join(", "));
@@ -2037,9 +2011,10 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             let report = snapshot::take(&snapshot::Take {
                 git: &shared.git,
                 repo: &repo,
-                scratch: &scratch,
+                scratch,
                 excludes: excludes.as_deref(),
                 rules: &job.rules,
+                refs,
                 host: &shared.host,
                 children: &children,
                 previous: local.as_ref(),
@@ -2077,18 +2052,15 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             && pushed.as_deref() != Some(l.commit.as_str())
             && !hold_push
         {
-            let mut attempt = shared
-                .git
-                .push(&repo, &url, &push_refspecs(shared, l), true);
+            let specs = refs.push(&shared.host, &l.meta.stash);
+            let mut attempt = shared.git.push(&repo, &url, &specs, true);
             // NOTE: a shallow clone's first push to a fresh repository loses its branch
             // tips with "remote failed to report status"; the second push lands them
             if attempt
                 .as_ref()
                 .is_err_and(|e| format!("{e:#}").contains("remote failure"))
             {
-                attempt = shared
-                    .git
-                    .push(&repo, &url, &push_refspecs(shared, l), true);
+                attempt = shared.git.push(&repo, &url, &specs, true);
             }
             match attempt {
                 Ok(Ok(())) => {
@@ -2101,8 +2073,8 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                     if round == 5 {
                         bail!("the hub kept refusing the merge: {}", refused.message);
                     }
-                    shared.git.fetch(&repo, &url, &fetch_refspecs(shared))?;
-                    remotes_now = remotes(shared, &repo)?;
+                    shared.git.fetch(&repo, &url, &refs.fetch(&shared.host))?;
+                    remotes_now = remotes(shared, &repo, refs)?;
                     for (host, sha) in &remotes_now {
                         if let Some(tip) = refused.tips.get(host)
                             && tip != sha
@@ -2119,12 +2091,10 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                             &l.commit[..8],
                             &first[..8]
                         );
-                        shared.git.update_ref(
-                            &repo,
-                            &format!("{SYNC_REFS}/{}", shared.host),
-                            &first,
-                        )?;
-                        local = apply::own_snapshot(&shared.git, &repo, &shared.host)?;
+                        shared
+                            .git
+                            .update_ref(&repo, &refs.chain(&shared.host), &first)?;
+                        local = apply::own_snapshot(&shared.git, &repo, refs, &shared.host)?;
                         pushed = None;
                     }
                 }
@@ -2153,9 +2123,10 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             let report = apply::apply(&apply::Apply {
                 git: &shared.git,
                 repo: &repo,
-                scratch: &scratch,
+                scratch,
                 excludes: excludes.as_deref(),
                 rules: &job.rules,
+                refs,
                 host: &shared.host,
                 local: local.as_ref(),
                 other: host,
@@ -2197,7 +2168,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                     for note in report.notes {
                         debug!("workspace {}: {note}", job.unit);
                     }
-                    local = apply::own_snapshot(&shared.git, &repo, &shared.host)?
+                    local = apply::own_snapshot(&shared.git, &repo, refs, &shared.host)?
                         .or_else(|| local.clone());
                     if let Some(l) = &mut local {
                         l.commit = commit;
@@ -2356,11 +2327,12 @@ fn watch_unit(
     let Some(reg) = &shared.registry else {
         return (Vec::new(), 0);
     };
-    let Ok(repo) = shared.layout.repo(unit, kind) else {
+    let site = shared.layout.site(unit, kind);
+    let Ok(repo) = site.repo() else {
         return (Vec::new(), 0);
     };
-    let excludes = shared.excludes(unit, rules);
-    let unit_dir = shared.layout.unit_dir(unit);
+    let excludes = shared.excludes(&site.scratch, rules);
+    let unit_dir = site.dir;
     let mut nested = Vec::new();
     if !new_dirs.is_empty() {
         let ignored = shared
@@ -2459,10 +2431,11 @@ fn watch_unit(
 /// The ignored directories present in a unit with their size, for the
 /// panel's switches.
 fn ignored_dirs(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Vec<IgnoredDir> {
-    let Ok(repo) = shared.layout.repo(unit, kind) else {
+    let site = shared.layout.site(unit, kind);
+    let Ok(repo) = site.repo() else {
         return Vec::new();
     };
-    let excludes = shared.excludes(unit, rules);
+    let excludes = shared.excludes(&site.scratch, rules);
     let Ok(out) = shared.git.run(
         Some(&repo),
         &[
@@ -2516,26 +2489,27 @@ fn ignored_dirs(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> V
 /// Creates a unit the hub has: an empty repository fast-forwarded to the
 /// newest snapshot, then pushed as this host's.
 fn create(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<Made> {
-    let dir = shared.layout.unit_dir(unit);
-    let fresh = !dir.exists();
-    let result = create_in(shared, unit, kind, rules);
+    let site = shared.layout.site(unit, kind);
+    let fresh = !site.dir.exists();
+    let result = create_in(shared, unit, &site, rules);
     // NOTE: a half-made repository would be snapshotted as the unit's state next
-    if result.is_err() && fresh && !shared.layout.has_files(unit) {
-        let _ = fs::remove_dir_all(&dir);
+    if result.is_err() && fresh && !site.has_files() {
+        let _ = fs::remove_dir_all(&site.dir);
         if kind == UnitKind::Plain {
-            let _ = fs::remove_dir_all(shared.layout.hidden_git(unit));
+            let _ = fs::remove_dir_all(&site.hidden_git);
         }
     }
     result
 }
 
-fn create_in(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<Made> {
+fn create_in(shared: &Shared, unit: &str, site: &Site, rules: &Rules) -> Result<Made> {
+    let (kind, refs) = (site.kind, &site.refs);
     let (repo, had_files) = match kind {
         UnitKind::Plain => {
-            let had = shared.layout.has_files(unit);
-            (shared.layout.ensure_hidden(&shared.git, unit)?, had)
+            let had = site.has_files();
+            (site.ensure_hidden(&shared.git)?, had)
         }
-        UnitKind::Git => shared.layout.create_git(&shared.git, unit)?,
+        UnitKind::Git => site.create_git(&shared.git)?,
     };
     if had_files {
         return Ok(Made::Adoptable);
@@ -2543,9 +2517,9 @@ fn create_in(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Resu
     let url = shared.url(unit);
     shared
         .git
-        .fetch(&repo, &url, &fetch_refspecs(shared))
+        .fetch(&repo, &url, &refs.fetch(&shared.host))
         .context("fetching from the hub")?;
-    let remotes = remotes(shared, &repo)?;
+    let remotes = remotes(shared, &repo, refs)?;
     if remotes.is_empty() {
         bail!("nothing on the hub yet");
     }
@@ -2566,12 +2540,12 @@ fn create_in(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Resu
         }
     }
     let (_, host, sha) = newest.expect("a remote");
-    let scratch = shared.layout.scratch(unit);
     let report = apply::create(
         &shared.git,
         &repo,
-        &scratch,
+        &site.scratch,
         rules,
+        refs,
         &shared.host,
         &host,
         &sha,
@@ -2589,7 +2563,7 @@ fn create_in(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Resu
     for note in &report.notes {
         debug!("workspace {unit}: {note}");
     }
-    let local = apply::own_snapshot(&shared.git, &repo, &shared.host)?
+    let local = apply::own_snapshot(&shared.git, &repo, refs, &shared.host)?
         .ok_or_else(|| anyhow!("no snapshot after creating the unit"))?;
     let mut merged = BTreeMap::new();
     merged.insert(host, sha);
@@ -2601,12 +2575,12 @@ fn held(
     shared: &Shared,
     unit: &str,
     kind: UnitKind,
-    rules: &Rules,
     action: HeldAction,
     local: Option<&Local>,
 ) -> Result<Option<Local>> {
-    let repo = shared.layout.repo(unit, kind)?;
-    let held_ref = format!("{HELD_REFS}/{}", shared.host);
+    let site = shared.layout.site(unit, kind);
+    let repo = site.repo()?;
+    let held_ref = site.refs.held(&shared.host);
     let held = shared
         .git
         .rev(&repo, &held_ref)?
@@ -2615,15 +2589,14 @@ fn held(
         HeldAction::Apply => {
             shared
                 .git
-                .update_ref(&repo, &format!("{SYNC_REFS}/{}", shared.host), &held)?;
+                .update_ref(&repo, &site.refs.chain(&shared.host), &held)?;
             shared.git.delete_ref(&repo, &held_ref)?;
-            apply::own_snapshot(&shared.git, &repo, &shared.host)
+            apply::own_snapshot(&shared.git, &repo, &site.refs, &shared.host)
         }
         HeldAction::Drop => {
             let previous = local.ok_or_else(|| anyhow!("no previous snapshot to go back to"))?;
             let snap = apply::read_snapshot(&shared.git, &repo, &held)?;
-            let scratch = shared.layout.scratch(unit);
-            apply::roll_back(&shared.git, &repo, &scratch, rules, &snap.work, previous)?;
+            apply::roll_back(&shared.git, &repo, &site.scratch, &snap.work, previous)?;
             shared.git.delete_ref(&repo, &held_ref)?;
             Ok(None)
         }
