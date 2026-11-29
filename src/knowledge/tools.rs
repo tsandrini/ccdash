@@ -13,7 +13,7 @@ use crate::{
 
 /// Tool names, in the order `tools/list` shows them.
 #[cfg(test)]
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 14] = [
     "recall",
     "remember",
     "verify",
@@ -25,7 +25,16 @@ pub const NAMES: [&str; 11] = [
     "tell_session",
     "claim",
     "release",
+    "worktree_new",
+    "worktree_list",
+    "worktree_remove",
 ];
+
+/// Whether `name` is a tool the channel runs itself, on this machine,
+/// instead of handing it to the hub.
+pub fn is_local(name: &str) -> bool {
+    name.starts_with("worktree_")
+}
 
 /// The `tools/list` entries.
 pub fn definitions() -> Vec<Value> {
@@ -210,6 +219,44 @@ pub fn definitions() -> Vec<Value> {
             "name": "release",
             "description": "Drop this session's claim once the work it covered is done or handed over.",
             "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "worktree_new",
+            "description": "Make a git worktree to change a repository in, instead of its base checkout: \
+                `<project>/.claude/worktrees/<task>` on a branch named after the task (a new one from \
+                the repository's HEAD; an existing branch of that name is checked out as it is). The \
+                ignored files it needs to run are copied in and direnv is allowed where the base \
+                checkout allows it. Use one task name for a piece of work in every repository it \
+                touches. A worktree that exists is returned as it is.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["task"],
+                "properties": {
+                    "task": { "type": "string", "description": "Names the directory and the branch: letters, digits, `-`, `_`, `.`.", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+                    "project": string("The repository's directory name under the session's directory (default: the session's directory itself)."),
+                    "base": string("What a new branch starts from: a branch, tag or commit (default: the repository's HEAD).")
+                }
+            }
+        }),
+        json!({
+            "name": "worktree_list",
+            "description": "The git worktrees of the repositories at and directly under this session's directory: \
+                branch, uncommitted files, distance from the base checkout, which session had it made.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "worktree_remove",
+            "description": "Remove a task's worktree and its branch once its work has landed. One that still \
+                holds uncommitted files, or commits the base checkout lacks, is refused: say so to the user \
+                instead of discarding anything.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["task"],
+                "properties": {
+                    "task": string("The task whose worktree goes."),
+                    "project": string("The repository's directory name under the session's directory (default: the session's directory itself).")
+                }
+            }
         }),
     ]
 }

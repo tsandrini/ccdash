@@ -291,6 +291,9 @@ pub struct Knowledge {
     pub stale_unverified_days: u32,
     /// Memories not recalled for this many days turn stale; 0 never.
     pub stale_unrecalled_days: u32,
+    /// Whether a starting session is told to change repositories in
+    /// worktrees and how to make one.
+    pub worktrees: bool,
 }
 
 /// What the hooks inject into sessions from the knowledge layer.
@@ -311,6 +314,7 @@ impl Default for Knowledge {
             reflect: true,
             stale_unverified_days: 90,
             stale_unrecalled_days: 60,
+            worktrees: false,
         }
     }
 }

@@ -3,21 +3,80 @@
 A git worktree is a second working copy of a repository on its own
 branch. Sessions that change a repository in a worktree leave its base
 checkout alone, so several of them can work on one repository at the same
-time. ccdash shows every worktree of the repositories under your
-workspaces: which exist, what is in them and which session works where.
+time. ccdash makes worktrees for sessions, shows every worktree of the
+repositories under your workspaces, and says which session works where.
 
-1. [What is listed](#1-what-is-listed)
-2. [Where it shows](#2-where-it-shows)
-3. [Sessions and claims](#3-sessions-and-claims)
-4. [Configuration](#4-configuration)
+1. [Making one](#1-making-one)
+2. [Removing one](#2-removing-one)
+3. [What is listed](#3-what-is-listed)
+4. [Where it shows](#4-where-it-shows)
+5. [Sessions and claims](#5-sessions-and-claims)
+6. [Configuration](#6-configuration)
 
-## 1. What is listed
+## 1. Making one
+
+A worktree belongs to a task: it lives at
+`<repository>/.claude/worktrees/<task>` on a branch named after the task.
+A piece of work that touches two repositories has a worktree of the same
+name in each.
+
+```sh
+ccdash worktree new api rate-limits        # from the workspace's directory
+ccdash worktree new . rate-limits          # from inside the repository
+ccdash worktree new api hotfix --base v2.3 # a new branch from a tag
+ccdash worktree list
+```
+
+Sessions do the same with the plugin's tools: `worktree_new` (a task, the
+project), `worktree_list` and `worktree_remove`. Whoever asks, the same
+happens:
+
+- A new branch starts from the repository's `HEAD` (or `--base`); a branch
+  that exists under the task's name is checked out as it is, so a feature
+  branch can be continued in a worktree.
+- The ignored files a checkout needs to run are copied from the base
+  checkout: those a `.worktreeinclude` file in the repository names (in
+  gitignore syntax, the file Claude Code reads too), else `.env`,
+  `.env.*`, `.envrc.local` and `.pre-commit-config.yaml`. Only files git
+  ignores are copied, each up to 8 MB.
+- direnv is allowed in the worktree when its `.envrc` is the very file the
+  base checkout has and direnv allows there. Otherwise the answer says to
+  run `direnv allow`.
+- The worktree remembers which session had it made.
+- A worktree that exists is returned as it is: asking twice is safe.
+
+Dependencies and build output are not copied: install and build in the
+worktree as in a fresh clone.
+
+Add `.claude/worktrees/` to your global git ignore so the base checkout
+does not list the worktrees as untracked.
+
+To have every starting session told to work this way, set
+`knowledge.worktrees = true` on the hub.
+
+## 2. Removing one
+
+```sh
+ccdash worktree remove api rate-limits
+```
+
+removes the worktree and its branch once nothing would be lost: no
+uncommitted file, no new file, no commit the base checkout lacks. Ignored
+files (dependencies, build output, the copied `.env`) do not hold it back.
+Otherwise it stays and the answer says what it holds.
+
+`--discard` removes it with whatever it holds. That is for a person: the
+command refuses it inside a Claude Code session, and the plugin's
+`worktree_remove` has no such option.
+
+## 3. What is listed
 
 Each collector asks git in the repositories of its machine: the
 workspace's own directory and the directories directly under it. A
-worktree counts whoever made it: a session with `git worktree add`, Claude
-Code itself (`claude --worktree`, the `EnterWorktree` tool), or you by
-hand. The collector only reads; it never changes a repository.
+worktree counts whoever made it: ccdash, Claude Code itself
+(`claude --worktree`, the `EnterWorktree` tool), or you with
+`git worktree add`. The collector only reads; it never changes a
+repository.
 
 For each worktree the panel shows:
 
@@ -31,21 +90,10 @@ For each worktree the panel shows:
 | the branch, `4 behind main`     | what is checked out, and how far the base checkout has moved on             |
 | `changed 2h ago`, the size      | its newest uncommitted file, the bytes on disk with dependencies and builds |
 | `locked`                        | locked against removal; a running Claude Code session holds such a lock     |
+| `Made for …`                    | the session that had it made through ccdash                                 |
 | `<machine> is offline, as of …` | the machine's last report, kept while it is away                            |
 
-Sessions started from the panel run in the workspace's directory. By
-convention a session's worktree lives at
-`<repository>/.claude/worktrees/<task>`:
-
-```sh
-cd ~/work/acme/api
-git worktree add .claude/worktrees/rate-limits -b rate-limits
-```
-
-Add `.claude/worktrees/` to your global git ignore so the base checkout
-does not list them as untracked.
-
-## 2. Where it shows
+## 4. Where it shows
 
 - **Projects**: the **Worktrees** tab of a project lists that
   repository's, the one of a workspace all of its repositories'.
@@ -54,10 +102,11 @@ does not list them as untracked.
   branch, and counts for the worktree's repository everywhere: its
   project, History and Analytics.
 
-The list follows the machines: a collector looks again every half minute
-and tells the hub when something changed.
+The list follows the machines: a collector looks again every half minute,
+at once after `ccdash worktree` or a tool made or removed one, and tells
+the hub when something changed.
 
-## 3. Sessions and claims
+## 5. Sessions and claims
 
 A worktree names the sessions seen in it: those that run there, and those
 that changed a file in it in their current turn (a session in the
@@ -72,12 +121,13 @@ the same files. ccdash treats them as the same place:
   during the last day is told so, with the worktree's name: the two
   copies meet when the branches are merged.
 
-## 4. Configuration
+## 6. Configuration
 
-| Key (collector)           | Default | Meaning                              |
-| ------------------------- | ------- | ------------------------------------ |
-| `worktrees.enable`        | `true`  | report this machine's worktrees      |
-| `worktrees.interval_secs` | `30`    | how often the repositories are asked |
+| Key                                   | Default | Meaning                                          |
+| ------------------------------------- | ------- | ------------------------------------------------ |
+| `worktrees.enable` (collector)        | `true`  | report this machine's worktrees                  |
+| `worktrees.interval_secs` (collector) | `30`    | how often the repositories are asked             |
+| `knowledge.worktrees` (hub)           | `false` | tell every starting session to work in worktrees |
 
 A repository that has no worktree costs one directory read per round; git
 runs only where worktrees exist. Sizes are measured at most every ten

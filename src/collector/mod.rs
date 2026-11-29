@@ -67,6 +67,8 @@ pub enum LocalCmd {
     Machine(Box<MachineReport>),
     /// What a scan of the worktrees found (`worktrees_loop`).
     Worktrees(Vec<Worktree>),
+    /// A worktree was made or removed here: look again now.
+    ScanWorktrees,
     Telemetry(Vec<StoreMsg>),
     Snapshot(oneshot::Sender<Snapshot>),
     Resolve(String, oneshot::Sender<Option<Session>>),
@@ -1751,6 +1753,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
             LocalCmd::Procs(polls, at) => a.to_hub(ToHub::Procs { polls, at }),
             LocalCmd::Usage(limits, at) => a.to_hub(ToHub::Usage { limits, at }),
             LocalCmd::Worktrees(found) => a.report_worktrees(found),
+            LocalCmd::ScanWorktrees => a.scan_worktrees(true),
             LocalCmd::Machine(report) => {
                 a.machine = Some((*report).clone());
                 a.to_hub(ToHub::Machine { report });

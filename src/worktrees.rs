@@ -18,6 +18,22 @@ use ts_rs::TS;
 
 use crate::protocol::WorkspaceDir;
 
+pub mod door;
+pub mod front;
+
+/// Where a repository keeps the worktrees of sessions, below its root.
+pub const DIR: &str = ".claude/worktrees";
+
+/// What a starting session is told where the hub's `knowledge.worktrees`
+/// is on.
+pub const GUIDE: &str = "### Worktrees (ccdash)\n\
+    Change a repository in a worktree of its own, not in its base checkout: \
+    `worktree_new` (a task name, the project) makes one at \
+    `<project>/.claude/worktrees/<task>` on a branch of that name and sets it up to run; \
+    use the same task name in every repository a piece of work touches, and edit, build \
+    and test there. `worktree_list` shows the worktrees here, `worktree_remove` takes one \
+    away once its work has landed. Without the tools: `ccdash worktree new <repo> <task>`.";
+
 /// How long one git command may take before the worktree is reported
 /// without what it would have told.
 const GIT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -68,6 +84,13 @@ pub struct Worktree {
     pub missing: bool,
     /// Locked against removal (a running Claude Code session holds one).
     pub locked: bool,
+    /// The session that had it made through ccdash, and when (in
+    /// milliseconds); None for one made another way.
+    #[serde(default)]
+    pub made_by: Option<String>,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub made_at: Option<i64>,
 }
 
 /// A worktree with the sessions seen working in it.
@@ -91,6 +114,16 @@ pub struct HostWorktrees {
     #[ts(type = "number")]
     pub at: i64,
     pub worktrees: Vec<WorktreeView>,
+}
+
+/// A session's starting context with the worktree guidance after it,
+/// where that is `on`; the guidance alone when there are no notes.
+pub fn guided(notes: Option<String>, on: bool) -> Option<String> {
+    match (notes, on) {
+        (Some(notes), true) => Some(format!("{notes}\n{GUIDE}\n")),
+        (None, true) => Some(format!("{GUIDE}\n")),
+        (notes, false) => notes,
+    }
 }
 
 /// One entry of `git worktree list --porcelain`.
@@ -184,6 +217,17 @@ async fn git(dir: &Path, args: &[&str]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The git directory of the worktree at `path`, as its `.git` file names
+/// it.
+fn admin_dir(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path.join(".git")).ok()?;
+    let target = Path::new(text.lines().next()?.strip_prefix("gitdir:")?.trim());
+    Some(match target.is_absolute() {
+        true => target.to_owned(),
+        false => path.join(target),
+    })
 }
 
 fn modified_ms(path: &Path) -> Option<i64> {
@@ -304,6 +348,8 @@ impl Scanner {
                 changed_at: 0,
                 missing: entry.prunable || !path.is_dir(),
                 locked: entry.locked,
+                made_by: None,
+                made_at: None,
             };
             if !worktree.missing {
                 self.read(&mut worktree, &path, &base.head).await;
@@ -316,6 +362,10 @@ impl Scanner {
 
     /// Fills in what the worktree's own files and history tell.
     async fn read(&mut self, worktree: &mut Worktree, path: &Path, base_head: &str) {
+        if let Some(made) = admin_dir(path).and_then(|dir| door::made(&dir)) {
+            worktree.made_by = made.session;
+            worktree.made_at = Some(made.at);
+        }
         let mut newest = modified_ms(path).unwrap_or(0);
         if let Some(status) = git(path, &["status", "--porcelain=v1", "-z"]).await {
             let (changed, untracked, paths) = parse_status(&status);
@@ -414,7 +464,7 @@ mod tests {
 
     /// Runs git in `dir` for a fixture, cut off from the machine's own git
     /// configuration, and gives its output.
-    fn fixture_git(dir: &Path, args: &[&str]) -> String {
+    pub(super) fn fixture_git(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -440,7 +490,7 @@ mod tests {
 
     /// Records the files of `repo` as a commit on `main`, through
     /// plumbing: no hooks, no signing.
-    fn fixture_commit(repo: &Path, message: &str) {
+    pub(super) fn fixture_commit(repo: &Path, message: &str) {
         fixture_git(repo, &["add", "-A"]);
         let tree = fixture_git(repo, &["write-tree"]);
         let parent = std::process::Command::new("git")
@@ -547,6 +597,18 @@ mod tests {
         assert!(listed[1].locked && !listed[1].prunable);
         assert_eq!(listed[2].branch, None);
         assert!(listed[2].prunable);
+    }
+
+    #[test]
+    fn the_guidance_follows_the_notes_only_where_it_is_on() {
+        assert_eq!(guided(None, false), None);
+        assert_eq!(
+            guided(Some("notes".into()), false).as_deref(),
+            Some("notes")
+        );
+        assert!(guided(None, true).unwrap().starts_with("### Worktrees"));
+        let both = guided(Some("notes".into()), true).unwrap();
+        assert!(both.starts_with("notes\n### Worktrees") && both.contains("worktree_new"));
     }
 
     #[test]

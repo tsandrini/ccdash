@@ -1132,6 +1132,9 @@ struct Around {
     others: Vec<String>,
     /// Live claims covering the file, one line each (edits).
     claimed: Vec<String>,
+    /// Whether a starting session is told about worktrees
+    /// (`knowledge.worktrees`).
+    worktrees: bool,
 }
 
 async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
@@ -2602,7 +2605,10 @@ impl Core {
                         claimed: self.claimed_by_others(&c, &worktrees::base_path(path), at),
                         ..Around::default()
                     },
-                    Injection::SessionStart => Around::default(),
+                    Injection::SessionStart => Around {
+                        worktrees: self.knowledge.worktrees,
+                        ..Around::default()
+                    },
                 };
                 let refused = (what == Injection::SessionStart)
                     .then_some(c.session.as_ref())
@@ -4549,7 +4555,8 @@ fn inject(
                 .iter()
                 .map(knowledge::Note::card)
                 .collect();
-            knowledge::session_start(&cards, &c.workspace, c.project.as_deref(), now)
+            let notes = knowledge::session_start(&cards, &c.workspace, c.project.as_deref(), now);
+            worktrees::guided(notes, around.worktrees)
         }
         Injection::Prompt { since } => {
             let mut out = String::new();
@@ -5436,6 +5443,8 @@ mod tests {
             changed_at: 7,
             missing: false,
             locked: false,
+            made_by: Some("s1".into()),
+            made_at: Some(5),
         };
         assert!(hub.worktrees().await.unwrap().is_empty());
         hub.send(Cmd::Worktrees {

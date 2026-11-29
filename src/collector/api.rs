@@ -23,7 +23,8 @@
 //! hook then ends the turn.
 //!
 //! `{"cmd":"workspace","op":"status"|"resync"|"init"|"adopt","unit":"…","prefer":"mine"|"hub"}`
-//! drives the workspace sync (`ccdash workspace …`).
+//! drives the workspace sync (`ccdash workspace …`). `{"cmd":"worktrees"}`
+//! says a worktree was made or removed here: the collector looks again.
 
 use std::{
     sync::{
@@ -109,6 +110,8 @@ enum Request {
         dir: String,
         notes: Vec<Upsert>,
     },
+    /// A worktree was made or removed on this machine: scan now.
+    Worktrees,
     Workspace {
         op: String,
         #[serde(default)]
@@ -241,6 +244,10 @@ async fn handle(
                     Ok(reply) => json!({ "type": "ok", "message": tools::text_of(&reply, "") }),
                     Err(e) => error(e),
                 }
+            }
+            Ok(Request::Worktrees) => {
+                local.send(LocalCmd::ScanWorktrees).await?;
+                json!({ "type": "ok", "message": "looking at the worktrees again" })
             }
             Ok(Request::Workspace { op, unit, prefer }) => match &workspace {
                 None => {

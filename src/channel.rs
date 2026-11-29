@@ -15,7 +15,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::{ipc, knowledge::tools, paths};
+use crate::{ipc, knowledge::tools, paths, worktrees::front};
 
 /// What the daemon sends a session's channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,10 +35,13 @@ const INSTRUCTIONS: &str = "Messages in <channel source=\"…ccdash…\"> come f
     knowledge in ccdash (memories, issues, progress, documents) and the awareness between \
     sessions: recall before asking the user about the past, remember and verify facts, file \
     and update issues, log progress, write shared documents, claim what you are working on \
-    and tell_session the others.";
+    and tell_session the others. The worktree tools make, list and remove the git worktrees \
+    sessions change repositories in.";
 const RECONNECT: Duration = Duration::from_secs(2);
 /// A tool call's budget, so a dead link fails fast instead of stalling a prompt.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a tool run on this machine may take: git checks a tree out.
+const LOCAL_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn run() -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
@@ -89,16 +92,24 @@ async fn serve(pid: u32) -> Result<()> {
 async fn tool_call(id: Value, params: &Value, pid: u32) -> Value {
     let name = params["name"].as_str().unwrap_or_default();
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
-    let (ok, text) = match tokio::time::timeout(TOOL_TIMEOUT, run_tool(name, &args, pid)).await {
-        Ok(Ok((ok, text))) => (ok, text),
-        Ok(Err(e)) => (
-            false,
-            format!("ccdash is not reachable ({e:#}); try again later"),
-        ),
-        Err(_) => (
-            false,
-            "ccdash did not answer within 5 s; the hub may be unreachable".into(),
-        ),
+    let (ok, text) = if tools::is_local(name) {
+        match tokio::time::timeout(LOCAL_TOOL_TIMEOUT, local_tool(name, &args)).await {
+            Ok(Ok(text)) => (true, text),
+            Ok(Err(e)) => (false, format!("{e:#}")),
+            Err(_) => (false, "git did not finish in time".into()),
+        }
+    } else {
+        match tokio::time::timeout(TOOL_TIMEOUT, run_tool(name, &args, pid)).await {
+            Ok(Ok((ok, text))) => (ok, text),
+            Ok(Err(e)) => (
+                false,
+                format!("ccdash is not reachable ({e:#}); try again later"),
+            ),
+            Err(_) => (
+                false,
+                "ccdash did not answer within 5 s; the hub may be unreachable".into(),
+            ),
+        }
     };
     json!({
         "jsonrpc": "2.0",
@@ -108,6 +119,42 @@ async fn tool_call(id: Value, params: &Value, pid: u32) -> Value {
             "isError": !ok,
         },
     })
+}
+
+/// The directory the session was started in.
+fn session_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+}
+
+/// A worktree tool, run on this machine: the text it answers, or why not.
+async fn local_tool(name: &str, args: &Value) -> Result<String> {
+    let cwd = session_dir().context("the session's directory is unknown")?;
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let text = |key: &str| args[key].as_str().map(str::trim).filter(|v| !v.is_empty());
+    let project = text("project");
+    if let Some(problem) = project.and_then(front::project_problem) {
+        anyhow::bail!(problem);
+    }
+    let answer = match name {
+        "worktree_list" => return Ok(front::list(&cwd, session.as_deref()).await),
+        "worktree_new" => {
+            let task = text("task").context("worktree_new needs a task")?;
+            front::new(&cwd, project, task, text("base"), session.as_deref()).await?
+        }
+        "worktree_remove" => {
+            let task = text("task").context("worktree_remove needs a task")?;
+            front::remove(&cwd, project, task, false).await?
+        }
+        _ => anyhow::bail!("unknown tool {name}"),
+    };
+    // NOTE: the hub hears of it now instead of at the collector's next scan
+    tokio::task::spawn_blocking(crate::client::worktrees_changed);
+    Ok(answer)
 }
 
 /// `(ok, text)` from the collector's `tool` request.

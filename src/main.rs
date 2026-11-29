@@ -55,7 +55,7 @@ use std::{
     process::ExitCode,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
@@ -182,6 +182,12 @@ enum Command {
         #[command(subcommand)]
         what: Workspace,
     },
+    /// The worktrees of the repositories here: make one for a task, list
+    /// them, remove one whose work has landed.
+    Worktree {
+        #[command(subcommand)]
+        what: Worktree,
+    },
     /// HTML reports: build one in the shared design, publish one to the hub.
     Report {
         #[command(subcommand)]
@@ -251,6 +257,39 @@ enum Workspace {
         /// the freshest one with `mine`.
         #[arg(long, value_parser = ["mine", "hub"])]
         prefer: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Worktree {
+    /// Make the worktree of a task at `<repo>/.claude/worktrees/<task>`, on
+    /// a branch of that name, and set it up to run. One that exists is
+    /// left as it is.
+    New {
+        /// The repository's directory (`.` for the one here).
+        repo: PathBuf,
+        /// Names the directory and the branch.
+        task: String,
+        /// What a new branch starts from (default: the repository's HEAD).
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// The worktrees of the repositories at and directly under a
+    /// directory (default: here).
+    List {
+        dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a task's worktree and its branch. One that holds uncommitted
+    /// files, or commits the repository's checkout lacks, stays.
+    Remove {
+        repo: PathBuf,
+        task: String,
+        /// Remove it with whatever it holds. Not for a session: only a
+        /// person discards work.
+        #[arg(long)]
+        discard: bool,
     },
 }
 
@@ -454,6 +493,7 @@ fn main() -> ExitCode {
                 client::workspace("adopt", unit.as_deref(), prefer.as_deref(), false)
             }
         },
+        Command::Worktree { what } => worktree(what),
         Command::Report { what } => match what {
             Report::Build {
                 body,
@@ -783,5 +823,54 @@ fn import_db(config: Option<PathBuf>, source: &Path) -> Result<()> {
     for (table, n) in added {
         println!("{table}: {n} rows added");
     }
+    Ok(())
+}
+
+/// `ccdash worktree …`: the door, from a shell.
+fn worktree(what: Worktree) -> Result<()> {
+    let here = std::env::current_dir()?;
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let text = match what {
+        Worktree::New { repo, task, base } => {
+            let repo = here.join(repo);
+            runtime.block_on(worktrees::front::new(
+                &repo,
+                None,
+                &task,
+                base.as_deref(),
+                session.as_deref(),
+            ))?
+        }
+        Worktree::List { dir, json } => {
+            let dir = dir.map_or_else(|| here.clone(), |dir| here.join(dir));
+            if json {
+                serde_json::to_string_pretty(&runtime.block_on(worktrees::front::scan(&dir)))?
+            } else {
+                runtime.block_on(worktrees::front::list(&dir, session.as_deref()))
+            }
+        }
+        Worktree::Remove {
+            repo,
+            task,
+            discard,
+        } => {
+            // NOTE: `CLAUDECODE` is set in everything a Claude Code session runs
+            if discard && std::env::var_os("CLAUDECODE").is_some() {
+                bail!(
+                    "a session does not discard work: remove the worktree without --discard \
+                        once its work has landed, or leave it to its owner"
+                );
+            }
+            let repo = here.join(repo);
+            runtime.block_on(worktrees::front::remove(&repo, None, &task, discard))?
+        }
+    };
+    println!("{text}");
+    client::worktrees_changed();
     Ok(())
 }

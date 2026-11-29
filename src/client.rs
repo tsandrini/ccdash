@@ -31,6 +31,13 @@ fn request(request: &Value) -> Result<Value> {
     Ok(reply)
 }
 
+/// Tells the collector that a worktree was made or removed, so the hub
+/// hears of it now instead of at the next scan. Nothing is lost when no
+/// collector listens.
+pub fn worktrees_changed() {
+    let _ = request(&json!({ "cmd": "worktrees" }));
+}
+
 /// Runs a knowledge tool through the collector, as a session in the
 /// current directory would, and prints what it answers.
 pub fn tool(name: &str, args: Value) -> Result<()> {

@@ -2418,7 +2418,12 @@ missing: boolean,
 /**
  * Locked against removal (a running Claude Code session holds one).
  */
-locked: boolean, };
+locked: boolean, 
+/**
+ * The session that had it made through ccdash, and when (in
+ * milliseconds); None for one made another way.
+ */
+made_by: string | null, made_at: number | null, };
 
 /**
  * What a write did.

@@ -124,6 +124,20 @@
 					{#if w.locked}· locked{/if}
 					{#if offline(w.host)}· {w.host} is offline, as of {fmtStamp(w.at)}{/if}
 				</span>
+				{#if w.made_by}
+					{@const maker = live.sessions.get(w.made_by)}
+					<span class="truncate text-xs text-muted-foreground">
+						Made for
+						{#if maker}
+							<a class="text-foreground hover:underline" href="/sessions/{w.made_by}"
+								>{label(maker)}</a
+							>
+						{:else}
+							a session that is gone ({w.made_by.slice(0, 8)})
+						{/if}
+						{#if w.made_at}· {fmtStamp(w.made_at)}{/if}
+					</span>
+				{/if}
 				{#if w.sessions.length}
 					<span class="flex min-w-0 flex-wrap gap-x-2 text-xs">
 						<span class="font-medium text-muted-foreground">Sessions</span>
