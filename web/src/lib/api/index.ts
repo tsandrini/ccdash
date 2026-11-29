@@ -5,6 +5,7 @@ import type {
 	Attachment,
 	Analytics,
 	Answer,
+	HostWorktrees,
 	Conversation,
 	Coverage,
 	Draft,
@@ -135,6 +136,9 @@ export const fetchPastConversation = (
 
 /** Connected hosts, their workspaces and the projects with notes and a directory there. */
 export const fetchTargets = () => getJson<{ hosts: LaunchTarget[] }>('launch-targets');
+
+/** The worktrees every machine last reported, with the sessions in them. */
+export const fetchWorktrees = () => getJson<{ hosts: HostWorktrees[] }>('worktrees');
 
 /** The skills a composer offers after `/`: the host's and the workspace's. */
 export const fetchSkills = (host: string, workspace: string | null) =>

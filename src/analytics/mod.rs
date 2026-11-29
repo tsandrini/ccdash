@@ -194,10 +194,12 @@ impl Uses {
     }
 
     fn project(&mut self, cwd: &str) -> &mut ProjectUse {
+        // NOTE: a session in a worktree counts for its repository
+        let cwd = crate::worktrees::base_path(cwd);
         self.projects
-            .entry(cwd.to_owned())
+            .entry(cwd.clone())
             .or_insert_with(|| ProjectUse {
-                cwd: cwd.to_owned(),
+                cwd,
                 ..ProjectUse::default()
             })
     }

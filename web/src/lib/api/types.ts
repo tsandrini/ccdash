@@ -680,7 +680,11 @@ attachments: boolean,
  * Puts recordings into words, for dictation in the panel
  * (`[transcribe] command`).
  */
-transcribe: boolean, };
+transcribe: boolean, 
+/**
+ * Reports the worktrees of its repositories (`[worktrees] enable`).
+ */
+worktrees: boolean, };
 
 /**
  * A machine whose collector reports to the hub. The hub keeps every one
@@ -736,6 +740,16 @@ answers: number, answer_p50_ms: number | null, sessions: number, working_ms: num
  * Waits on you; parked time is apart.
  */
 your_turn_ms: number, parked_ms: number, prompts: number, cost_usd: number, lines_added: number, lines_removed: number, tools: number, tool_failures: number, compactions: number, tokens: number, cpu_secs: number, peak_mem_bytes: number, };
+
+/**
+ * The worktrees a machine last reported.
+ */
+export type HostWorktrees = { host: string, 
+/**
+ * When the machine reported them, in milliseconds; they are kept as
+ * they were while it is offline.
+ */
+at: number, worktrees: Array<WorktreeView>, };
 
 /**
  * What the hub runs besides the panel and the store, as its configuration
@@ -2140,7 +2154,7 @@ refs: { [key in string]: string }, paused: boolean, };
 
 export type Unsubscribe = { endpoint: string, };
 
-export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, };
+export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, };
 
 /**
  * A full write of one note, as the importer and the tools produce it;
@@ -2338,6 +2352,73 @@ bytes: number,
  * Bytes pushed per day (local dates), the last 30 days.
  */
 growth: Array<[string, number]>, };
+
+/**
+ * A worktree with the sessions seen working in it.
+ */
+export type WorktreeView = { 
+/**
+ * Sessions of its machine that run in it, or that changed a file in
+ * it in their current turn: their ids.
+ */
+sessions: Array<string>, workspace: string, 
+/**
+ * The repository's directory under the workspace; None for the
+ * workspace root's own repository.
+ */
+project: string | null, 
+/**
+ * The last component of its path: the task it was made for.
+ */
+name: string, 
+/**
+ * Where it is on the machine.
+ */
+path: string, 
+/**
+ * The branch checked out in it; None when its `HEAD` is detached.
+ */
+branch: string | null, 
+/**
+ * Its `HEAD`, abbreviated.
+ */
+head: string, 
+/**
+ * The branch of the base checkout, which `ahead` and `behind` are
+ * counted against; None when that one is detached.
+ */
+base: string | null, 
+/**
+ * Commits it has that the base checkout has not, and the other way
+ * round; None when git did not answer.
+ */
+ahead: number | null, behind: number | null, 
+/**
+ * Tracked files with uncommitted changes.
+ */
+changed: number, 
+/**
+ * Files git does not track yet (a directory of them counts once).
+ */
+untracked: number, 
+/**
+ * Bytes on disk, dependencies and build output included; None until
+ * measured.
+ */
+size: number | null, 
+/**
+ * The newest change in it, in milliseconds: of its uncommitted
+ * files, else of its directory.
+ */
+changed_at: number, 
+/**
+ * Git still lists it, but its directory is gone.
+ */
+missing: boolean, 
+/**
+ * Locked against removal (a running Claude Code session holds one).
+ */
+locked: boolean, };
 
 /**
  * What a write did.

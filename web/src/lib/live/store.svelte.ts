@@ -27,7 +27,8 @@ const NO_FEATURES: HostFeatures = {
 	sync: false,
 	workspace: false,
 	attachments: false,
-	transcribe: false
+	transcribe: false,
+	worktrees: false
 };
 
 export type ConnKind = 'connecting' | 'live' | 'reconnecting' | 'offline';
@@ -55,6 +56,8 @@ class Live {
 	needToken = $state(false);
 	/** Bumped when a workspace's notes change. */
 	notes = $state<{ workspace: string; n: number }>({ workspace: '', n: 0 });
+	/** Bumped when a machine's worktrees changed: lists of them reload. */
+	worktrees = $state<{ host: string; n: number }>({ host: '', n: 0 });
 	/** Ticks every second, hub time. */
 	now = $state(Date.now());
 	/** The snapshot arrived at least once. */
@@ -246,6 +249,9 @@ class Live {
 				break;
 			case 'draft':
 				this.putDraft(update.draft);
+				break;
+			case 'worktrees':
+				this.worktrees = { host: update.host, n: this.worktrees.n + 1 };
 				break;
 		}
 	}

@@ -47,6 +47,7 @@ mod waits;
 mod win;
 mod wire;
 mod workspace;
+mod worktrees;
 mod wrap_up;
 
 use std::{

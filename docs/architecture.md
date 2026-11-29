@@ -57,6 +57,10 @@ lines; the transcript format is never parsed.
 - Reads each session's git branch from `.git/HEAD` (worktrees included)
   without running git, and its process tree's CPU and memory (PSS) from
   `/proc` every 5 s.
+- Asks git for the linked worktrees of the repositories under the
+  workspaces every half minute (branch, uncommitted files, distance from
+  the base checkout, size) and tells the hub when they change
+  ([worktrees](worktrees.md)). Reading only.
 - Reports its machine every 30 s (uptime, CPU, memory, disks, battery,
   its wired cards for wake-on-LAN) and reconnects at once after a long
   sleep ([machines](machines.md)).

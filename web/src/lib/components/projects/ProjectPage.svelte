@@ -1,6 +1,6 @@
 <script lang="ts">
-	// A project (or a whole workspace) with its tabs: Board, Now, Progress,
-	// Docs, Memories, Graph. The tab lives in the URL query.
+	// A project (or a whole workspace) with its tabs: Board, Now, Worktrees,
+	// Progress, Docs, Memories, Graph. The tab lives in the URL query.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -24,8 +24,18 @@
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
+	import WorktreeList from '#lib/components/worktrees/WorktreeList.svelte';
 
-	const TABS = ['board', 'now', 'progress', 'docs', 'reports', 'memories', 'graph'] as const;
+	const TABS = [
+		'board',
+		'now',
+		'worktrees',
+		'progress',
+		'docs',
+		'reports',
+		'memories',
+		'graph'
+	] as const;
 
 	let { ws, project }: { ws: string; project: string | null } = $props();
 
@@ -175,6 +185,7 @@
 				>
 					<Tabs.Trigger value="board">Board</Tabs.Trigger>
 					<Tabs.Trigger value="now">Now</Tabs.Trigger>
+					<Tabs.Trigger value="worktrees">Worktrees</Tabs.Trigger>
 					<Tabs.Trigger value="progress">Progress</Tabs.Trigger>
 					<Tabs.Trigger value="docs">Docs</Tabs.Trigger>
 					<Tabs.Trigger value="reports">Reports</Tabs.Trigger>
@@ -197,6 +208,9 @@
 				<Tabs.Content value="now"
 					>{#if tab === 'now'}<NowTab {ws} {project} />{/if}</Tabs.Content
 				>
+				<Tabs.Content value="worktrees">
+					{#if tab === 'worktrees'}<WorktreeList {ws} project={project ?? undefined} />{/if}
+				</Tabs.Content>
 				<Tabs.Content value="progress">
 					{#if tab === 'progress'}<ProgressTab
 							{ws}

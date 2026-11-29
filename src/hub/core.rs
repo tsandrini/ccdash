@@ -50,6 +50,7 @@ use crate::{
         WorkspaceHost, WorkspaceSetup, WorkspaceStatus, Workspaces,
         hub::{self as wshub, Reported, Repos, TRANSFER_MIN, TrafficDelta},
     },
+    worktrees::{self, HostWorktrees, Worktree, WorktreeView},
     wrap_up,
 };
 
@@ -295,6 +296,13 @@ pub enum Cmd {
         host: String,
         dirs: Dirs,
     },
+    /// The worktrees a collector found in its host's repositories.
+    Worktrees {
+        host: String,
+        worktrees: Vec<Worktree>,
+    },
+    /// Every machine's worktrees as last reported, with their sessions.
+    WorktreeList(oneshot::Sender<Vec<HostWorktrees>>),
     /// The connected hosts with their directories.
     HostDirs(oneshot::Sender<Vec<(String, Dirs)>>),
     /// The skills a collector found on its host.
@@ -722,6 +730,7 @@ impl Hub {
             stops: HashMap::new(),
             refused_projects: HashMap::new(),
             dirs: HashMap::new(),
+            worktrees: HashMap::new(),
             skills: HashMap::new(),
             workspace,
             wake_via,
@@ -848,6 +857,13 @@ impl Hub {
     pub async fn launch(&self, req: LaunchReq) -> Result<Result<Launch, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Launch { req, reply }).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// The worktrees every machine last reported, by machine.
+    pub async fn worktrees(&self) -> Result<Vec<HostWorktrees>> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Cmd::WorktreeList(tx)).await?;
         rx.await.context("hub stopped")
     }
 
@@ -1062,6 +1078,9 @@ struct Core {
     refused_projects: HashMap<String, String>,
     /// The project directories each host reported.
     dirs: HashMap<String, Dirs>,
+    /// The worktrees each machine last reported, and when; kept while it
+    /// is offline, gone with a hub restart until it reports again.
+    worktrees: HashMap<String, (i64, Vec<Worktree>)>,
     /// The skills each host reported.
     skills: HashMap<String, Vec<crate::model::Skill>>,
     /// The workspace sync, when it is on.
@@ -1343,6 +1362,13 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Dirs { host, dirs } => {
                 core.dirs.insert(host, dirs);
+            }
+            Cmd::Worktrees { host, worktrees } => {
+                core.worktrees.insert(host.clone(), (now_ms(), worktrees));
+                let _ = core.updates.send(Update::Worktrees { host });
+            }
+            Cmd::WorktreeList(reply) => {
+                let _ = reply.send(core.worktree_list());
             }
             Cmd::Skills { host, skills } => {
                 core.skills.insert(host, skills);
@@ -2572,7 +2598,8 @@ impl Core {
                         ..Around::default()
                     },
                     Injection::Edit { path } => Around {
-                        claimed: self.claimed_by_others(&c, path, at),
+                        // NOTE: a claim holds for the file in every worktree of its repository
+                        claimed: self.claimed_by_others(&c, &worktrees::base_path(path), at),
                         ..Around::default()
                     },
                     Injection::SessionStart => Around::default(),
@@ -2748,6 +2775,56 @@ impl Core {
         }
         lines.sort();
         lines
+    }
+
+    /// Every machine's worktrees as last reported, each with the live
+    /// sessions of that machine that run in it or changed a file in it in
+    /// their current turn.
+    fn worktree_list(&self) -> Vec<HostWorktrees> {
+        let mut all: Vec<HostWorktrees> = self
+            .worktrees
+            .iter()
+            .map(|(host, (at, list))| HostWorktrees {
+                host: host.clone(),
+                at: *at,
+                worktrees: list
+                    .iter()
+                    .map(|worktree| WorktreeView {
+                        sessions: self.sessions_in(host, &worktree.path),
+                        worktree: worktree.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        all.sort_by(|a, b| a.host.cmp(&b.host));
+        all
+    }
+
+    /// The live sessions of `host` seen in the directory `dir`.
+    fn sessions_in(&self, host: &str, dir: &str) -> Vec<String> {
+        let Some(state) = self.states.get(host) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<String> = state
+            .sessions()
+            .filter(|s| s.activity != Activity::Gone)
+            .filter(|s| {
+                worktrees::within(&s.cwd, dir)
+                    || s.turn.as_ref().is_some_and(|turn| {
+                        turn.files.iter().any(|file| {
+                            // NOTE: a turn's files are relative to the session's cwd
+                            let file = match file.starts_with('/') {
+                                true => file.clone(),
+                                false => crate::workspace::join(&s.cwd, file),
+                            };
+                            worktrees::within(&file, dir)
+                        })
+                    })
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// Whether `claim` covers `path`: the path itself, or the same place
@@ -4040,6 +4117,7 @@ impl Core {
         }
         info!("forgetting the machine {host}");
         self.hosts.remove(host);
+        self.worktrees.remove(host);
         self.workspaces.displace(host);
         self.store.send(host, StoreMsg::ForgetHost);
         self.hosts_changed();
@@ -4527,22 +4605,39 @@ fn inject(
                 ));
             }
             let edits = knowledge::recent_edits(conn, session, path, now)?;
-            if !edits.is_empty() {
-                let who: Vec<String> = edits
+            let who = |elsewhere: bool| -> Vec<String> {
+                edits
                     .iter()
+                    .filter(|e| e.elsewhere.is_some() == elsewhere)
                     .map(|e| {
                         let label = e
                             .title
                             .clone()
                             .unwrap_or_else(|| e.session.chars().take(8).collect());
                         let ago = (now - e.at).max(0) / MINUTE_MS;
-                        format!("\"{label}\" on {} {ago} min ago", e.host)
+                        match &e.elsewhere {
+                            Some(place) => {
+                                format!("\"{label}\" on {} in {place} {ago} min ago", e.host)
+                            }
+                            None => format!("\"{label}\" on {} {ago} min ago", e.host),
+                        }
                     })
-                    .collect();
+                    .collect()
+            };
+            let (here, elsewhere) = (who(false), who(true));
+            if !here.is_empty() {
                 parts.push(format!(
                     "ccdash: another session edited this file recently ({}). Re-read it before \
                         changing it, and consider `tell_session` if you both work on it.",
-                    who.join("; ")
+                    here.join("; ")
+                ));
+            }
+            if !elsewhere.is_empty() {
+                parts.push(format!(
+                    "ccdash: another session changed its own copy of this file recently ({}). \
+                        The two copies meet when the branches are merged: consider \
+                        `tell_session` before you both change the same lines.",
+                    elsewhere.join("; ")
                 ));
             }
             (!parts.is_empty()).then(|| parts.join("\n"))
@@ -5324,6 +5419,41 @@ mod tests {
                 Dirs::from([("w".to_owned(), vec!["p".to_owned()])])
             )]
         );
+        // NOTE: what the machine reports about its worktrees is served as it is
+        let worktree = Worktree {
+            workspace: "w".into(),
+            project: Some("p".into()),
+            name: "fix".into(),
+            path: "/w/p/.claude/worktrees/fix".into(),
+            branch: Some("fix".into()),
+            head: "0123abcd".into(),
+            base: Some("main".into()),
+            ahead: Some(0),
+            behind: Some(2),
+            changed: 3,
+            untracked: 1,
+            size: Some(4096),
+            changed_at: 7,
+            missing: false,
+            locked: false,
+        };
+        assert!(hub.worktrees().await.unwrap().is_empty());
+        hub.send(Cmd::Worktrees {
+            host: "navi".into(),
+            worktrees: vec![worktree.clone()],
+        })
+        .await
+        .unwrap();
+        let listed = hub.worktrees().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].host, "navi");
+        assert_eq!(
+            listed[0].worktrees,
+            [WorktreeView {
+                worktree,
+                sessions: Vec::new()
+            }]
+        );
         let first = hub.launch(req(None)).await.unwrap().unwrap();
         assert_eq!(first.state, LaunchState::Pending);
         let sent = next(&mut rx, |m| matches!(m, ToCollector::Launch { .. })).await;
@@ -5884,6 +6014,19 @@ mod tests {
                     .contains("claimed by another session"),
                 "another place"
             ),
+            other => panic!("{other:?}"),
+        }
+        // NOTE: the claim holds for the same place in a worktree of the project
+        hub.send(edit(
+            4,
+            r"C:\Users\F\w\p\.claude\worktrees\fix\SRC\hub\core.rs",
+        ))
+        .await
+        .unwrap();
+        match result(rxs.get_mut("win").unwrap(), 4).await.unwrap() {
+            Reply::Context(Some(text)) => {
+                assert!(text.contains("claimed by another session"), "{text}");
+            }
             other => panic!("{other:?}"),
         }
         drop(hub);

@@ -54,6 +54,7 @@ pub struct CollectorConfig {
     pub inject: Inject,
     pub sync: Sync,
     pub workspace: Workspace,
+    pub worktrees: Worktrees,
     pub power: Power,
 }
 
@@ -661,6 +662,25 @@ impl Default for Queue {
     fn default() -> Self {
         Self {
             max_bytes: 32 << 20,
+        }
+    }
+}
+
+/// The linked git worktrees of the repositories under the workspaces,
+/// reported to the hub. Reading only.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Worktrees {
+    pub enable: bool,
+    /// How often the repositories are looked at.
+    pub interval_secs: u64,
+}
+
+impl Default for Worktrees {
+    fn default() -> Self {
+        Self {
+            enable: true,
+            interval_secs: 30,
         }
     }
 }

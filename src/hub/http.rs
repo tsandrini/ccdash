@@ -168,6 +168,7 @@ pub async fn serve(
         .route("/machines/{host}/wake", post(wake_machine))
         .route("/launches", post(launch))
         .route("/launch-targets", get(launch_targets))
+        .route("/worktrees", get(worktrees))
         .route("/here", get(here))
         .route("/drafts/{key}", put(put_draft).delete(delete_draft))
         .route("/drafts/{key}/edit", post(edit_draft))
@@ -1034,6 +1035,12 @@ async fn cancel_edit(
 ) -> Result<Json<Value>, ApiError> {
     let draft = app.hub.cancel_edit(&key).await?.map_err(draft_error)?;
     Ok(Json(json!({ "draft": draft })))
+}
+
+/// The linked git worktrees every machine last reported, by machine, each
+/// with the live sessions seen working in it.
+async fn worktrees(State(app): State<App>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "hosts": app.hub.worktrees().await? })))
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose

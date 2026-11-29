@@ -139,7 +139,7 @@ in
         assert host["features"] == {
             "edit": False, "attach": False, "launch": True,
             "channel": False, "sync": False, "workspace": False,
-            "attachments": True, "transcribe": False,
+            "attachments": True, "transcribe": False, "worktrees": True,
         }, host["features"]
         assert snap["hub"]["features"] == {"workspace": False, "attachments": True}, snap["hub"]
         assert snap["workspaces"] == ["code"], snap["workspaces"]

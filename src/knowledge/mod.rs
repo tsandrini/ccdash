@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
-use crate::util::truncate;
+use crate::{util::truncate, worktrees};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS notes (
@@ -1558,35 +1558,65 @@ pub struct RecentEdit {
     pub host: String,
     pub title: Option<String>,
     pub at: i64,
+    /// Where the edit was made when not in the very file asked about: the
+    /// same file in another checkout of its repository.
+    pub elsewhere: Option<String>,
 }
 
 /// Other sessions that edited `path` (absolute) in the last day, newest
-/// first, from the stored tool events.
+/// first and one entry per session, from the stored tool events. The same
+/// file in another checkout of its repository counts too (a worktree, or
+/// the base checkout of one), marked by `elsewhere`.
 pub fn recent_edits(
     conn: &Connection,
     session: &str,
     path: &str,
     now: i64,
 ) -> Result<Vec<RecentEdit>> {
+    /// How many sessions are named.
+    const MOST: usize = 5;
+    let base = worktrees::base_path(path);
     let mut stmt = conn.prepare_cached(
-        "SELECT e.session, s.host, s.title, max(e.ts)
-            FROM events e JOIN sessions s ON s.id = e.session
-            WHERE e.kind = 'tool' AND e.ts > ?2 AND e.session != ?1
-            AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')
-            AND (CASE WHEN substr(e.data ->> 'summary', 1, 1) = '/' THEN e.data ->> 'summary'
-                ELSE s.cwd || '/' || (e.data ->> 'summary') END) = ?3
-            GROUP BY e.session ORDER BY max(e.ts) DESC LIMIT 5",
+        "SELECT session, host, title, ts, file FROM (
+            SELECT e.session, s.host, s.title, e.ts,
+                CASE WHEN substr(e.data ->> 'summary', 1, 1) = '/' THEN e.data ->> 'summary'
+                    ELSE s.cwd || '/' || (e.data ->> 'summary') END AS file
+                FROM events e JOIN sessions s ON s.id = e.session
+                WHERE e.kind = 'tool' AND e.ts > ?2 AND e.session != ?1
+                AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
+            WHERE file = ?3 OR file = ?4 OR file LIKE '%/.claude/worktrees/%'
+            ORDER BY ts DESC",
     )?;
-    Ok(stmt
-        .query_map(params![session, now - DAY_MS, path], |r| {
-            Ok(RecentEdit {
+    let rows = stmt.query_map(params![session, now - DAY_MS, path, base], |r| {
+        Ok((
+            RecentEdit {
                 session: r.get(0)?,
                 host: r.get(1)?,
                 title: r.get(2)?,
                 at: r.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+                elsewhere: None,
+            },
+            r.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut edits: Vec<RecentEdit> = Vec::new();
+    for row in rows {
+        let (mut edit, file) = row?;
+        if worktrees::base_path(&file) != base || edits.iter().any(|e| e.session == edit.session) {
+            continue;
+        }
+        if file != path {
+            edit.elsewhere = Some(match worktrees::name_of(&file) {
+                Some(name) => format!("the worktree {name}"),
+                None => "the base checkout".to_owned(),
+            });
+        }
+        edits.push(edit);
+        if edits.len() == MOST {
+            break;
+        }
+    }
+    Ok(edits)
 }
 
 /// The nightly lifecycle pass: memories unverified for `unverified_days`
@@ -2518,6 +2548,36 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "own edits don't count"
+        );
+        assert!(edits.iter().all(|e| e.elsewhere.is_none()));
+        // the same file in a worktree of the repository, asked from either side
+        conn.execute(
+            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', 's2', 'tool', ?2)",
+            params![
+                now - 500,
+                json!({"name": "Edit", "summary": "/w/repo/.claude/worktrees/fix/src/b.rs", "ok": true}).to_string()
+            ],
+        )
+        .unwrap();
+        let from_base = recent_edits(&conn, "me", "/w/repo/src/b.rs", now).unwrap();
+        assert_eq!(
+            from_base
+                .iter()
+                .map(|e| (e.session.as_str(), e.elsewhere.as_deref()))
+                .collect::<Vec<_>>(),
+            [("s2", Some("the worktree fix")), ("s1", None)]
+        );
+        let from_other =
+            recent_edits(&conn, "me", "/w/repo/.claude/worktrees/new/src/b.rs", now).unwrap();
+        assert_eq!(
+            from_other
+                .iter()
+                .map(|e| (e.session.as_str(), e.elsewhere.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("s2", Some("the worktree fix")),
+                ("s1", Some("the base checkout"))
+            ]
         );
     }
 }

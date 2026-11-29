@@ -14,6 +14,7 @@
 - [The panel](panel.md)
 - [Prompts and notifications](prompts-and-notifications.md)
 - [Sessions](sessions.md)
+- [Worktrees](worktrees.md)
 - [Attachments](attachments.md)
 - [Knowledge](knowledge.md)
 - [Reports](reports.md)

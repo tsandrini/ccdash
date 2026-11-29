@@ -284,6 +284,7 @@ started](docs/getting-started.md) and
 | [panel](docs/panel.md)                                         | every page of the panel and the DMS plugin                    |
 | [prompts and notifications](docs/prompts-and-notifications.md) | answering prompts, Web Push, the channel, renaming            |
 | [sessions](docs/sessions.md)                                   | start, resume (past sessions), resolve, kill, open, forget    |
+| [worktrees](docs/worktrees.md)                                 | the worktrees of your repositories and the sessions in them   |
 | [state sync](docs/state-sync.md)                               | `~/.claude` on every machine, the one-machine rule, conflicts |
 | [workspace](docs/workspace.md)                                 | the workspace root on every machine: units, snapshots, merges |
 | [knowledge](docs/knowledge.md)                                 | notes, tools, injections, import and export                   |

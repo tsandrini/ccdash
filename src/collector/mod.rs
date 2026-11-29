@@ -50,6 +50,7 @@ use crate::{
         Place, Workspaces,
         collector::{self as workspace, Cmd as WsCmd, Handle as WsHandle},
     },
+    worktrees::{self, Worktree},
 };
 
 /// Everything the local actor reacts to.
@@ -64,6 +65,8 @@ pub enum LocalCmd {
     PaletteTick,
     /// How this machine is doing (`machine_loop`).
     Machine(Box<MachineReport>),
+    /// What a scan of the worktrees found (`worktrees_loop`).
+    Worktrees(Vec<Worktree>),
     Telemetry(Vec<StoreMsg>),
     Snapshot(oneshot::Sender<Snapshot>),
     Resolve(String, oneshot::Sender<Option<Session>>),
@@ -245,6 +248,7 @@ fn features(cfg: &CollectorConfig) -> HostFeatures {
         transcribe: cfg.attachments.enable
             && cfg.hub.token_file.is_some()
             && !cfg.transcribe.command.is_empty(),
+        worktrees: cfg.worktrees.enable,
     }
 }
 
@@ -354,6 +358,11 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     let (hub_tx, hub_rx) = mpsc::unbounded_channel();
     let (local, rx) = Local::spawn();
     let report_now = Arc::new(Notify::new());
+    let worktree_scans = cfg.worktrees.enable.then(|| {
+        let (asks, asked) = mpsc::channel(1);
+        tokio::spawn(worktrees_loop(asked, local.sender()));
+        asks
+    });
     let sync = start_sync(&cfg, &host, &hub_tx);
     let workspace = start_workspace(&cfg, &host, &hub_tx);
     tokio::spawn(run_actor(
@@ -373,6 +382,10 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
         .with_skills(cfg.skills.plugin_dirs.clone())
         .with_sync(sync.clone())
         .with_workspace(workspace.clone())
+        .with_worktrees(
+            worktree_scans,
+            Duration::from_secs(cfg.worktrees.interval_secs.max(5)),
+        )
         .with_power(cfg.power.clone(), report_now.clone()),
         rx,
     ));
@@ -479,6 +492,18 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     let _ = std::fs::remove_file(&ingest_path);
     let _ = std::fs::remove_file(&api_path);
     Ok(())
+}
+
+/// Looks at the worktrees under the workspaces it is handed, one scan at
+/// a time, and gives the actor what it found.
+async fn worktrees_loop(mut asks: mpsc::Receiver<Vec<WorkspaceDir>>, tx: mpsc::Sender<LocalCmd>) {
+    let mut scanner = worktrees::Scanner::default();
+    while let Some(workspaces) = asks.recv().await {
+        let found = scanner.scan(&workspaces).await;
+        if tx.send(LocalCmd::Worktrees(found)).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Reports the machine every `MACHINE_EVERY`, when asked (`report_now`),
@@ -731,6 +756,15 @@ struct Actor {
     machine: Option<MachineReport>,
     /// Asks `machine_loop` for a report now.
     report_now: Arc<Notify>,
+    /// Asks `worktrees_loop` for a scan of these workspaces; None when
+    /// worktrees are not reported (`[worktrees] enable`).
+    worktree_scans: Option<mpsc::Sender<Vec<WorkspaceDir>>>,
+    /// The worktrees last reported (`ToHub::Worktrees`), None until the
+    /// first scan after a welcome; when a scan was last asked for, and
+    /// how far apart scans are.
+    worktrees: Option<Vec<Worktree>>,
+    worktrees_at: i64,
+    worktrees_every_ms: i64,
 }
 
 impl Actor {
@@ -798,6 +832,10 @@ impl Actor {
             power: Power::default(),
             machine: None,
             report_now: Arc::new(Notify::new()),
+            worktree_scans: None,
+            worktrees: None,
+            worktrees_at: 0,
+            worktrees_every_ms: 0,
         }
     }
 
@@ -925,6 +963,43 @@ impl Actor {
     fn with_sync(mut self, sync: Option<SyncHandle>) -> Self {
         self.sync = sync;
         self
+    }
+
+    fn with_worktrees(
+        mut self,
+        scans: Option<mpsc::Sender<Vec<WorkspaceDir>>>,
+        every: Duration,
+    ) -> Self {
+        self.worktree_scans = scans;
+        self.worktrees_every_ms = i64::try_from(every.as_millis()).unwrap_or(i64::MAX);
+        self
+    }
+
+    /// Has the worktrees looked at again: always after a welcome, else at
+    /// most every `[worktrees] interval_secs`. What is found comes back
+    /// as `LocalCmd::Worktrees`.
+    fn scan_worktrees(&mut self, force: bool) {
+        let Some(scans) = &self.worktree_scans else {
+            return;
+        };
+        let now = now_ms();
+        if force {
+            self.worktrees = None;
+        } else if now - self.worktrees_at < self.worktrees_every_ms {
+            return;
+        }
+        self.worktrees_at = now;
+        // NOTE: full while one scan runs and another waits: this one is skipped
+        let _ = scans.try_send(self.workspaces.entries());
+    }
+
+    /// Tells the hub what a scan found, when it differs from the last
+    /// report.
+    fn report_worktrees(&mut self, found: Vec<Worktree>) {
+        if self.worktrees.as_ref() != Some(&found) {
+            self.worktrees = Some(found.clone());
+            self.to_hub(ToHub::Worktrees { worktrees: found });
+        }
     }
 
     fn with_workspace(mut self, workspace: Option<WsHandle>) -> Self {
@@ -1337,6 +1412,7 @@ impl Actor {
                 self.workspaces = Workspaces::from_entries(&workspaces);
                 self.report_dirs(true);
                 self.report_skills(true);
+                self.scan_worktrees(true);
                 self.report_palette(true);
                 if let Some(report) = &self.machine {
                     self.to_hub(ToHub::Machine {
@@ -1390,6 +1466,7 @@ impl Actor {
                     | Update::Hub { .. }
                     | Update::Notes { .. }
                     | Update::Draft { .. }
+                    | Update::Worktrees { .. }
                     | Update::Launch { .. } => {
                         return;
                     }
@@ -1638,6 +1715,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                 if a.connected {
                     a.report_dirs(false);
                     a.report_skills(false);
+                    a.scan_worktrees(false);
                 }
                 let dead: Vec<u32> = a
                     .sessions
@@ -1672,6 +1750,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
             }
             LocalCmd::Procs(polls, at) => a.to_hub(ToHub::Procs { polls, at }),
             LocalCmd::Usage(limits, at) => a.to_hub(ToHub::Usage { limits, at }),
+            LocalCmd::Worktrees(found) => a.report_worktrees(found),
             LocalCmd::Machine(report) => {
                 a.machine = Some((*report).clone());
                 a.to_hub(ToHub::Machine { report });

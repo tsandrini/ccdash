@@ -2,6 +2,7 @@
 // labels, and the signature that tells the page to reload the chat.
 
 import type { Activity, Exchange, Session } from './api/types';
+import { basePath } from './format';
 
 export type Shown = Activity | 'finished';
 
@@ -112,7 +113,8 @@ export function group(sessions: Session[]): Groups {
 
 /** The claim's paths relative to the session's directory. */
 export function claimPaths(s: Session): string[] {
-	const base = s.cwd.replace(/\/+$/, '');
+	// NOTE: claims name the base checkout, wherever the session itself runs
+	const base = basePath(s.cwd).replace(/\/+$/, '');
 	return (s.claim?.paths ?? []).map((p) =>
 		p.startsWith(`${base}/`) ? p.slice(base.length + 1) : p
 	);

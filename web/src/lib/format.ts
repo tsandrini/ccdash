@@ -46,8 +46,18 @@ export function fmtBytes(bytes: number): string {
 
 export const known = <T>(v: T | null | undefined): v is T => v !== null && v !== undefined;
 
-/** The last path component, for "where" lines. */
-export const place = (cwd: string) => cwd.replace(/\/+$/, '').split('/').pop() || cwd;
+/** `path` as the same place in the base checkout: a
+ * `<repo>/.claude/worktrees/<name>` loses those three components (the
+ * hub's `worktrees::base_path`). */
+export const basePath = (path: string) => path.replace(/\/\.claude\/worktrees\/[^/]+(?=\/|$)/, '');
+
+/** The worktree `path` lies in, by its path. */
+export const worktreeOf = (path: string) =>
+	/\/\.claude\/worktrees\/([^/]+)/.exec(path)?.[1] ?? null;
+
+/** The last path component, for "where" lines; a worktree reads as its
+ * repository. */
+export const place = (cwd: string) => basePath(cwd).replace(/\/+$/, '').split('/').pop() || cwd;
 
 /** Rough plain text of markdown, for one-line previews; a prompt's
  * attachment lines (`attachments.svelte.ts`) shrink to a word. */

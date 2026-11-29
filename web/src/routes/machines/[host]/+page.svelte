@@ -19,6 +19,7 @@
 		type WorkspaceView
 	} from '#lib/api/index.js';
 	import SessionCard from '#lib/components/app/SessionCard.svelte';
+	import WorktreeList from '#lib/components/worktrees/WorktreeList.svelte';
 	import Power from '#lib/components/machines/Power.svelte';
 	import Columns from '#lib/components/charts/Columns.svelte';
 	import Figure from '#lib/components/charts/Figure.svelte';
@@ -199,6 +200,11 @@
 				{/each}
 			</div>
 		{/if}
+	</section>
+
+	<section class="flex flex-col gap-2">
+		<h2 class="text-base font-semibold">Worktrees</h2>
+		<WorktreeList {host} />
 	</section>
 
 	<section class="flex flex-col gap-2">

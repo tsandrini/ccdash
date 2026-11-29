@@ -21,8 +21,10 @@ use crate::{
     workspace::{
         HeldAction, Place, SeenUnit, UnitStatus, WorkspaceConfig, WorkspaceSetup, WorkspaceStatus,
     },
+    worktrees::Worktree,
 };
 
+/// 20: the worktrees of a machine's repositories (`Worktrees` up).
 /// 19: where a machine keeps its workspaces (`place` on `Hello`: its home
 /// and its workspace root); the welcome's `workspaces` are that machine's
 /// own directories.
@@ -52,7 +54,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,6 +168,11 @@ pub enum ToHub {
     /// each welcome and when it changes.
     Dirs {
         dirs: BTreeMap<String, Vec<String>>,
+    },
+    /// The linked git worktrees of the repositories under this machine's
+    /// workspaces. Sent after each welcome and when they change.
+    Worktrees {
+        worktrees: Vec<Worktree>,
     },
     /// The skills and commands Claude Code loads on this host: the user's,
     /// the plugins', each workspace's. Sent after each welcome and when

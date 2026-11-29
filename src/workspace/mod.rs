@@ -588,7 +588,8 @@ impl Workspaces {
     pub fn locate(&self, cwd: &str) -> Option<(String, Option<String>)> {
         let table = self.read();
         let found = table.matching(cwd)?;
-        let cwd = slashed(cwd);
+        // NOTE: a worktree stands for its repository, the workspace root's own too
+        let cwd = crate::worktrees::base_path(&slashed(cwd));
         // NOTE: cut from the cwd itself, so the project keeps its case
         let project = rest_below(&cwd, found)
             .split('/')
@@ -1637,6 +1638,15 @@ mod tests {
         );
         assert_eq!(
             ws.locate("/srv/PB/tsandrini/"),
+            Some(("tsandrini".into(), None))
+        );
+        // a worktree stands for its repository
+        assert_eq!(
+            ws.locate("/home/u/PB/meteopress/radar/.claude/worktrees/fix/src"),
+            Some(("meteopress".into(), Some("radar".into())))
+        );
+        assert_eq!(
+            ws.locate("/srv/PB/tsandrini/.claude/worktrees/harness"),
             Some(("tsandrini".into(), None))
         );
     }

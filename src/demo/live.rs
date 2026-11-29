@@ -51,6 +51,7 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
                 workspace: false,
                 attachments: true,
                 transcribe: false,
+                worktrees: false,
             },
             place: crate::workspace::Place::default(),
             addr: None,

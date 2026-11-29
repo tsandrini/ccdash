@@ -547,6 +547,8 @@ pub struct HostFeatures {
     /// Puts recordings into words, for dictation in the panel
     /// (`[transcribe] command`).
     pub transcribe: bool,
+    /// Reports the worktrees of its repositories (`[worktrees] enable`).
+    pub worktrees: bool,
 }
 
 /// A prompt being written in the panel, kept on the hub so it survives a
@@ -696,6 +698,10 @@ pub enum Update {
     /// empty text with no editor is a draft that is gone.
     Draft {
         draft: Draft,
+    },
+    /// The worktrees of `host` changed; the panel reloads what it shows.
+    Worktrees {
+        host: String,
     },
 }
 
