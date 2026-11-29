@@ -8,10 +8,11 @@ repositories under your workspaces, and says which session works where.
 
 1. [Making one](#1-making-one)
 2. [Removing one](#2-removing-one)
-3. [What is listed](#3-what-is-listed)
-4. [Where it shows](#4-where-it-shows)
-5. [Sessions and claims](#5-sessions-and-claims)
-6. [Configuration](#6-configuration)
+3. [Reviewing and landing](#3-reviewing-and-landing)
+4. [What is listed](#4-what-is-listed)
+5. [Where it shows](#5-where-it-shows)
+6. [Sessions and claims](#6-sessions-and-claims)
+7. [Configuration](#7-configuration)
 
 ## 1. Making one
 
@@ -69,7 +70,27 @@ Otherwise it stays and the answer says what it holds.
 command refuses it inside a Claude Code session, and the plugin's
 `worktree_remove` has no such option.
 
-## 3. What is listed
+## 3. Reviewing and landing
+
+A worktree's name in the panel opens its page:
+
+- **Changes**: the files it changed and one diff per file, from where its
+  branch left the base checkout's to its working tree as it is now.
+  Committed or not, new files included; ignored files never. The diff is
+  read on the worktree's machine when the page asks and is not kept
+  anywhere. It is cut at 512 kB, and a new file over 256 kB is listed
+  without its content.
+- **Land it**: the commands that commit what is uncommitted, merge the
+  branch into the base checkout and remove the worktree, to copy into a
+  terminal. ccdash itself commits nothing.
+- **Remove the worktree**: offered once nothing would be lost with it,
+  and for one whose directory is gone. The machine removes it by the
+  rules of `ccdash worktree remove`, without `--discard`.
+
+The machine has to be connected: for one that is offline the page shows
+its last report and says so.
+
+## 4. What is listed
 
 Each collector asks git in the repositories of its machine: the
 workspace's own directory and the directories directly under it. A
@@ -93,10 +114,11 @@ For each worktree the panel shows:
 | `Made for …`                    | the session that had it made through ccdash                                 |
 | `<machine> is offline, as of …` | the machine's last report, kept while it is away                            |
 
-## 4. Where it shows
+## 5. Where it shows
 
 - **Projects**: the **Worktrees** tab of a project lists that
-  repository's, the one of a workspace all of its repositories'.
+  repository's, the one of a workspace all of its repositories'. A name
+  opens the worktree's page.
 - **Machines**: a machine's page lists the worktrees on that machine.
 - A session that runs inside a worktree carries its name next to the
   branch, and counts for the worktree's repository everywhere: its
@@ -106,7 +128,7 @@ The list follows the machines: a collector looks again every half minute,
 at once after `ccdash worktree` or a tool made or removed one, and tells
 the hub when something changed.
 
-## 5. Sessions and claims
+## 6. Sessions and claims
 
 A worktree names the sessions seen in it: those that run there, and those
 that changed a file in it in their current turn (a session in the
@@ -121,7 +143,7 @@ the same files. ccdash treats them as the same place:
   during the last day is told so, with the worktree's name: the two
   copies meet when the branches are merged.
 
-## 6. Configuration
+## 7. Configuration
 
 | Key                                   | Default | Meaning                                          |
 | ------------------------------------- | ------- | ------------------------------------------------ |

@@ -7,12 +7,13 @@
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import type { HostWorktrees, WorktreeView } from '#lib/api/types.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { Unauthorized, query } from '#lib/api/client.js';
 	import { fetchWorktrees } from '#lib/api/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { fmtBytes, fmtDuration, fmtStamp, plural } from '#lib/format.js';
+	import { fmtBytes, fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
+	import { standing } from '#lib/worktrees.js';
 
 	let {
 		ws = null,
@@ -65,18 +66,6 @@
 
 	const offline = (name: string) => !live.hosts.find((h) => h.name === name)?.connected;
 
-	/** What stands between the worktree and its removal, most pressing first. */
-	function standing(w: Row): { text: string; tone: 'destructive' | 'default' | 'secondary' } {
-		if (w.missing) return { text: 'directory gone', tone: 'destructive' };
-		const parts = [
-			w.changed ? `${w.changed} changed` : null,
-			w.untracked ? `${w.untracked} new` : null,
-			w.ahead ? `${plural(w.ahead, 'commit')} to land` : null
-		].filter(Boolean);
-		if (parts.length) return { text: parts.join(' · '), tone: 'default' };
-		return { text: 'nothing of its own', tone: 'secondary' };
-	}
-
 	const where = (w: Row) =>
 		[
 			ws === null ? w.workspace : null,
@@ -103,7 +92,10 @@
 			>
 				<span class="flex min-w-0 items-center gap-2">
 					<FolderGitIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-					<span class="truncate font-medium">{w.name}</span>
+					<a
+						class="truncate font-medium hover:underline"
+						href="/worktrees{query({ host: w.host, path: w.path })}">{w.name}</a
+					>
 					<Badge variant={s.tone} class="ml-auto shrink-0">{s.text}</Badge>
 				</span>
 				{#if where(w)}

@@ -18,6 +18,7 @@ use ts_rs::TS;
 
 use crate::protocol::WorkspaceDir;
 
+pub mod changes;
 pub mod door;
 pub mod front;
 
@@ -91,6 +92,24 @@ pub struct Worktree {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub made_at: Option<i64>,
+}
+
+/// What the panel asks a machine about one of its worktrees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeAsk {
+    /// What it holds that its base checkout lacks.
+    Changes,
+    /// Remove it, when nothing is lost with it.
+    Remove,
+}
+
+/// A machine's answer to a [`WorktreeAsk`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeReply {
+    Changes(Box<changes::Changes>),
+    /// What was done, in words.
+    Done(String),
 }
 
 /// A worktree with the sessions seen working in it.

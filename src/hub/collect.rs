@@ -255,6 +255,18 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
         },
         ToHub::Dirs { dirs } => Cmd::Dirs { host, dirs },
         ToHub::Worktrees { worktrees } => Cmd::Worktrees { host, worktrees },
+        ToHub::WorktreeAnswer {
+            id,
+            changes,
+            done,
+            error,
+        } => Cmd::WorktreeAnswer {
+            host,
+            id,
+            changes,
+            done,
+            error,
+        },
         ToHub::Skills { skills } => Cmd::Skills { host, skills },
         ToHub::Palette { palette } => Cmd::Palette { host, palette },
         ToHub::Sync { status } => Cmd::SyncStatus { host, status },

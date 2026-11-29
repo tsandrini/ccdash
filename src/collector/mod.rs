@@ -50,7 +50,7 @@ use crate::{
         Place, Workspaces,
         collector::{self as workspace, Cmd as WsCmd, Handle as WsHandle},
     },
-    worktrees::{self, Worktree},
+    worktrees::{self, Worktree, WorktreeAsk},
 };
 
 /// Everything the local actor reacts to.
@@ -995,6 +995,67 @@ impl Actor {
         let _ = scans.try_send(self.workspaces.entries());
     }
 
+    /// Answers the hub about a worktree: what it holds, or its removal.
+    /// Only a worktree of the last report is looked at or touched, so the
+    /// hub cannot point this machine at a path of its choosing.
+    fn worktree_ask(&mut self, id: String, path: &str, what: WorktreeAsk) {
+        let known = self
+            .worktrees
+            .as_ref()
+            .and_then(|all| all.iter().find(|w| w.path == path))
+            .cloned();
+        let repo = known.as_ref().and_then(|w| {
+            let ws = self
+                .workspaces
+                .entries()
+                .into_iter()
+                .find(|ws| ws.name == w.workspace)?;
+            Some(match &w.project {
+                Some(project) => PathBuf::from(ws.dir).join(project),
+                None => PathBuf::from(ws.dir),
+            })
+        });
+        let (hub, scans, entries) = (
+            self.hub.clone(),
+            self.worktree_scans.clone(),
+            self.workspaces.entries(),
+        );
+        let path = PathBuf::from(path);
+        tokio::spawn(async move {
+            let answer = |changes, done, error| ToHub::WorktreeAnswer {
+                id: id.clone(),
+                changes,
+                done,
+                error,
+            };
+            let (Some(_), Some(repo)) = (known, repo) else {
+                let why = "this machine reports no worktree at that path".to_owned();
+                let _ = hub.send(answer(None, None, Some(why)));
+                return;
+            };
+            let message = match what {
+                WorktreeAsk::Changes => match worktrees::changes::of(&path).await {
+                    Ok(changes) => answer(Some(Box::new(changes)), None, None),
+                    Err(why) => answer(None, None, Some(why)),
+                },
+                WorktreeAsk::Remove => {
+                    match worktrees::door::remove_at(&repo, &path, false).await {
+                        Ok(done) => {
+                            info!("{}: {done}, for the panel", repo.display());
+                            // NOTE: the hub's list follows at once
+                            if let Some(scans) = scans {
+                                let _ = scans.try_send(entries);
+                            }
+                            answer(None, Some(done), None)
+                        }
+                        Err(e) => answer(None, None, Some(format!("{e:#}"))),
+                    }
+                }
+            };
+            let _ = hub.send(message);
+        });
+    }
+
     /// Tells the hub what a scan found, when it differs from the last
     /// report.
     fn report_worktrees(&mut self, found: Vec<Worktree>) {
@@ -1572,6 +1633,7 @@ impl Actor {
             ToCollector::Edit { id, key, text } => self.edit(id, key, text),
             ToCollector::EditCancel { id } => self.cancel_edit(&id),
             ToCollector::Power { id, action } => self.power(id, action),
+            ToCollector::WorktreeAsk { id, path, what } => self.worktree_ask(id, &path, what),
             ToCollector::Transcribe { id, attachment } => {
                 let (hub, cfg) = (self.hub.clone(), self.cfg.clone());
                 tokio::spawn(async move {

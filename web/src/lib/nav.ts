@@ -64,7 +64,7 @@ export const areas: Area[] = [
 		group: 'work',
 		label: 'Projects',
 		icon: FolderKanbanIcon,
-		match: (path) => under('/projects')(path) || under('/notes')(path)
+		match: (path) => under('/projects')(path) || under('/notes')(path) || under('/worktrees')(path)
 	},
 	{
 		href: '/reports',

@@ -50,7 +50,9 @@ use crate::{
         WorkspaceHost, WorkspaceSetup, WorkspaceStatus, Workspaces,
         hub::{self as wshub, Reported, Repos, TRANSFER_MIN, TrafficDelta},
     },
-    worktrees::{self, HostWorktrees, Worktree, WorktreeView},
+    worktrees::{
+        self, HostWorktrees, Worktree, WorktreeAsk, WorktreeReply, WorktreeView, changes::Changes,
+    },
     wrap_up,
 };
 
@@ -303,6 +305,21 @@ pub enum Cmd {
     },
     /// Every machine's worktrees as last reported, with their sessions.
     WorktreeList(oneshot::Sender<Vec<HostWorktrees>>),
+    /// Asks `host` about its worktree at `path`.
+    WorktreeAsk {
+        host: String,
+        path: String,
+        what: WorktreeAsk,
+        reply: oneshot::Sender<Result<WorktreeReply, String>>,
+    },
+    /// What `host` answers to worktree ask `id`.
+    WorktreeAnswer {
+        host: String,
+        id: String,
+        changes: Option<Box<Changes>>,
+        done: Option<String>,
+        error: Option<String>,
+    },
     /// The connected hosts with their directories.
     HostDirs(oneshot::Sender<Vec<(String, Dirs)>>),
     /// The skills a collector found on its host.
@@ -731,6 +748,8 @@ impl Hub {
             refused_projects: HashMap::new(),
             dirs: HashMap::new(),
             worktrees: HashMap::new(),
+            worktree_waits: HashMap::new(),
+            next_worktree_ask: 0,
             skills: HashMap::new(),
             workspace,
             wake_via,
@@ -857,6 +876,26 @@ impl Hub {
     pub async fn launch(&self, req: LaunchReq) -> Result<Result<Launch, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Launch { req, reply }).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Asks `host` about its worktree at `path`: what it holds, or to
+    /// remove it. The inner error is the machine's refusal, or why it
+    /// could not be asked.
+    pub async fn worktree_ask(
+        &self,
+        host: &str,
+        path: &str,
+        what: WorktreeAsk,
+    ) -> Result<Result<WorktreeReply, String>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::WorktreeAsk {
+            host: host.to_owned(),
+            path: path.to_owned(),
+            what,
+            reply,
+        })
+        .await?;
         rx.await.context("hub stopped")
     }
 
@@ -1081,6 +1120,10 @@ struct Core {
     /// The worktrees each machine last reported, and when; kept while it
     /// is offline, gone with a hub restart until it reports again.
     worktrees: HashMap<String, (i64, Vec<Worktree>)>,
+    /// The panel's asks about worktrees that wait for a machine's answer,
+    /// by ask id: the machine asked and where the answer goes.
+    worktree_waits: HashMap<String, (String, oneshot::Sender<Result<WorktreeReply, String>>)>,
+    next_worktree_ask: u64,
     /// The skills each host reported.
     skills: HashMap<String, Vec<crate::model::Skill>>,
     /// The workspace sync, when it is on.
@@ -1372,6 +1415,34 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::WorktreeList(reply) => {
                 let _ = reply.send(core.worktree_list());
+            }
+            Cmd::WorktreeAsk {
+                host,
+                path,
+                what,
+                reply,
+            } => core.worktree_ask(&host, path, what, reply),
+            Cmd::WorktreeAnswer {
+                host,
+                id,
+                changes,
+                done,
+                error,
+            } => {
+                // NOTE: an answer from another machine than the one asked is not one
+                if let Some((asked, reply)) = core.worktree_waits.remove(&id) {
+                    if asked == host {
+                        let _ = reply.send(match (changes, done, error) {
+                            (Some(changes), _, None) => Ok(WorktreeReply::Changes(changes)),
+                            (None, Some(done), None) => Ok(WorktreeReply::Done(done)),
+                            (_, _, error) => {
+                                Err(error.unwrap_or_else(|| "no answer came back".into()))
+                            }
+                        });
+                    } else {
+                        core.worktree_waits.insert(id, (asked, reply));
+                    }
+                }
             }
             Cmd::Skills { host, skills } => {
                 core.skills.insert(host, skills);
@@ -2783,6 +2854,41 @@ impl Core {
         lines
     }
 
+    /// Asks `host` about its worktree at `path`; refused for a machine
+    /// that is offline, and for a path it did not report.
+    fn worktree_ask(
+        &mut self,
+        host: &str,
+        path: String,
+        what: WorktreeAsk,
+        reply: oneshot::Sender<Result<WorktreeReply, String>>,
+    ) {
+        let reported = self
+            .worktrees
+            .get(host)
+            .is_some_and(|(_, all)| all.iter().any(|w| w.path == path));
+        let refusal = match self.hosts.get(host) {
+            None => Some(format!("no machine called {host}")),
+            Some(s) if !s.connected || !self.links.contains_key(host) => {
+                Some(format!("{host} is not connected"))
+            }
+            Some(_) if !reported => Some(format!("{host} reports no worktree at {path}")),
+            Some(_) => None,
+        };
+        if let Some(why) = refusal {
+            let _ = reply.send(Err(why));
+            return;
+        }
+        self.next_worktree_ask += 1;
+        let id = format!("worktree-{}", self.next_worktree_ask);
+        if what == WorktreeAsk::Remove {
+            info!("{id}: removing {path} on {host}, for the panel");
+        }
+        self.worktree_waits
+            .insert(id.clone(), (host.to_owned(), reply));
+        self.tell(host, ToCollector::WorktreeAsk { id, path, what });
+    }
+
     /// Every machine's worktrees as last reported, each with the live
     /// sessions of that machine that run in it or changed a file in it in
     /// their current turn.
@@ -3579,6 +3685,17 @@ impl Core {
             .collect();
         for id in waiting {
             for reply in self.stops.remove(&id).unwrap_or_default() {
+                let _ = reply.send(Err(format!("{host} disconnected")));
+            }
+        }
+        let asked: Vec<String> = self
+            .worktree_waits
+            .iter()
+            .filter(|(_, (asked, _))| asked == host)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in asked {
+            if let Some((_, reply)) = self.worktree_waits.remove(&id) {
                 let _ = reply.send(Err(format!("{host} disconnected")));
             }
         }
@@ -5462,6 +5579,45 @@ mod tests {
                 worktree,
                 sessions: Vec::new()
             }]
+        );
+        // NOTE: the panel asks the machine about a worktree it reported, and no other
+        let unknown = hub
+            .worktree_ask("navi", "/elsewhere", WorktreeAsk::Changes)
+            .await
+            .unwrap();
+        assert!(unknown.unwrap_err().contains("reports no worktree"));
+        let offline = hub
+            .worktree_ask("flat", "/w/p/.claude/worktrees/fix", WorktreeAsk::Changes)
+            .await
+            .unwrap();
+        assert!(offline.is_err());
+        let asking = {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                hub.worktree_ask("navi", "/w/p/.claude/worktrees/fix", WorktreeAsk::Remove)
+                    .await
+            })
+        };
+        let id = match next(&mut rx, |m| matches!(m, ToCollector::WorktreeAsk { .. })).await {
+            ToCollector::WorktreeAsk { id, path, what } => {
+                assert_eq!(path, "/w/p/.claude/worktrees/fix");
+                assert_eq!(what, WorktreeAsk::Remove);
+                id
+            }
+            other => panic!("{other:?}"),
+        };
+        hub.send(Cmd::WorktreeAnswer {
+            host: "navi".into(),
+            id,
+            changes: None,
+            done: Some("removed the worktree `fix`".into()),
+            error: None,
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            asking.await.unwrap().unwrap(),
+            Ok(WorktreeReply::Done("removed the worktree `fix`".into()))
         );
         let first = hub.launch(req(None)).await.unwrap().unwrap();
         assert_eq!(first.state, LaunchState::Pending);

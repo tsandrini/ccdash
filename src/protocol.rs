@@ -21,9 +21,11 @@ use crate::{
     workspace::{
         HeldAction, Place, SeenUnit, UnitStatus, WorkspaceConfig, WorkspaceSetup, WorkspaceStatus,
     },
-    worktrees::Worktree,
+    worktrees::{Worktree, WorktreeAsk, changes::Changes},
 };
 
+/// 21: what a worktree holds and its removal, asked from the panel
+/// (`WorktreeAsk` down, `WorktreeAnswer` up).
 /// 20: the worktrees of a machine's repositories (`Worktrees` up).
 /// 19: where a machine keeps its workspaces (`place` on `Hello`: its home
 /// and its workspace root); the welcome's `workspaces` are that machine's
@@ -54,7 +56,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +249,17 @@ pub enum ToHub {
         id: String,
         #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// What came of `WorktreeAsk` `id`: the worktree's changes, or what
+    /// was done to it, or why not.
+    WorktreeAnswer {
+        id: String,
+        #[serde(default)]
+        changes: Option<Box<Changes>>,
+        #[serde(default)]
+        done: Option<String>,
         #[serde(default)]
         error: Option<String>,
     },
@@ -573,6 +586,13 @@ pub enum ToCollector {
     Transcribe {
         id: String,
         attachment: String,
+    },
+    /// Asks about the worktree at `path`, one this machine reported:
+    /// what it holds, or to remove it. Answered with `WorktreeAnswer`.
+    WorktreeAsk {
+        id: String,
+        path: String,
+        what: WorktreeAsk,
     },
 }
 

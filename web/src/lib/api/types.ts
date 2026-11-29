@@ -217,6 +217,38 @@ issue: string | null, excerpt: string, };
  */
 export type Category = "permission" | "question" | "plan" | "turn" | "ws_held" | "ws_conflict" | "ws_new" | "ws_failing";
 
+/**
+ * A file a worktree changed.
+ */
+export type ChangedFile = { path: string, 
+/**
+ * `modified`, `added`, `deleted`, or `new` for one git does not
+ * track yet.
+ */
+status: string, 
+/**
+ * Lines added and removed; None for a binary file.
+ */
+added: number | null, removed: number | null, };
+
+/**
+ * What a worktree holds that its base checkout lacks.
+ */
+export type Changes = { 
+/**
+ * The commit the diff starts from, abbreviated: where the worktree's
+ * branch left the base checkout's.
+ */
+base: string, files: Array<ChangedFile>, 
+/**
+ * One unified diff of all of it, new files as additions.
+ */
+diff: string, 
+/**
+ * The diff or the list was cut: there is more than is shown.
+ */
+truncated: boolean, };
+
 export type Choice = { label: string, description: string, };
 
 /**

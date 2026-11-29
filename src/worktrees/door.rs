@@ -352,22 +352,37 @@ async fn direnv(repo: &Path, path: &Path) -> Option<String> {
 /// No such worktree, work that would be lost, or git's own refusal (a
 /// locked worktree).
 pub async fn remove(repo: &Path, task: &str, discard: bool) -> Result<String> {
+    remove_at(repo, &repo.join(DIR).join(task), discard).await
+}
+
+/// Removes the worktree at `path` from the repository at `repo`, by the
+/// rules of [`remove`]. One whose directory is gone has its registration
+/// cleared. The branch goes along only for a worktree in the sessions'
+/// place whose branch carries its name.
+///
+/// # Errors
+///
+/// As [`remove`].
+pub async fn remove_at(repo: &Path, path: &Path, discard: bool) -> Result<String> {
     base_checkout(repo)?;
-    let path = repo.join(DIR).join(task);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let listed = parse_list(&git(repo, &["worktree", "list", "--porcelain"]).await?);
     let Some(found) = listed
         .iter()
         .skip(1)
-        .find(|w| same_place(Path::new(&w.path), &path))
+        .find(|w| same_place(Path::new(&w.path), path))
     else {
-        bail!("{} has no worktree `{task}`", repo.display());
+        bail!("{} has no worktree at {}", repo.display(), path.display());
     };
     let gone = found.prunable || !path.is_dir();
     if !gone && !discard {
         let (changed, untracked, _) =
-            parse_status(&git(&path, &["status", "--porcelain=v1", "-z"]).await?);
+            parse_status(&git(path, &["status", "--porcelain=v1", "-z"]).await?);
         let ahead: u32 = git(
-            &path,
+            path,
             &["rev-list", "--count", "HEAD", "--not", &listed[0].head],
         )
         .await?
@@ -386,7 +401,7 @@ pub async fn remove(repo: &Path, task: &str, discard: bool) -> Result<String> {
         }
         if !held.is_empty() {
             bail!(
-                "the worktree `{task}` holds {}: land it first, or discard it",
+                "the worktree `{name}` holds {}: land it first, or discard it",
                 held.join(", ")
             );
         }
@@ -394,15 +409,20 @@ pub async fn remove(repo: &Path, task: &str, discard: bool) -> Result<String> {
     let target = path.to_string_lossy().into_owned();
     if gone {
         git(repo, &["worktree", "prune"]).await?;
-    } else if discard {
+        return Ok(format!(
+            "cleared the worktree `{name}`, whose directory was gone"
+        ));
+    }
+    if discard {
         git(repo, &["worktree", "remove", "--force", &target]).await?;
     } else {
         git(repo, &["worktree", "remove", &target]).await?;
     }
-    let mut done = format!("removed the worktree `{task}`");
-    if found.branch.as_deref() == Some(task) {
+    let mut done = format!("removed the worktree `{name}`");
+    let own_place = same_place(path, &repo.join(DIR).join(&name));
+    if own_place && found.branch.as_deref() == Some(name.as_str()) {
         let flag = if discard { "-D" } else { "-d" };
-        match git(repo, &["branch", flag, task]).await {
+        match git(repo, &["branch", flag, &name]).await {
             Ok(_) => done.push_str(" and its branch"),
             Err(e) => done.push_str(&format!("; its branch stays ({e:#})")),
         }

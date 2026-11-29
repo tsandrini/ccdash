@@ -5,6 +5,7 @@ import type {
 	Attachment,
 	Analytics,
 	Answer,
+	Changes,
 	HostWorktrees,
 	Conversation,
 	Coverage,
@@ -139,6 +140,15 @@ export const fetchTargets = () => getJson<{ hosts: LaunchTarget[] }>('launch-tar
 
 /** The worktrees every machine last reported, with the sessions in them. */
 export const fetchWorktrees = () => getJson<{ hosts: HostWorktrees[] }>('worktrees');
+
+/** What a worktree holds that its base checkout lacks, read on its machine
+ * now. Refused (409) while the machine is offline. */
+export const fetchWorktreeChanges = (host: string, path: string) =>
+	getJson<Changes>(`worktrees/changes${query({ host, path })}`);
+
+/** Removes a worktree on its machine. Refused (409) while it holds work. */
+export const removeWorktree = (host: string, path: string) =>
+	postJson<{ message: string }>('worktrees/remove', { host, path });
 
 /** The skills a composer offers after `/`: the host's and the workspace's. */
 export const fetchSkills = (host: string, workspace: string | null) =>

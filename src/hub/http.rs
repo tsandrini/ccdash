@@ -70,6 +70,7 @@ use crate::{
         WorkspaceView, Workspaces,
         hub::{self as wshub, GitState, UnitOp},
     },
+    worktrees::{WorktreeAsk, WorktreeReply, changes::Changes},
 };
 
 const DAY_MS: i64 = 86_400_000;
@@ -169,6 +170,8 @@ pub async fn serve(
         .route("/launches", post(launch))
         .route("/launch-targets", get(launch_targets))
         .route("/worktrees", get(worktrees))
+        .route("/worktrees/changes", get(worktree_changes))
+        .route("/worktrees/remove", post(worktree_remove))
         .route("/here", get(here))
         .route("/drafts/{key}", put(put_draft).delete(delete_draft))
         .route("/drafts/{key}/edit", post(edit_draft))
@@ -1041,6 +1044,68 @@ async fn cancel_edit(
 /// with the live sessions seen working in it.
 async fn worktrees(State(app): State<App>) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({ "hosts": app.hub.worktrees().await? })))
+}
+
+/// How long a machine may take to answer about a worktree: a large diff,
+/// or git removing a tree.
+const WORKTREE_WAIT: Duration = Duration::from_secs(60);
+
+/// A worktree, as the list names it: its machine and its path there.
+#[derive(Deserialize)]
+struct WorktreeAt {
+    host: String,
+    path: String,
+}
+
+/// The machine's answer about a worktree. 409 with its words when it
+/// refuses, 504 when it does not answer.
+async fn worktree_ask(
+    app: &App,
+    at: &WorktreeAt,
+    what: WorktreeAsk,
+) -> Result<WorktreeReply, ApiError> {
+    let answer = tokio::time::timeout(
+        WORKTREE_WAIT,
+        app.hub.worktree_ask(&at.host, &at.path, what),
+    )
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::GATEWAY_TIMEOUT,
+            format!("{} did not answer in time", at.host),
+        )
+    })??;
+    answer.map_err(|why| ApiError(StatusCode::CONFLICT, why))
+}
+
+/// What a worktree holds that its base checkout lacks, computed on its
+/// machine now: the files and one diff.
+async fn worktree_changes(
+    State(app): State<App>,
+    Query(at): Query<WorktreeAt>,
+) -> Result<Json<Changes>, ApiError> {
+    match worktree_ask(&app, &at, WorktreeAsk::Changes).await? {
+        WorktreeReply::Changes(changes) => Ok(Json(*changes)),
+        WorktreeReply::Done(_) => Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            format!("{} answered something else", at.host),
+        )),
+    }
+}
+
+/// Removes a worktree on its machine, when nothing is lost with it: no
+/// uncommitted file and no commit its base checkout lacks.
+async fn worktree_remove(
+    State(app): State<App>,
+    Json(at): Json<WorktreeAt>,
+) -> Result<Json<Value>, ApiError> {
+    match worktree_ask(&app, &at, WorktreeAsk::Remove).await? {
+        WorktreeReply::Done(done) => Ok(Json(json!({ "message": done }))),
+        WorktreeReply::Changes(_) => Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            format!("{} answered something else", at.host),
+        )),
+    }
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose
