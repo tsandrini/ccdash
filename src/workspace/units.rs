@@ -27,9 +27,9 @@ pub struct Found {
     pub unsyncable: Option<String>,
 }
 
-/// The main repository of a linked worktree whose `.git` file is at
-/// `dot`, when it is one.
-fn linked_worktree(dir: &Path) -> Option<String> {
+/// Why `dir` cannot be a repository unit, when it is a linked worktree:
+/// "a linked worktree of <its repository>".
+pub fn linked_worktree(dir: &Path) -> Option<String> {
     let dot = dir.join(".git");
     if !fs::symlink_metadata(&dot).ok()?.is_file() {
         return None;
@@ -77,7 +77,10 @@ impl Layout {
             dir: self.unit_dir(id),
             scratch: self.state.join(format!("{id}.ccdash")),
             hidden_git: self.state.join(format!("{id}.git")),
-            refs: RefNames::default(),
+            refs: match kind {
+                UnitKind::Worktree => RefNames::worktree(),
+                UnitKind::Git | UnitKind::Plain => RefNames::default(),
+            },
         }
     }
 }
@@ -112,12 +115,13 @@ impl Default for RefNames {
 }
 
 impl RefNames {
-    /// Names under other prefixes than the hub's.
-    #[cfg(test)]
-    pub(crate) fn under(chain: &str, tips: &str) -> Self {
+    /// The names of a worktree unit: git keeps `refs/worktree/*` apart
+    /// for each worktree, so its chain cannot meet its repository's and
+    /// goes when the worktree does.
+    pub fn worktree() -> Self {
         Self {
-            chain: chain.into(),
-            tips: tips.into(),
+            chain: "refs/worktree/sync".into(),
+            tips: "refs/worktree/sync-tips".into(),
         }
     }
 
@@ -180,6 +184,17 @@ impl RefNames {
         }
         specs
     }
+
+    /// As `push`, for a unit that carries no ref but its own HEAD (a
+    /// worktree): this host's chain, and the commit `head` so its objects
+    /// travel.
+    pub fn push_head(&self, me: &str, head: Option<&str>) -> Vec<String> {
+        let mut specs = vec![format!("+{}:{SYNC_REFS}/{me}", self.chain(me))];
+        if let Some(sha) = head {
+            specs.push(format!("+{sha}:{TIPS_REFS}/{me}/head"));
+        }
+        specs
+    }
 }
 
 /// A unit as it is on this machine: its directory, where its repository
@@ -199,51 +214,35 @@ pub struct Site {
 
 impl Site {
     /// The git dir of the unit: `.git` under it (a directory, or a file
-    /// pointing at one), or the hidden one.
+    /// pointing at one), the hidden one of a plain unit, or the entry a
+    /// worktree has under its repository's `.git/worktrees/`.
     ///
     /// # Errors
     ///
-    /// A `.git` file that cannot be followed, or a linked worktree (its
-    /// refs are shared with another unit).
+    /// A `.git` file that cannot be followed; a linked worktree where a
+    /// repository is expected (its refs are shared with another unit), or
+    /// the other way round.
     pub fn git_dir(&self) -> Result<PathBuf> {
-        match self.kind {
-            UnitKind::Plain => Ok(self.hidden_git.clone()),
-            UnitKind::Git => {
-                let dot = self.dir.join(".git");
-                let meta = fs::symlink_metadata(&dot)
-                    .with_context(|| format!("{} has no .git", self.dir.display()))?;
-                if meta.is_dir() {
-                    return Ok(dot);
-                }
-                let text = fs::read_to_string(&dot)?;
-                let target = text
-                    .lines()
-                    .next()
-                    .and_then(|l| l.strip_prefix("gitdir:"))
-                    .map(str::trim)
-                    .with_context(|| format!("{} is not a gitdir link", dot.display()))?;
-                let target = if Path::new(target).is_absolute() {
-                    PathBuf::from(target)
-                } else {
-                    self.dir.join(target)
-                };
-                if target.components().any(|c| c.as_os_str() == "worktrees") {
-                    // NOTE: its refs live in the main repository; it cannot be a unit
-                    bail!(
-                        "a linked worktree of {}: exclude it",
-                        target
-                            .ancestors()
-                            .find(|p| p.file_name().is_some_and(|n| n == ".git"))
-                            .and_then(Path::parent)
-                            .map_or_else(
-                                || target.display().to_string(),
-                                |p| p.display().to_string()
-                            )
-                    );
-                }
-                Ok(target)
-            }
+        if self.kind == UnitKind::Plain {
+            return Ok(self.hidden_git.clone());
         }
+        let worktree = self.kind == UnitKind::Worktree;
+        let (target, linked) = dot_git(&self.dir)?;
+        if linked && !worktree {
+            // NOTE: its refs live in the main repository; it cannot be a unit of its own
+            bail!(
+                "a linked worktree of {}: exclude it",
+                target
+                    .ancestors()
+                    .find(|p| p.file_name().is_some_and(|n| n == ".git"))
+                    .and_then(Path::parent)
+                    .map_or_else(|| target.display().to_string(), |p| p.display().to_string())
+            );
+        }
+        if worktree && !linked {
+            bail!("{} is not a linked worktree", self.dir.display());
+        }
+        Ok(target)
     }
 
     /// The repository to run git in for the unit.
@@ -319,6 +318,113 @@ impl Site {
             .map(|d| d.flatten().any(|e| e.file_name() != ".git"))
             .unwrap_or(false)
     }
+
+    /// Makes the worktree of a worktree unit the hub has and this host
+    /// lacks: an empty linked worktree of the repository above it (`git
+    /// worktree add --no-checkout --detach`), for the apply to fill and
+    /// to put on its branch. Returns its repository, and whether a
+    /// worktree was there already (made here by hand: to adopt).
+    ///
+    /// # Errors
+    ///
+    /// The directory is not at `<repository>/.claude/worktrees/<name>`,
+    /// the repository has no checkout on this machine, files are in the
+    /// way, or git refuses.
+    pub fn create_worktree(&self, git: &Git) -> Result<(Repo, bool)> {
+        let base = self
+            .dir
+            .ancestors()
+            .nth(3)
+            .filter(|_| self.dir.parent().is_some_and(|p| p.ends_with(WORKTREES)))
+            .with_context(|| format!("{} is not a worktree's place", self.dir.display()))?;
+        if self.dir.join(".git").exists() {
+            return Ok((self.repo()?, true));
+        }
+        let Ok((git_dir, false)) = dot_git(base) else {
+            bail!("no checkout of {} on this machine", base.display());
+        };
+        if self.has_files() {
+            bail!("{} holds files and is no worktree", self.dir.display());
+        }
+        let main = Repo {
+            git_dir,
+            work_tree: base.to_path_buf(),
+        };
+        // NOTE: an entry whose directory is gone would be in the way
+        git.ok(Some(&main), &["worktree", "prune"], &Opts::default())?;
+        git.ok(
+            Some(&main),
+            &[
+                "worktree",
+                "add",
+                "--no-checkout",
+                "--detach",
+                &self.dir.to_string_lossy(),
+            ],
+            &Opts::default(),
+        )?;
+        Ok((self.repo()?, false))
+    }
+
+    /// Takes a worktree `create_worktree` made away again while it holds
+    /// nothing: its directory and its entry in the repository.
+    pub fn discard_worktree(&self, git: &Git) {
+        let Some(base) = self.dir.ancestors().nth(3) else {
+            return;
+        };
+        let Ok((git_dir, false)) = dot_git(base) else {
+            return;
+        };
+        if self.has_files() {
+            return;
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        let main = Repo {
+            git_dir,
+            work_tree: base.to_path_buf(),
+        };
+        let _ = git.run(Some(&main), &["worktree", "prune"], &Opts::default());
+    }
+}
+
+/// Where a repository keeps the worktrees of sessions, under its
+/// directory.
+pub const WORKTREES: &str = ".claude/worktrees";
+
+/// The unit a worktree unit's repository is, and the worktree's name:
+/// `app/.claude/worktrees/fix` → (`app`, `fix`). None for any other id.
+pub fn worktree_of(id: &str) -> Option<(&str, &str)> {
+    let (base, name) = id.rsplit_once(&format!("/{WORKTREES}/"))?;
+    (!base.is_empty() && !name.is_empty() && !name.contains('/')).then_some((base, name))
+}
+
+/// What `dir/.git` leads to: the git directory, and whether that is a
+/// linked worktree's entry in its repository.
+///
+/// # Errors
+///
+/// There is no `.git`, or it is a file that cannot be followed.
+fn dot_git(dir: &Path) -> Result<(PathBuf, bool)> {
+    let dot = dir.join(".git");
+    let meta =
+        fs::symlink_metadata(&dot).with_context(|| format!("{} has no .git", dir.display()))?;
+    if meta.is_dir() {
+        return Ok((dot, false));
+    }
+    let text = fs::read_to_string(&dot)?;
+    let target = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .with_context(|| format!("{} is not a gitdir link", dot.display()))?;
+    let target = if Path::new(target).is_absolute() {
+        PathBuf::from(target)
+    } else {
+        dir.join(target)
+    };
+    let linked = target.components().any(|c| c.as_os_str() == "worktrees");
+    Ok((target, linked))
 }
 
 /// Directories at unit depth under `root`, and the repositories at
@@ -453,6 +559,49 @@ pub fn measure(dir: &Path, always_exclude: &[String], excluded_too: bool) -> Mea
     m
 }
 
+/// The linked worktrees registered in the repository at `git_dir`: each
+/// one's own git directory (`<git_dir>/worktrees/<name>`) and its working
+/// directory, read without a git call. One whose directory is gone is
+/// listed only while it is locked (a drive that is away).
+pub fn linked_worktrees(git_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut out = Vec::new();
+    let entries = fs::read_dir(git_dir.join("worktrees"));
+    for admin in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(dot) = fs::read_to_string(admin.join("gitdir"))
+            .ok()
+            .map(|path| admin.join(path.trim()))
+        else {
+            continue;
+        };
+        if !dot.exists() && !admin.join("locked").exists() {
+            continue;
+        }
+        let dir = dot.parent().unwrap_or(&dot).to_path_buf();
+        out.push((admin, dir));
+    }
+    out.sort();
+    out
+}
+
+/// The branches the checkout whose git directory is `git_dir` holds: the
+/// one HEAD is on, and the one a rebase or a bisect there started from.
+fn held_by(git_dir: &Path) -> Vec<String> {
+    let read = |file: &str| {
+        fs::read_to_string(git_dir.join(file))
+            .ok()
+            .map(|text| text.trim().to_owned())
+    };
+    let head = read("HEAD").and_then(|h| h.strip_prefix("ref:").map(|b| b.trim().to_owned()));
+    let started_from = ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .into_iter()
+        .filter_map(read)
+        .chain(read("BISECT_START").map(|b| format!("refs/heads/{b}")));
+    head.into_iter()
+        .chain(started_from)
+        .filter(|branch| branch.starts_with("refs/heads/"))
+        .collect()
+}
+
 /// The branches the linked worktrees of the repository at `git_dir` have
 /// checked out, each with its worktree's directory: what `git branch -d`
 /// refuses as "used by worktree at". Read from the worktrees' entries
@@ -473,29 +622,37 @@ pub fn measure(dir: &Path, always_exclude: &[String], excluded_too: bool) -> Mea
 /// ```
 pub fn worktree_branches(git_dir: &Path) -> BTreeMap<String, PathBuf> {
     let mut out = BTreeMap::new();
-    let entries = fs::read_dir(git_dir.join("worktrees"));
-    for admin in entries.into_iter().flatten().flatten().map(|e| e.path()) {
-        let read = |file: &str| {
-            fs::read_to_string(admin.join(file))
-                .ok()
-                .map(|text| text.trim().to_owned())
-        };
-        let Some(dot) = read("gitdir").map(|path| admin.join(path)) else {
-            continue;
-        };
-        if !dot.exists() && !admin.join("locked").exists() {
+    for (admin, dir) in linked_worktrees(git_dir) {
+        for branch in held_by(&admin) {
+            out.entry(branch).or_insert_with(|| dir.clone());
+        }
+    }
+    out
+}
+
+/// The branches checked out in the other checkouts of the repository
+/// that the checkout with the git directory `git_dir` belongs to, each
+/// with the directory that has it. For a repository's own checkout these
+/// are its linked worktrees' (`worktree_branches`); for a linked worktree,
+/// the repository's own checkout and its other worktrees.
+pub fn checked_out_elsewhere(git_dir: &Path) -> BTreeMap<String, PathBuf> {
+    // NOTE: a linked worktree's git directory names its repository's in `commondir`
+    let Ok(common) = fs::read_to_string(git_dir.join("commondir")) else {
+        return worktree_branches(git_dir);
+    };
+    let common = git_dir.join(common.trim());
+    let common = fs::canonicalize(&common).unwrap_or(common);
+    let mut out = BTreeMap::new();
+    let main = common.parent().unwrap_or(&common).to_path_buf();
+    for branch in held_by(&common) {
+        out.insert(branch, main.clone());
+    }
+    for (admin, dir) in linked_worktrees(&common) {
+        if admin.file_name() == git_dir.file_name() {
             continue;
         }
-        let dir = dot.parent().unwrap_or(&dot).to_path_buf();
-        let head = read("HEAD").and_then(|h| h.strip_prefix("ref:").map(|b| b.trim().to_owned()));
-        let started_from = ["rebase-merge/head-name", "rebase-apply/head-name"]
-            .into_iter()
-            .filter_map(read)
-            .chain(read("BISECT_START").map(|b| format!("refs/heads/{b}")));
-        for branch in head.into_iter().chain(started_from) {
-            if branch.starts_with("refs/heads/") {
-                out.entry(branch).or_insert_with(|| dir.clone());
-            }
+        for branch in held_by(&admin) {
+            out.entry(branch).or_insert_with(|| dir.clone());
         }
     }
     out
@@ -669,7 +826,7 @@ mod tests {
             ]
         );
 
-        let own = RefNames::under("refs/worktree/sync", "refs/worktree/sync-tips");
+        let own = RefNames::worktree();
         assert_eq!(own.chain("navi"), "refs/worktree/sync/navi");
         assert_eq!(own.held("navi"), "refs/worktree/sync/held/navi");
         assert_eq!(own.chain_host("refs/worktree/sync/flat"), Some("flat"));
@@ -742,6 +899,72 @@ mod tests {
             ]
         );
         assert_eq!(held["refs/heads/fix"], root.join("wt/fix"));
+        // seen from one of the worktrees: the repository's own checkout
+        // and the other worktrees, not itself
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/trunk\n").unwrap();
+        fs::write(git_dir.join("worktrees/fix/commondir"), "../..\n").unwrap();
+        let elsewhere = checked_out_elsewhere(&git_dir.join("worktrees/fix"));
+        assert_eq!(
+            elsewhere.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec![
+                "refs/heads/away",
+                "refs/heads/main",
+                "refs/heads/topic",
+                "refs/heads/trunk",
+            ]
+        );
+        assert_eq!(
+            elsewhere["refs/heads/trunk"],
+            fs::canonicalize(root.join("app")).unwrap()
+        );
+        assert_eq!(checked_out_elsewhere(&git_dir), held, "the checkout's view");
+        assert_eq!(
+            linked_worktrees(&git_dir)
+                .iter()
+                .filter_map(|(_, dir)| dir.file_name()?.to_str())
+                .collect::<Vec<_>>(),
+            [
+                "applying",
+                "away",
+                "bisecting",
+                "detached",
+                "fix",
+                "rebasing"
+            ]
+        );
+
+        // a worktree unit's git directory is its entry; a repository is none
+        let layout = Layout {
+            root: root.join("wt"),
+            state: root.join("state"),
+        };
+        assert_eq!(
+            layout.site("fix", UnitKind::Worktree).git_dir().unwrap(),
+            git_dir.join("worktrees/fix")
+        );
+        assert_eq!(
+            layout.site("fix", UnitKind::Worktree).refs,
+            RefNames::worktree()
+        );
+        let repository = Layout {
+            root: root.clone(),
+            state: root.join("state"),
+        };
+        fs::create_dir_all(root.join("app")).unwrap();
+        let refused = repository.site("app", UnitKind::Worktree).git_dir();
+        assert!(format!("{:#}", refused.unwrap_err()).ends_with("is not a linked worktree"),);
+        assert_eq!(
+            worktree_of("ts/app/.claude/worktrees/fix"),
+            Some(("ts/app", "fix"))
+        );
+        for no in [
+            "ts/app",
+            "ts/app/.claude/worktrees",
+            "ts/app/.claude/worktrees/fix/deeper",
+            "/.claude/worktrees/fix",
+        ] {
+            assert_eq!(worktree_of(no), None, "{no}");
+        }
         // a path relative to the entry (`worktree.useRelativePaths`)
         fs::write(
             git_dir.join("worktrees/fix/gitdir"),

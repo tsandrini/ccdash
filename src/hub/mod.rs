@@ -90,8 +90,10 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     });
     let repos = if cfg.workspace.enable {
         let root = cfg.sync_dir().join("workspace");
-        let repos =
-            Arc::new(crate::workspace::hub::Repos::open(&root).context("workspace repositories")?);
+        let repos = Arc::new(
+            crate::workspace::hub::Repos::open(&root, cfg.worktrees.sync)
+                .context("workspace repositories")?,
+        );
         info!("keeping the workspace repositories in {}", root.display());
         Some(repos)
     } else {

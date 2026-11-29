@@ -2124,9 +2124,10 @@ files: Array<string>,
 steps: Array<Step>, };
 
 /**
- * A git repository or a plain directory under the workspace root.
+ * A git repository, a plain directory or a repository's worktree under
+ * the workspace root.
  */
-export type UnitKind = "git" | "plain";
+export type UnitKind = "git" | "plain" | "worktree";
 
 /**
  * What one unit overrides.

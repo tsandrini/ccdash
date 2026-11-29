@@ -39,7 +39,7 @@ use super::{
     ConflictReport, Cost, CostRow, Coverage, CoverageHost, CoverageUnit, Decision, GlobMatch,
     HistoryEntry, HomeDir, LeftOutName, NewDir, Preview, PushRow, RepoSize, SYNC_REFS, SeenUnit,
     Side, TrafficRow, Transfer, UnitKind, UnitStatus, WorkspaceConfig, WorkspaceConflict,
-    WorkspaceSetup, WorkspaceStats, valid_host, valid_unit,
+    WorkspaceSetup, WorkspaceStats, units::worktree_of, valid_host, valid_unit,
 };
 use crate::{
     fsx,
@@ -181,6 +181,8 @@ const DAY_MS: i64 = 86_400_000;
 #[derive(Debug, Clone)]
 pub struct Repos {
     pub root: PathBuf,
+    /// Worktrees travel as units (`worktrees.sync`).
+    pub worktrees: bool,
     hooks: PathBuf,
     /// Two hosts seeding one unit at the same instant both ran `git init`;
     /// one failed with "cannot mkdir". Creation is serialised.
@@ -196,12 +198,13 @@ type Sizes = (Instant, Vec<RepoSize>);
 
 impl Repos {
     /// Creates the directory and the shared hooks directory with the
-    /// pre-receive guard pointing at this executable.
+    /// pre-receive guard pointing at this executable; `worktrees` says
+    /// whether worktrees travel as units.
     ///
     /// # Errors
     ///
     /// They cannot be written.
-    pub fn open(root: &Path) -> Result<Self> {
+    pub fn open(root: &Path, worktrees: bool) -> Result<Self> {
         fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
         fsx::set_mode(root, 0o700)?;
         let hooks = root.join(".hooks");
@@ -218,6 +221,7 @@ impl Repos {
         fsx::set_mode(&hook, 0o755)?;
         Ok(Self {
             root: root.to_owned(),
+            worktrees,
             hooks,
             creating: Arc::new(std::sync::Mutex::new(())),
             sizes: Arc::new(Mutex::new(None)),
@@ -233,7 +237,10 @@ impl Repos {
     }
 
     /// Creates the unit's repository when it is missing: bare, pushable
-    /// over HTTP, shallow pushes allowed, auto gc off, the shared hooks.
+    /// over HTTP, shallow pushes allowed, auto gc off, the shared hooks. A
+    /// worktree's repository borrows the objects of its repository's unit
+    /// (`objects/info/alternates`), so a push sends only what that one
+    /// lacks.
     ///
     /// # Errors
     ///
@@ -264,6 +271,17 @@ impl Repos {
             ("core.hooksPath", &self.hooks.to_string_lossy()),
         ] {
             git_ok(&["config", key, value], Some(&path))?;
+        }
+        if let Some((base, _)) = worktree_of(unit)
+            && self.exists(base)
+        {
+            // NOTE: relative to the objects directory, so the store can move as a whole
+            let up = "../".repeat(unit.split('/').count() - base.split('/').count() + 2);
+            let store = base.rsplit('/').next().unwrap_or(base);
+            fs::write(
+                path.join("objects/info/alternates"),
+                format!("{up}{store}.git/objects\n"),
+            )?;
         }
         info!("workspace: created {}", path.display());
         Ok(path)
@@ -458,31 +476,54 @@ fn git_ok(args: &[&str], dir: Option<&Path>) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// `ccdash gc`: `git gc --quiet` over every repository under `root`.
+/// `ccdash gc`: `git gc --quiet` over every repository under `root`. A
+/// repository whose objects another one borrows (a worktree's from its
+/// repository's) is packed but never pruned: what it no longer reaches
+/// itself may be all that holds the borrower's history together.
 ///
 /// # Errors
 ///
 /// A repository's gc fails (the others still ran).
 pub fn gc(root: &Path) -> Result<()> {
-    let mut failed = Vec::new();
-    let mut count = 0;
+    let mut repos = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if !path.is_dir() || entry.file_name().to_string_lossy().starts_with('.') {
+            if !path.is_dir() || entry.file_name() == ".hooks" {
                 continue;
             }
             if path.extension().is_some_and(|e| e == "git") && path.join("HEAD").is_file() {
-                count += 1;
-                if let Err(e) = git_ok(&["gc", "--quiet"], Some(&path)) {
-                    failed.push(format!("{}: {e:#}", path.display()));
-                }
-                prune_incoming(&path.join("objects"));
+                repos.push(path);
             } else {
                 stack.push(path);
             }
         }
+    }
+    let real = |p: PathBuf| fs::canonicalize(&p).unwrap_or(p);
+    let lent: BTreeSet<PathBuf> = repos
+        .iter()
+        .flat_map(|repo| {
+            let objects = repo.join("objects");
+            fs::read_to_string(objects.join("info/alternates"))
+                .unwrap_or_default()
+                .lines()
+                .map(|line| real(objects.join(line.trim())))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut failed = Vec::new();
+    let count = repos.len();
+    for path in repos {
+        let args: &[&str] = if lent.contains(&real(path.join("objects"))) {
+            &["-c", "gc.pruneExpire=never", "gc", "--quiet"]
+        } else {
+            &["gc", "--quiet"]
+        };
+        if let Err(e) = git_ok(args, Some(&path)) {
+            failed.push(format!("{}: {e:#}", path.display()));
+        }
+        prune_incoming(&path.join("objects"));
     }
     println!("{count} repositories collected");
     if !failed.is_empty() {
@@ -907,14 +948,15 @@ fn kind_name(kind: UnitKind) -> &'static str {
     match kind {
         UnitKind::Git => "git",
         UnitKind::Plain => "plain",
+        UnitKind::Worktree => "worktree",
     }
 }
 
 fn kind_of(name: &str) -> UnitKind {
-    if name == "plain" {
-        UnitKind::Plain
-    } else {
-        UnitKind::Git
+    match name {
+        "plain" => UnitKind::Plain,
+        "worktree" => UnitKind::Worktree,
+        _ => UnitKind::Git,
     }
 }
 
@@ -1020,7 +1062,18 @@ pub fn setup(conn: &Connection) -> Result<WorkspaceSetup> {
 /// Records what `host` sees at unit depth and decides about the new
 /// directories: a selected one under the bundle's threshold is included,
 /// a bigger one waits. Returns whether the included set changed.
-pub fn seen(conn: &mut Connection, host: &str, list: &[SeenUnit], now: i64) -> Result<bool> {
+///
+/// A worktree a machine offers (no `unsyncable` on it) is decided the
+/// same way where `worktrees` travel, and anew when its row dates from
+/// before they did; a machine that does not sync worktrees says so of
+/// each, which leaves the unit to the machines that do.
+pub fn seen(
+    conn: &mut Connection,
+    host: &str,
+    list: &[SeenUnit],
+    now: i64,
+    worktrees: bool,
+) -> Result<bool> {
     let (config, _) = load_config(conn)?;
     let tx = conn.transaction()?;
     let mut changed = false;
@@ -1029,6 +1082,15 @@ pub fn seen(conn: &mut Connection, host: &str, list: &[SeenUnit], now: i64) -> R
         if !valid_unit(&s.unit) {
             continue;
         }
+        let worktree = s.kind == UnitKind::Worktree;
+        if worktree && worktree_of(&s.unit).is_none() {
+            continue;
+        }
+        let offered = worktree && s.unsyncable.is_none();
+        let unsyncable = match &s.unsyncable {
+            None if offered && !worktrees => Some("worktree sync is off on the hub".to_owned()),
+            other => other.clone(),
+        };
         tx.execute(
             "INSERT INTO workspace_seen (host, unit, kind, size, selected, at, excluded, unsyncable)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -1040,25 +1102,41 @@ pub fn seen(conn: &mut Connection, host: &str, list: &[SeenUnit], now: i64) -> R
                 s.selected,
                 now,
                 (!s.excluded.is_empty()).then(|| serde_json::to_string(&s.excluded).unwrap_or_default()),
-                s.unsyncable,
+                unsyncable,
             ],
         )?;
-        let state: Option<String> = tx
+        let row: Option<(String, String)> = tx
             .query_row(
-                "SELECT state FROM workspace_units WHERE unit = ?1",
+                "SELECT state, kind FROM workspace_units WHERE unit = ?1",
                 [&s.unit],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if s.unsyncable.is_some() {
+        let state = row.as_ref().map(|(state, _)| state.as_str());
+        let travels = row.as_ref().is_some_and(|(state, kind)| {
+            kind == kind_name(UnitKind::Worktree)
+                && matches!(state.as_str(), "included" | "waiting")
+        });
+        if unsyncable.is_some() {
+            // NOTE: a worktree other machines sync stays theirs
+            if worktree && travels && worktrees {
+                continue;
+            }
             // NOTE: never a unit; one that travelled leaves the setup
-            if state.as_deref() != Some("unsyncable") {
+            if state != Some("unsyncable") {
                 upsert_unit(&tx, &s.unit, s.kind, Some("unsyncable"), Some(s.size), now)?;
-                changed = state.as_deref() == Some("included");
+                changed |= state == Some("included");
             }
             continue;
         }
-        if state.is_some() || !config.selects(&s.unit) {
+        // NOTE: an offered worktree is decided anew unless it travels
+        // already or the owner ignored it
+        let decided = if worktree {
+            travels || state == Some("ignored")
+        } else {
+            state.is_some()
+        };
+        if decided || !config.selects(&s.unit) {
             continue;
         }
         let state = if s.size <= config.auto_include_bytes(WorkspaceConfig::bundle_of(&s.unit)) {
@@ -1067,18 +1145,7 @@ pub fn seen(conn: &mut Connection, host: &str, list: &[SeenUnit], now: i64) -> R
         } else {
             "waiting"
         };
-        tx.execute(
-            "INSERT INTO workspace_units (unit, workspace, kind, state, size, version, at)
-            VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-            params![
-                s.unit,
-                WorkspaceConfig::bundle_of(&s.unit),
-                kind_name(s.kind),
-                state,
-                i64::try_from(s.size).unwrap_or(0),
-                now
-            ],
-        )?;
+        upsert_unit(&tx, &s.unit, s.kind, Some(state), Some(s.size), now)?;
     }
     tx.commit()?;
     Ok(changed)
@@ -1923,6 +1990,7 @@ mod tests {
                 seen_unit("other/x", 100, false),
             ],
             2,
+            false,
         )
         .unwrap();
         assert!(changed);
@@ -1948,7 +2016,16 @@ mod tests {
             ]
         );
         // the same report again changes nothing
-        assert!(!seen(&mut c, "navi", &[seen_unit("ts/small", 100, true)], 3).unwrap());
+        assert!(
+            !seen(
+                &mut c,
+                "navi",
+                &[seen_unit("ts/small", 100, true)],
+                3,
+                false
+            )
+            .unwrap()
+        );
 
         // the owner includes the big one and ignores the excluded one
         assert_eq!(
@@ -2132,7 +2209,7 @@ mod tests {
         let mut c = conn();
         save_config(&c, &WorkspaceConfig::default(), 1).unwrap();
         // included first (a plain repository), then found to be a linked worktree
-        assert!(seen(&mut c, "navi", &[seen_unit("ts/wt", 100, true)], 2).unwrap());
+        assert!(seen(&mut c, "navi", &[seen_unit("ts/wt", 100, true)], 2, false).unwrap());
         assert_eq!(
             setup(&c).unwrap().units.keys().collect::<Vec<_>>(),
             ["ts/wt"]
@@ -2140,11 +2217,11 @@ mod tests {
         let mut wt = seen_unit("ts/wt", 100, false);
         wt.unsyncable = Some("a linked worktree of /r/ts/main".into());
         assert!(
-            seen(&mut c, "navi", &[wt.clone()], 3).unwrap(),
+            seen(&mut c, "navi", &[wt.clone()], 3, false).unwrap(),
             "the setup changed"
         );
         assert!(setup(&c).unwrap().units.is_empty());
-        assert!(!seen(&mut c, "navi", &[wt.clone()], 4).unwrap());
+        assert!(!seen(&mut c, "navi", &[wt.clone()], 4, false).unwrap());
         let new = new_dirs(&c, &WorkspaceConfig::default()).unwrap();
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].state, "unsyncable");
@@ -2155,10 +2232,157 @@ mod tests {
         // a brand-new one on another host is never included
         let mut other = seen_unit("ts/wt2", 100, false);
         other.unsyncable = Some("a linked worktree of /r/ts/main".into());
-        assert!(!seen(&mut c, "flat", &[other], 5).unwrap());
+        assert!(!seen(&mut c, "flat", &[other], 5, false).unwrap());
         assert!(units(&c).unwrap().iter().all(|u| u.state == "unsyncable"));
         let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0).unwrap();
         assert!(cov.units.iter().all(|u| u.status == "unsyncable"));
+    }
+
+    /// A worktree a machine offers becomes a unit only where the hub lets
+    /// worktrees travel; a machine that does not sync them leaves it to
+    /// those that do; rows from before worktrees travelled are decided
+    /// anew, and the owner's "ignore" stands.
+    #[test]
+    fn offered_worktrees_travel_only_where_the_hub_lets_them() {
+        let wt = "ts/app/.claude/worktrees/fix";
+        let offered = |unit: &str| SeenUnit {
+            kind: UnitKind::Worktree,
+            ..seen_unit(unit, 100, true)
+        };
+        let left_out = |unit: &str| SeenUnit {
+            unsyncable: Some("worktree sync is off on this machine".into()),
+            ..offered(unit)
+        };
+        let state = |c: &Connection| {
+            units(c)
+                .unwrap()
+                .into_iter()
+                .find(|u| u.unit == wt)
+                .map(|u| (u.kind, u.state))
+        };
+
+        // the hub's switch off: seen, never a unit, with the reason
+        let mut c = conn();
+        save_config(&c, &WorkspaceConfig::default(), 1).unwrap();
+        assert!(!seen(&mut c, "navi", &[offered(wt)], 2, false).unwrap());
+        assert_eq!(state(&c), Some((UnitKind::Worktree, "unsyncable".into())));
+        let new = new_dirs(&c, &WorkspaceConfig::default()).unwrap();
+        assert_eq!(
+            new[0].reason.as_deref(),
+            Some("worktree sync is off on the hub")
+        );
+        // … on: the next report of a machine that syncs them includes it
+        assert!(seen(&mut c, "navi", &[offered(wt)], 3, true).unwrap());
+        assert_eq!(
+            setup(&c).unwrap().units,
+            BTreeMap::from([(wt.to_owned(), UnitKind::Worktree)])
+        );
+        assert!(!seen(&mut c, "navi", &[offered(wt)], 4, true).unwrap());
+        // a machine with a worktree of that name that does not sync them
+        assert!(!seen(&mut c, "flat", &[left_out(wt)], 5, true).unwrap());
+        assert_eq!(state(&c), Some((UnitKind::Worktree, "included".into())));
+        // the owner's ignore stands against further offers
+        set_unit_state(&c, wt, "ignored", 6).unwrap();
+        assert!(!seen(&mut c, "navi", &[offered(wt)], 7, true).unwrap());
+        assert_eq!(state(&c), Some((UnitKind::Worktree, "ignored".into())));
+        // an id that is no worktree's place is not taken as one
+        assert!(!seen(&mut c, "navi", &[offered("ts/app")], 8, true).unwrap());
+        assert!(units(&c).unwrap().iter().all(|u| u.unit != "ts/app"));
+
+        // a row from before worktrees travelled: included as a repository
+        let mut c = conn();
+        save_config(&c, &WorkspaceConfig::default(), 1).unwrap();
+        assert!(seen(&mut c, "navi", &[seen_unit(wt, 100, true)], 2, true).unwrap());
+        assert_eq!(state(&c), Some((UnitKind::Git, "included".into())));
+        // a machine that leaves it out takes it from the setup …
+        assert!(seen(&mut c, "flat", &[left_out(wt)], 3, true).unwrap());
+        assert!(setup(&c).unwrap().units.is_empty());
+        // … and one that offers it brings it back as a worktree
+        assert!(seen(&mut c, "navi", &[offered(wt)], 4, true).unwrap());
+        assert_eq!(state(&c), Some((UnitKind::Worktree, "included".into())));
+    }
+
+    /// A worktree's repository borrows its repository's objects, so a
+    /// push holds only what is new; and a store that lends is never
+    /// pruned.
+    #[test]
+    fn a_worktrees_repository_borrows_and_its_store_is_not_pruned() {
+        let dir = std::env::temp_dir().join(format!("ccdash-wsborrow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repos = Repos::open(&dir.join("workspace"), true).unwrap();
+        let store = repos.ensure("ts/app").unwrap();
+        let alone = repos.ensure("ts/alone").unwrap();
+
+        // a source repository: a first commit with a file, then two on top
+        let src = dir.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let git = |args: &[&str]| git_ok(args, Some(&src)).unwrap().trim().to_owned();
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(src.join("big.txt"), "x".repeat(100_000)).unwrap();
+        git(&["add", "big.txt"]);
+        let tree = git(&["write-tree"]);
+        let commit = |parent: Option<&str>, message: &str| {
+            let mut args = vec![
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit-tree",
+                &tree,
+            ];
+            if let Some(p) = parent {
+                args.extend(["-p", p]);
+            }
+            args.extend(["-m", message]);
+            git_ok(&args, Some(&src)).unwrap().trim().to_owned()
+        };
+        let first = commit(None, "first");
+        let second = commit(Some(&first), "second");
+        let third = commit(Some(&second), "third");
+        let push = |to: &Path, spec: &str| {
+            git_ok(&["push", "-q", &to.to_string_lossy(), spec], Some(&src)).unwrap();
+        };
+        push(&store, &format!("{second}:refs/sync-tips/navi/heads/fix"));
+        push(&alone, &format!("{second}:refs/sync-tips/navi/heads/fix"));
+
+        // the worktree's repository: made with the link, the push stays small
+        let wt = repos.ensure("ts/app/.claude/worktrees/fix").unwrap();
+        assert_eq!(
+            fs::read_to_string(wt.join("objects/info/alternates")).unwrap(),
+            "../../../../../app.git/objects\n"
+        );
+        push(&wt, &format!("{third}:refs/sync/navi"));
+        let held = |repo: &Path| -> u64 {
+            git_ok(&["count-objects", "-v"], Some(repo))
+                .unwrap()
+                .lines()
+                .filter_map(|l| l.split_once(": "))
+                .filter(|(key, _)| matches!(*key, "count" | "in-pack"))
+                .filter_map(|(_, n)| n.parse::<u64>().ok())
+                .sum()
+        };
+        assert_eq!(held(&wt), 1, "the new commit; the rest is its repository's");
+        assert_eq!(held(&store), 4, "two commits, a tree, a file");
+        git_ok(&["cat-file", "-e", &format!("{third}^{{tree}}")], Some(&wt)).unwrap();
+
+        // the store lets go of what the worktree stands on; so does a
+        // repository nothing borrows from
+        for repo in [&store, &alone] {
+            git_ok(
+                &["update-ref", "-d", "refs/sync-tips/navi/heads/fix"],
+                Some(repo),
+            )
+            .unwrap();
+            git_ok(&["config", "gc.pruneExpire", "now"], Some(repo)).unwrap();
+        }
+        gc(&dir.join("workspace")).unwrap();
+        assert!(
+            git_ok(&["cat-file", "-e", &second], Some(&alone)).is_err(),
+            "pruned where nothing borrows"
+        );
+        git_ok(&["cat-file", "-e", &second], Some(&store)).unwrap();
+        git_ok(&["rev-list", "--objects", "refs/sync/navi"], Some(&wt)).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2288,12 +2512,12 @@ mod tests {
         let big = seen_unit("ts/big", 5 << 20, true);
         let bkp = seen_unit("ts/old_bkp", 300, false);
         let other = seen_unit("other/x", 700, false);
-        assert!(seen(&mut c, "navi", &[small.clone(), big, bkp, other], 2).unwrap());
+        assert!(seen(&mut c, "navi", &[small.clone(), big, bkp, other], 2, false).unwrap());
         let mut small_flat = small.clone();
         small_flat.size = 120;
         small_flat.excluded.insert("node_modules".into(), 9000);
         small_flat.excluded.insert("target".into(), 100);
-        seen(&mut c, "flat", &[small_flat], 3).unwrap();
+        seen(&mut c, "flat", &[small_flat], 3, false).unwrap();
         let mut reports: HashMap<String, HashMap<String, UnitStatus>> = HashMap::new();
         reports.entry("navi".into()).or_default().insert(
             "ts/small".into(),
@@ -2396,7 +2620,7 @@ mod tests {
     fn repositories_are_created_bare_with_the_guard() {
         let dir = std::env::temp_dir().join(format!("ccdash-wsrepos-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let repos = Repos::open(&dir.join("workspace")).unwrap();
+        let repos = Repos::open(&dir.join("workspace"), true).unwrap();
         assert!(dir.join("workspace/.hooks/pre-receive").is_file());
         assert!(!repos.exists("ts/u"));
         let path = repos.ensure("ts/u").unwrap();

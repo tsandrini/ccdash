@@ -26,7 +26,7 @@ use super::{
     git::{Conflicted, Git, Opts, Repo},
     remotes,
     snapshot::{Local, Meta, expand, left_alone, set_left_alone, work_index},
-    units::{RefNames, blocker, worktree_branches},
+    units::{RefNames, blocker, checked_out_elsewhere},
 };
 use crate::util::now_ms;
 
@@ -186,7 +186,7 @@ pub fn apply(a: &Apply) -> Result<Report> {
         mb
     };
     let fast_forward = creating || base.as_deref() == Some(local.commit.as_str());
-    let (target_work, target_index, target_meta) = if fast_forward {
+    let (target_work, target_index, mut target_meta) = if fast_forward {
         (
             remote.work.clone(),
             remote.index.clone(),
@@ -343,20 +343,41 @@ pub fn apply(a: &Apply) -> Result<Report> {
     }
 
     // NOTE: a branch belongs to the checkout that has it checked out; this
-    // checkout's own branch is its own whatever a worktree says
-    let mut held = worktree_branches(&a.repo.git_dir);
+    // checkout's own branch is its own whatever another one says
+    let worktree = a.kind == UnitKind::Worktree;
+    let mut held = checked_out_elsewhere(&a.repo.git_dir);
     if let Some(branch) = &target_meta.branch {
-        if local.meta.branch.as_ref() != Some(branch)
-            && let Some(dir) = held.get(branch)
-        {
-            bail!(
-                "{} switched to {}, which the worktree {} has checked out here",
-                a.other,
-                branch.strip_prefix("refs/heads/").unwrap_or(branch),
-                dir.display()
-            );
+        let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        if local.meta.branch.as_ref() != Some(branch) {
+            if let Some(dir) = held.get(branch) {
+                let checkout = if worktree { "" } else { "the worktree " };
+                bail!(
+                    "{} switched to {short}, which {checkout}{} has checked out here",
+                    a.other,
+                    dir.display()
+                );
+            }
+            // NOTE: a worktree moving onto a branch that holds other commits
+            // here would drop them from it
+            if worktree
+                && let Some(theirs) = target_meta.refs.get(branch)
+                && let Some(here) = a.git.rev(a.repo, branch)?
+                && !a.git.is_ancestor(a.repo, &here, theirs)?
+            {
+                bail!(
+                    "{short} holds commits here that {}'s worktree lacks",
+                    a.other
+                );
+            }
         }
         held.remove(branch);
+    }
+    if worktree {
+        // NOTE: a worktree's apply touches no ref but the branch it is on
+        let own = target_meta.branch.clone();
+        target_meta
+            .refs
+            .retain(|name, _| Some(name) == own.as_ref());
     }
 
     // NOTE: the branch tips travel in a push of their own; applying without
@@ -425,54 +446,14 @@ pub fn apply(a: &Apply) -> Result<Report> {
     }
 
     // refs, HEAD, stashes
-    let current: BTreeMap<String, String> = super::snapshot::REF_PREFIXES
-        .into_iter()
-        .map(|p| a.git.refs(a.repo, p))
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect();
-    let was_left = left_alone(a.scratch);
-    let mut left = BTreeSet::new();
-    for (name, sha) in &target_meta.refs {
-        let here = current.get(name);
-        if here == Some(sha) {
-            continue;
-        }
-        if held.contains_key(name) {
-            left.insert(name.clone());
-            continue;
-        }
-        if let Some(here) = here
-            && was_left.contains(name)
-            && !a.git.is_ancestor(a.repo, here, sha)?
-        {
-            // NOTE: its worktree let go of it with commits the snapshot lacks:
-            // they stay, and what the others have is set aside when it holds more
-            if !a.git.is_ancestor(a.repo, sha, here)? {
-                report.diverged.push(Diverged {
-                    branch: name.clone(),
-                    local: here.clone(),
-                    remote: sha.clone(),
-                    host: a.other.to_owned(),
-                });
+    if worktree {
+        for (name, sha) in &target_meta.refs {
+            if a.git.rev(a.repo, name)?.as_deref() != Some(sha.as_str()) {
+                a.git.update_ref(a.repo, name, sha)?;
             }
-            continue;
         }
-        a.git.update_ref(a.repo, name, sha)?;
-    }
-    for name in current.keys() {
-        if target_meta.refs.contains_key(name) {
-            continue;
-        }
-        if held.contains_key(name) {
-            left.insert(name.clone());
-        } else if !was_left.contains(name) {
-            a.git.delete_ref(a.repo, name)?;
-        }
-    }
-    if left != was_left {
-        set_left_alone(a.scratch, &left)?;
+    } else {
+        set_refs(a, &target_meta, &held, &mut report)?;
     }
     for d in &report.diverged {
         if a.git.rev(a.repo, &d.remote)?.is_some() {
@@ -481,7 +462,9 @@ pub fn apply(a: &Apply) -> Result<Report> {
         }
     }
     set_head(a, &target_meta)?;
-    let have: BTreeSet<String> = if a.git.rev(a.repo, "refs/stash")?.is_some() {
+    // NOTE: a worktree's snapshot carries none: the stashes are its repository's
+    let wanted = !target_meta.stash.is_empty();
+    let have: BTreeSet<String> = if wanted && a.git.rev(a.repo, "refs/stash")?.is_some() {
         let out = a.git.run(
             Some(a.repo),
             &["reflog", "show", "--format=%H", "refs/stash"],
@@ -563,7 +546,7 @@ pub fn apply(a: &Apply) -> Result<Report> {
         } else {
             let config = match a.kind {
                 UnitKind::Git => remotes::read(a.git, a.repo)?,
-                UnitKind::Plain => Vec::new(),
+                UnitKind::Plain | UnitKind::Worktree => Vec::new(),
             };
             let meta = Meta {
                 config,
@@ -959,6 +942,68 @@ fn set_staged(git: &Git, repo: &Repo, work_tree: &str, index_tree: &str) -> Resu
     Ok(())
 }
 
+/// Makes the repository's branches, tags and remote-tracking refs the
+/// target's, deleting those it lacks. A branch another checkout has
+/// checked out (`held`) is left alone and noted; one that was left alone
+/// before and is free now follows only when nothing is lost with that.
+fn set_refs(
+    a: &Apply,
+    target_meta: &Meta,
+    held: &BTreeMap<String, std::path::PathBuf>,
+    report: &mut Report,
+) -> Result<()> {
+    let current: BTreeMap<String, String> = super::snapshot::REF_PREFIXES
+        .into_iter()
+        .map(|p| a.git.refs(a.repo, p))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let was_left = left_alone(a.scratch);
+    let mut left = BTreeSet::new();
+    for (name, sha) in &target_meta.refs {
+        let here = current.get(name);
+        if here == Some(sha) {
+            continue;
+        }
+        if held.contains_key(name) {
+            left.insert(name.clone());
+            continue;
+        }
+        if let Some(here) = here
+            && was_left.contains(name)
+            && !a.git.is_ancestor(a.repo, here, sha)?
+        {
+            // NOTE: its worktree let go of it with commits the snapshot lacks:
+            // they stay, and what the others have is set aside when it holds more
+            if !a.git.is_ancestor(a.repo, sha, here)? {
+                report.diverged.push(Diverged {
+                    branch: name.clone(),
+                    local: here.clone(),
+                    remote: sha.clone(),
+                    host: a.other.to_owned(),
+                });
+            }
+            continue;
+        }
+        a.git.update_ref(a.repo, name, sha)?;
+    }
+    for name in current.keys() {
+        if target_meta.refs.contains_key(name) {
+            continue;
+        }
+        if held.contains_key(name) {
+            left.insert(name.clone());
+        } else if !was_left.contains(name) {
+            a.git.delete_ref(a.repo, name)?;
+        }
+    }
+    if left != was_left {
+        set_left_alone(a.scratch, &left)?;
+    }
+    Ok(())
+}
+
 /// HEAD as the target meta has it.
 fn set_head(a: &Apply, target: &Meta) -> Result<()> {
     match &target.branch {
@@ -1209,6 +1254,7 @@ mod tests {
         Ignored,
         git::tests::fixture,
         snapshot::{Outcome as Snap, tests::take_in},
+        units::Site,
     };
 
     fn rules() -> Rules {
@@ -1950,6 +1996,7 @@ mod tests {
             scratch,
             excludes: None,
             rules: &rules(),
+            kind: UnitKind::Git,
             refs: &RefNames::default(),
             host: &git.host,
             children: &[],
@@ -2098,7 +2145,7 @@ mod tests {
     /// sides, under other names, leave nothing under the usual ones.
     #[test]
     fn a_unit_keeps_to_the_ref_names_it_is_given() {
-        let names = RefNames::under("refs/worktree/sync", "refs/worktree/sync-tips");
+        let names = RefNames::worktree();
         let (dir, navi_git, navi) = fixture("names");
         let (flat_git, flat) = clone_as(&navi_git, &navi, &dir, "flat");
         let (ns, fsx) = (dir.join("scratch-navi"), dir.join("scratch-flat"));
@@ -2110,6 +2157,7 @@ mod tests {
                 scratch,
                 excludes: None,
                 rules: &rules(),
+                kind: UnitKind::Git,
                 refs: &names,
                 host: &git.host,
                 children: &[],
@@ -2238,6 +2286,96 @@ mod tests {
 
         fn pull(&self, from: &Self) -> Report {
             self.try_pull(from).unwrap()
+        }
+
+        /// The worktree unit this host has in `worktree`.
+        fn unit(&self, worktree: &Repo) -> Self {
+            let name = worktree.work_tree.file_name().unwrap().to_string_lossy();
+            Self {
+                git: self.git.clone(),
+                repo: worktree.clone(),
+                scratch: self
+                    .scratch
+                    .with_file_name(format!("scratch-{}-{name}", self.git.host)),
+            }
+        }
+
+        /// The host's snapshot of this worktree unit as it stands.
+        fn take_worktree(&self) -> Local {
+            let names = RefNames::worktree();
+            let previous = own_snapshot(&self.git, &self.repo, &names, &self.git.host).unwrap();
+            let report = crate::workspace::snapshot::take(&crate::workspace::snapshot::Take {
+                git: &self.git,
+                repo: &self.repo,
+                scratch: &self.scratch,
+                excludes: None,
+                rules: &rules(),
+                kind: UnitKind::Worktree,
+                refs: &names,
+                host: &self.git.host,
+                children: &[],
+                previous: previous.as_ref(),
+                busy: &|_| None,
+                resync: false,
+            })
+            .unwrap();
+            match report.outcome {
+                Snap::Taken(local) => *local,
+                Snap::Unchanged => previous.unwrap(),
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// Pushes this worktree unit's chain to the bare repository at
+        /// `hub` with the refspecs a pass uses.
+        fn push_worktree(&self, hub: &Path) -> Local {
+            let local = self.take_worktree();
+            let specs = RefNames::worktree().push_head(&self.git.host, local.meta.head.as_deref());
+            let mut args = vec!["push".to_owned(), "-q".to_owned()];
+            args.push(hub.to_string_lossy().into_owned());
+            args.extend(specs);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.git
+                .ok(Some(&self.repo), &args, &Opts::default())
+                .unwrap();
+            local
+        }
+
+        /// Fetches the others' chains from `hub` with a pass's refspecs.
+        fn fetch_worktree(&self, hub: &Path) {
+            let mut args = vec!["fetch".to_owned(), "-q".to_owned()];
+            args.push(hub.to_string_lossy().into_owned());
+            args.extend(RefNames::worktree().fetch(&self.git.host));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.git
+                .ok(Some(&self.repo), &args, &Opts::default())
+                .unwrap();
+        }
+
+        /// A pass's apply of `other`'s snapshot of this worktree unit.
+        fn try_pull_worktree(&self, hub: &Path, other: &str) -> Result<Report> {
+            let names = RefNames::worktree();
+            let local = self.take_worktree();
+            self.fetch_worktree(hub);
+            let remote = self
+                .git
+                .rev(&self.repo, &names.chain(other))?
+                .expect("the other host's chain");
+            apply(&Apply {
+                git: &self.git,
+                repo: &self.repo,
+                scratch: &self.scratch,
+                excludes: None,
+                rules: &rules(),
+                refs: &names,
+                host: &self.git.host,
+                local: Some(&local),
+                other,
+                remote: &remote,
+                busy: &|_| None,
+                prefer: None,
+                kind: UnitKind::Worktree,
+            })
         }
 
         fn tip(&self, branch: &str) -> Option<String> {
@@ -2430,6 +2568,318 @@ mod tests {
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
         assert_eq!(navi.tip("side"), Some(own));
         assert_eq!(status(&navi.git, &navi_task), "");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A worktree is a unit of its own: its files, staged state, HEAD and
+    /// branch travel through a bare repository under the hub's names,
+    /// from one linked worktree into another that is made for it. Nothing
+    /// else of either repository moves, and the worktree's chain is a ref
+    /// only that worktree has.
+    #[test]
+    fn a_worktree_unit_travels_between_linked_worktrees() {
+        let (dir, navi, flat) = two_hosts("wtunit", &["task"]);
+        let hub = dir.join("hub.git");
+        navi.git
+            .ok(
+                None,
+                &["init", "-q", "--bare", &hub.to_string_lossy()],
+                &Opts::default(),
+            )
+            .unwrap();
+        let place = |host: &Host| host.repo.work_tree.join(".claude/worktrees/task");
+        let navi_wt = navi.worktree(&place(&navi), "task");
+        let navi_unit = navi.unit(&navi_wt);
+
+        // a commit, a staged file and an untracked one in navi's worktree
+        let commit = navi.commit_on("task", "c.txt", Some(&navi_wt));
+        fs::write(navi_wt.work_tree.join("staged.txt"), "staged\n").unwrap();
+        navi.git
+            .ok(Some(&navi_wt), &["add", "staged.txt"], &Opts::default())
+            .unwrap();
+        fs::write(navi_wt.work_tree.join("draft.txt"), "one\ntwo\n").unwrap();
+        let n1 = navi_unit.push_worktree(&hub);
+        assert_eq!(n1.meta.branch.as_deref(), Some("refs/heads/task"));
+        assert_eq!(
+            n1.meta.refs,
+            BTreeMap::from([("refs/heads/task".to_owned(), commit.clone())]),
+            "its own branch and no other ref"
+        );
+        assert!(n1.meta.stash.is_empty() && n1.meta.config.is_empty());
+        let chain = "refs/worktree/sync/navi";
+        assert_eq!(
+            navi.git.rev(&navi_wt, chain).unwrap().as_ref(),
+            Some(&n1.commit)
+        );
+        assert_eq!(
+            navi.git.rev(&navi.repo, chain).unwrap(),
+            None,
+            "the worktree's alone"
+        );
+        let on_hub: Vec<String> = navi
+            .git
+            .refs(
+                &Repo {
+                    git_dir: hub.clone(),
+                    work_tree: hub.clone(),
+                },
+                "refs/",
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(on_hub, ["refs/sync-tips/navi/head", "refs/sync/navi"]);
+
+        // flat has no such worktree: one is made, filled and put on the branch
+        let before: Vec<(String, String)> = flat.git.refs(&flat.repo, "refs/").unwrap();
+        let site = Site {
+            kind: UnitKind::Worktree,
+            dir: place(&flat),
+            scratch: dir.join("scratch-flat-task"),
+            hidden_git: dir.join("unused"),
+            refs: RefNames::worktree(),
+        };
+        let (flat_wt, was_there) = site.create_worktree(&flat.git).unwrap();
+        assert!(!was_there);
+        let flat_unit = flat.unit(&flat_wt);
+        flat_unit.fetch_worktree(&hub);
+        let r = create(
+            &flat.git,
+            &flat_wt,
+            &flat_unit.scratch,
+            &rules(),
+            &site.refs,
+            "flat",
+            "navi",
+            &n1.commit,
+            UnitKind::Worktree,
+        )
+        .unwrap();
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(
+            flat.git.head_branch(&flat_wt).unwrap().as_deref(),
+            Some("refs/heads/task")
+        );
+        assert_eq!(flat.tip("task"), Some(commit.clone()));
+        assert_eq!(
+            status(&flat.git, &flat_wt),
+            status(&navi.git, &navi_wt),
+            "git sees the same worktree on both hosts"
+        );
+        assert_eq!(status(&flat.git, &flat_wt), "A  staged.txt\n?? draft.txt");
+        let listed = flat
+            .git
+            .ok(
+                Some(&flat.repo),
+                &["worktree", "list", "--porcelain"],
+                &Opts::default(),
+            )
+            .unwrap()
+            .text();
+        assert!(
+            listed.contains("branch refs/heads/task") && !listed.contains("prunable"),
+            "{listed}"
+        );
+        // nothing else of flat's repository moved
+        let after: Vec<(String, String)> = flat
+            .git
+            .refs(&flat.repo, "refs/")
+            .unwrap()
+            .into_iter()
+            .map(|(name, sha)| {
+                let sha = if name == "refs/heads/task" {
+                    before
+                        .iter()
+                        .find(|(n, _)| n == &name)
+                        .map_or(sha.clone(), |(_, old)| old.clone())
+                } else {
+                    sha
+                };
+                (name, sha)
+            })
+            .collect();
+        assert_eq!(after, before);
+        assert_eq!(
+            flat.git.head_branch(&flat.repo).unwrap().as_deref(),
+            Some("refs/heads/main")
+        );
+        assert_eq!(status(&flat.git, &flat.repo), "?? .claude/");
+
+        // an edit comes back, a second one on both sides merges with markers
+        fs::write(flat_wt.work_tree.join("draft.txt"), "one\ntwo\nthree\n").unwrap();
+        flat_unit.push_worktree(&hub);
+        let r = navi_unit.try_pull_worktree(&hub, "flat").unwrap();
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(
+            fs::read_to_string(navi_wt.work_tree.join("draft.txt")).unwrap(),
+            "one\ntwo\nthree\n"
+        );
+        fs::write(navi_wt.work_tree.join("draft.txt"), "navi\ntwo\nthree\n").unwrap();
+        fs::write(flat_wt.work_tree.join("draft.txt"), "flat\ntwo\nthree\n").unwrap();
+        navi_unit.push_worktree(&hub);
+        let r = flat_unit.try_pull_worktree(&hub, "navi").unwrap();
+        assert!(matches!(r.outcome, Outcome::Merged { .. }), "{r:?}");
+        assert_eq!(r.conflicts.len(), 1, "{r:?}");
+        let text = fs::read_to_string(flat_wt.work_tree.join("draft.txt")).unwrap();
+        assert!(
+            text.contains("<<<<<<< refs/worktree/sync/flat")
+                && text.contains(">>>>>>> refs/worktree/sync/navi"),
+            "{text}"
+        );
+
+        // the checkouts' own snapshots leave the worktrees' directories out
+        for host in [&navi, &flat] {
+            let snap = host.fresh();
+            let tree = host.git.ls_tree(&host.repo, &snap.work).unwrap();
+            assert!(
+                tree.keys().all(|path| !path.starts_with(".claude")),
+                "{:?}",
+                tree.keys().collect::<Vec<_>>()
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A commit made in a worktree reaches the other host through both
+    /// units, in either order: the repository's unit leaves the branch to
+    /// the worktree there, the worktree's unit moves it with its files,
+    /// and the two hosts end on one snapshot of each.
+    #[test]
+    fn a_commit_in_a_worktree_follows_through_both_units() {
+        for worktree_first in [false, true] {
+            let (dir, navi, flat) = two_hosts(&format!("wtboth{worktree_first}"), &["task"]);
+            let hub = dir.join("hub.git");
+            navi.git
+                .ok(
+                    None,
+                    &["init", "-q", "--bare", &hub.to_string_lossy()],
+                    &Opts::default(),
+                )
+                .unwrap();
+            let place = |host: &Host| host.repo.work_tree.join(".claude/worktrees/task");
+            let navi_wt = navi.worktree(&place(&navi), "task");
+            let flat_wt = flat.worktree(&place(&flat), "task");
+            let (navi_unit, flat_unit) = (navi.unit(&navi_wt), flat.unit(&flat_wt));
+            navi_unit.push_worktree(&hub);
+            flat_unit.try_pull_worktree(&hub, "navi").unwrap();
+            flat_unit.push_worktree(&hub);
+            navi_unit.try_pull_worktree(&hub, "flat").unwrap();
+            let first = flat.tip("task").unwrap();
+
+            let commit = navi.commit_on("task", "c.txt", Some(&navi_wt));
+            navi.fresh();
+            navi_unit.push_worktree(&hub);
+            let follow = |worktree: bool| {
+                if worktree {
+                    let r = flat_unit.try_pull_worktree(&hub, "navi").unwrap();
+                    assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+                    assert_eq!(flat.tip("task").as_deref(), Some(commit.as_str()));
+                } else {
+                    let before = flat.tip("task");
+                    let r = flat.pull(&navi);
+                    assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+                    assert_eq!(flat.tip("task"), before, "the worktree's to move");
+                }
+            };
+            follow(worktree_first);
+            follow(!worktree_first);
+            assert_ne!(first, commit);
+            assert_eq!(status(&flat.git, &flat_wt), "", "clean on the commit");
+            assert!(flat_wt.work_tree.join("c.txt").is_file());
+            assert_eq!(flat.fresh().commit, navi.fresh().commit);
+            assert!(left_alone(&flat.scratch).is_empty());
+            assert_eq!(
+                flat_unit.take_worktree().commit,
+                navi_unit.take_worktree().commit
+            );
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// A worktree is not put on a branch another checkout of the
+    /// repository has, nor on one that holds other commits here.
+    #[test]
+    fn a_worktree_unit_takes_no_branch_that_is_in_use_or_ahead_here() {
+        let (dir, navi, flat) = two_hosts("wtbusy", &["task", "side"]);
+        let hub = dir.join("hub.git");
+        navi.git
+            .ok(
+                None,
+                &["init", "-q", "--bare", &hub.to_string_lossy()],
+                &Opts::default(),
+            )
+            .unwrap();
+        let place =
+            |host: &Host, name: &str| host.repo.work_tree.join(".claude/worktrees").join(name);
+        let navi_wt = navi.worktree(&place(&navi, "task"), "task");
+        let navi_unit = navi.unit(&navi_wt);
+        navi.commit_on("task", "c.txt", Some(&navi_wt));
+        let n1 = navi_unit.push_worktree(&hub);
+
+        // flat's own checkout is on the branch
+        flat.git
+            .ok(
+                Some(&flat.repo),
+                &["symbolic-ref", "HEAD", "refs/heads/task"],
+                &Opts::default(),
+            )
+            .unwrap();
+        let site = Site {
+            kind: UnitKind::Worktree,
+            dir: place(&flat, "task"),
+            scratch: dir.join("scratch-flat-task"),
+            hidden_git: dir.join("unused"),
+            refs: RefNames::worktree(),
+        };
+        let made = |site: &Site| -> Result<Report> {
+            let (repo, _) = site.create_worktree(&flat.git)?;
+            flat.unit(&repo).fetch_worktree(&hub);
+            create(
+                &flat.git,
+                &repo,
+                &site.scratch,
+                &rules(),
+                &site.refs,
+                "flat",
+                "navi",
+                &n1.commit,
+                UnitKind::Worktree,
+            )
+        };
+        let refused = format!("{:#}", made(&site).unwrap_err());
+        assert!(
+            refused.starts_with("navi switched to task, which ")
+                && refused.ends_with(" has checked out here"),
+            "{refused}"
+        );
+        site.discard_worktree(&flat.git);
+        assert!(!site.dir.exists(), "the empty worktree is taken away again");
+
+        // the branch free again, but with a commit of flat's own on it
+        flat.git
+            .ok(
+                Some(&flat.repo),
+                &["symbolic-ref", "HEAD", "refs/heads/main"],
+                &Opts::default(),
+            )
+            .unwrap();
+        let own = flat.commit_on("task", "f.txt", None);
+        let refused = format!("{:#}", made(&site).unwrap_err());
+        assert_eq!(
+            refused,
+            "task holds commits here that navi's worktree lacks"
+        );
+        assert_eq!(flat.tip("task"), Some(own));
+        site.discard_worktree(&flat.git);
+
+        // no checkout of the repository: nothing is made
+        let nowhere = Site {
+            dir: dir.join("absent/.claude/worktrees/task"),
+            ..site.clone()
+        };
+        let refused = format!("{:#}", nowhere.create_worktree(&flat.git).unwrap_err());
+        assert!(refused.starts_with("no checkout of "), "{refused}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -25,6 +25,7 @@ pub struct HubConfig {
     pub knowledge: Knowledge,
     pub sync: HubSync,
     pub workspace: HubWorkspace,
+    pub worktrees: HubWorktrees,
     pub reports: HubReports,
     pub attachments: HubAttachments,
     pub wake: HubWake,
@@ -177,6 +178,16 @@ impl HubAttachments {
 #[serde(default, deny_unknown_fields)]
 pub struct HubWorkspace {
     pub enable: bool,
+}
+
+/// The worktrees of sessions on the hub.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HubWorktrees {
+    /// Worktrees travel as units of the workspace sync: the hub takes
+    /// those the machines offer into the setup and keeps a repository for
+    /// each. Needs `workspace.enable`.
+    pub sync: bool,
 }
 
 /// Keeping the workspace root (every repository and plain directory
@@ -678,6 +689,10 @@ pub struct Worktrees {
     pub enable: bool,
     /// How often the repositories are looked at.
     pub interval_secs: u64,
+    /// The worktrees of sessions (`<repository>/.claude/worktrees/<name>`)
+    /// travel between the machines as units of the workspace sync. Needs
+    /// `workspace.enable`, and the hub's `worktrees.sync`.
+    pub sync: bool,
 }
 
 impl Default for Worktrees {
@@ -685,6 +700,7 @@ impl Default for Worktrees {
         Self {
             enable: true,
             interval_secs: 30,
+            sync: false,
         }
     }
 }

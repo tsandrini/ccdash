@@ -16,10 +16,10 @@ use std::{
 use anyhow::{Context, Result};
 
 use super::{
-    EMPTY_TREE, HELD_FILES, HELD_SHARE, HeldReport, Rules,
+    EMPTY_TREE, HELD_FILES, HELD_SHARE, HeldReport, Rules, UnitKind,
     git::{Git, Opts, Repo},
     remotes::{self, Setting},
-    units::{RefNames, blocker},
+    units::{RefNames, blocker, linked_worktrees},
 };
 use crate::util::now_ms;
 
@@ -200,6 +200,9 @@ pub struct Take<'a> {
     /// The unit's excludes file, when its rules add to the defaults.
     pub excludes: Option<&'a Path>,
     pub rules: &'a Rules,
+    /// A worktree carries its HEAD and the branch it is on; any other
+    /// unit every branch, tag, remote-tracking ref, stash and remote.
+    pub kind: UnitKind,
     /// What the unit's sync refs are called in `repo`.
     pub refs: &'a RefNames,
     pub host: &'a str,
@@ -303,6 +306,16 @@ pub fn take(t: &Take) -> Result<Report> {
     )?;
     let mut dirs = Vec::new();
     let mut excluded: Vec<String> = t.children.to_vec();
+    // NOTE: a linked worktree under the working tree is a checkout of its
+    // own; `git add` would record it as an embedded repository
+    for (_, dir) in linked_worktrees(&t.repo.git_dir) {
+        if let Ok(rel) = dir.strip_prefix(&t.repo.work_tree) {
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if !rel.is_empty() && !excluded.contains(&rel) {
+                excluded.push(rel);
+            }
+        }
+    }
     for entry in listed.records() {
         let Some(path) = entry.strip_suffix('/') else {
             continue;
@@ -396,61 +409,13 @@ pub fn take(t: &Take) -> Result<Report> {
     // HEAD, branches, tags, remote-tracking refs, stashes
     let head = t.git.rev(t.repo, "HEAD")?;
     let branch = t.git.head_branch(t.repo)?;
-    let mut refs = BTreeMap::new();
-    for prefix in REF_PREFIXES {
-        refs.extend(t.git.refs(t.repo, prefix)?);
-    }
-    // NOTE: a branch an apply left alone under a worktree is not reported
-    // from here until this copy holds what the chain says of it: two hosts
-    // with a worktree on one branch would take turns for ever
-    let left = left_alone(t.scratch);
-    if !left.is_empty() {
-        let mut still = BTreeSet::new();
-        for name in &left {
-            let chain = t
-                .previous
-                .and_then(|p| p.meta.refs.get(name))
-                .filter(|_| branch.as_ref() != Some(name));
-            let Some(chain) = chain else {
-                continue;
-            };
-            let lacks = match refs.get(name) {
-                Some(here) => here != chain && !t.git.is_ancestor(t.repo, chain, here)?,
-                None => true,
-            };
-            if lacks {
-                refs.insert(name.clone(), chain.clone());
-                still.insert(name.clone());
-            }
-        }
-        if still != left {
-            set_left_alone(t.scratch, &still)?;
-        }
-    }
-    let stash_list = match t.git.rev(t.repo, "refs/stash")? {
-        Some(_) => t.git.run(
-            Some(t.repo),
-            &["reflog", "show", "--format=%H", "refs/stash"],
-            &Opts::default(),
-        )?,
-        None => super::git::Output {
-            ok: false,
-            code: None,
-            stdout: Vec::new(),
-            stderr: String::new(),
-            usage: super::git::Usage::default(),
-        },
-    };
-    let stash: Vec<(u32, String)> = if stash_list.ok {
-        stash_list
-            .text()
-            .lines()
-            .enumerate()
-            .filter_map(|(n, sha)| Some((u32::try_from(n).ok()?, sha.trim().to_owned())))
-            .filter(|(_, sha)| !sha.is_empty())
-            .collect()
+    let worktree = t.kind == UnitKind::Worktree;
+    let (refs, stash) = if worktree {
+        // NOTE: every other ref, and the stashes, are its repository's
+        let own = branch.clone().zip(head.clone());
+        (own.into_iter().collect(), Vec::new())
     } else {
-        Vec::new()
+        (all_refs(t, branch.as_ref())?, stashes(t.git, t.repo)?)
     };
     dirs.sort();
     let mut meta = Meta {
@@ -468,7 +433,9 @@ pub fn take(t: &Take) -> Result<Report> {
     if same.is_some() && !t.resync {
         return Ok(report);
     }
-    meta.config = remotes::read(t.git, t.repo)?;
+    if !worktree {
+        meta.config = remotes::read(t.git, t.repo)?;
+    }
     if same.is_some_and(|prev| prev.meta.config == meta.config) {
         return Ok(report);
     }
@@ -534,6 +501,65 @@ pub fn take(t: &Take) -> Result<Report> {
         tracked,
     }));
     Ok(report)
+}
+
+/// Every branch, tag and remote-tracking ref of the unit's repository,
+/// as the snapshot carries them; `branch` is the one HEAD is on.
+fn all_refs(t: &Take, branch: Option<&String>) -> Result<BTreeMap<String, String>> {
+    let mut refs = BTreeMap::new();
+    for prefix in REF_PREFIXES {
+        refs.extend(t.git.refs(t.repo, prefix)?);
+    }
+    // NOTE: a branch an apply left alone under a worktree is not reported
+    // from here until this copy holds what the chain says of it: two hosts
+    // with a worktree on one branch would take turns for ever
+    let left = left_alone(t.scratch);
+    if !left.is_empty() {
+        let mut still = BTreeSet::new();
+        for name in &left {
+            let chain = t
+                .previous
+                .and_then(|p| p.meta.refs.get(name))
+                .filter(|_| branch != Some(name));
+            let Some(chain) = chain else {
+                continue;
+            };
+            let lacks = match refs.get(name) {
+                Some(here) => here != chain && !t.git.is_ancestor(t.repo, chain, here)?,
+                None => true,
+            };
+            if lacks {
+                refs.insert(name.clone(), chain.clone());
+                still.insert(name.clone());
+            }
+        }
+        if still != left {
+            set_left_alone(t.scratch, &still)?;
+        }
+    }
+    Ok(refs)
+}
+
+/// The stash entries of a repository, newest first (`stash@{n}`).
+fn stashes(git: &Git, repo: &Repo) -> Result<Vec<(u32, String)>> {
+    if git.rev(repo, "refs/stash")?.is_none() {
+        return Ok(Vec::new());
+    }
+    let listed = git.run(
+        Some(repo),
+        &["reflog", "show", "--format=%H", "refs/stash"],
+        &Opts::default(),
+    )?;
+    if !listed.ok {
+        return Ok(Vec::new());
+    }
+    Ok(listed
+        .text()
+        .lines()
+        .enumerate()
+        .filter_map(|(n, sha)| Some((u32::try_from(n).ok()?, sha.trim().to_owned())))
+        .filter(|(_, sha)| !sha.is_empty())
+        .collect())
 }
 
 /// Call options on a temporary index.
@@ -678,6 +704,7 @@ pub(crate) mod tests {
             scratch,
             excludes: None,
             rules,
+            kind: UnitKind::Git,
             refs: &RefNames::default(),
             host: &git.host,
             children: &[],
@@ -714,6 +741,7 @@ pub(crate) mod tests {
             scratch: &dir.join("scratch"),
             excludes: None,
             rules: &rules(),
+            kind: UnitKind::Git,
             refs: &RefNames::default(),
             host: &git.host,
             children: &children,

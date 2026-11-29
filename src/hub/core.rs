@@ -2011,10 +2011,11 @@ impl Core {
         if self.workspace.is_none() {
             return;
         }
+        let worktrees = self.workspace.as_ref().is_some_and(|ws| ws.repos.worktrees);
         let (store, cmds, host) = (self.store.clone(), self.cmds.clone(), host.to_owned());
         tokio::spawn(async move {
             match store
-                .exec(move |conn| wshub::seen(conn, &host, &units, now_ms()))
+                .exec(move |conn| wshub::seen(conn, &host, &units, now_ms(), worktrees))
                 .await
             {
                 Ok(Ok(changed)) => {
@@ -4801,7 +4802,7 @@ mod tests {
     fn cost_counters_fold_into_deltas_and_survive_restarts() {
         let dir = std::env::temp_dir().join(format!("ccdash-wscost-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let repos = Arc::new(Repos::open(&dir).unwrap());
+        let repos = Arc::new(Repos::open(&dir, false).unwrap());
         let mut ws = WorkspaceCore {
             repos,
             setup: WorkspaceSetup::default(),

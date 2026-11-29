@@ -46,6 +46,25 @@ A unit is a directory under the root that travels as one git-shaped thing:
 | a bundle root that is a repository             | `tsandrini` (with `.claude/`, `meta/`)        | the same; the directories that are units of their own are left out of its tree by pathspec       |
 | a repository nested deeper                     | `meteopress/livance/nested`                   | its own unit; the parent leaves the directory alone (an existing gitlink stays as it is)         |
 | a plain directory at unit depth                | `meteopress/tmp` (in a bundle without `.git`) | a hidden repository under `$XDG_STATE_HOME/ccdash/workspace/<unit>.git` with `core.worktree` set |
+| a session's worktree, with `worktrees.sync`    | `tsandrini/ccdash/.claude/worktrees/fix`      | the worktree's own git directory, `<repository>/.git/worktrees/<name>`; see below                |
+
+**Worktrees.** With `worktrees.sync` on the hub and on a machine, the
+worktrees at `<repository>/.claude/worktrees/<name>` of the repositories
+that are units travel as units of their own
+([worktrees](worktrees.md#1-making-one)). Such a unit carries the
+worktree's files, its staged state, its HEAD and the branch it is on, and
+nothing else: every other branch, the tags, the stashes and the remotes
+stay with the repository's unit. A machine that lacks the worktree makes
+it (`git worktree add`, then the snapshot's files and branch, then what
+`ccdash worktree new` gives a new one: the ignored files of that machine's
+base checkout, direnv where it is allowed there). The repository's
+checkout has to be on the machine first; until it is, the unit shows
+"waiting: no checkout of … on this machine". A worktree is not put on a
+branch another checkout of the repository has there, nor on one that holds
+other commits there; the unit says so and waits. A worktree removed on a
+machine is not made there again ("removed on this machine"); the other
+machines keep theirs. A machine without `worktrees.sync` leaves its
+worktrees where they are and lists them as not included.
 
 A plain directory inside a bundle-root repository is part of that
 repository's unit, not a unit of its own. Dot-directories count. Unit ids
@@ -124,7 +143,9 @@ four worker threads (a unit is in one pass at a time):
   another machine's checkout switching to a branch a worktree has checked
   out here. The unit fails with "navi switched to fix, which the worktree
   … has checked out here" until one of the two lets go of the branch. A
-  worktree's own files do not travel.
+  worktree's own files travel only as a unit of their own (`worktrees.sync`,
+  section 2); a repository's snapshot leaves the directories of its
+  worktrees out, ignored or not.
 - **Remotes and upstreams.** A repository's snapshot also carries its
   remotes (`remote.<name>.url`, `pushurl`, `fetch`, `push`) and branch
   upstreams (`branch.<name>.remote`, `merge`, `pushRemote`); nothing else
@@ -334,6 +355,16 @@ snapshots, pushes, fetches, failures, the peak resident set, the watches),
 at 03:30. Snapshot history is kept whole for now; retention is a later knob;
 traffic and cost rows are kept for a year.
 
+A worktree's repository (`<repository>/.claude/worktrees/<name>.git`
+next to `<repository>.git`) borrows its repository's objects through
+`objects/info/alternates`, so a worktree's first push holds only what is
+new in it (4 objects against the repository's 59 in a test run). A
+repository others borrow from is packed by `ccdash gc` but never pruned:
+what it no longer reaches itself may be what a worktree's history stands
+on. A worktree's chain of snapshots is `refs/sync/<host>` on the hub
+like any unit's; on the machines it is `refs/worktree/sync/<host>`, a
+ref only that worktree has, which goes when the worktree does.
+
 The collector resolves the hub's name once per link (and again five
 minutes later, or after a reconnect) and hands every git call the address
 as `http.curloptResolve`, so an adopt burst makes no DNS lookups and pushes
@@ -343,8 +374,12 @@ keep working while the resolver is unhappy (the last answer stands).
 # hub config
 [workspace]
 enable = true
+# [worktrees]
+# sync = true      # worktrees travel as units
 
 # collector config
+# [worktrees]
+# sync = true      # this machine's worktrees travel, and the others' are made here
 [workspace]
 enable = true
 root = "~/code"

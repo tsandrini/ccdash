@@ -746,7 +746,8 @@ pub const HELD_SHARE: f64 = 0.2;
 /// Directories whose `sync_ignored` entries are quiescent by default.
 pub const QUIESCENT_PREFIX: &str = ".devenv/state";
 
-/// A git repository or a plain directory under the workspace root.
+/// A git repository, a plain directory or a repository's worktree under
+/// the workspace root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
 #[ts(export_to = "types.ts")]
 #[serde(rename_all = "snake_case")]
@@ -758,6 +759,11 @@ pub enum UnitKind {
     /// A directory without `.git`: a hidden repository under the state dir
     /// snapshots it.
     Plain,
+    /// A linked worktree of a unit's repository, at
+    /// `<repository>/.claude/worktrees/<name>`: its files, its staged
+    /// state, its HEAD and the branch it has checked out. Everything else
+    /// of the repository stays with the repository's own unit.
+    Worktree,
 }
 
 /// How a text conflict lands in the working tree.

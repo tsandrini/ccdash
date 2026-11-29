@@ -24,6 +24,8 @@ use crate::{
     worktrees::{Worktree, WorktreeAsk, changes::Changes},
 };
 
+/// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
+/// `WorkspaceSetup`, `WorkspaceUnits` and `Workspace`).
 /// 21: what a worktree holds and its removal, asked from the panel
 /// (`WorktreeAsk` down, `WorktreeAnswer` up).
 /// 20: the worktrees of a machine's repositories (`Worktrees` up).
@@ -56,7 +58,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -615,6 +615,7 @@ fn start_workspace(
         hub_base: format!("{}/git/", sync::base_url(&cfg.hub.url)),
         token_file: PathBuf::from(util::expand_env(&token_file.to_string_lossy())),
         starting: cfg.workspace.starting(),
+        worktree_sync: cfg.worktrees.sync,
     };
     info!(
         "syncing the workspace {} through the hub at {}",

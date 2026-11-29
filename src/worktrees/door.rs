@@ -191,8 +191,22 @@ pub async fn create(
         git(repo, &["worktree", "add", "-b", task, &target, from]).await?;
     }
     mark(&path, session).await;
+    let setup = set_up(repo, &path).await;
+    Ok(Created {
+        path,
+        branch: task.to_owned(),
+        existed: false,
+        setup,
+    })
+}
+
+/// Makes the new worktree at `path` of the repository at `repo` ready to
+/// run: the ignored files of the base checkout it needs, and direnv
+/// where the base checkout allows it. Returns what was done, one line
+/// each; nothing here fails the worktree.
+pub async fn set_up(repo: &Path, path: &Path) -> Vec<String> {
     let mut setup = Vec::new();
-    match include(repo, &path).await {
+    match include(repo, path).await {
         Ok(copied) if !copied.is_empty() => {
             setup.push(format!(
                 "copied from the base checkout: {}",
@@ -202,13 +216,8 @@ pub async fn create(
         Ok(_) => {}
         Err(e) => setup.push(format!("ignored files were not copied ({e:#})")),
     }
-    setup.extend(direnv(repo, &path).await);
-    Ok(Created {
-        path,
-        branch: task.to_owned(),
-        existed: false,
-        setup,
-    })
+    setup.extend(direnv(repo, path).await);
+    setup
 }
 
 /// Leaves the marker in the worktree's git directory; a worktree works

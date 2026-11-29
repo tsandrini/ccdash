@@ -183,6 +183,8 @@ pub struct Settings {
     pub token_file: PathBuf,
     /// The starting configuration, until the hub's arrives.
     pub starting: WorkspaceConfig,
+    /// The worktrees of sessions are units too (`worktrees.sync`).
+    pub worktree_sync: bool,
 }
 
 /// Starts the scheduler and its workers; unit states go to the hub
@@ -235,6 +237,8 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         },
         host: settings.host.clone(),
         hub_base: settings.hub_base.clone(),
+        worktree_sync: settings.worktree_sync,
+        runtime: tokio::runtime::Handle::try_current().ok(),
         registry,
         busy: busy.clone(),
         own_cpu_ms: AtomicU64::new(0),
@@ -308,6 +312,10 @@ struct Shared {
     layout: Layout,
     host: String,
     hub_base: String,
+    /// This machine syncs the worktrees of sessions.
+    worktree_sync: bool,
+    /// For the async setup of a worktree made here.
+    runtime: Option<tokio::runtime::Handle>,
     registry: Option<Registry>,
     busy: Busy,
     /// CPU time the worker threads spent on jobs, in ms.
@@ -533,6 +541,9 @@ struct Entry {
     warned: bool,
     watched: bool,
     creating: bool,
+    /// Another host pushed the unit while it was being created here: a
+    /// creation that found nothing on the hub is tried again at once.
+    pushed_meanwhile: bool,
     /// New directories waiting for the watch job.
     new_dirs: Vec<String>,
     /// What the owner chose for the held snapshot, run once the unit is idle.
@@ -581,6 +592,7 @@ impl Entry {
             retry: None,
             watched: false,
             creating: false,
+            pushed_meanwhile: false,
             new_dirs: Vec::new(),
             held_action: None,
             lagging: BTreeSet::new(),
@@ -869,6 +881,7 @@ impl Scheduler {
                             e.retry = None;
                             self.discover_due = true;
                         }
+                        e.pushed_meanwhile = e.creating;
                     }
                     None => self.discover_due = true,
                 }
@@ -1027,7 +1040,11 @@ impl Scheduler {
                 config: self.starting.clone(),
             });
         }
-        let fresh = setup.version != self.setup.version || !self.setup_known;
+        // NOTE: the version follows pushes and the number of rows: a unit
+        // that comes back (included again) can leave it as it was
+        let fresh = setup.version != self.setup.version
+            || setup.units != self.setup.units
+            || !self.setup_known;
         self.setup = setup;
         self.setup_known = true;
         write_setup(&self.shared.layout.state, &self.setup);
@@ -1109,7 +1126,7 @@ impl Scheduler {
                 });
             }
         }
-        let blocked: BTreeMap<String, String> = found
+        let mut blocked: BTreeMap<String, String> = found
             .iter()
             .filter_map(|f| f.unsyncable.clone().map(|why| (f.id.clone(), why)))
             .collect();
@@ -1122,6 +1139,7 @@ impl Scheduler {
         if !self.setup_known {
             return;
         }
+        self.discover_worktrees(&mut present);
         let included: Vec<(String, UnitKind)> = self
             .setup
             .units
@@ -1136,6 +1154,43 @@ impl Scheduler {
                 || (kind == UnitKind::Plain && dir.is_dir());
             let local_kind = self.seen.get(&id).map_or(kind, |s| s.kind);
             let kind = if is_here { local_kind } else { kind };
+            // NOTE: a worktree taken for a repository before worktrees
+            // travelled starts over as what it is; never a unit at work
+            let worktree = kind == UnitKind::Worktree;
+            let other_kind = self
+                .units
+                .get(&id)
+                .is_some_and(|e| e.kind != kind && (worktree || e.kind == UnitKind::Worktree));
+            let left_out = worktree && !self.shared.worktree_sync;
+            if (other_kind || left_out)
+                && self
+                    .units
+                    .get(&id)
+                    .is_some_and(|e| !e.running && !e.creating)
+                && self.units.remove(&id).is_some()
+            {
+                if let Some(reg) = &self.shared.registry {
+                    reg.forget(&id);
+                }
+                self.changed.insert(id.clone());
+            }
+            if left_out {
+                continue;
+            }
+            if kind == UnitKind::Git
+                && is_here
+                && !blocked.contains_key(&id)
+                && let Some(why) = units::linked_worktree(&dir)
+            {
+                // NOTE: a linked worktree that was taken for a repository:
+                // the hub hears it through the seen list and lets go of it
+                let entry = self.seen.entry(id.clone()).or_default();
+                if entry.unsyncable.as_ref() != Some(&why) {
+                    entry.unsyncable = Some(why.clone());
+                    self.seen_dirty = true;
+                }
+                blocked.insert(id.clone(), why);
+            }
             if !self.units.contains_key(&id) {
                 let rules = self.setup.config.rules(&id);
                 let scratch = self.shared.layout.site(&id, kind).scratch;
@@ -1178,7 +1233,9 @@ impl Scheduler {
                 }
                 continue;
             }
-            if e.present != is_here {
+            // NOTE: not while it is being created: a directory seen half-made
+            // would count as here after a creation that failed and took it away
+            if e.present != is_here && !e.creating {
                 e.present = is_here;
                 e.state = if is_here {
                     UnitState::Seeding
@@ -1200,6 +1257,29 @@ impl Scheduler {
                 });
             }
             let retry_passed = e.retry.is_none_or(|(at, _)| Instant::now() >= at);
+            if !is_here && e.kind == UnitKind::Worktree {
+                // NOTE: one that was here and is gone was removed here: it is
+                // not made again; one never here waits for its repository
+                let base = units::worktree_of(&id).map_or("", |(base, _)| base);
+                let why = if e.adopted {
+                    Some("removed on this machine".to_owned())
+                } else if self.shared.layout.unit_dir(base).join(".git").exists() {
+                    None
+                } else {
+                    Some(format!("waiting: no checkout of {base} on this machine"))
+                };
+                if let Some(why) = why {
+                    if e.detail.as_ref() != Some(&why) {
+                        e.state = UnitState::Missing;
+                        e.detail = Some(why);
+                        self.changed.insert(id.clone());
+                    }
+                    continue;
+                }
+            }
+            let Some(e) = self.units.get_mut(&id) else {
+                continue;
+            };
             if !is_here && !e.creating && !e.rules.paused && retry_passed {
                 let (kind, rules) = (e.kind, e.rules.clone());
                 if self.may_create(&id) {
@@ -1444,10 +1524,16 @@ impl Scheduler {
                         }
                         e.state = UnitState::Missing;
                         e.detail = Some(error);
-                        e.retry = Some((
-                            Instant::now() + Duration::from_secs(30),
-                            Duration::from_secs(30),
-                        ));
+                        if std::mem::take(&mut e.pushed_meanwhile) {
+                            // NOTE: the push this creation raced has landed by now
+                            e.retry = None;
+                            self.discover_due = true;
+                        } else {
+                            e.retry = Some((
+                                Instant::now() + Duration::from_secs(30),
+                                Duration::from_secs(30),
+                            ));
+                        }
                     }
                 }
                 self.changed.insert(unit);
@@ -1515,9 +1601,79 @@ impl Scheduler {
             .any(|(parent, e)| id.starts_with(&format!("{parent}/")) && e.creating)
     }
 
+    /// The worktrees of sessions (`<repository>/.claude/worktrees/<name>`)
+    /// of the repositories that travel, read from each repository's own
+    /// list: seen as units of their own where this machine syncs
+    /// worktrees, and as left out where it does not.
+    fn discover_worktrees(&mut self, present: &mut BTreeSet<String>) {
+        let mut here = BTreeSet::new();
+        for (base, kind) in &self.setup.units {
+            if *kind != UnitKind::Git {
+                continue;
+            }
+            let site = self.shared.layout.site(base, UnitKind::Git);
+            let Ok(git_dir) = site.git_dir() else {
+                continue;
+            };
+            let place = site.dir.join(units::WORKTREES);
+            for (_, dir) in units::linked_worktrees(&git_dir) {
+                if dir.parent() == Some(place.as_path())
+                    && dir.join(".git").exists()
+                    && let Some(name) = dir.file_name().and_then(|n| n.to_str())
+                {
+                    here.insert(format!("{base}/{}/{name}", units::WORKTREES));
+                }
+            }
+        }
+        let unsyncable =
+            (!self.shared.worktree_sync).then(|| "worktree sync is off on this machine".to_owned());
+        for id in &here {
+            present.insert(id.clone());
+            let selected = self.setup.config.selects(id);
+            let entry = self.seen.entry(id.clone()).or_default();
+            if entry.kind != UnitKind::Worktree
+                || entry.selected != selected
+                || entry.unsyncable != unsyncable
+            {
+                entry.kind = UnitKind::Worktree;
+                entry.selected = selected;
+                entry.unsyncable.clone_from(&unsyncable);
+                self.seen_dirty = true;
+            }
+            if entry.size.is_none() {
+                self.pending_sizes += 1;
+                self.seen_dirty = true;
+                let _ = self.jobs.send(Job::Size {
+                    unit: id.clone(),
+                    kind: UnitKind::Worktree,
+                    always_exclude: self.setup.config.rules(id).always_exclude,
+                    selected,
+                    fresh: !self.setup.units.contains_key(id),
+                });
+            }
+        }
+        let gone: Vec<String> = self
+            .seen
+            .iter()
+            .filter(|(id, s)| s.kind == UnitKind::Worktree && !here.contains(*id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            self.seen.remove(&id);
+            self.seen_dirty = true;
+        }
+    }
+
     /// A nested repository a snapshot or a watch found: a candidate unit,
     /// measured and reported like one found at unit depth.
     fn note_nested(&mut self, id: String) {
+        // NOTE: a linked worktree is no repository of its own, and a
+        // worktree being made may be gone again by now
+        let dir = self.shared.layout.unit_dir(&id);
+        if units::linked_worktree(&dir).is_some() || !dir.join(".git").exists() {
+            self.discover_due = true;
+            return;
+        }
         if let std::collections::btree_map::Entry::Vacant(v) = self.seen.entry(id.clone()) {
             let selected = self.setup.config.selects(&id);
             v.insert(Seen {
@@ -1914,7 +2070,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
     }
     let repo = match job.kind {
         UnitKind::Plain => site.ensure_hidden(&shared.git)?,
-        UnitKind::Git => site.repo()?,
+        UnitKind::Git | UnitKind::Worktree => site.repo()?,
     };
     let (scratch, refs) = (&site.scratch, &site.refs);
     fs::create_dir_all(scratch)?;
@@ -2014,6 +2170,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                 scratch,
                 excludes: excludes.as_deref(),
                 rules: &job.rules,
+                kind: job.kind,
                 refs,
                 host: &shared.host,
                 children: &children,
@@ -2052,7 +2209,10 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             && pushed.as_deref() != Some(l.commit.as_str())
             && !hold_push
         {
-            let specs = refs.push(&shared.host, &l.meta.stash);
+            let specs = match job.kind {
+                UnitKind::Worktree => refs.push_head(&shared.host, l.meta.head.as_deref()),
+                UnitKind::Git | UnitKind::Plain => refs.push(&shared.host, &l.meta.stash),
+            };
             let mut attempt = shared.git.push(&repo, &url, &specs, true);
             // NOTE: a shallow clone's first push to a fresh repository loses its branch
             // tips with "remote failed to report status"; the second push lands them
@@ -2494,9 +2654,24 @@ fn create(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<
     let result = create_in(shared, unit, &site, rules);
     // NOTE: a half-made repository would be snapshotted as the unit's state next
     if result.is_err() && fresh && !site.has_files() {
-        let _ = fs::remove_dir_all(&site.dir);
-        if kind == UnitKind::Plain {
-            let _ = fs::remove_dir_all(&site.hidden_git);
+        match kind {
+            UnitKind::Worktree => site.discard_worktree(&shared.git),
+            UnitKind::Git => {
+                let _ = fs::remove_dir_all(&site.dir);
+            }
+            UnitKind::Plain => {
+                let _ = fs::remove_dir_all(&site.dir);
+                let _ = fs::remove_dir_all(&site.hidden_git);
+            }
+        }
+    }
+    if kind == UnitKind::Worktree
+        && matches!(result, Ok(Made::Done(_)))
+        && let (Some(runtime), Some(base)) = (&shared.runtime, site.dir.ancestors().nth(3))
+    {
+        // what a worktree made here by `ccdash worktree new` gets
+        for line in runtime.block_on(crate::worktrees::door::set_up(base, &site.dir)) {
+            info!("workspace {unit}: {line}");
         }
     }
     result
@@ -2510,6 +2685,7 @@ fn create_in(shared: &Shared, unit: &str, site: &Site, rules: &Rules) -> Result<
             (site.ensure_hidden(&shared.git)?, had)
         }
         UnitKind::Git => site.create_git(&shared.git)?,
+        UnitKind::Worktree => site.create_worktree(&shared.git)?,
     };
     if had_files {
         return Ok(Made::Adoptable);
@@ -2757,6 +2933,7 @@ impl Db {
                 match e.kind {
                     UnitKind::Git => "git",
                     UnitKind::Plain => "plain",
+                    UnitKind::Worktree => "worktree",
                 },
                 e.adopted,
                 i64::try_from(e.files).unwrap_or(0),

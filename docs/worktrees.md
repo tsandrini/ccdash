@@ -99,10 +99,13 @@ worktree counts whoever made it: ccdash, Claude Code itself
 `git worktree add`. The collector only reads; it never changes a
 repository.
 
-A worktree stays on the machine that made it. The
-[workspace sync](workspace.md#3-how-a-change-travels) carries the base
-checkout, not the worktree's files, and never moves or deletes the branch
-a worktree has checked out.
+A worktree stays on the machine that made it unless `worktrees.sync` is
+on, on the hub and on the machine: then it travels as a unit of its own
+of the [workspace sync](workspace.md#2-units), with its uncommitted
+files, its staged state and its branch, and the other machines that sync
+worktrees make it too. Either way the sync of the repository itself
+carries the base checkout, not the worktree's files, and never moves or
+deletes the branch a worktree has checked out.
 
 For each worktree the panel shows:
 
@@ -154,6 +157,8 @@ the same files. ccdash treats them as the same place:
 | ------------------------------------- | ------- | ------------------------------------------------ |
 | `worktrees.enable` (collector)        | `true`  | report this machine's worktrees                  |
 | `worktrees.interval_secs` (collector) | `30`    | how often the repositories are asked             |
+| `worktrees.sync` (collector)          | `false` | this machine's worktrees travel, see section 4   |
+| `worktrees.sync` (hub)                | `false` | worktrees travel as units of the workspace sync  |
 | `knowledge.worktrees` (hub)           | `false` | tell every starting session to work in worktrees |
 
 A repository that has no worktree costs one directory read per round; git
