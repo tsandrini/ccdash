@@ -2778,7 +2778,14 @@ mod tests {
                 } else {
                     let before = flat.tip("task");
                     let r = flat.pull(&navi);
-                    assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+                    // NOTE: once the worktree's unit has moved the branch, flat's
+                    // own snapshot says what navi's does: two such settle on the
+                    // smaller id, which is either one
+                    assert!(
+                        matches!(r.outcome, Outcome::FastForward { .. } | Outcome::Ahead),
+                        "{r:?}"
+                    );
+                    assert!(r.conflicts.is_empty() && r.diverged.is_empty(), "{r:?}");
                     assert_eq!(flat.tip("task"), before, "the worktree's to move");
                 }
             };
@@ -2787,6 +2794,7 @@ mod tests {
             assert_ne!(first, commit);
             assert_eq!(status(&flat.git, &flat_wt), "", "clean on the commit");
             assert!(flat_wt.work_tree.join("c.txt").is_file());
+            navi.pull(&flat);
             assert_eq!(flat.fresh().commit, navi.fresh().commit);
             assert!(left_alone(&flat.scratch).is_empty());
             assert_eq!(
