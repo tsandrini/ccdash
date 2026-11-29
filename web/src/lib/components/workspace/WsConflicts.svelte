@@ -13,7 +13,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { unitHref } from '#lib/workspace.js';
+	import { short, unitHref } from '#lib/workspace.js';
 
 	let {
 		conflicts,
@@ -89,6 +89,11 @@
 					<div class="text-xs text-muted-foreground">
 						{c.kind === 'binary' ? `${c.host} kept its version` : `markers on ${c.host}`} · the other
 						side came from {c.other_host} · {fmtStamp(c.at)}
+						{#if c.kind === 'text' && c.ours && c.theirs}
+							· in the file <span class="font-mono">{short(c.ours)}</span> is {c.host}'s,
+							<span class="font-mono">{short(c.theirs)}</span>
+							{c.other_host}'s
+						{/if}
 					</div>
 					{#if c.error}<p class="text-sm text-critical">{c.error}</p>{/if}
 					<div class="flex flex-wrap items-center gap-2">

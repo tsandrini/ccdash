@@ -2760,6 +2760,9 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                 busy: &busy,
                 prefer: job.prefer,
                 kind: job.kind,
+                pushed: local
+                    .as_ref()
+                    .is_some_and(|l| pushed.as_deref() == Some(l.commit.as_str())),
             })?;
             res.waiting = report.waiting.clone();
             if !report.added.is_empty() {

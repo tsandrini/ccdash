@@ -148,7 +148,10 @@ pub struct Conflicted {
     pub base: Option<String>,
     pub ours: Option<String>,
     pub theirs: Option<String>,
+    /// Our side's mode, or their side's where ours has no file.
     pub mode: String,
+    /// Their side's mode; empty where theirs has no file.
+    pub their_mode: String,
 }
 
 /// What `merge-tree --write-tree` came to.
@@ -319,6 +322,8 @@ impl Git {
             ("gc.auto".into(), "0".into()),
             // NOTE: working trees travel byte for byte, whatever the user's git converts
             ("core.autocrlf".into(), "false".into()),
+            // NOTE: a conflict reads the same on every host, whatever its git prefers
+            ("merge.conflictStyle".into(), "merge".into()),
             ("credential.helper".into(), String::new()),
             ("protocol.version".into(), "2".into()),
             ("advice.detachedHead".into(), "false".into()),
@@ -647,6 +652,7 @@ impl Git {
                 }
                 "3" => {
                     entry.theirs = Some(oid.to_owned());
+                    entry.their_mode = mode.to_owned();
                     if entry.mode.is_empty() {
                         entry.mode = mode.to_owned();
                     }
@@ -655,6 +661,76 @@ impl Git {
             }
         }
         Ok(Merged { tree, conflicts })
+    }
+
+    /// Merges two versions of a text file that changed the same place,
+    /// with conflict markers that read the same whoever merges: the two
+    /// sides in the order of their object ids, each named by the start of
+    /// its id, in git's plain style. Hosts that merge the same two
+    /// versions so write the same file, and their snapshots settle on one
+    /// instead of conflicting with each other again. Returns the merged
+    /// blob, written to the repository.
+    ///
+    /// `base` is the version both started from; none for a file both
+    /// added.
+    ///
+    /// # Errors
+    ///
+    /// git fails (a blob is not in the repository).
+    pub fn merge_file(
+        &self,
+        repo: &Repo,
+        base: Option<&str>,
+        one: &str,
+        other: &str,
+    ) -> Result<String> {
+        let (first, second) = if one <= other {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        let empty;
+        let base = match base {
+            Some(base) => base,
+            None => {
+                let wrote = self.ok(
+                    Some(repo),
+                    &["hash-object", "-w", "--stdin"],
+                    &Opts {
+                        stdin: Some(b""),
+                        ..Opts::default()
+                    },
+                )?;
+                empty = wrote.text();
+                empty.as_str()
+            }
+        };
+        let label = |oid: &str| oid.chars().take(8).collect::<String>();
+        let out = self.run(
+            Some(repo),
+            &[
+                "merge-file",
+                "--object-id",
+                "--diff-algorithm",
+                "histogram",
+                "-L",
+                &label(first),
+                "-L",
+                "base",
+                "-L",
+                &label(second),
+                first,
+                base,
+                second,
+            ],
+            &Opts::default(),
+        )?;
+        // NOTE: the exit code counts the conflicts; above 127 it is an error
+        let blob = out.text();
+        if out.code.is_none_or(|code| code > 127) || !matches!(blob.len(), 40 | 64) {
+            bail!("git merge-file failed: {}", first_line(&out.stderr));
+        }
+        Ok(blob)
     }
 
     /// `ls-tree -r` of a tree: path → (mode, object).

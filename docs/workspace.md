@@ -211,13 +211,25 @@ merges.
 
 ## 5. Conflicts, held snapshots, diverged branches
 
-- **Text conflict**: the file gets standard markers (`<<<<<<<
-refs/sync/<me>` … `>>>>>>> refs/sync/<other>`), every other file merges
-  clean, and the hub records the conflict with both blobs. It is open until
-  the markers are gone (the next snapshot notices) or the panel's **Keep
-  mine** / **Take theirs** writes one side. **Dismiss** hides the entry.
-  A unit (or the whole configuration) can choose `set_aside` instead:
-  the local version stays and the other side is only on the hub.
+- **Text conflict**: the file gets standard markers, every other file
+  merges clean, and the hub records the conflict with both blobs. It is
+  open until the markers are gone (the next snapshot notices) or the
+  panel's **Keep mine** / **Take theirs** writes one side. **Dismiss**
+  hides the entry. A unit (or the whole configuration) can choose
+  `set_aside` instead: the local version stays and the other side is only
+  on the hub.
+
+  The markers read the same on every machine: the two versions stand in
+  the order of their content's ids and each is named by the first eight
+  digits of its id (`<<<<<<< 588f6e1b` … `>>>>>>> e0c21f0e`), not by who
+  merged. The panel's entry says which id is which machine's. That is
+  what lets three machines agree: each merges on its own before it sees
+  another's merge, and since all three write the same file they settle
+  on one snapshot with one set of markers (three snapshots in all: the
+  two edits and one merge). Three machines changing the same lines in the
+  same moment still end with markers inside markers (2 to 15 sets in test
+  runs), within a second or two.
+
 - **Binary conflict**: the local version stays; the other blob is on the
   hub, shown and chosen in the panel.
 - **Held snapshot**: a snapshot that would add or delete more than 2,000
@@ -342,9 +354,12 @@ The guard makes merges compare-and-swap: a push to `refs/sync/<host>` of a
 commit with more than one parent is accepted only if every extra parent is
 the current tip of another host's ref; otherwise it is refused with the
 tips, the collector fetches and merges again, and since identical inputs
-give identical trees the second round converges. Without it three hosts
-merging the same pair at once re-triggered one conflict eight times. Plain
-snapshots are never refused.
+give identical trees the second round converges: a conflict's text is
+the same whoever merged (section 5), and a host whose merge commit was
+refused takes over another host's snapshot of the same content instead
+of waiting for the others to come over to a commit only it holds.
+Without the guard three hosts merging the same pair at once re-triggered
+one conflict eight times. Plain snapshots are never refused.
 
 Tables: `workspace_units` (unit, bundle, kind, state, size, version),
 `workspace_refs` (host → snapshot per unit), `workspace_conflicts`,

@@ -1,9 +1,11 @@
 //! Applying another host's snapshot to this unit: fast-forward when
 //! nothing changed here, a 3-way merge otherwise. A snapshot's tree holds
 //! the working tree under `work/` and the staged state under `index/`, so
-//! one `merge-tree` merges both: conflicted text gets markers, binaries
-//! keep the local version, a path staged differently on both sides ends
-//! unstaged; both blobs are reported. HEAD, branches, tags and stashes
+//! one `merge-tree` merges both: conflicted text gets markers that read
+//! the same whichever host merged (so hosts that merged the same two
+//! snapshots settle on one), binaries keep the local version, a path
+//! staged differently on both sides ends unstaged; both blobs are
+//! reported. HEAD, branches, tags and stashes
 //! follow the snapshot; a branch moved on both sides is set aside under
 //! `refs/sync/diverged/`; a branch a linked worktree has checked out is
 //! left alone and noted (`snapshot::left_alone`); remotes and upstreams
@@ -84,6 +86,10 @@ pub struct Apply<'a> {
     /// A git unit takes the remotes and upstreams it lacks; a plain
     /// unit's hidden repository takes none.
     pub kind: UnitKind,
+    /// The hub has `local` as this host's snapshot. One it does not have
+    /// (a merge commit its guard refused) gives way to a remote snapshot
+    /// of the same content, which every host can see.
+    pub pushed: bool,
 }
 
 /// A snapshot commit read back.
@@ -239,6 +245,17 @@ pub fn apply(a: &Apply) -> Result<Report> {
                     Some(oid) => set.push((c.mode.clone(), oid.clone(), c.path.clone())),
                     None => remove.push(c.path.clone()),
                 }
+            } else if let (Some(ours), Some(theirs)) = (&c.ours, &c.theirs) {
+                // NOTE: `merge-tree` names the sides by who merges and puts
+                // ours first: three hosts would hold three files and merge
+                // those into each other again
+                let text = a.git.merge_file(a.repo, c.base.as_deref(), ours, theirs)?;
+                let mode = if ours <= theirs {
+                    &c.mode
+                } else {
+                    &c.their_mode
+                };
+                set.push((mode.clone(), text, c.path.clone()));
             }
             report.conflicts.push(ConflictReport {
                 path: path.to_owned(),
@@ -527,11 +544,13 @@ pub fn apply(a: &Apply) -> Result<Report> {
         let tree = a.git.wrap(a.repo, &target_work, &target_index)?;
         let same_as_theirs = tree == remote.tree && meta_matches(&target_meta, &remote.meta);
         let same_as_ours = tree == local.tree && meta_matches(&target_meta, &local.meta);
-        if same_as_theirs && (!same_as_ours || a.remote < local.commit.as_str()) {
+        if same_as_theirs && (!same_as_ours || !a.pushed || a.remote < local.commit.as_str()) {
             // NOTE: their snapshot holds everything of ours: take it as this
             // host's instead of minting a merge commit the others would merge
             // again (criss-cross between three hosts never ends otherwise);
-            // identical content on both sides settles on the smaller id
+            // identical content on both sides settles on the smaller id, and
+            // on theirs when ours never reached the hub: nobody would come
+            // over to a commit only this host holds
             a.git.update_ref(a.repo, &own, a.remote)?;
             report.outcome = Outcome::FastForward {
                 commit: a.remote.to_owned(),
@@ -584,9 +603,6 @@ fn commit_message(git: &Git, repo: &Repo, commit: &str) -> Result<String> {
     Ok(text.split_once("\n\n").map_or("", |(_, m)| m).to_owned())
 }
 
-/// The arguments naming the two sides: the sync refs when they still
-/// point at the commits (so conflict markers carry the host names), else
-/// the commits.
 /// An adoption where one side wins outright: that side's working tree,
 /// staged state and HEAD; the branches and tags of both sides, the
 /// winning tip where they disagree (the other tip is set aside under
@@ -654,6 +670,11 @@ fn preferred(
     ))
 }
 
+/// The arguments naming the two sides for `merge-tree`: the sync refs
+/// when they still point at the commits, else the commits. They show in
+/// what `merge-tree` itself names after a side (a path it has to move out
+/// of the way); a text conflict's markers are written again so that they
+/// read the same on every host (`Git::merge_file`).
 fn labels(a: &Apply, local: &Local, remote: &str) -> Result<(String, String)> {
     let own = a.refs.chain(a.host);
     let theirs = a.refs.chain(a.other);
@@ -1063,6 +1084,7 @@ pub fn create(
         busy: &|_| None,
         prefer: None,
         kind,
+        pushed: true,
     })
 }
 
@@ -1342,6 +1364,19 @@ mod tests {
         snapshot(git, repo, scratch, Some(&own))
     }
 
+    /// Whether `text` holds a conflict of the blobs `one` and `other` as
+    /// every host writes it: the sides in the order of their ids, each
+    /// named by the start of its id.
+    fn marked(text: &str, one: &str, other: &str) -> bool {
+        let (first, second) = if one <= other {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        text.contains(&format!("<<<<<<< {}\n", &first[..8]))
+            && text.contains(&format!(">>>>>>> {}\n", &second[..8]))
+    }
+
     fn apply_from(
         git: &Git,
         repo: &Repo,
@@ -1362,6 +1397,21 @@ mod tests {
         remote: &str,
         prefer: Option<Side>,
     ) -> Report {
+        apply_as(git, repo, scratch, local, other, remote, prefer, true)
+    }
+
+    /// `pushed`: the hub has `local` as this host's snapshot.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_as(
+        git: &Git,
+        repo: &Repo,
+        scratch: &Path,
+        local: &Local,
+        other: &str,
+        remote: &str,
+        prefer: Option<Side>,
+        pushed: bool,
+    ) -> Report {
         apply(&Apply {
             git,
             repo,
@@ -1376,6 +1426,7 @@ mod tests {
             busy: &|_| None,
             prefer,
             kind: UnitKind::Git,
+            pushed,
         })
         .unwrap()
     }
@@ -1549,6 +1600,159 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A round in which every host applies the others' snapshots as they
+    /// stood when the round began: all of them merge before any sees
+    /// another's merge. Returns whether a host's chain moved.
+    fn round_at_once(hosts: &[(&str, &Git, &Repo, PathBuf)]) -> bool {
+        let tip = |name: &str, git: &Git, repo: &Repo| {
+            git.rev(repo, &format!("refs/sync/{name}"))
+                .unwrap()
+                .unwrap()
+        };
+        let before: Vec<String> = hosts.iter().map(|(n, g, r, _)| tip(n, g, r)).collect();
+        for (_, git, repo, _) in hosts {
+            for (other, _, other_repo, _) in hosts {
+                if *other != git.host {
+                    carry(other_repo, repo, git, other);
+                }
+            }
+        }
+        for (name, git, repo, scratch) in hosts {
+            for ((other, ..), theirs) in hosts.iter().zip(&before) {
+                if other != name {
+                    let local = fresh(git, repo, scratch);
+                    apply_from(git, repo, scratch, &local, other, theirs);
+                }
+            }
+        }
+        let after: Vec<String> = hosts.iter().map(|(n, g, r, _)| tip(n, g, r)).collect();
+        after != before
+    }
+
+    /// Two hosts change the same line at once while a third holds the unit
+    /// too, and each merges before it sees another's merge. The conflict
+    /// reads the same whoever merged, so the three results are one content:
+    /// the hosts settle on one commit with one set of markers instead of
+    /// merging each other's markers into ever deeper ones. The fix of one
+    /// host then reaches the others as an ordinary change.
+    #[test]
+    fn a_text_conflict_reads_the_same_on_three_hosts_and_settles() {
+        let (dir, navi_git, navi) = fixture("samelines");
+        let (flat_git, flat) = clone_as(&navi_git, &navi, &dir, "flat");
+        let (krup_git, krup) = clone_as(&navi_git, &navi, &dir, "krup");
+        let hosts = [
+            ("navi", &navi_git, &navi, dir.join("s-navi")),
+            ("flat", &flat_git, &flat, dir.join("s-flat")),
+            ("krup", &krup_git, &krup, dir.join("s-krup")),
+        ];
+        let settle = |what: &str| {
+            let mut rounds = 0;
+            while round_at_once(&hosts) {
+                rounds += 1;
+                assert!(rounds <= 3, "{what}: the chains kept moving");
+            }
+            let tips: Vec<String> = hosts
+                .iter()
+                .map(|(_, git, repo, scratch)| fresh(git, repo, scratch).commit)
+                .collect();
+            assert!(tips.iter().all(|t| t == &tips[0]), "{what}: {tips:?}");
+        };
+        for (_, git, repo, scratch) in &hosts {
+            snapshot(git, repo, scratch, None);
+        }
+        settle("the first snapshots");
+
+        // the same line on navi and on flat, and another file on krup
+        fs::write(navi.work_tree.join("a.txt"), "navi\n").unwrap();
+        fs::write(flat.work_tree.join("a.txt"), "flat\n").unwrap();
+        fs::write(krup.work_tree.join("k.txt"), "krup\n").unwrap();
+        for (_, git, repo, scratch) in &hosts {
+            fresh(git, repo, scratch);
+        }
+        settle("the conflict");
+        let texts: Vec<String> = hosts
+            .iter()
+            .map(|(_, _, repo, _)| fs::read_to_string(repo.work_tree.join("a.txt")).unwrap())
+            .collect();
+        assert!(texts.iter().all(|t| t == &texts[0]), "{texts:?}");
+        let lines: Vec<&str> = texts[0].lines().collect();
+        assert_eq!(lines.len(), 5, "one set of markers: {}", texts[0]);
+        assert!(lines[0].starts_with("<<<<<<< ") && lines[4].starts_with(">>>>>>> "));
+        assert_eq!(lines[2], "=======");
+        let mut sides = [lines[1], lines[3]];
+        sides.sort_unstable();
+        assert_eq!(sides, ["flat", "navi"]);
+        assert!(krup.work_tree.join("k.txt").is_file() && navi.work_tree.join("k.txt").is_file());
+
+        // krup fixes the file: an ordinary change for the two others
+        fs::write(krup.work_tree.join("a.txt"), "both\n").unwrap();
+        fresh(&krup_git, &krup, &hosts[2].3);
+        settle("the fix");
+        for (name, _, repo, _) in &hosts {
+            assert_eq!(
+                fs::read_to_string(repo.work_tree.join("a.txt")).unwrap(),
+                "both\n",
+                "{name}"
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two hosts that merged each other's snapshot at once hold two merge
+    /// commits of one content. The hub takes one and refuses the other
+    /// (it names a tip that moved on). The host whose commit was refused
+    /// takes the other's over whatever the ids say: it would wait for
+    /// ever for the other to come over to a commit only it holds, and
+    /// its next change would meet the other's without a common merge.
+    #[test]
+    fn a_merge_the_hub_refused_gives_way_to_the_same_content() {
+        let (dir, navi_git, navi) = fixture("refused");
+        let (flat_git, flat) = clone_as(&navi_git, &navi, &dir, "flat");
+        let hosts = [
+            ("navi", &navi_git, &navi, dir.join("s-navi")),
+            ("flat", &flat_git, &flat, dir.join("s-flat")),
+        ];
+        for (_, git, repo, scratch) in &hosts {
+            snapshot(git, repo, scratch, None);
+        }
+        while round_at_once(&hosts) {}
+        fs::write(navi.work_tree.join("n.txt"), "navi\n").unwrap();
+        fs::write(flat.work_tree.join("f.txt"), "flat\n").unwrap();
+        for (_, git, repo, scratch) in &hosts {
+            fresh(git, repo, scratch);
+        }
+        assert!(round_at_once(&hosts));
+        let (ns, fsx) = (&hosts[0].3, &hosts[1].3);
+        let (n, f) = (fresh(&navi_git, &navi, ns), fresh(&flat_git, &flat, fsx));
+        assert_ne!(n.commit, f.commit, "each minted its own merge");
+        assert_eq!(n.tree, f.tree, "of one content");
+
+        // on the hub both: the larger id comes over, the smaller stands
+        carry(&navi, &flat, &flat_git, "navi");
+        let stood = apply_from(&flat_git, &flat, fsx, &f, "navi", &n.commit);
+        match &stood.outcome {
+            Outcome::FastForward { commit } => assert!(*commit == n.commit && n.commit < f.commit),
+            Outcome::Ahead => assert!(f.commit < n.commit),
+            other => panic!("{other:?}"),
+        }
+
+        // flat's never reached the hub: it comes over either way
+        flat_git
+            .update_ref(&flat, "refs/sync/flat", &f.commit)
+            .unwrap();
+        let f = fresh(&flat_git, &flat, fsx);
+        let gave = apply_as(&flat_git, &flat, fsx, &f, "navi", &n.commit, None, false);
+        assert_eq!(
+            gave.outcome,
+            Outcome::FastForward {
+                commit: n.commit.clone()
+            }
+        );
+        assert_eq!(fresh(&flat_git, &flat, fsx).commit, n.commit);
+        assert!(flat.work_tree.join("n.txt").is_file() && flat.work_tree.join("f.txt").is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn status(git: &Git, repo: &Repo) -> String {
         let out = git
             .ok(Some(repo), &["status", "--porcelain"], &Opts::default())
@@ -1651,10 +1855,7 @@ mod tests {
             ("a.txt", "text", "navi")
         );
         let text = fs::read_to_string(flat.work_tree.join("a.txt")).unwrap();
-        assert!(
-            text.contains("<<<<<<< refs/sync/flat") && text.contains(">>>>>>> refs/sync/navi"),
-            "{text}"
-        );
+        assert!(marked(&text, &c.ours, &c.theirs), "{text}");
         assert!(has_markers(&flat.work_tree.join("a.txt")));
         assert_eq!(flat_git.blob(&flat, &c.ours).unwrap(), b"FLAT\none\ntwo\n");
         assert_eq!(
@@ -1960,6 +2161,7 @@ mod tests {
             busy: &busy,
             prefer: None,
             kind: UnitKind::Git,
+            pushed: true,
         })
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
@@ -2204,6 +2406,7 @@ mod tests {
                 busy: &|_| None,
                 prefer: None,
                 kind: UnitKind::Git,
+                pushed: true,
             })
             .unwrap()
         };
@@ -2229,8 +2432,7 @@ mod tests {
         assert_eq!((r.conflicts.len(), r.diverged.len()), (1, 1), "{r:?}");
         let text = fs::read_to_string(flat.work_tree.join("a.txt")).unwrap();
         assert!(
-            text.contains("<<<<<<< refs/worktree/sync/flat")
-                && text.contains(">>>>>>> refs/worktree/sync/navi"),
+            marked(&text, &r.conflicts[0].ours, &r.conflicts[0].theirs),
             "{text}"
         );
         assert!(
@@ -2281,6 +2483,7 @@ mod tests {
                 busy: &|_| None,
                 prefer: None,
                 kind: UnitKind::Git,
+                pushed: true,
             })
         }
 
@@ -2375,6 +2578,7 @@ mod tests {
                 busy: &|_| None,
                 prefer: None,
                 kind: UnitKind::Worktree,
+                pushed: true,
             })
         }
 
@@ -2723,8 +2927,7 @@ mod tests {
         assert_eq!(r.conflicts.len(), 1, "{r:?}");
         let text = fs::read_to_string(flat_wt.work_tree.join("draft.txt")).unwrap();
         assert!(
-            text.contains("<<<<<<< refs/worktree/sync/flat")
-                && text.contains(">>>>>>> refs/worktree/sync/navi"),
+            marked(&text, &r.conflicts[0].ours, &r.conflicts[0].theirs),
             "{text}"
         );
 
