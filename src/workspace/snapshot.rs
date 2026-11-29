@@ -19,7 +19,7 @@ use super::{
     EMPTY_TREE, HELD_FILES, HELD_SHARE, HeldReport, Rules, UnitKind,
     git::{Git, Opts, Repo},
     remotes::{self, Setting},
-    units::{RefNames, blocker, linked_worktrees},
+    units::{RefNames, blocker, linked_worktrees, real},
 };
 use crate::util::now_ms;
 
@@ -308,8 +308,10 @@ pub fn take(t: &Take) -> Result<Report> {
     let mut excluded: Vec<String> = t.children.to_vec();
     // NOTE: a linked worktree under the working tree is a checkout of its
     // own; `git add` would record it as an embedded repository
+    let work_tree = real(&t.repo.work_tree);
     for (_, dir) in linked_worktrees(&t.repo.git_dir) {
-        if let Ok(rel) = dir.strip_prefix(&t.repo.work_tree) {
+        // NOTE: git's spelling of the path against the unit's (`units::real`)
+        if let Ok(rel) = real(&dir).strip_prefix(&work_tree) {
             let rel = rel.to_string_lossy().replace('\\', "/");
             if !rel.is_empty() && !excluded.contains(&rel) {
                 excluded.push(rel);

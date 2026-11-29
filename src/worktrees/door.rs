@@ -120,9 +120,11 @@ fn base_checkout(repo: &Path) -> Result<()> {
     bail!("{} is not a git repository", repo.display());
 }
 
-/// Whether two paths are the same place, links resolved where they exist.
+/// Whether two paths are the same place, as the file system has them: a
+/// link, or git's own spelling of a path, is the place it leads to, and
+/// one that is gone is told by the directory that held it.
 fn same_place(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    use crate::workspace::units::real;
     real(a) == real(b)
 }
 
@@ -464,6 +466,8 @@ mod tests {
         let app = root.join("app");
         std::fs::create_dir_all(app.join("src")).unwrap();
         fixture_git(&app, &["init", "-q", "-b", "main"]);
+        // NOTE: the door runs git as the machine has it set up: on Windows that converts line ends
+        fixture_git(&app, &["config", "core.autocrlf", "false"]);
         std::fs::write(app.join("src/a.rs"), "one\n").unwrap();
         std::fs::write(app.join(".gitignore"), ".env\nbuild/\n").unwrap();
         fixture_commit(&app, "base");

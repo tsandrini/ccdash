@@ -610,7 +610,9 @@ mod tests {
         assert_eq!((w.ahead, w.behind), (Some(0), Some(0)));
         assert!(!w.missing && !w.locked && w.head.len() == 8);
         assert!(w.size.is_some_and(|bytes| bytes > 0) && w.changed_at > 0);
-        assert!(within(&w.path, &app.to_string_lossy()));
+        // NOTE: git spells the path its own way (on Windows `/` and the long name)
+        let real = |path: &Path| std::fs::canonicalize(path).unwrap();
+        assert!(real(Path::new(&w.path)).starts_with(real(&app)));
 
         // the base checkout moves on, the worktree's directory goes away
         std::fs::write(app.join("src/b.rs"), "b\n").unwrap();

@@ -1996,9 +1996,10 @@ impl Scheduler {
             let Ok(git_dir) = site.git_dir() else {
                 continue;
             };
-            let place = site.dir.join(units::WORKTREES);
+            // NOTE: git's spelling of the path against the unit's (`units::real`)
+            let place = units::real(&site.dir.join(units::WORKTREES));
             for (_, dir) in units::linked_worktrees(&git_dir) {
-                if dir.parent() == Some(place.as_path())
+                if units::real(&dir).parent() == Some(place.as_path())
                     && dir.join(".git").exists()
                     && let Some(name) = dir.file_name().and_then(|n| n.to_str())
                 {

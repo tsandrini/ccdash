@@ -535,17 +535,27 @@ pub fn synced(git_dir: &Path) -> Vec<String> {
     names
 }
 
-/// The entry under `<git_dir>/worktrees/` that names a worktree at `dir`,
-/// whether or not the directory is still there.
-fn registration(git_dir: &Path, dir: &Path) -> Option<PathBuf> {
-    // NOTE: the directory may be gone: compared by what holds it
-    let real = |path: &Path| match (
+/// `path` as the file system has it, so that two spellings of one
+/// directory agree: git writes a worktree's path its own way (resolved,
+/// and on Windows with `/`, the long name and the disk's case), while a
+/// unit's directory is spelled as the configuration has it. One that is
+/// gone is resolved through the directory that held it.
+pub fn real(path: &Path) -> PathBuf {
+    if let Ok(real) = fs::canonicalize(path) {
+        return real;
+    }
+    match (
         path.parent().and_then(|above| fs::canonicalize(above).ok()),
         path.file_name(),
     ) {
         (Some(above), Some(name)) => above.join(name),
         _ => path.to_path_buf(),
-    };
+    }
+}
+
+/// The entry under `<git_dir>/worktrees/` that names a worktree at `dir`,
+/// whether or not the directory is still there.
+fn registration(git_dir: &Path, dir: &Path) -> Option<PathBuf> {
     let wanted = real(dir);
     fs::read_dir(git_dir.join("worktrees"))
         .into_iter()
