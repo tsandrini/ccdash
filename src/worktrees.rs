@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use ts_rs::TS;
 
-use crate::protocol::WorkspaceDir;
+use crate::{protocol::WorkspaceDir, workspace::UnitState};
 
 pub mod changes;
 pub mod door;
@@ -125,6 +125,34 @@ pub struct WorktreeView {
     /// (`worktrees.sync`) and it is at a repository's
     /// `.claude/worktrees/<name>`; whether it travels is the unit's state.
     pub unit: Option<String>,
+    /// Where that unit stands on this machine; None for a worktree that
+    /// is no unit.
+    pub sync: Option<UnitSync>,
+}
+
+/// Where a worktree stands in the sync between machines, as its card
+/// shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct UnitSync {
+    /// The hub lists the unit for every machine: it travels.
+    pub travels: bool,
+    /// How it stands on this machine, as its collector last said; None
+    /// before it has.
+    pub state: Option<UnitState>,
+    /// What the state leaves unsaid: why a pass failed, why a copy of a
+    /// removed worktree stays.
+    pub detail: Option<String>,
+    /// Conflicts open in it on this machine.
+    pub conflicts: u32,
+    /// The machine a worktree of this name was removed on, while a copy
+    /// of that one is left somewhere.
+    pub removed_on: Option<String>,
+    /// This machine's worktree is such a copy: it goes once nothing is
+    /// lost with it, and `detail` says why it stays. Otherwise it is
+    /// another worktree under the name, which travels once the copies
+    /// are gone.
+    pub copy: bool,
 }
 
 /// The worktrees a machine last reported.

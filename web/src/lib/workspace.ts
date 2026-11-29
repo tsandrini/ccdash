@@ -37,7 +37,9 @@ export const STATE: Record<UnitState, { label: string; dot: string; busy?: boole
 	seeding: { label: 'seeding', dot: 'bg-working', busy: true },
 	unadopted: { label: 'to adopt', dot: 'bg-permission' },
 	creating: { label: 'creating', dot: 'bg-working', busy: true },
-	missing: { label: 'missing', dot: 'bg-idle' }
+	missing: { label: 'missing', dot: 'bg-idle' },
+	removed: { label: 'removed', dot: 'bg-idle' },
+	kept: { label: 'kept', dot: 'bg-permission' }
 };
 
 /** States that call for the owner. */
@@ -81,6 +83,7 @@ export const COVERAGE_STATUS: Record<string, string> = {
 	waiting: 'over the threshold, waits for you',
 	ignored: 'ignored by you',
 	unsyncable: 'cannot travel',
+	removed: 'a copy of a removed worktree',
 	left_out: 'left out'
 };
 

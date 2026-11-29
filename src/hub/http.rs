@@ -2360,6 +2360,7 @@ async fn workspace_view(State(app): State<App>) -> Result<Json<WorkspaceView>, A
         hosts: state.hosts,
         units,
         new_dirs,
+        removed: state.removed,
         conflicts,
         held,
         config: state.config,

@@ -418,26 +418,20 @@ impl Site {
     /// way, or git refuses.
     pub fn create_worktree(&self, git: &Git) -> Result<(Repo, bool)> {
         let base = self
-            .dir
-            .ancestors()
-            .nth(3)
-            .filter(|_| self.dir.parent().is_some_and(|p| p.ends_with(WORKTREES)))
+            .base()
             .with_context(|| format!("{} is not a worktree's place", self.dir.display()))?;
         if self.dir.join(".git").exists() {
             return Ok((self.repo()?, true));
         }
-        let Ok((git_dir, false)) = dot_git(base) else {
+        let Some(main) = self.repository() else {
             bail!("no checkout of {} on this machine", base.display());
         };
         if self.has_files() {
             bail!("{} holds files and is no worktree", self.dir.display());
         }
-        let main = Repo {
-            git_dir,
-            work_tree: base.to_path_buf(),
-        };
-        // NOTE: an entry whose directory is gone would be in the way
-        git.ok(Some(&main), &["worktree", "prune"], &Opts::default())?;
+        // NOTE: an entry whose directory is gone would be in the way; only
+        // this one's goes, the others' say their worktrees were not removed
+        clear_registration(&main.git_dir, &self.dir)?;
         git.ok(
             Some(&main),
             &[
@@ -454,23 +448,144 @@ impl Site {
 
     /// Takes a worktree `create_worktree` made away again while it holds
     /// nothing: its directory and its entry in the repository.
-    pub fn discard_worktree(&self, git: &Git) {
-        let Some(base) = self.dir.ancestors().nth(3) else {
-            return;
-        };
-        let Ok((git_dir, false)) = dot_git(base) else {
+    pub fn discard_worktree(&self) {
+        let Some(main) = self.repository() else {
             return;
         };
         if self.has_files() {
             return;
         }
         let _ = fs::remove_dir_all(&self.dir);
-        let main = Repo {
-            git_dir,
-            work_tree: base.to_path_buf(),
-        };
-        let _ = git.run(Some(&main), &["worktree", "prune"], &Opts::default());
+        let _ = clear_registration(&main.git_dir, &self.dir);
     }
+
+    /// For a worktree unit: the directory of its repository's own
+    /// checkout, three levels up from `<repository>/.claude/worktrees/<name>`.
+    /// None for a directory that is not at a worktree's place.
+    pub fn base(&self) -> Option<&Path> {
+        self.dir
+            .ancestors()
+            .nth(3)
+            .filter(|_| self.dir.parent().is_some_and(|p| p.ends_with(WORKTREES)))
+    }
+
+    /// For a worktree unit: its repository as this machine has it checked
+    /// out. None while there is no checkout of it here (or the directory
+    /// there is itself a linked worktree).
+    pub fn repository(&self) -> Option<Repo> {
+        let base = self.base()?;
+        match dot_git(base) {
+            Ok((git_dir, false)) => Some(Repo {
+                git_dir,
+                work_tree: base.to_path_buf(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// For a worktree unit: its name, the last component of its directory.
+    pub fn name(&self) -> Option<&str> {
+        self.dir.file_name().and_then(|name| name.to_str())
+    }
+}
+
+/// Where a repository's git directory keeps note of the worktrees whose
+/// sync this checkout took part in: one empty file per worktree name.
+///
+/// The note lives with the checkout on purpose. A worktree whose
+/// registration is gone was removed only if this very checkout had it; a
+/// repository cloned anew has no notes, so its worktrees are made again
+/// instead of being reported as removed everywhere.
+const SYNCED: &str = "ccdash-synced-worktrees";
+
+/// Notes in the repository at `git_dir` that its worktree `name` was in
+/// step with the hub from this checkout (a snapshot of it was taken
+/// here, or it was made here from the hub).
+pub fn note_synced(git_dir: &Path, name: &str) {
+    let note = git_dir.join(SYNCED).join(name);
+    if !note.exists() {
+        let _ = fs::create_dir_all(git_dir.join(SYNCED));
+        let _ = fs::write(note, "");
+    }
+}
+
+/// Whether the worktree `name` of the repository at `git_dir` was ever in
+/// step with the hub from this checkout (`note_synced`).
+pub fn was_synced(git_dir: &Path, name: &str) -> bool {
+    git_dir.join(SYNCED).join(name).exists()
+}
+
+/// Drops the note `note_synced` left for the worktree `name`.
+pub fn forget_synced(git_dir: &Path, name: &str) {
+    let _ = fs::remove_file(git_dir.join(SYNCED).join(name));
+    // NOTE: refuses while other notes are left
+    let _ = fs::remove_dir(git_dir.join(SYNCED));
+}
+
+/// The names of the worktrees noted in the repository at `git_dir`
+/// (`note_synced`).
+pub fn synced(git_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(git_dir.join(SYNCED))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The entry under `<git_dir>/worktrees/` that names a worktree at `dir`,
+/// whether or not the directory is still there.
+fn registration(git_dir: &Path, dir: &Path) -> Option<PathBuf> {
+    // NOTE: the directory may be gone: compared by what holds it
+    let real = |path: &Path| match (
+        path.parent().and_then(|above| fs::canonicalize(above).ok()),
+        path.file_name(),
+    ) {
+        (Some(above), Some(name)) => above.join(name),
+        _ => path.to_path_buf(),
+    };
+    let wanted = real(dir);
+    fs::read_dir(git_dir.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|admin| {
+            fs::read_to_string(admin.join("gitdir")).is_ok_and(|dot| {
+                let dot = admin.join(dot.trim());
+                dot.parent()
+                    .is_some_and(|there| there == dir || real(there) == wanted)
+            })
+        })
+}
+
+/// Whether the repository at `git_dir` still lists a worktree at `dir`:
+/// what `git worktree remove` and `git worktree prune` take away, and a
+/// directory that merely vanished leaves behind.
+pub fn registered(git_dir: &Path, dir: &Path) -> bool {
+    registration(git_dir, dir).is_some()
+}
+
+/// Takes the entry for a worktree at `dir` out of the repository at
+/// `git_dir`, as `git worktree prune` would for that one worktree and no
+/// other. Returns whether there was one.
+///
+/// # Errors
+///
+/// The entry is locked, or cannot be removed.
+pub fn clear_registration(git_dir: &Path, dir: &Path) -> Result<bool> {
+    let Some(admin) = registration(git_dir, dir) else {
+        return Ok(false);
+    };
+    if admin.join("locked").exists() {
+        bail!("the worktree at {} is locked", dir.display());
+    }
+    fs::remove_dir_all(&admin).with_context(|| format!("removing {}", admin.display()))?;
+    // NOTE: as git leaves it; refuses while other worktrees are listed
+    let _ = fs::remove_dir(git_dir.join("worktrees"));
+    Ok(true)
 }
 
 /// Where a repository keeps the worktrees of sessions, under its
@@ -1104,6 +1219,84 @@ mod tests {
         )
         .unwrap();
         assert!(worktree_branches(&git_dir).contains_key("refs/heads/fix"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What tells a removed worktree from one whose directory vanished:
+    /// the repository's entry for it, found by where it points whether or
+    /// not the directory is there, and cleared for that worktree alone.
+    #[test]
+    fn a_worktrees_entry_is_found_without_its_directory_and_cleared_alone() {
+        let root = std::env::temp_dir().join(format!("ccdash-wtentry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let app = root.join("app");
+        let git_dir = app.join(".git");
+        let place = app.join(WORKTREES);
+        for name in ["fix", "other", "held"] {
+            let admin = git_dir.join("worktrees").join(name);
+            fs::create_dir_all(&admin).unwrap();
+            fs::create_dir_all(place.join(name)).unwrap();
+            fs::write(place.join(name).join(".git"), "gitdir: unused\n").unwrap();
+            fs::write(
+                admin.join("gitdir"),
+                format!("{}\n", place.join(name).join(".git").display()),
+            )
+            .unwrap();
+        }
+        // NOTE: `worktree.useRelativePaths` names the directory from the entry
+        fs::write(
+            git_dir.join("worktrees/other/gitdir"),
+            "../../../.claude/worktrees/other/.git\n",
+        )
+        .unwrap();
+        fs::write(git_dir.join("worktrees/held/locked"), "").unwrap();
+        assert!(registered(&git_dir, &place.join("fix")));
+        assert!(registered(&git_dir, &place.join("other")));
+        assert!(!registered(&git_dir, &place.join("none")));
+
+        // the directories go: git still lists them
+        fs::remove_dir_all(place.join("fix")).unwrap();
+        fs::remove_dir_all(place.join("other")).unwrap();
+        fs::remove_dir_all(place.join("held")).unwrap();
+        assert!(registered(&git_dir, &place.join("fix")));
+        assert!(registered(&git_dir, &place.join("other")));
+
+        // one entry is cleared, the others stay; a locked one is refused
+        assert!(clear_registration(&git_dir, &place.join("fix")).unwrap());
+        assert!(!registered(&git_dir, &place.join("fix")));
+        assert!(registered(&git_dir, &place.join("other")));
+        assert!(!clear_registration(&git_dir, &place.join("fix")).unwrap());
+        let refused = clear_registration(&git_dir, &place.join("held")).unwrap_err();
+        assert!(format!("{refused:#}").ends_with("is locked"), "{refused:#}");
+        assert!(registered(&git_dir, &place.join("held")));
+
+        // a worktree unit knows its repository, and the checkout keeps note
+        // of the worktrees it had in step
+        let layout = Layout::rooted(root.clone(), root.join("state"));
+        let site = layout.site("app/.claude/worktrees/fix", UnitKind::Worktree);
+        assert_eq!(
+            (site.base(), site.name()),
+            (Some(app.as_path()), Some("fix"))
+        );
+        assert_eq!(site.repository().unwrap().git_dir, git_dir);
+        let elsewhere = layout.site("app/src/fix", UnitKind::Worktree);
+        assert!(elsewhere.base().is_none() && elsewhere.repository().is_none());
+        assert!(
+            layout
+                .site("absent/.claude/worktrees/fix", UnitKind::Worktree)
+                .repository()
+                .is_none()
+        );
+        assert!(!was_synced(&git_dir, "fix"));
+        note_synced(&git_dir, "fix");
+        note_synced(&git_dir, "other");
+        note_synced(&git_dir, "fix");
+        assert!(was_synced(&git_dir, "fix") && !was_synced(&git_dir, "none"));
+        assert_eq!(synced(&git_dir), ["fix", "other"]);
+        forget_synced(&git_dir, "fix");
+        assert_eq!(synced(&git_dir), ["other"]);
+        forget_synced(&git_dir, "other");
+        assert!(synced(&git_dir).is_empty() && !git_dir.join(SYNCED).exists());
         fs::remove_dir_all(&root).unwrap();
     }
 }

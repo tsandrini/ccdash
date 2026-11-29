@@ -2861,7 +2861,7 @@ mod tests {
                 && refused.ends_with(" has checked out here"),
             "{refused}"
         );
-        site.discard_worktree(&flat.git);
+        site.discard_worktree();
         assert!(!site.dir.exists(), "the empty worktree is taken away again");
 
         // the branch free again, but with a commit of flat's own on it
@@ -2879,7 +2879,7 @@ mod tests {
             "task holds commits here that navi's worktree lacks"
         );
         assert_eq!(flat.tip("task"), Some(own));
-        site.discard_worktree(&flat.git);
+        site.discard_worktree();
 
         // no checkout of the repository: nothing is made
         let nowhere = Site {

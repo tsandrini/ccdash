@@ -62,8 +62,11 @@ checkout has to be on the machine first; until it is, the unit shows
 "waiting: no checkout of … on this machine". A worktree is not put on a
 branch another checkout of the repository has there, nor on one that holds
 other commits there; the unit says so and waits. A worktree removed on a
-machine is not made there again ("removed on this machine"); the other
-machines keep theirs. A machine without `worktrees.sync` leaves its
+machine is removed on the others too, each copy once nothing is lost
+with it ([worktrees](worktrees.md#81-removing-one-that-travels)); one
+whose directory merely vanished is not made again there ("its directory
+is gone from this machine, git still lists the worktree") and the others
+keep theirs. A machine without `worktrees.sync` leaves its
 worktrees where they are and lists them as not included. Worktrees also
 travel without the workspace sync, for repositories you keep in step
 yourself: [worktrees](worktrees.md#8-between-machines).
@@ -366,6 +369,19 @@ what it no longer reaches itself may be what a worktree's history stands
 on. A worktree's chain of snapshots is `refs/sync/<host>` on the hub
 like any unit's; on the machines it is `refs/worktree/sync/<host>`, a
 ref only that worktree has, which goes when the worktree does.
+
+A worktree removed on a machine leaves the setup at once and is kept as
+`removed` (`workspace_units.removed_by`, `removed_at`) while a machine
+may hold a copy: `workspace_removed` has one row per such machine, with
+why its copy stays once it said so. Those are the machines that had a
+chain in the worktree's repository or offered a worktree at its place.
+Each answers in its unit reports (`removed`: nothing of it here, `kept`:
+the copy stays); when the last row is gone the hub drops the unit, its
+refs, its repository and what the hosts kept for it in the repository's
+store (`refs/sync-tips/<host>/store/<name>`). On a machine, a file per
+worktree under `<repository>/.git/ccdash-synced-worktrees/` notes that
+this checkout had the worktree in step: only then does a missing
+registration count as a removal.
 
 The collector resolves the hub's name once per link (and again five
 minutes later, or after a reconnect) and hands every git call the address

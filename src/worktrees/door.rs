@@ -417,7 +417,9 @@ pub async fn remove_at(repo: &Path, path: &Path, discard: bool) -> Result<String
     }
     let target = path.to_string_lossy().into_owned();
     if gone {
-        git(repo, &["worktree", "prune"]).await?;
+        // NOTE: this one's entry only: another worktree whose directory is
+        // gone was not removed, and its entry going would say it was
+        crate::workspace::units::clear_registration(&repo.join(".git"), path)?;
         return Ok(format!(
             "cleared the worktree `{name}`, whose directory was gone"
         ));
@@ -533,6 +535,35 @@ mod tests {
                 .contains("and its branch")
         );
         assert!(!old.path.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Clearing a worktree whose directory is gone takes that worktree's
+    /// entry and no other: another one whose directory is gone too was
+    /// not removed, and git goes on listing it.
+    #[tokio::test]
+    async fn a_worktree_whose_directory_is_gone_is_cleared_alone() {
+        let root = std::env::temp_dir().join(format!("ccdash-door-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app = root.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        fixture_git(&app, &["init", "-q", "-b", "main"]);
+        std::fs::write(app.join("a.txt"), "one\n").unwrap();
+        fixture_commit(&app, "base");
+        let one = create(&app, "one", None, None).await.unwrap();
+        let two = create(&app, "two", None, None).await.unwrap();
+        std::fs::remove_dir_all(&one.path).unwrap();
+        std::fs::remove_dir_all(&two.path).unwrap();
+
+        let done = remove(&app, "one", false).await.unwrap();
+        assert!(done.contains("whose directory was gone"), "{done}");
+        let listed = fixture_git(&app, &["worktree", "list", "--porcelain"]);
+        assert!(!listed.contains("worktrees/one"), "{listed}");
+        assert!(listed.contains("worktrees/two"), "{listed}");
+        assert!(
+            remove(&app, "one", false).await.is_err(),
+            "nothing left of it"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

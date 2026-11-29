@@ -156,13 +156,18 @@ pub fn workspace(op: &str, unit: Option<&str>, prefer: Option<&str>, as_json: bo
     if let Some(new) = reply["new"].as_array().filter(|n| !n.is_empty()) {
         println!("not included ({}):", new.len());
         for n in new {
+            // NOTE: why it can never travel, or where it was removed
+            let why = n["unsyncable"]
+                .as_str()
+                .map_or(String::new(), |why| format!("  {why}"));
             println!(
-                "  {:<40} {} {}",
+                "  {:<40} {} {}{}",
                 truncate(n["unit"].as_str().unwrap_or(""), 40),
                 n["kind"].as_str().unwrap_or(""),
                 n["size"]
                     .as_u64()
-                    .map_or(String::new(), |b| format!("{} MB", b >> 20))
+                    .map_or(String::new(), |b| format!("{} MB", b >> 20)),
+                truncate(&why, 120)
             );
         }
     }

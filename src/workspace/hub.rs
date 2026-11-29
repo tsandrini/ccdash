@@ -37,9 +37,9 @@ use tracing::{debug, info, warn};
 
 use super::{
     ConflictReport, Cost, CostRow, Coverage, CoverageHost, CoverageUnit, Decision, GlobMatch,
-    HistoryEntry, HomeDir, LeftOutName, NewDir, Preview, PushRow, RepoSize, SYNC_REFS, SeenUnit,
-    Side, TrafficRow, Transfer, UnitKind, UnitStatus, WorkspaceConfig, WorkspaceConflict,
-    WorkspaceSetup, WorkspaceStats, units::worktree_of, valid_host, valid_unit,
+    HistoryEntry, HomeDir, LeftOutName, NewDir, Preview, PushRow, Removal, RepoSize, SYNC_REFS,
+    SeenUnit, Side, TIPS_REFS, TrafficRow, Transfer, UnitKind, UnitStatus, WorkspaceConfig,
+    WorkspaceConflict, WorkspaceSetup, WorkspaceStats, units::worktree_of, valid_host, valid_unit,
 };
 use crate::{
     fsx,
@@ -147,12 +147,21 @@ CREATE TABLE IF NOT EXISTS workspace_transfers (
     ms INTEGER NOT NULL,
     at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS workspace_removed (
+    unit TEXT NOT NULL,
+    host TEXT NOT NULL,
+    why TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (unit, host)
+);
 ";
 
 /// Columns added after the tables' first release.
 pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("workspace_seen", "excluded", "TEXT"),
     ("workspace_seen", "unsyncable", "TEXT"),
+    ("workspace_units", "removed_by", "TEXT"),
+    ("workspace_units", "removed_at", "INTEGER"),
 ];
 
 /// The one configuration row.
@@ -469,6 +478,55 @@ impl Repos {
             *cache = Some((Instant::now(), out.clone()));
         }
         out
+    }
+
+    /// Takes away what the hub kept of a removed worktree: its repository
+    /// (with the directories it leaves empty), and in its repository's
+    /// store the commits each host put there for it to stand on.
+    ///
+    /// # Errors
+    ///
+    /// `unit` is no worktree's id, or a file or ref cannot be removed.
+    pub fn discard(&self, unit: &str) -> Result<()> {
+        let Some((base, name)) = worktree_of(unit).filter(|_| valid_unit(unit)) else {
+            bail!("{unit} is no worktree");
+        };
+        let path = self.path(unit);
+        if path.exists() {
+            fs::remove_dir_all(&path).with_context(|| format!("removing {}", path.display()))?;
+            info!("workspace: removed {}", path.display());
+        }
+        let mut above = path.parent();
+        while let Some(dir) = above.filter(|dir| *dir != self.root && dir.starts_with(&self.root)) {
+            // NOTE: refuses a directory that still holds something
+            if fs::remove_dir(dir).is_err() {
+                break;
+            }
+            above = dir.parent();
+        }
+        if self.exists(base) {
+            let store = self.path(base);
+            let tips = git_ok(
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    &format!("{TIPS_REFS}/"),
+                ],
+                Some(&store),
+            )?;
+            for tip in tips.lines() {
+                let kept_for = tip
+                    .strip_prefix(TIPS_REFS)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .and_then(|rest| rest.split_once("/store/"));
+                if kept_for.is_some_and(|(host, worktree)| !host.contains('/') && worktree == name)
+                {
+                    git_ok(&["update-ref", "-d", tip], Some(&store))?;
+                }
+            }
+        }
+        self.sizes_stale();
+        Ok(())
     }
 
     /// The next `sizes()` measures again (a push landed).
@@ -1084,7 +1142,174 @@ pub fn setup(conn: &Connection) -> Result<WorkspaceSetup> {
         version: version * 1_000_000 + rows,
         config,
         units,
+        removed: removed(conn)?,
     })
+}
+
+/// The worktrees removed on one machine that another still holds a copy
+/// of: who removed each and when, and the machines that hold one.
+pub fn removed(conn: &Connection) -> Result<BTreeMap<String, Removal>> {
+    let mut out: BTreeMap<String, Removal> = conn
+        .prepare_cached(
+            "SELECT unit, COALESCE(removed_by, ''), COALESCE(removed_at, at)
+            FROM workspace_units WHERE state = 'removed'",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                Removal {
+                    by: r.get(1)?,
+                    at: r.get(2)?,
+                    holders: BTreeMap::new(),
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare_cached("SELECT unit, host, why FROM workspace_removed")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if let Some(removal) = out.get_mut(&r.get::<_, String>(0)?) {
+            removal.holders.insert(r.get(1)?, r.get(2)?);
+        }
+    }
+    Ok(out)
+}
+
+/// What a machine says of a worktree unit that is going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leaving {
+    /// Nothing of it is there: it was removed there, or its copy went.
+    Gone,
+    /// Its copy there stays, with why.
+    Kept(String),
+}
+
+/// What `left` came to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// The setup differs: a worktree was marked removed, or one of the
+    /// machines holding a copy answered.
+    pub changed: bool,
+    /// Worktrees no machine holds any more: their rows are gone, their
+    /// repositories are to go (`Repos::discard`).
+    pub purged: Vec<String>,
+}
+
+/// Takes what `host` reports of worktrees that are going. One it says is
+/// gone there while it travels is marked removed, by that host: it leaves
+/// the setup, and every other machine with a chain in its repository, or
+/// with a worktree at its place it offers, holds a copy until it answers.
+/// Of one removed already, a host that says gone no longer holds it and
+/// one that keeps its copy is noted with why. A removed worktree nobody
+/// holds is forgotten.
+///
+/// # Errors
+///
+/// The database refuses.
+pub fn left(
+    conn: &mut Connection,
+    host: &str,
+    reports: &[(String, Leaving)],
+    now: i64,
+) -> Result<Left> {
+    let tx = conn.transaction()?;
+    let mut out = Left::default();
+    for (unit, said) in reports {
+        if !valid_unit(unit) || worktree_of(unit).is_none() {
+            continue;
+        }
+        let state: Option<String> = tx
+            .query_row(
+                "SELECT state FROM workspace_units WHERE unit = ?1 AND kind = 'worktree'",
+                [unit],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match (state.as_deref(), said) {
+            (Some("included"), Leaving::Gone) => {
+                tx.execute(
+                    "UPDATE workspace_units SET state = 'removed', removed_by = ?2,
+                        removed_at = ?3, at = ?3 WHERE unit = ?1",
+                    params![unit, host, now],
+                )?;
+                tx.execute("DELETE FROM workspace_removed WHERE unit = ?1", [unit])?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO workspace_removed (unit, host, why, at)
+                    SELECT unit, host, NULL, ?3 FROM workspace_refs
+                        WHERE unit = ?1 AND ref = 'sync' AND host <> ?2
+                    UNION
+                    SELECT unit, host, NULL, ?3 FROM workspace_seen
+                        WHERE unit = ?1 AND kind = 'worktree' AND unsyncable IS NULL AND host <> ?2",
+                    params![unit, host, now],
+                )?;
+                out.changed = true;
+            }
+            (Some("removed"), Leaving::Gone) => {
+                out.changed |= tx.execute(
+                    "DELETE FROM workspace_removed WHERE unit = ?1 AND host = ?2",
+                    params![unit, host],
+                )? > 0;
+            }
+            (Some("removed"), Leaving::Kept(why)) => {
+                let before: Option<Option<String>> = tx
+                    .query_row(
+                        "SELECT why FROM workspace_removed WHERE unit = ?1 AND host = ?2",
+                        params![unit, host],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if before.as_ref().and_then(Option::as_deref) != Some(why.as_str()) {
+                    tx.execute(
+                        "INSERT INTO workspace_removed (unit, host, why, at) VALUES (?1, ?2, ?3, ?4)
+                        ON CONFLICT (unit, host) DO UPDATE SET why = ?3, at = ?4",
+                        params![unit, host, why, now],
+                    )?;
+                    out.changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out.purged = forget_unheld(&tx, now)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Forgets the removed worktrees no machine holds a copy of: their rows,
+/// their refs, their open conflicts. Returns them.
+fn forget_unheld(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    let unheld: Vec<String> = conn
+        .prepare_cached(
+            "SELECT unit FROM workspace_units WHERE state = 'removed'
+                AND unit NOT IN (SELECT unit FROM workspace_removed) ORDER BY unit",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for unit in &unheld {
+        conn.execute("DELETE FROM workspace_units WHERE unit = ?1", [unit])?;
+        conn.execute("DELETE FROM workspace_refs WHERE unit = ?1", [unit])?;
+        conn.execute(
+            "UPDATE workspace_conflicts SET resolved_at = ?2, pending = NULL,
+                how = COALESCE(how, 'the worktree was removed')
+            WHERE unit = ?1 AND resolved_at IS NULL",
+            params![unit, now],
+        )?;
+    }
+    Ok(unheld)
+}
+
+/// `host` no longer holds a copy of any removed worktree (the machine
+/// was forgotten): as `left` for each, with what that came to.
+///
+/// # Errors
+///
+/// The database refuses.
+pub fn forget_holder(conn: &mut Connection, host: &str, now: i64) -> Result<Left> {
+    let tx = conn.transaction()?;
+    let changed = tx.execute("DELETE FROM workspace_removed WHERE host = ?1", [host])? > 0;
+    let purged = forget_unheld(&tx, now)?;
+    tx.commit()?;
+    Ok(Left { changed, purged })
 }
 
 /// Records what `host` sees at unit depth and decides about the new
@@ -1095,7 +1320,10 @@ pub fn setup(conn: &Connection) -> Result<WorkspaceSetup> {
 /// same way where worktrees travel, and anew when its row dates from
 /// before they did; a machine that does not sync worktrees says so of
 /// each, which leaves the unit to the machines that do. Where worktrees
-/// alone travel nothing else is recorded.
+/// alone travel nothing else is recorded. A removed worktree stays
+/// removed whatever is seen at its place, while a machine holds a copy of
+/// it; and a worktree's row that no machine sees and nothing was pushed
+/// for is dropped (one made and taken away before its first snapshot).
 pub fn seen(
     conn: &mut Connection,
     host: &str,
@@ -1147,6 +1375,10 @@ pub fn seen(
             kind == kind_name(UnitKind::Worktree)
                 && matches!(state.as_str(), "included" | "waiting")
         });
+        // NOTE: its name is held by the copies that are left (`left`)
+        if state == Some("removed") {
+            continue;
+        }
         if unsyncable.is_some() {
             // NOTE: a worktree other machines sync stays theirs
             if worktree && travels && worktrees {
@@ -1177,6 +1409,19 @@ pub fn seen(
         };
         upsert_unit(&tx, &s.unit, s.kind, Some(state), Some(s.size), now)?;
     }
+    let orphans: Vec<(String, String)> = tx
+        .prepare_cached(
+            "SELECT unit, state FROM workspace_units
+            WHERE kind = 'worktree' AND state IN ('included', 'waiting', 'unsyncable')
+                AND unit NOT IN (SELECT unit FROM workspace_seen)
+                AND unit NOT IN (SELECT unit FROM workspace_refs)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (unit, state) in orphans {
+        tx.execute("DELETE FROM workspace_units WHERE unit = ?1", [&unit])?;
+        changed |= state == "included";
+    }
     tx.commit()?;
     Ok(changed)
 }
@@ -1186,7 +1431,8 @@ pub fn seen(
 pub fn new_dirs(conn: &Connection, config: &WorkspaceConfig) -> Result<Vec<NewDir>> {
     let mut by_unit: BTreeMap<String, NewDir> = BTreeMap::new();
     let mut stmt = conn.prepare_cached(
-        "SELECT s.host, s.unit, s.kind, s.size, s.at, u.state, s.unsyncable FROM workspace_seen s
+        "SELECT s.host, s.unit, s.kind, s.size, s.at, u.state, s.unsyncable, u.removed_by
+        FROM workspace_seen s
         LEFT JOIN workspace_units u ON u.unit = s.unit ORDER BY s.unit, s.host",
     )?;
     let mut rows = stmt.query([])?;
@@ -1194,7 +1440,15 @@ pub fn new_dirs(conn: &Connection, config: &WorkspaceConfig) -> Result<Vec<NewDi
         let host: String = r.get(0)?;
         let unit: String = r.get(1)?;
         let state: Option<String> = r.get(5)?;
-        let reason: Option<String> = r.get(6)?;
+        let mut reason: Option<String> = r.get(6)?;
+        if state.as_deref() == Some("removed") && reason.is_none() {
+            // NOTE: a worktree made anew at the place of one still held elsewhere
+            let by: Option<String> = r.get(7)?;
+            reason = Some(format!(
+                "removed on {}: the copy another machine keeps holds its name",
+                by.unwrap_or_default()
+            ));
+        }
         let state = match state.as_deref() {
             Some("included") if config.selects(&unit) => continue,
             Some("included") => "excluded".to_owned(),
@@ -1222,7 +1476,7 @@ pub fn new_dirs(conn: &Connection, config: &WorkspaceConfig) -> Result<Vec<NewDi
 }
 
 /// Sets a unit's state (`included`, `waiting`, `ignored`); a unit the hub
-/// never saw gets a row.
+/// never saw gets a row, and a removed worktree is no longer one.
 pub fn set_unit_state(conn: &Connection, unit: &str, state: &str, now: i64) -> Result<()> {
     let kind: Option<String> = conn
         .query_row(
@@ -1238,7 +1492,15 @@ pub fn set_unit_state(conn: &Connection, unit: &str, state: &str, now: i64) -> R
         Some(state),
         None,
         now,
-    )
+    )?;
+    // NOTE: the owner's word over a removal: the copies that are left are
+    // the unit's again (`included`) or plain worktrees (`ignored`)
+    conn.execute("DELETE FROM workspace_removed WHERE unit = ?1", [unit])?;
+    conn.execute(
+        "UPDATE workspace_units SET removed_by = NULL, removed_at = NULL WHERE unit = ?1",
+        [unit],
+    )?;
+    Ok(())
 }
 
 /// Records the refs of a unit after a push: `host` → commit for every
@@ -1813,6 +2075,7 @@ fn decide(rows: &[SeenRow], config: &WorkspaceConfig) -> Vec<CoverageUnit> {
         let decision = config.explain(&r.unit);
         let selected = matches!(decision, Decision::Selected { .. } | Decision::ForcedIn);
         let status = match (r.unsyncable.as_deref(), r.state.as_deref()) {
+            (_, Some("removed")) => "removed",
             (Some(_), _) => "unsyncable",
             (None, Some("unsyncable")) => "unsyncable",
             (None, Some("included")) if selected => "travels",
@@ -2376,6 +2639,288 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    fn offered(unit: &str) -> SeenUnit {
+        SeenUnit {
+            kind: UnitKind::Worktree,
+            ..seen_unit(unit, 100, true)
+        }
+    }
+
+    /// A worktree included for navi, with a chain of each of `hosts` on
+    /// the hub.
+    fn travelling(c: &mut Connection, wt: &str, hosts: &[&str]) {
+        save_config(c, &WorkspaceConfig::default(), 1).unwrap();
+        assert!(seen(c, "navi", &[offered(wt)], 2, Travels::BOTH).unwrap());
+        let chains: BTreeMap<String, String> = hosts
+            .iter()
+            .map(|host| ((*host).to_owned(), "a".repeat(40)))
+            .collect();
+        set_refs(c, wt, &chains, "navi", 10, 3).unwrap();
+    }
+
+    /// A worktree a machine says it removed leaves the setup at once and
+    /// is listed as removed while another machine holds a copy: each
+    /// answers "gone" or why its copy stays. Whatever is seen at its
+    /// place meanwhile changes nothing; once nobody holds it, it is
+    /// forgotten and a worktree of that name starts anew.
+    #[test]
+    fn a_removed_worktree_waits_for_every_copy_then_is_forgotten() {
+        let wt = "ts/app/.claude/worktrees/fix";
+        let mut c = conn();
+        travelling(&mut c, wt, &["navi", "flat", "krup"]);
+        let said = |c: &mut Connection, host: &str, what: Leaving| {
+            left(c, host, &[(wt.to_owned(), what)], 9).unwrap()
+        };
+        let kept = || Leaving::Kept("it holds 1 changed file(s)".into());
+
+        // a copy kept of a worktree that travels is no removal
+        assert_eq!(said(&mut c, "flat", kept()), Left::default());
+        assert!(setup(&c).unwrap().units.contains_key(wt));
+
+        // navi removed it: out of the setup, the two others hold a copy
+        let first = said(&mut c, "navi", Leaving::Gone);
+        assert_eq!((first.changed, first.purged.len()), (true, 0));
+        let now = setup(&c).unwrap();
+        assert!(!now.units.contains_key(wt));
+        let removal = &now.removed[wt];
+        assert_eq!((removal.by.as_str(), removal.at), ("navi", 9));
+        assert_eq!(
+            removal.holders,
+            BTreeMap::from([("flat".to_owned(), None), ("krup".to_owned(), None)])
+        );
+        assert_eq!(said(&mut c, "navi", Leaving::Gone), Left::default());
+
+        // flat keeps its copy and says why, once
+        assert!(said(&mut c, "flat", kept()).changed);
+        assert_eq!(said(&mut c, "flat", kept()), Left::default());
+        assert_eq!(
+            setup(&c).unwrap().removed[wt].holders["flat"].as_deref(),
+            Some("it holds 1 changed file(s)")
+        );
+
+        // what the machines see at its place leaves it removed: the kept
+        // copy, and a worktree navi made anew under the name
+        let kept_copy = SeenUnit {
+            unsyncable: Some("removed on navi, kept here: it holds 1 changed file(s)".into()),
+            ..offered(wt)
+        };
+        assert!(!seen(&mut c, "flat", &[kept_copy], 10, Travels::BOTH).unwrap());
+        assert!(!seen(&mut c, "navi", &[offered(wt)], 11, Travels::BOTH).unwrap());
+        assert!(!setup(&c).unwrap().units.contains_key(wt));
+        let listed = new_dirs(&c, &WorkspaceConfig::default()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].state.as_str(), listed[0].hosts.join(",")),
+            ("removed", "flat,navi".to_owned())
+        );
+        assert!(
+            listed[0]
+                .reason
+                .as_deref()
+                .is_some_and(|why| why.starts_with("removed on navi, kept here")),
+            "{:?}",
+            listed[0].reason
+        );
+        let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0).unwrap();
+        assert_eq!(cov.units[0].status, "removed");
+
+        // a conflict open in it goes with it
+        let conflict = ConflictReport {
+            path: "a.txt".into(),
+            kind: "text".into(),
+            ours: "1".repeat(40),
+            theirs: "2".repeat(40),
+            other_host: "navi".into(),
+            at: 11,
+        };
+        reconcile_conflicts(&mut c, "flat", wt, &[conflict], 11).unwrap();
+
+        // krup's copy went, then flat's: forgotten
+        let third = said(&mut c, "krup", Leaving::Gone);
+        assert_eq!((third.changed, third.purged.len()), (true, 0));
+        let last = said(&mut c, "flat", Leaving::Gone);
+        assert_eq!(last.purged, [wt]);
+        assert!(setup(&c).unwrap().removed.is_empty());
+        assert!(units(&c).unwrap().iter().all(|u| u.unit != wt));
+        assert!(!refs(&c).unwrap().contains_key(wt));
+        assert!(conflicts(&c).unwrap().is_empty());
+
+        // the worktree navi made under the name is a unit of its own now
+        assert!(seen(&mut c, "navi", &[offered(wt)], 12, Travels::BOTH).unwrap());
+        assert_eq!(setup(&c).unwrap().units[wt], UnitKind::Worktree);
+        assert!(setup(&c).unwrap().removed.is_empty());
+    }
+
+    /// Only the machines that may hold a copy are waited for: those with
+    /// a chain on the hub and those offering a worktree at its place. A
+    /// removal nobody else holds is forgotten at once, the owner's
+    /// "include" brings a removed worktree back, and a machine that was
+    /// forgotten is not waited for.
+    #[test]
+    fn a_removal_waits_only_for_those_that_may_hold_a_copy() {
+        let wt = "ts/app/.claude/worktrees/fix";
+        let gone = |c: &mut Connection, host: &str| {
+            left(c, host, &[(wt.to_owned(), Leaving::Gone)], 9).unwrap()
+        };
+
+        // nothing pushed, nobody else sees it
+        let mut c = conn();
+        travelling(&mut c, wt, &[]);
+        assert_eq!(gone(&mut c, "navi").purged, [wt]);
+        assert!(units(&c).unwrap().is_empty());
+
+        // a machine that offers a worktree at its place holds one too
+        let mut c = conn();
+        travelling(&mut c, wt, &["navi"]);
+        assert!(!seen(&mut c, "krup", &[offered(wt)], 4, Travels::BOTH).unwrap());
+        let off = SeenUnit {
+            unsyncable: Some("worktree sync is off on this machine".into()),
+            ..offered(wt)
+        };
+        assert!(!seen(&mut c, "flat", &[off], 5, Travels::BOTH).unwrap());
+        assert!(gone(&mut c, "navi").purged.is_empty());
+        assert_eq!(
+            setup(&c).unwrap().removed[wt]
+                .holders
+                .keys()
+                .collect::<Vec<_>>(),
+            ["krup"]
+        );
+
+        // the owner includes it again: the copies that are left travel
+        let include = UnitOp {
+            op: "include".into(),
+            value: None,
+        };
+        assert_eq!(unit_op(&c, wt, &include, 10).unwrap(), Ok(true));
+        let back = setup(&c).unwrap();
+        assert!(back.units.contains_key(wt) && back.removed.is_empty());
+        assert_eq!(gone(&mut c, "krup").purged.len(), 0, "a removal of its own");
+        assert_eq!(setup(&c).unwrap().removed[wt].by, "krup");
+
+        // a machine that was forgotten is not waited for
+        let mut c = conn();
+        travelling(&mut c, wt, &["navi", "krup"]);
+        assert!(gone(&mut c, "navi").purged.is_empty());
+        assert_eq!(forget_holder(&mut c, "flat", 10).unwrap(), Left::default());
+        let forgotten = forget_holder(&mut c, "krup", 11).unwrap();
+        assert_eq!((forgotten.changed, forgotten.purged.len()), (true, 1));
+
+        // a report of anything that is no travelling worktree changes nothing
+        let mut c = conn();
+        travelling(&mut c, wt, &["navi"]);
+        assert!(
+            seen(
+                &mut c,
+                "navi",
+                &[offered(wt), seen_unit("ts/app", 100, true)],
+                4,
+                Travels::BOTH
+            )
+            .unwrap()
+        );
+        for unit in ["ts/app", "ts/none/.claude/worktrees/x", "../x"] {
+            let said = left(&mut c, "navi", &[(unit.to_owned(), Leaving::Gone)], 9).unwrap();
+            assert_eq!(said, Left::default(), "{unit}");
+        }
+        assert_eq!(setup(&c).unwrap().units.len(), 2);
+    }
+
+    /// A worktree made and taken away before anything of it reached the
+    /// hub leaves no row for the other machines to chase; one that was
+    /// pushed stays until its removal is reported.
+    #[test]
+    fn a_worktree_nobody_sees_and_nothing_was_pushed_for_is_dropped() {
+        let (never, pushed) = (
+            "ts/app/.claude/worktrees/never",
+            "ts/app/.claude/worktrees/pushed",
+        );
+        let mut c = conn();
+        save_config(&c, &WorkspaceConfig::default(), 1).unwrap();
+        let both = [offered(never), offered(pushed)];
+        assert!(seen(&mut c, "navi", &both, 2, Travels::BOTH).unwrap());
+        let chain = BTreeMap::from([("navi".to_owned(), "a".repeat(40))]);
+        set_refs(&mut c, pushed, &chain, "navi", 10, 3).unwrap();
+        assert!(!seen(&mut c, "flat", &[offered(never)], 4, Travels::BOTH).unwrap());
+        // navi no longer has either; flat still has the first
+        assert!(!seen(&mut c, "navi", &[], 5, Travels::BOTH).unwrap());
+        assert_eq!(setup(&c).unwrap().units.len(), 2);
+        assert!(
+            seen(&mut c, "flat", &[], 6, Travels::BOTH).unwrap(),
+            "the setup changed"
+        );
+        assert_eq!(
+            setup(&c).unwrap().units.keys().collect::<Vec<_>>(),
+            [pushed]
+        );
+
+        // where the hub's switch is off the rows of worktrees that are gone go too
+        let mut c = conn();
+        save_config(&c, &WorkspaceConfig::default(), 1).unwrap();
+        assert!(!seen(&mut c, "navi", &[offered(never)], 2, Travels::UNITS).unwrap());
+        assert_eq!(units(&c).unwrap().len(), 1);
+        assert!(!seen(&mut c, "navi", &[], 3, Travels::UNITS).unwrap());
+        assert!(units(&c).unwrap().is_empty());
+    }
+
+    /// What the hub kept of a removed worktree goes: its repository, the
+    /// directories that leaves empty, and what each host put into its
+    /// repository's store for it; the store and other worktrees stay.
+    #[test]
+    fn a_removed_worktrees_repository_and_store_refs_are_discarded() {
+        let dir = std::env::temp_dir().join(format!("ccdash-wsdiscard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repos = Repos::open(&dir.join("workspace"), Travels::WORKTREES).unwrap();
+        let store = repos.ensure("work/app").unwrap();
+        let fix = repos.ensure("work/app/.claude/worktrees/fix").unwrap();
+        let other = repos.ensure("work/app/.claude/worktrees/other").unwrap();
+        let alone = repos.ensure("work/lib/.claude/worktrees/fix").unwrap();
+        // NOTE: a ref may name any object: no commit is needed here
+        let blob = git_ok(&["hash-object", "-w", "--stdin"], Some(&store))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let tips = [
+            "refs/sync-tips/navi/store/fix",
+            "refs/sync-tips/flat/store/fix",
+            "refs/sync-tips/navi/store/other",
+            "refs/sync-tips/navi/heads/fix",
+        ];
+        for tip in tips {
+            git_ok(&["update-ref", tip, &blob], Some(&store)).unwrap();
+        }
+        let listed = || -> Vec<String> {
+            git_ok(&["for-each-ref", "--format=%(refname)"], Some(&store))
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        };
+
+        repos.discard("work/app/.claude/worktrees/fix").unwrap();
+        assert!(!fix.exists() && other.exists() && store.exists());
+        assert_eq!(
+            listed(),
+            [
+                "refs/sync-tips/navi/heads/fix",
+                "refs/sync-tips/navi/store/other"
+            ]
+        );
+        // a second time, and for one never pushed: nothing to do
+        repos.discard("work/app/.claude/worktrees/fix").unwrap();
+        repos.discard("work/app/.claude/worktrees/none").unwrap();
+        // the last worktree of a repository without a store: its directories go
+        repos.discard("work/lib/.claude/worktrees/fix").unwrap();
+        assert!(!alone.exists() && !dir.join("workspace/work/lib").exists());
+        assert!(dir.join("workspace/work").is_dir());
+        // anything that is no worktree is refused
+        for no in ["work/app", "work/app/.claude/worktrees", "../x"] {
+            assert!(repos.discard(no).is_err(), "{no}");
+        }
+        assert!(store.exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A worktree's repository borrows its repository's objects, so a

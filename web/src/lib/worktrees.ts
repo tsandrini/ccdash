@@ -1,7 +1,7 @@
 // What the panel derives from a worktree: where it stands, whether it can
 // go, the commands that land its work, and its diff cut into files.
 
-import type { WorktreeView } from './api/types';
+import type { UnitState, WorktreeView } from './api/types';
 
 /** A worktree as a machine reports it; the sessions in it do not matter
  * here. */
@@ -20,6 +20,38 @@ export function standing(w: Worktree): Standing {
 	].filter(Boolean);
 	if (parts.length) return { text: parts.join(' · '), tone: 'default' };
 	return { text: 'nothing of its own', tone: 'secondary' };
+}
+
+export type SyncNote = {
+	/** The unit's state on the machine, for a chip; null when words say it. */
+	state: UnitState | null;
+	text: string;
+	/** What the state leaves unsaid, for a tooltip. */
+	detail: string | null;
+};
+
+/** Where a worktree stands between machines, for its card: how its unit
+ * stands where it travels, where it was removed when this copy is left,
+ * or that it stays on its machine. Null for a worktree that is no unit. */
+export function syncNote(w: Worktree): SyncNote | null {
+	const s = w.sync;
+	if (!s) return null;
+	if (s.removed_on) {
+		// NOTE: no copy of the removed one: another worktree under its name
+		const text = !s.copy
+			? `stays here: a copy of the one removed on ${s.removed_on} holds its name`
+			: s.detail
+				? `removed on ${s.removed_on}, kept here`
+				: `removed on ${s.removed_on}, goes here too`;
+		return { state: null, text, detail: s.copy ? s.detail : null };
+	}
+	if (!s.travels) return { state: null, text: 'stays on this machine', detail: null };
+	if (!s.state) return { state: null, text: 'travels, not in step here yet', detail: null };
+	return {
+		state: s.state,
+		text: s.conflicts ? plural(s.conflicts, 'conflict') : '',
+		detail: s.detail
+	};
 }
 
 /** Nothing is lost with it: its directory is gone, or it holds no

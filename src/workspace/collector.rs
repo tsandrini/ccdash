@@ -8,6 +8,12 @@
 //! hub. Safety nets: a sweep at start, after an overflow and every 30
 //! minutes; a refs refresh every 5 minutes. The setup is cached on disk
 //! for an offline start. See `meta/plans/ccdash-hub/h9.md`.
+//!
+//! A worktree's removal travels: a worktree unit whose registration is
+//! gone from a repository that had it in step is reported as removed;
+//! the hub then lists it as such, and each machine with a copy that was
+//! in step removes it by the rule of `ccdash worktree remove`, between
+//! passes and tool calls, or keeps it and says why.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -51,6 +57,12 @@ const UNWATCHED_EVERY: Duration = Duration::from_secs(30);
 /// Without a root nothing tells of a new worktree: the repositories are
 /// asked this often.
 const WORKTREES_EVERY: Duration = Duration::from_secs(10);
+/// After the link came up, passes wait this long at most for the hub's
+/// setup: the one in hand is the cache's, and a unit may have left it.
+const SETUP_WAIT: Duration = Duration::from_secs(10);
+/// Nothing tells of a worktree's entry going from its repository once
+/// its directory is gone: while one is not here, this often.
+const ABSENT_EVERY: Duration = Duration::from_secs(30);
 /// Every unit's remote refs are fetched this often, against missed pushes.
 const REFRESH_EVERY: Duration = Duration::from_secs(300);
 /// Changed unit states go up at most this often.
@@ -67,6 +79,14 @@ const LAG_RETRY: Duration = Duration::from_secs(15);
 /// missing).
 const TOOL_STALE_MS: i64 = 600_000;
 const WORKERS: usize = 4;
+/// A copy of a worktree removed elsewhere that could not go yet (it
+/// holds work) is tried again this soon, then twice as late each time…
+const LEAVE_FIRST: Duration = Duration::from_secs(15);
+/// …up to this: nothing tells of the work in it being landed, and asking
+/// costs three git calls.
+const LEAVE_MAX: Duration = Duration::from_secs(60);
+/// A removal behind a pass on the same worktree looks again this soon.
+const LEAVE_BEHIND: Duration = Duration::from_millis(500);
 /// Every directory at unit depth is measured again this often (what
 /// travels, what the never-travelling directories keep home).
 const MEASURE_EVERY: Duration = Duration::from_secs(6 * 3600);
@@ -105,6 +125,9 @@ pub enum Cmd {
     },
     /// Create every unit the hub has and this host lacks, now.
     Init,
+    /// A worktree was made or removed on this machine: look at what is
+    /// here again, now.
+    Look,
     /// The state of every unit, for the CLI.
     Status(oneshot::Sender<Value>),
     /// The hub link came up or went down.
@@ -196,6 +219,9 @@ pub struct Settings {
     pub starting: WorkspaceConfig,
     /// The worktrees of sessions are units too (`worktrees.sync`).
     pub worktree_sync: bool,
+    /// Called when the sync made or removed a worktree on this machine:
+    /// what lists this machine's worktrees looks again.
+    pub worktrees_changed: Option<Box<dyn Fn() + Send>>,
 }
 
 /// Starts the scheduler and its workers; unit states go to the hub
@@ -279,10 +305,14 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         setup: cached.unwrap_or_else(|| WorkspaceSetup {
             version: 0,
             config: settings.starting.clone(),
-            units: BTreeMap::new(),
+            ..WorkspaceSetup::default()
         }),
         setup_known: false,
+        setup_wait: None,
         units: BTreeMap::new(),
+        leaving: BTreeMap::new(),
+        at_work: BTreeSet::new(),
+        forgotten: BTreeSet::new(),
         seen: BTreeMap::new(),
         jobs: job_tx,
         in_flight: 0,
@@ -301,6 +331,7 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         pending_sizes: 0,
         seen_dirty: false,
         starting: settings.starting.clone(),
+        worktrees_changed: settings.worktrees_changed,
         last_measure: None,
         passes: 0,
         snapshots: 0,
@@ -411,6 +442,11 @@ enum Job {
         kind: UnitKind,
         action: HeldAction,
         local: Box<Option<Local>>,
+    },
+    /// This machine's copy of a worktree that was removed on another:
+    /// removed too, unless work would be lost with it.
+    Remove {
+        unit: String,
     },
 }
 
@@ -524,6 +560,65 @@ enum Done {
         unit: String,
         result: Result<Option<Local>, String>,
     },
+    /// What was done, or why the copy stays.
+    Remove {
+        unit: String,
+        result: Result<String, String>,
+    },
+}
+
+/// A worktree removed on another machine, as this one stands with it.
+struct Leave {
+    /// The machine it was removed on.
+    by: String,
+    /// A copy that was in step with it is here.
+    copy: bool,
+    /// Why that copy stays, once its removal was refused.
+    kept: Option<String>,
+    /// Its removal may be tried here (this machine syncs worktrees).
+    may_try: bool,
+    running: bool,
+    /// When the removal is tried (again), and the current wait.
+    retry: Instant,
+    backoff: Duration,
+}
+
+impl Leave {
+    /// What the hub is told: nothing of it is here, or the copy stays and
+    /// why; nothing yet while the copy's removal has not been tried.
+    fn status(&self, unit: &str) -> Option<UnitStatus> {
+        let (state, detail) = match (&self.kept, self.copy) {
+            (_, false) => (UnitState::Removed, None),
+            (Some(why), true) => (UnitState::Kept, Some(why.clone())),
+            (None, true) => return None,
+        };
+        Some(UnitStatus {
+            unit: unit.to_owned(),
+            kind: UnitKind::Worktree,
+            state,
+            detail,
+            snapshot: None,
+            files: 0,
+            last_pass: None,
+            failing_since: None,
+            conflicts: Vec::new(),
+            held: None,
+            diverged: Vec::new(),
+            ignored: Vec::new(),
+        })
+    }
+
+    /// Why the copy here does not travel, for the list of what this
+    /// machine sees; none when no copy of it is here.
+    fn left_out(&self) -> Option<String> {
+        self.copy.then(|| match &self.kept {
+            Some(why) => format!("removed on {}, kept here: {why}", self.by),
+            None => format!(
+                "removed on {}: this copy goes when nothing is lost with it",
+                self.by
+            ),
+        })
+    }
 }
 
 /// The scheduler's picture of one unit.
@@ -684,7 +779,18 @@ struct Scheduler {
     setup: WorkspaceSetup,
     /// The hub (or the cache) handed a setup over.
     setup_known: bool,
+    /// The link came up and the hub's setup has not arrived over it yet:
+    /// nothing is dispatched until it has, or until this.
+    setup_wait: Option<Instant>,
     units: BTreeMap<String, Entry>,
+    /// The worktrees removed on another machine that this one holds a
+    /// copy of or has to answer for.
+    leaving: BTreeMap<String, Leave>,
+    /// Units with a job on their directory in flight (a pass, a creation,
+    /// a held action): a removal waits for it.
+    at_work: BTreeSet<String>,
+    /// Removed worktrees whose records here were dropped already.
+    forgotten: BTreeSet<String>,
     /// Directories at unit depth found here, with their size once known.
     seen: BTreeMap<String, Seen>,
     jobs: Sender<Job>,
@@ -707,6 +813,8 @@ struct Scheduler {
     /// The collector config's starting configuration, offered to a hub
     /// without one.
     starting: WorkspaceConfig,
+    /// Tells whoever lists this machine's worktrees that one came or went.
+    worktrees_changed: Option<Box<dyn Fn() + Send>>,
     /// When every seen directory was last measured.
     last_measure: Option<Instant>,
     passes: u64,
@@ -752,6 +860,14 @@ impl Scheduler {
                 wait = wait.min(at.saturating_duration_since(now));
             }
         }
+        for l in self.leaving.values() {
+            if l.copy && l.may_try && !l.running {
+                wait = wait.min(l.retry.saturating_duration_since(now));
+            }
+        }
+        if let Some(until) = self.setup_wait {
+            wait = wait.min(until.saturating_duration_since(now));
+        }
         if !self.changed.is_empty() {
             wait = wait.min(REPORT_EVERY.saturating_sub(now.duration_since(self.last_report)));
         }
@@ -761,6 +877,10 @@ impl Scheduler {
     /// Timers, dispatch, reports.
     fn tick(&mut self) {
         let now = Instant::now();
+        // NOTE: a hub that sends no setup: on with what the cache holds
+        if self.setup_wait.is_some_and(|until| now >= until) {
+            self.setup_wait = None;
+        }
         if now.duration_since(self.last_sweep) >= self.sweep_every {
             self.sweep_due = true;
             self.discover_due = true;
@@ -768,6 +888,14 @@ impl Scheduler {
         // NOTE: no root, no watch above the units: a new worktree is found by asking
         if self.shared.layout.root.is_none()
             && now.duration_since(self.last_discover) >= WORKTREES_EVERY
+        {
+            self.discover_due = true;
+        }
+        if now.duration_since(self.last_discover) >= ABSENT_EVERY
+            && self
+                .units
+                .values()
+                .any(|e| e.kind == UnitKind::Worktree && e.included && !e.present && !e.creating)
         {
             self.discover_due = true;
         }
@@ -810,6 +938,7 @@ impl Scheduler {
             }
         }
         self.dispatch();
+        self.dispatch_removals();
         if !self.changed.is_empty() && now.duration_since(self.last_report) >= REPORT_EVERY {
             self.report(false);
         }
@@ -828,7 +957,7 @@ impl Scheduler {
         // NOTE: every pass talks to the hub; while the link is down 226 units
         // retrying made 2,000 DNS lookups a minute and pihole refused the host.
         // Due units wait, the reconnect marks them all due again.
-        if !self.connected {
+        if !self.connected || self.awaits_setup() {
             return;
         }
         let now = Instant::now();
@@ -849,6 +978,7 @@ impl Scheduler {
                 info!("workspace {id}: {action:?} of the held snapshot");
                 e.running = true;
                 self.in_flight += 1;
+                self.at_work.insert(id.clone());
                 let _ = self.jobs.send(Job::Held {
                     unit: id.clone(),
                     kind: e.kind,
@@ -900,7 +1030,50 @@ impl Scheduler {
             e.due_fetch = false;
             e.due_apply = false;
             self.in_flight += 1;
+            self.at_work.insert(id.clone());
             let _ = self.jobs.send(Job::Pass(Box::new(job)));
+        }
+    }
+
+    /// Whether the hub's setup is still to come over the link that just
+    /// came up: until then the units in hand may be the cache's, and one
+    /// of them may have been removed or left out meanwhile.
+    fn awaits_setup(&self) -> bool {
+        self.setup_wait.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Hands the copies of worktrees removed elsewhere to a worker, each
+    /// once nothing else is at work in it: no pass, no creation, no tool
+    /// call of a session in flight.
+    fn dispatch_removals(&mut self) {
+        if !self.connected || self.awaits_setup() {
+            return;
+        }
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .leaving
+            .iter()
+            .filter(|(_, l)| l.copy && l.may_try && !l.running && now >= l.retry)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            let dir = self.shared.layout.unit_dir(&id);
+            let waits = if self.at_work.contains(&id) {
+                Some(LEAVE_BEHIND)
+            } else {
+                // NOTE: as an apply waits: a session is writing there
+                self.shared.busy.covers(&dir, now_ms()).map(|_| SOON)
+            };
+            let Some(l) = self.leaving.get_mut(&id) else {
+                continue;
+            };
+            match waits {
+                Some(wait) => l.retry = now + wait,
+                None => {
+                    l.running = true;
+                    let _ = self.jobs.send(Job::Remove { unit: id });
+                }
+            }
         }
     }
 
@@ -1023,11 +1196,13 @@ impl Scheduler {
                 }
                 self.discover_due = true;
             }
+            Cmd::Look => self.discover_due = true,
             Cmd::Status(reply) => {
                 let _ = reply.send(self.status_json());
             }
             Cmd::Connected(up) => {
                 self.connected = up;
+                self.setup_wait = up.then(|| Instant::now() + SETUP_WAIT);
                 if up {
                     // NOTE: the link reconnected: the hub may have moved
                     self.shared.git.forget_hub_address();
@@ -1090,9 +1265,16 @@ impl Scheduler {
         // that comes back (included again) can leave it as it was
         let fresh = setup.version != self.setup.version
             || setup.units != self.setup.units
+            || setup.removed != self.setup.removed
             || !self.setup_known;
+        // NOTE: a worktree made at the place of a removed one is offered
+        // again once that one is forgotten: the hub decides on what it is told
+        if setup.removed != self.setup.removed {
+            self.seen_dirty = true;
+        }
         self.setup = setup;
         self.setup_known = true;
+        self.setup_wait = None;
         write_setup(&self.shared.layout.state, &self.setup);
         if let Err(e) = Git::prepare(
             &self.shared.layout.state,
@@ -1188,6 +1370,8 @@ impl Scheduler {
         if !self.setup_known {
             return;
         }
+        self.leaving
+            .retain(|id, _| self.setup.removed.contains_key(id));
         self.discover_worktrees(&mut present);
         let included: Vec<(String, UnitKind)> = self
             .setup
@@ -1312,19 +1496,10 @@ impl Scheduler {
             }
             let retry_passed = e.retry.is_none_or(|(at, _)| Instant::now() >= at);
             if !is_here && e.kind == UnitKind::Worktree {
-                // NOTE: one that was here and is gone was removed here: it is
-                // not made again; one never here waits for its repository
-                let base = units::worktree_of(&id).map_or("", |(base, _)| base);
-                let why = if e.adopted {
-                    Some("removed on this machine".to_owned())
-                } else if self.shared.layout.unit_dir(base).join(".git").exists() {
-                    None
-                } else {
-                    Some(format!("waiting: no checkout of {base} on this machine"))
-                };
-                if let Some(why) = why {
-                    if e.detail.as_ref() != Some(&why) {
-                        e.state = UnitState::Missing;
+                let site = self.shared.layout.site(&id, UnitKind::Worktree);
+                if let Some((state, why)) = absent_worktree(&site, &id) {
+                    if e.state != state || e.detail.as_ref() != Some(&why) {
+                        e.state = state;
                         e.detail = Some(why);
                         self.changed.insert(id.clone());
                     }
@@ -1340,6 +1515,7 @@ impl Scheduler {
                     if let Some(e) = self.units.get_mut(&id) {
                         e.creating = true;
                     }
+                    self.at_work.insert(id.clone());
                     let _ = self.jobs.send(Job::Create {
                         unit: id.clone(),
                         kind,
@@ -1348,6 +1524,95 @@ impl Scheduler {
                 }
             }
         }
+        self.discover_leaving(&present);
+    }
+
+    /// Where this machine stands with each worktree that was removed on
+    /// another: a copy that was in step here is to go (`dispatch_removals`),
+    /// anything else is not that worktree's, and the hub hears "nothing of
+    /// it here" while it lists this machine as holding one. What this
+    /// machine kept of a removed worktree that is no longer here is
+    /// forgotten, so one made anew under its name starts clean.
+    fn discover_leaving(&mut self, present: &BTreeSet<String>) {
+        let removed = self.setup.removed.clone();
+        self.forgotten.retain(|id| removed.contains_key(id));
+        for (id, removal) in &removed {
+            let site = self.shared.layout.site(id, UnitKind::Worktree);
+            let main = site.repository();
+            let synced = match (&main, site.name()) {
+                (Some(main), Some(name)) => units::was_synced(&main.git_dir, name),
+                _ => false,
+            };
+            let here = present.contains(id);
+            let copy = here && synced;
+            if !here && !self.at_work.contains(id) && self.forgotten.insert(id.clone()) {
+                self.forget_unit(id);
+            }
+            let holds = removal.holders.contains_key(&self.shared.host);
+            if !copy && !holds {
+                if self.leaving.remove(id).is_some() {
+                    self.kept_note(id);
+                }
+                continue;
+            }
+            let may_try = self.shared.worktree_sync;
+            let was = self.leaving.get(id).map(|l| (l.copy, l.kept.clone()));
+            let l = self.leaving.entry(id.clone()).or_insert_with(|| Leave {
+                by: removal.by.clone(),
+                copy,
+                kept: None,
+                may_try,
+                running: false,
+                retry: Instant::now(),
+                backoff: LEAVE_FIRST,
+            });
+            l.by.clone_from(&removal.by);
+            l.copy = copy;
+            if !copy {
+                l.kept = None;
+            } else if !may_try {
+                l.kept = Some("worktree sync is off on this machine".to_owned());
+            }
+            if was != Some((l.copy, l.kept.clone())) {
+                self.changed.insert(id.clone());
+                self.kept_note(id);
+            }
+        }
+    }
+
+    /// Says in the list of what this machine sees why the worktree `id`
+    /// stays here, where it is a copy of one removed elsewhere.
+    fn kept_note(&mut self, id: &str) {
+        if !self.shared.worktree_sync {
+            return;
+        }
+        let why = self.leaving.get(id).and_then(Leave::left_out);
+        if let Some(seen) = self.seen.get_mut(id)
+            && seen.kind == UnitKind::Worktree
+            && seen.unsyncable != why
+        {
+            seen.unsyncable = why;
+            self.seen_dirty = true;
+        }
+    }
+
+    /// Drops what this machine kept of a worktree that is no longer here:
+    /// its records, its scratch files, its watches, and the note that
+    /// this checkout had it in step.
+    fn forget_unit(&mut self, id: &str) {
+        let site = self.shared.layout.site(id, UnitKind::Worktree);
+        if let (Some(main), Some(name)) = (site.repository(), site.name()) {
+            units::forget_synced(&main.git_dir, name);
+        }
+        if let Some(reg) = &self.shared.registry {
+            reg.forget(id);
+        }
+        if site.scratch.exists() {
+            let _ = fs::remove_dir_all(&site.scratch);
+        }
+        if let Err(e) = self.db.forget(id) {
+            warn!("workspace db: {e:#}");
+        }
     }
 
     fn done(&mut self, done: Done) {
@@ -1355,6 +1620,7 @@ impl Scheduler {
             Done::Pass { unit, result } => {
                 let result = *result;
                 self.in_flight = self.in_flight.saturating_sub(1);
+                self.at_work.remove(&unit);
                 self.passes += 1;
                 if result.error.is_some() {
                     self.failures += 1;
@@ -1368,6 +1634,14 @@ impl Scheduler {
                     && e.local.as_ref().is_none_or(|l| l.commit != local.commit)
                 {
                     self.snapshots += 1;
+                    // NOTE: a copy kept for commits its base checkout lacked
+                    // may go now that the repository moved
+                    for (id, l) in &mut self.leaving {
+                        if units::worktree_of(id).is_some_and(|(base, _)| base == unit) {
+                            l.retry = Instant::now();
+                            l.backoff = LEAVE_FIRST;
+                        }
+                    }
                 }
                 if result.missing {
                     e.present = false;
@@ -1526,7 +1800,10 @@ impl Scheduler {
                 }
             }
             Done::Create { unit, result } => {
+                self.at_work.remove(&unit);
                 let Some(e) = self.units.get_mut(&unit) else {
+                    // NOTE: it left the setup meanwhile; removed elsewhere, it goes again
+                    self.discover_due = true;
                     return;
                 };
                 e.creating = false;
@@ -1534,6 +1811,10 @@ impl Scheduler {
                     Ok(Made::Done(done)) => {
                         let (local, merged) = *done;
                         info!("workspace: created {unit} from the hub");
+                        if let (UnitKind::Worktree, Some(tell)) = (e.kind, &self.worktrees_changed)
+                        {
+                            tell();
+                        }
                         // NOTE: units nested under this one may be created now
                         self.discover_due = true;
                         e.present = true;
@@ -1614,6 +1895,7 @@ impl Scheduler {
             }
             Done::Held { unit, result } => {
                 self.in_flight = self.in_flight.saturating_sub(1);
+                self.at_work.remove(&unit);
                 let Some(e) = self.units.get_mut(&unit) else {
                     return;
                 };
@@ -1640,6 +1922,36 @@ impl Scheduler {
                         e.detail = Some(error);
                     }
                 }
+                self.changed.insert(unit);
+            }
+            Done::Remove { unit, result } => {
+                let Some(l) = self.leaving.get_mut(&unit) else {
+                    self.discover_due = true;
+                    return;
+                };
+                l.running = false;
+                match result {
+                    Ok(done) => {
+                        info!("workspace {unit}: {done}, as it was on {}", l.by);
+                        l.copy = false;
+                        l.kept = None;
+                        if let Some(tell) = &self.worktrees_changed {
+                            tell();
+                        }
+                        self.forget_unit(&unit);
+                        // NOTE: the list of what is seen here follows
+                        self.discover_due = true;
+                    }
+                    Err(why) => {
+                        if l.kept.as_ref() != Some(&why) {
+                            info!("workspace {unit}: removed on {}, kept here: {why}", l.by);
+                        }
+                        l.kept = Some(why);
+                        l.retry = Instant::now() + l.backoff;
+                        l.backoff = (l.backoff * 2).min(LEAVE_MAX);
+                    }
+                }
+                self.kept_note(&unit);
                 self.changed.insert(unit);
             }
         }
@@ -1690,15 +2002,36 @@ impl Scheduler {
                     && dir.join(".git").exists()
                     && let Some(name) = dir.file_name().and_then(|n| n.to_str())
                 {
-                    here.insert(format!("{base}/{}/{name}", units::WORKTREES));
+                    let id = format!("{base}/{}/{name}", units::WORKTREES);
+                    // NOTE: one being made from the hub is not here yet: seen
+                    // half-made it would be offered, and stay so if it fails
+                    if !self.units.get(&id).is_some_and(|e| e.creating) {
+                        here.insert(id);
+                    }
+                }
+            }
+            // NOTE: a note of a worktree the hub no longer lists, travelling
+            // or removed, says nothing: whatever is at its place is new
+            for name in units::synced(&git_dir) {
+                let id = format!("{base}/{}/{name}", units::WORKTREES);
+                if self.setup.units.contains_key(&id) || self.setup.removed.contains_key(&id) {
+                    continue;
+                }
+                if here.contains(&id) {
+                    units::forget_synced(&git_dir, &name);
+                } else {
+                    self.forget_unit(&id);
                 }
             }
         }
-        let unsyncable =
+        let off =
             (!self.shared.worktree_sync).then(|| "worktree sync is off on this machine".to_owned());
         for id in &here {
             present.insert(id.clone());
             let selected = self.setup.config.selects(id);
+            let unsyncable = off
+                .clone()
+                .or_else(|| self.leaving.get(id).and_then(Leave::left_out));
             let entry = self.seen.entry(id.clone()).or_default();
             if entry.kind != UnitKind::Worktree
                 || entry.selected != selected
@@ -1830,6 +2163,7 @@ impl Scheduler {
             "status": self.overall(),
             "units": units,
             "new": self.seen.iter().filter(|(id, _)| !self.units.contains_key(*id)).map(|(id, s)| json!({"unit": id, "kind": s.kind, "size": s.size, "selected": s.selected, "excluded": s.excluded, "unsyncable": s.unsyncable})).collect::<Vec<_>>(),
+            "removed": self.setup.removed.iter().map(|(id, r)| json!({"unit": id, "by": r.by, "at": r.at, "holders": r.holders, "here": self.leaving.get(id).map(|l| json!({"copy": l.copy, "kept": l.kept}))})).collect::<Vec<_>>(),
             "cost": self.cost(),
         })
     }
@@ -1878,13 +2212,20 @@ impl Scheduler {
 
     fn report(&mut self, full: bool) {
         let ids: Vec<String> = if full {
-            self.units.keys().cloned().collect()
+            self.units
+                .keys()
+                .chain(self.leaving.keys())
+                .cloned()
+                .collect()
         } else {
             self.changed.iter().cloned().collect()
         };
         let units: Vec<UnitStatus> = ids
             .iter()
-            .filter_map(|id| self.units.get(id).map(|e| e.status(id)))
+            .filter_map(|id| match self.units.get(id) {
+                Some(e) => Some(e.status(id)),
+                None => self.leaving.get(id).and_then(|l| l.status(id)),
+            })
             .collect();
         let _ = self.hub.send(ToHub::Workspace {
             status: self.overall(),
@@ -1913,6 +2254,36 @@ impl Scheduler {
             .collect();
         let _ = self.hub.send(ToHub::WorkspaceUnits { units });
     }
+}
+
+/// How a worktree unit whose directory is not on this machine stands,
+/// with the words for it; none when it is to be made from the hub (this
+/// checkout of its repository never had it in step).
+///
+/// It was removed here when the repository no longer lists it and this
+/// very checkout had it: the hub then tells the other machines. A
+/// directory that merely vanished (git still lists the worktree) removes
+/// nothing anywhere and is not made again either. Without a checkout of
+/// its repository it waits.
+fn absent_worktree(site: &Site, id: &str) -> Option<(UnitState, String)> {
+    let (Some(main), Some(name)) = (site.repository(), site.name()) else {
+        let base = units::worktree_of(id).map_or("", |(base, _)| base);
+        return Some((
+            UnitState::Missing,
+            format!("waiting: no checkout of {base} on this machine"),
+        ));
+    };
+    if !units::was_synced(&main.git_dir, name) {
+        return None;
+    }
+    Some(if units::registered(&main.git_dir, &site.dir) {
+        (
+            UnitState::Missing,
+            "its directory is gone from this machine, git still lists the worktree".to_owned(),
+        )
+    } else {
+        (UnitState::Removed, "removed on this machine".to_owned())
+    })
 }
 
 /// Runs jobs until the queue closes.
@@ -2015,6 +2386,10 @@ fn worker(shared: &Shared, rx: &Arc<Mutex<Receiver<Job>>>, tx: &Sender<Msg>) {
                     .map_err(|e| format!("{e:#}"));
                 Done::Held { unit, result }
             }
+            Job::Remove { unit } => Done::Remove {
+                result: remove(shared, &unit).map_err(|e| format!("{e:#}")),
+                unit,
+            },
         };
         shared
             .own_cpu_ms
@@ -2443,6 +2818,9 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
     res.local = local.clone();
     res.pushed = pushed.clone();
     res.remotes = remotes_now.clone();
+    if job.kind == UnitKind::Worktree && local.is_some() {
+        note_synced(&site);
+    }
 
     // NOTE: a resync also adds what the others' snapshots carry and this copy
     // lacks: snapshots applied before remotes travelled, or an add that failed
@@ -2746,7 +3124,7 @@ fn create(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<
     // NOTE: a half-made repository would be snapshotted as the unit's state next
     if result.is_err() && fresh && !site.has_files() {
         match kind {
-            UnitKind::Worktree => site.discard_worktree(&shared.git),
+            UnitKind::Worktree => site.discard_worktree(),
             UnitKind::Git => {
                 let _ = fs::remove_dir_all(&site.dir);
             }
@@ -2756,16 +3134,53 @@ fn create(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<
             }
         }
     }
-    if kind == UnitKind::Worktree
-        && matches!(result, Ok(Made::Done(_)))
-        && let (Some(runtime), Some(base)) = (&shared.runtime, site.dir.ancestors().nth(3))
-    {
-        // what a worktree made here by `ccdash worktree new` gets
-        for line in runtime.block_on(crate::worktrees::door::set_up(base, &site.dir)) {
-            info!("workspace {unit}: {line}");
+    if kind == UnitKind::Worktree && matches!(result, Ok(Made::Done(_))) {
+        note_synced(&site);
+        if let (Some(runtime), Some(base)) = (&shared.runtime, site.base()) {
+            // what a worktree made here by `ccdash worktree new` gets
+            for line in runtime.block_on(crate::worktrees::door::set_up(base, &site.dir)) {
+                info!("workspace {unit}: {line}");
+            }
         }
     }
     result
+}
+
+/// Notes in the worktree's repository that this checkout had it in step
+/// with the hub: what tells its removal here from a repository that was
+/// cloned anew.
+fn note_synced(site: &Site) {
+    if let (Some(main), Some(name)) = (site.repository(), site.name()) {
+        units::note_synced(&main.git_dir, name);
+    }
+}
+
+/// Removes this machine's copy of a worktree that was removed on another,
+/// by the rule of `ccdash worktree remove` without `--discard`: the
+/// worktree, and its branch when that is the task's own and merged.
+/// Returns what was done.
+///
+/// # Errors
+///
+/// The copy holds uncommitted files or commits its base checkout lacks
+/// (it stays, the error says what it holds), the repository has no
+/// checkout here, or git refuses.
+fn remove(shared: &Shared, unit: &str) -> Result<String> {
+    let site = shared.layout.site(unit, UnitKind::Worktree);
+    let (Some(main), Some(name)) = (site.repository(), site.name()) else {
+        bail!("its repository has no checkout on this machine");
+    };
+    let runtime = shared
+        .runtime
+        .as_ref()
+        .context("nothing to run the removal on")?;
+    let done = runtime.block_on(crate::worktrees::door::remove_at(
+        &main.work_tree,
+        &site.dir,
+        false,
+    ))?;
+    units::forget_synced(&main.git_dir, name);
+    Ok(done)
 }
 
 fn create_in(shared: &Shared, unit: &str, site: &Site, rules: &Rules) -> Result<Made> {
@@ -3014,6 +3429,23 @@ impl Db {
         })
     }
 
+    /// Drops everything kept of `unit`.
+    fn forget(&mut self, unit: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (table, key) in [
+            ("units", "id"),
+            ("merged", "unit"),
+            ("conflicts", "unit"),
+            ("held", "unit"),
+            ("lagging", "unit"),
+            ("adopt", "unit"),
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE {key} = ?1"), [unit])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn save(&mut self, unit: &str, e: &Entry) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -3168,7 +3600,92 @@ mod tests {
         assert_eq!(saved.conflicts.len(), 1);
         assert_eq!(saved.held.unwrap().added, 3000);
         assert!(!db.load("none").unwrap().adopted);
+        db.forget("a/b").unwrap();
+        let gone = db.load("a/b").unwrap();
+        assert!(!gone.adopted && gone.pushed.is_none() && gone.merged.is_empty());
+        assert!(gone.conflicts.is_empty() && gone.held.is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A worktree unit that is not here was removed here only when the
+    /// repository no longer lists it and this checkout had it in step; a
+    /// vanished directory, a repository cloned anew and a missing
+    /// repository each say something else.
+    #[test]
+    fn a_worktree_gone_from_here_is_removed_only_when_this_checkout_had_it() {
+        let root = std::env::temp_dir().join(format!("ccdash-wsabsent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let layout = Layout::rooted(root.join("w"), root.join("state"));
+        let id = "b/app/.claude/worktrees/fix";
+        let site = layout.site(id, UnitKind::Worktree);
+        let state = |site: &Site| absent_worktree(site, id).map(|(state, _)| state);
+
+        // no checkout of the repository
+        let (_, why) = absent_worktree(&site, id).unwrap();
+        assert_eq!(why, "waiting: no checkout of b/app on this machine");
+
+        // a checkout that never had it: to be made from the hub
+        let git_dir = root.join("w/b/app/.git");
+        fs::create_dir_all(&git_dir).unwrap();
+        assert_eq!(state(&site), None);
+
+        // it was in step here and git still lists it: only its directory went
+        let admin = git_dir.join("worktrees/fix");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", site.dir.join(".git").display()),
+        )
+        .unwrap();
+        units::note_synced(&git_dir, "fix");
+        assert_eq!(state(&site), Some(UnitState::Missing));
+
+        // git no longer lists it: removed here
+        fs::remove_dir_all(&admin).unwrap();
+        let (removed, why) = absent_worktree(&site, id).unwrap();
+        assert_eq!(
+            (removed, why.as_str()),
+            (UnitState::Removed, "removed on this machine")
+        );
+
+        // the repository cloned anew has no note of it: made again
+        fs::remove_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&git_dir).unwrap();
+        assert_eq!(state(&site), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_leaving_worktree_says_gone_or_why_it_stays() {
+        let mut leave = Leave {
+            by: "navi".into(),
+            copy: true,
+            kept: None,
+            may_try: true,
+            running: false,
+            retry: Instant::now(),
+            backoff: LEAVE_FIRST,
+        };
+        let unit = "b/app/.claude/worktrees/fix";
+        assert!(leave.status(unit).is_none(), "not tried yet: no answer");
+        assert!(leave.left_out().unwrap().starts_with("removed on navi: "));
+        leave.kept = Some("it holds 1 changed file(s)".into());
+        let said = leave.status(unit).unwrap();
+        assert_eq!(
+            (said.state, said.kind, said.detail.as_deref()),
+            (
+                UnitState::Kept,
+                UnitKind::Worktree,
+                Some("it holds 1 changed file(s)")
+            )
+        );
+        assert_eq!(
+            leave.left_out().as_deref(),
+            Some("removed on navi, kept here: it holds 1 changed file(s)")
+        );
+        leave.copy = false;
+        assert_eq!(leave.status(unit).unwrap().state, UnitState::Removed);
+        assert_eq!(leave.left_out(), None);
     }
 
     #[test]

@@ -184,9 +184,10 @@ pub struct HubWorkspace {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HubWorktrees {
-    /// Worktrees travel as units of the workspace sync: the hub takes
-    /// those the machines offer into the setup and keeps a repository for
-    /// each. Needs `workspace.enable`.
+    /// Worktrees travel as units of their own, with `workspace.enable`
+    /// or without it: the hub takes those the machines offer into the
+    /// setup, keeps a repository for each, and tells the others of one
+    /// that was removed on a machine.
     pub sync: bool,
 }
 
@@ -690,8 +691,10 @@ pub struct Worktrees {
     /// How often the repositories are looked at.
     pub interval_secs: u64,
     /// The worktrees of sessions (`<repository>/.claude/worktrees/<name>`)
-    /// travel between the machines as units of the workspace sync. Needs
-    /// `workspace.enable`, and the hub's `worktrees.sync`.
+    /// travel between the machines through the hub, with
+    /// `workspace.enable` or without it; one removed on another machine
+    /// is removed here too when nothing is lost with it. Needs the hub's
+    /// `worktrees.sync`.
     pub sync: bool,
 }
 

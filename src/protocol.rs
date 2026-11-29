@@ -24,6 +24,8 @@ use crate::{
     worktrees::{Worktree, WorktreeAsk, changes::Changes},
 };
 
+/// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
+/// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
 /// `WorkspaceSetup`, `WorkspaceUnits` and `Workspace`).
 /// 21: what a worktree holds and its removal, asked from the panel
@@ -58,7 +60,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -798,6 +800,29 @@ mod tests {
         .unwrap();
         assert!(
             matches!(setup, ToCollector::WorkspaceSetup { ref setup } if setup.version == 3 && setup.config.depth == 2)
+        );
+        assert!(
+            matches!(setup, ToCollector::WorkspaceSetup { ref setup } if setup.removed.is_empty()),
+            "a setup without removed worktrees still reads"
+        );
+        let removed: ToCollector = serde_json::from_str(
+            r#"{"type":"workspace_setup","setup":{"version":4,"config":{},"units":{},"removed":{"a/b/.claude/worktrees/fix":{"by":"navi","at":5,"holders":{"flat":null,"krup":"it holds 1 changed file(s)"}}}}}"#,
+        )
+        .unwrap();
+        let ToCollector::WorkspaceSetup { setup } = removed else {
+            panic!("not a setup");
+        };
+        let gone = &setup.removed["a/b/.claude/worktrees/fix"];
+        assert_eq!((gone.by.as_str(), gone.at), ("navi", 5));
+        assert_eq!(gone.holders["flat"], None);
+        assert!(gone.holders["krup"].is_some());
+        assert_eq!(
+            serde_json::to_string(&[
+                crate::workspace::UnitState::Removed,
+                crate::workspace::UnitState::Kept
+            ])
+            .unwrap(),
+            r#"["removed","kept"]"#
         );
         let changed: ToCollector = serde_json::from_str(
             r#"{"type":"workspace_changed","unit":"a/b","host":"navi","version":7}"#,

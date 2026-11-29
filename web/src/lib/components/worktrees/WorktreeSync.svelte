@@ -1,12 +1,15 @@
 <script lang="ts">
 	// A worktree's place in the sync through the hub: whether it travels,
-	// where every machine stands with it, and its conflicts. The rest of a
+	// where every machine stands with it, its conflicts, and, once it was
+	// removed on a machine, which copies are left and why. The rest of a
 	// travelling worktree (history, held snapshots, overrides) is on its
 	// unit's page.
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchWorkspace, type WorkspaceView } from '#lib/api/index.js';
+	import { fetchWorkspace, workspaceUnitOp, type WorkspaceView } from '#lib/api/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import StateChip from '#lib/components/workspace/StateChip.svelte';
 	import WsConflicts from '#lib/components/workspace/WsConflicts.svelte';
+	import { fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { short, unitHref } from '#lib/workspace.js';
 
@@ -22,6 +25,22 @@
 
 	let view = $state<WorkspaceView | null>(null);
 	let error = $state('');
+	let busy = $state(false);
+
+	/** The copies that are left travel again, and the machine that removed
+	 * it gets it back. */
+	async function bringBack() {
+		if (!unit) return;
+		busy = true;
+		try {
+			await workspaceUnitOp(unit, { op: 'include', host: null, value: null });
+			await load();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
 
 	async function load() {
 		try {
@@ -42,6 +61,10 @@
 
 	const row = $derived(view?.units.find((u) => u.unit === unit) ?? null);
 	const leftOut = $derived(view?.new_dirs.find((n) => n.unit === unit) ?? null);
+	const gone = $derived((unit && view?.removed[unit]) || null);
+	const holders = $derived(Object.entries(gone?.holders ?? {}));
+	/** This machine's worktree is a copy of the removed one. */
+	const copy = $derived(holders.some(([name]) => name === host));
 	const conflicts = $derived(view?.conflicts.filter((c) => c.unit === unit) ?? []);
 	const held = $derived(view?.held.filter((h) => h.unit === unit) ?? []);
 	const hosts = $derived(view?.hosts.filter((h) => h.status) ?? []);
@@ -98,6 +121,39 @@
 		{#if conflicts.length}
 			<WsConflicts {conflicts} onchange={load} compact />
 		{/if}
+	{:else if gone}
+		<p class="text-sm" data-testid="worktree-removed">
+			{#if copy}
+				Removed on <span class="font-medium">{gone.by}</span>
+				{fmtStamp(gone.at)}. The copy on {host} goes too once nothing is lost with it.
+			{:else}
+				A worktree of this name was removed on <span class="font-medium">{gone.by}</span>
+				{fmtStamp(gone.at)} and a copy of it is left elsewhere: this one stays on {host} until that copy
+				is gone.
+			{/if}
+		</p>
+		<ul class="flex flex-col gap-1.5">
+			{#each holders as [name, why] (name)}
+				<li class="flex flex-col gap-0.5 rounded-md border px-2.5 py-1.5">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-sm font-medium">{name}</span>
+						{#if name === host}<span class="text-xs text-muted-foreground">this one</span>{/if}
+						{#if why}
+							<StateChip state="kept" />
+						{:else}
+							<span class="text-xs text-muted-foreground">has not let go of its copy yet</span>
+						{/if}
+					</div>
+					{#if why}<div class="text-xs text-muted-foreground">Kept: {why}</div>{/if}
+				</li>
+			{/each}
+		</ul>
+		<div class="flex flex-wrap items-center gap-2">
+			<Button size="xs" variant="outline" disabled={busy} onclick={bringBack}>Bring it back</Button>
+			<span class="text-xs text-muted-foreground">
+				The copies that are left travel again, and {gone.by} gets the worktree back.
+			</span>
+		</div>
 	{:else if leftOut}
 		<p class="text-sm text-muted-foreground">
 			It stays where it is: {leftOut.reason ?? LEFT_OUT[leftOut.state] ?? leftOut.state}.

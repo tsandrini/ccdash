@@ -71,6 +71,10 @@ Otherwise it stays and the answer says what it holds.
 command refuses it inside a Claude Code session, and the plugin's
 `worktree_remove` has no such option.
 
+Where worktrees travel between your machines, so does the removal: the
+copies on the other machines go too, each once nothing is lost with it
+([section 8.1](#81-removing-one-that-travels)).
+
 ## 3. Reviewing and landing
 
 A worktree's name in the panel opens its page:
@@ -119,6 +123,7 @@ For each worktree the panel shows:
 | `changed 2h ago`, the size      | its newest uncommitted file, the bytes on disk with dependencies and builds |
 | `locked`                        | locked against removal; a running Claude Code session holds such a lock     |
 | `Made for …`                    | the session that had it made through ccdash                                 |
+| `Between machines …`            | where it stands in the sync, where worktrees travel (section 8)             |
 | `<machine> is offline, as of …` | the machine's last report, kept while it is away                            |
 
 ## 5. Where it shows
@@ -132,8 +137,8 @@ For each worktree the panel shows:
   project, History and Analytics.
 
 The list follows the machines: a collector looks again every half minute,
-at once after `ccdash worktree` or a tool made or removed one, and tells
-the hub when something changed.
+at once after `ccdash worktree`, a tool or the sync made or removed one,
+and tells the hub when something changed.
 
 ## 6. Sessions and claims
 
@@ -204,11 +209,15 @@ It works in two settings:
   every worktree after the first adds only what is new in it. A new
   worktree is found within ten seconds.
 
-A worktree's page (section 3) has a part **Between machines** while
-`worktrees.sync` is on on the hub: where the worktree stands on every
-machine (in step, behind, waiting for a checkout, removed there), its
-conflicts with **Keep mine** and **Take theirs**, and, for one that does
-not travel, why. The rest (history, held snapshots, pausing) is on its
+A worktree's card says where it stands **between machines**: its state
+on that machine (`in step`, `sending`, `receiving`, `conflict`, …),
+`stays on this machine` for one that does not travel, or
+`removed on <machine>, kept here` (section 8.1). Its page (section 3) has
+the part **Between machines** while `worktrees.sync` is on on the hub:
+where the worktree stands on every machine (in step, behind, waiting for
+a checkout), its conflicts with **Keep mine** and **Take theirs**, for
+one that does not travel, why, and for one that was removed, the copies
+that are left. The rest (history, held snapshots, pausing) is on its
 unit's page under Workspace.
 
 What does not travel: dependencies and build output (the directories the
@@ -217,9 +226,40 @@ worktree on another machine gets what `ccdash worktree new` gives one,
 the ignored files of that machine's base checkout and direnv where it is
 allowed there.
 
-Limits today: a worktree removed on one machine stays on the others
-(there it is yours to remove), and is not made again where it was
-removed; a worktree is not put on a branch that another checkout of the
-repository has on the receiving machine, or that holds other commits
+Limits today: a worktree is not put on a branch that another checkout of
+the repository has on the receiving machine, or that holds other commits
 there, and says so. On Windows without the workspace sync a worktree is
 looked at every half minute instead of being watched.
+
+### 8.1 Removing one that travels
+
+A worktree you remove on one machine goes from the others too.
+
+- **What counts as removed.** Git no longer lists the worktree in its
+  repository: after `ccdash worktree remove`, the panel's button,
+  `git worktree remove` or `git worktree prune`. A directory that was
+  merely deleted removes nothing anywhere: that machine shows the
+  worktree as missing and the others keep theirs. A repository you delete
+  and clone again is no removal either: its worktrees come back.
+- **On the other machines** each copy goes by the rule of
+  `ccdash worktree remove` without `--discard`, with its branch where
+  that is the task's own and merged. That happens within a second or two
+  when nothing is lost with it; after the tool call of a session that is
+  working there; and for a machine that was off, when it connects again.
+- **A copy that holds work stays**: uncommitted files, or commits its
+  base checkout lacks. Its card says `removed on <machine>, kept here`,
+  its page and `ccdash workspace status` what it holds. It is asked again
+  every minute at most and goes once the work is landed or undone.
+  `--discard` on one machine never discards a copy on another.
+- **Bring it back** on the worktree's page (or under Workspace › Units ›
+  New directories) undoes the removal while a copy is left: the copies
+  travel again and the machine that removed it gets the worktree back.
+- Once no machine holds a copy, the hub forgets the worktree and its
+  repository. A worktree made under the same name later starts anew. One
+  made while a copy of the old one is still kept stays on its machine
+  until that copy is gone, then travels.
+
+Two things to know. A worktree removed and made again under its name
+within a second or two is taken for the same one on that machine and
+shows as "to adopt". And a machine that was forgotten under Machines is
+not waited for.

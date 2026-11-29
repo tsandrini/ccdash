@@ -436,7 +436,8 @@ size: number,
 excluded: { [key in string]: number }, 
 /**
  * `travels`, `waiting` (over the threshold), `ignored` (the owner),
- * `unsyncable` (a linked worktree) or `left_out` (the globs).
+ * `unsyncable` (a linked worktree), `removed` (a worktree removed on
+ * one machine and kept on another) or `left_out` (the globs).
  */
 status: string, decision: Decision, 
 /**
@@ -1119,11 +1120,12 @@ ttft_p50_ms: number | null, };
 export type NewDir = { unit: string, kind: UnitKind, size: number, hosts: Array<string>, 
 /**
  * `waiting` (over the threshold), `excluded` (the globs), `ignored`
- * (the owner said so) or `unsyncable` (a linked worktree).
+ * (the owner said so), `unsyncable` (a linked worktree) or `removed`
+ * (a worktree removed on one machine, kept on those listed).
  */
 state: string, at: number, 
 /**
- * Why it can never travel, when `unsyncable`.
+ * Why it does not travel, when `unsyncable` or `removed`.
  */
 reason: string | null, };
 
@@ -1531,6 +1533,23 @@ updated_at: number,
  * Weekly limits of one model or surface, such as Fable's, from `/usage`.
  */
 scoped: Array<ScopedLimit>, };
+
+/**
+ * A worktree that was removed on one machine while others held a copy
+ * of it: no longer a unit that travels, and kept by the hub until every
+ * one of those machines has let go of its copy or said why it stays.
+ */
+export type Removal = { 
+/**
+ * The machine it was removed on.
+ */
+by: string, at: number, 
+/**
+ * The machines that held a copy then and still may: each with why
+ * its copy stays, once it has said so (none: it has not answered,
+ * it is offline or about to remove its copy).
+ */
+holders: { [key in string]: string | null }, };
 
 export type Rename = { title: string, };
 
@@ -2151,7 +2170,7 @@ paused: boolean, always_exclude: Array<string>, sync_ignored: Array<Ignored>, ma
 /**
  * Where a unit stands on one host.
  */
-export type UnitState = "in_step" | "ahead" | "behind" | "merging" | "conflict" | "held" | "paused" | "skipped" | "waiting" | "failed" | "seeding" | "unadopted" | "creating" | "missing";
+export type UnitState = "in_step" | "ahead" | "behind" | "merging" | "conflict" | "held" | "paused" | "skipped" | "waiting" | "failed" | "seeding" | "unadopted" | "creating" | "missing" | "removed" | "kept";
 
 /**
  * One unit on one host, as the collector reports it after each pass.
@@ -2169,6 +2188,42 @@ files: number, last_pass: number | null,
  * Since when passes have failed, when they do.
  */
 failing_since: number | null, conflicts: Array<ConflictReport>, held: HeldReport | null, diverged: Array<Diverged>, ignored: Array<IgnoredDir>, };
+
+/**
+ * Where a worktree stands in the sync between machines, as its card
+ * shows it.
+ */
+export type UnitSync = { 
+/**
+ * The hub lists the unit for every machine: it travels.
+ */
+travels: boolean, 
+/**
+ * How it stands on this machine, as its collector last said; None
+ * before it has.
+ */
+state: UnitState | null, 
+/**
+ * What the state leaves unsaid: why a pass failed, why a copy of a
+ * removed worktree stays.
+ */
+detail: string | null, 
+/**
+ * Conflicts open in it on this machine.
+ */
+conflicts: number, 
+/**
+ * The machine a worktree of this name was removed on, while a copy
+ * of that one is left somewhere.
+ */
+removed_on: string | null, 
+/**
+ * This machine's worktree is such a copy: it goes once nothing is
+ * lost with it, and `detail` says why it stays. Otherwise it is
+ * another worktree under the name, which travels once the copies
+ * are gone.
+ */
+copy: boolean, };
 
 /**
  * One unit as the hub knows it, with every host's cell.
@@ -2382,7 +2437,12 @@ value: UnitOverride | null, };
 /**
  * `GET /api/v1/workspace`.
  */
-export type WorkspaceView = { enabled: boolean, hosts: Array<WorkspaceHost>, units: Array<UnitView>, new_dirs: Array<NewDir>, conflicts: Array<WorkspaceConflict>, held: Array<HeldView>, config: WorkspaceConfig, config_version: number, 
+export type WorkspaceView = { enabled: boolean, hosts: Array<WorkspaceHost>, units: Array<UnitView>, new_dirs: Array<NewDir>, 
+/**
+ * The worktrees removed on one machine that another still holds a
+ * copy of, by unit.
+ */
+removed: { [key in string]: Removal }, conflicts: Array<WorkspaceConflict>, held: Array<HeldView>, config: WorkspaceConfig, config_version: number, 
 /**
  * Bytes the repositories take on the hub.
  */
@@ -2406,7 +2466,12 @@ sessions: Array<string>,
  * (`worktrees.sync`) and it is at a repository's
  * `.claude/worktrees/<name>`; whether it travels is the unit's state.
  */
-unit: string | null, workspace: string, 
+unit: string | null, 
+/**
+ * Where that unit stands on this machine; None for a worktree that
+ * is no unit.
+ */
+sync: UnitSync | null, workspace: string, 
 /**
  * The repository's directory under the workspace; None for the
  * workspace root's own repository.

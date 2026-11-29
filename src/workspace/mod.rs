@@ -1011,6 +1011,21 @@ pub fn valid_host(host: &str) -> bool {
         && host != "held"
 }
 
+/// A worktree that was removed on one machine while others held a copy
+/// of it: no longer a unit that travels, and kept by the hub until every
+/// one of those machines has let go of its copy or said why it stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
+#[ts(export_to = "types.ts")]
+pub struct Removal {
+    /// The machine it was removed on.
+    pub by: String,
+    pub at: i64,
+    /// The machines that held a copy then and still may: each with why
+    /// its copy stays, once it has said so (none: it has not answered,
+    /// it is offline or about to remove its copy).
+    pub holders: BTreeMap<String, Option<String>>,
+}
+
 /// What the hub sends collectors: the configuration and the units it
 /// has decided are in (`units`), versioned so a collector knows what it
 /// has.
@@ -1020,6 +1035,11 @@ pub struct WorkspaceSetup {
     pub config: WorkspaceConfig,
     /// Unit id → kind, for every unit that travels.
     pub units: BTreeMap<String, UnitKind>,
+    /// The worktrees removed on one machine that another still holds a
+    /// copy of: each of those removes its own when nothing is lost with
+    /// it.
+    #[serde(default)]
+    pub removed: BTreeMap<String, Removal>,
 }
 
 /// A directory at unit depth (or a nested repository) a collector found,
@@ -1077,6 +1097,13 @@ pub enum UnitState {
     Creating,
     /// The hub has it; the directory disappeared here.
     Missing,
+    /// A worktree taken away on this machine (its registration in the
+    /// repository is gone); or, of one removed on another machine,
+    /// nothing of it is left here.
+    Removed,
+    /// A worktree removed on another machine whose copy here stays;
+    /// `detail` says what it still holds.
+    Kept,
 }
 
 /// A conflicted path, as the collector that holds it reports it.
@@ -1315,10 +1342,11 @@ pub struct NewDir {
     pub size: u64,
     pub hosts: Vec<String>,
     /// `waiting` (over the threshold), `excluded` (the globs), `ignored`
-    /// (the owner said so) or `unsyncable` (a linked worktree).
+    /// (the owner said so), `unsyncable` (a linked worktree) or `removed`
+    /// (a worktree removed on one machine, kept on those listed).
     pub state: String,
     pub at: i64,
-    /// Why it can never travel, when `unsyncable`.
+    /// Why it does not travel, when `unsyncable` or `removed`.
     pub reason: Option<String>,
 }
 
@@ -1330,6 +1358,9 @@ pub struct WorkspaceView {
     pub hosts: Vec<WorkspaceHost>,
     pub units: Vec<UnitView>,
     pub new_dirs: Vec<NewDir>,
+    /// The worktrees removed on one machine that another still holds a
+    /// copy of, by unit.
+    pub removed: BTreeMap<String, Removal>,
     pub conflicts: Vec<WorkspaceConflict>,
     pub held: Vec<HeldView>,
     pub config: WorkspaceConfig,
@@ -1370,7 +1401,8 @@ pub struct CoverageUnit {
     /// Never-travelling directory name → bytes inside, the largest copy.
     pub excluded: BTreeMap<String, u64>,
     /// `travels`, `waiting` (over the threshold), `ignored` (the owner),
-    /// `unsyncable` (a linked worktree) or `left_out` (the globs).
+    /// `unsyncable` (a linked worktree), `removed` (a worktree removed on
+    /// one machine and kept on another) or `left_out` (the globs).
     pub status: String,
     pub decision: Decision,
     /// Why it can never travel, when `unsyncable`.

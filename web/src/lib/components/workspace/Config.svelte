@@ -54,7 +54,9 @@
 	let preview = $state<Preview | null>(null);
 	let previewError = $state('');
 	let coverage = $state<Coverage | null>(null);
-	let leftOutFilter = $state<'all' | 'left_out' | 'waiting' | 'ignored' | 'unsyncable'>('all');
+	let leftOutFilter = $state<'all' | 'left_out' | 'waiting' | 'ignored' | 'unsyncable' | 'removed'>(
+		'all'
+	);
 	let acting = $state<string | null>(null);
 
 	const bundles = $derived(
@@ -211,6 +213,7 @@
 	const draftTravels = (u: CoverageUnit) =>
 		u.status !== 'unsyncable' &&
 		u.status !== 'ignored' &&
+		u.status !== 'removed' &&
 		(u.decision.kind === 'selected' || u.decision.kind === 'forced_in');
 
 	/** The current decisions, with the draft's where it differs; narrowed to
@@ -246,7 +249,8 @@
 		['left_out', 'Left out by the globs'],
 		['waiting', 'Waiting'],
 		['ignored', 'Ignored'],
-		['unsyncable', 'Cannot travel']
+		['unsyncable', 'Cannot travel'],
+		['removed', 'Removed elsewhere']
 	] as const;
 </script>
 

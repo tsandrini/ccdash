@@ -46,12 +46,13 @@ use crate::{
     util::{self, now_ms},
     wire::Envelope,
     workspace::{
-        Cost, HeldAction, NewDir, Place, SeenUnit, Transfer, UnitStatus, WorkspaceConfig,
-        WorkspaceHost, WorkspaceSetup, WorkspaceStatus, Workspaces,
-        hub::{self as wshub, Reported, Repos, TRANSFER_MIN, TrafficDelta},
+        Cost, HeldAction, NewDir, Place, Removal, SeenUnit, Transfer, UnitKind, UnitState,
+        UnitStatus, WorkspaceConfig, WorkspaceHost, WorkspaceSetup, WorkspaceStatus, Workspaces,
+        hub::{self as wshub, Leaving, Left, Reported, Repos, TRANSFER_MIN, TrafficDelta},
     },
     worktrees::{
-        self, HostWorktrees, Worktree, WorktreeAsk, WorktreeReply, WorktreeView, changes::Changes,
+        self, HostWorktrees, UnitSync, Worktree, WorktreeAsk, WorktreeReply, WorktreeView,
+        changes::Changes,
     },
     wrap_up,
 };
@@ -499,6 +500,8 @@ pub struct WorkspaceState {
     pub reports: HashMap<String, HashMap<String, UnitStatus>>,
     pub config: WorkspaceConfig,
     pub version: i64,
+    /// The worktrees removed on one machine and still held on another.
+    pub removed: BTreeMap<String, Removal>,
 }
 
 /// The hub's side of the workspace sync, as the core holds it.
@@ -1979,6 +1982,29 @@ impl Core {
         if let Some(cost) = &status.cost {
             ws.take_cost(host, cost);
         }
+        // what the host says of worktrees that are going, where it is news
+        let leaving: Vec<(String, Leaving)> = units
+            .iter()
+            .filter(|u| u.kind == UnitKind::Worktree && ws.repos.travels.worktrees)
+            .filter_map(|u| {
+                let said = match u.state {
+                    UnitState::Removed => Leaving::Gone,
+                    UnitState::Kept => Leaving::Kept(u.detail.clone().unwrap_or_default()),
+                    _ => return None,
+                };
+                let news = match (&said, ws.setup.removed.get(&u.unit)) {
+                    (Leaving::Gone, None) => {
+                        ws.setup.units.get(&u.unit) == Some(&UnitKind::Worktree)
+                    }
+                    (Leaving::Gone, Some(removal)) => removal.holders.contains_key(host),
+                    (Leaving::Kept(why), Some(removal)) => {
+                        removal.holders.get(host).and_then(Option::as_deref) != Some(why.as_str())
+                    }
+                    (Leaving::Kept(_), None) => false,
+                };
+                news.then(|| (u.unit.clone(), said))
+            })
+            .collect();
         let report = ws.reports.entry(host.to_owned()).or_default();
         report.status = status;
         report.at = now_ms();
@@ -1991,8 +2017,22 @@ impl Core {
             .iter()
             .map(|u| (u.unit.clone(), u.conflicts.clone()))
             .collect();
+        // NOTE: a worktree's card shows how its unit stands
+        let mut cards = false;
         for u in units {
+            let shown = |s: &UnitStatus| (s.state, s.detail.clone(), s.conflicts.len());
+            cards |= u.kind == UnitKind::Worktree
+                && report.units.get(&u.unit).map(shown) != Some(shown(&u));
             report.units.insert(u.unit.clone(), u);
+        }
+        if cards {
+            let _ = self.updates.send(Update::Worktrees {
+                host: host.to_owned(),
+            });
+        }
+        if !leaving.is_empty() {
+            let host = host.to_owned();
+            self.workspace_left(move |conn| wshub::left(conn, &host, &leaving, now_ms()));
         }
         tokio::spawn(async move {
             for (unit, conflicts) in changed {
@@ -2008,6 +2048,42 @@ impl Core {
             }
         });
         self.refresh_notes();
+    }
+
+    /// Runs `change` on the worktrees that are going (a host's report of
+    /// them, a host forgotten), takes the repositories of those nobody
+    /// holds any more away, and hands the collectors the setup that
+    /// follows.
+    fn workspace_left(
+        &self,
+        change: impl FnOnce(&mut rusqlite::Connection) -> Result<Left> + Send + 'static,
+    ) {
+        let Some(repos) = self.workspace.as_ref().map(|ws| ws.repos.clone()) else {
+            return;
+        };
+        let (store, cmds) = (self.store.clone(), self.cmds.clone());
+        tokio::spawn(async move {
+            let left = match store.exec(change).await.and_then(|r| r) {
+                Ok(left) => left,
+                Err(e) => {
+                    warn!("recording a worktree's removal: {e:#}");
+                    return;
+                }
+            };
+            for unit in left.purged.clone() {
+                let repos = repos.clone();
+                let gone = tokio::task::spawn_blocking(move || {
+                    repos
+                        .discard(&unit)
+                        .inspect(|()| info!("workspace: {unit} is removed on every machine"))
+                        .inspect_err(|e| warn!("removing what the hub kept of {unit}: {e:#}"))
+                });
+                let _ = gone.await;
+            }
+            if left.changed || !left.purged.is_empty() {
+                let _ = cmds.send(Cmd::WorkspaceSetupChanged).await;
+            }
+        });
     }
 
     fn workspace_seen(&mut self, host: &str, units: Vec<SeenUnit>) {
@@ -2099,6 +2175,9 @@ impl Core {
             .filter(|n| n.state == "waiting")
             .collect();
         if setup != ws.setup {
+            // NOTE: a worktree's card says whether it travels or was removed
+            let cards =
+                setup.removed != ws.setup.removed || setup.units.keys().ne(ws.setup.units.keys());
             ws.setup = setup.clone();
             let hosts: Vec<String> = self.links.keys().cloned().collect();
             for host in hosts {
@@ -2108,6 +2187,11 @@ impl Core {
                         setup: Box::new(setup.clone()),
                     },
                 );
+            }
+            if cards {
+                for host in self.worktrees.keys() {
+                    let _ = self.updates.send(Update::Worktrees { host: host.clone() });
+                }
             }
         }
         self.refresh_notes();
@@ -2135,6 +2219,7 @@ impl Core {
                 .collect(),
             config: ws.setup.config.clone(),
             version: ws.setup.version,
+            removed: ws.setup.removed.clone(),
         })
     }
 
@@ -2919,6 +3004,28 @@ impl Core {
             .then_some(id)
     }
 
+    /// Where the worktree unit `unit` stands on `host`: whether it
+    /// travels, what the machine's collector last said of it, and the
+    /// machine it was removed on while this copy stays.
+    fn unit_sync(&self, host: &str, unit: &str) -> Option<UnitSync> {
+        let ws = self.workspace.as_ref()?;
+        let said = ws.reports.get(host).and_then(|r| r.units.get(unit));
+        let removal = ws.setup.removed.get(unit);
+        let held = removal.and_then(|r| r.holders.get(host));
+        Some(UnitSync {
+            travels: ws.setup.units.contains_key(unit),
+            state: said.map(|s| s.state),
+            // NOTE: why a copy stays is the hub's to keep: the machine may be off
+            detail: match held {
+                Some(why) => why.clone(),
+                None => said.and_then(|s| s.detail.clone()),
+            },
+            conflicts: said.map_or(0, |s| u32::try_from(s.conflicts.len()).unwrap_or(u32::MAX)),
+            removed_on: removal.map(|r| r.by.clone()),
+            copy: held.is_some(),
+        })
+    }
+
     fn worktree_list(&self) -> Vec<HostWorktrees> {
         let mut all: Vec<HostWorktrees> = self
             .worktrees
@@ -2928,10 +3035,14 @@ impl Core {
                 at: *at,
                 worktrees: list
                     .iter()
-                    .map(|worktree| WorktreeView {
-                        sessions: self.sessions_in(host, &worktree.path),
-                        unit: self.worktree_unit(host, &worktree.path),
-                        worktree: worktree.clone(),
+                    .map(|worktree| {
+                        let unit = self.worktree_unit(host, &worktree.path);
+                        WorktreeView {
+                            sessions: self.sessions_in(host, &worktree.path),
+                            sync: unit.as_deref().and_then(|unit| self.unit_sync(host, unit)),
+                            unit,
+                            worktree: worktree.clone(),
+                        }
                     })
                     .collect(),
             })
@@ -4271,6 +4382,9 @@ impl Core {
         self.worktrees.remove(host);
         self.workspaces.displace(host);
         self.store.send(host, StoreMsg::ForgetHost);
+        // NOTE: a removed worktree does not wait for a machine that is gone
+        let gone = host.to_owned();
+        self.workspace_left(move |conn| wshub::forget_holder(conn, &gone, now_ms()));
         self.hosts_changed();
         Ok(())
     }
@@ -5511,6 +5625,183 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A machine's report that it removed a worktree reaches the others
+    /// in the setup; the worktree's card on a machine that still has it
+    /// says where it was removed and why the copy stays; and once every
+    /// copy is gone the hub's repository of it goes too.
+    #[tokio::test]
+    async fn a_worktrees_removal_reaches_the_other_machines_and_its_card() {
+        let dir = std::env::temp_dir().join(format!("ccdash-wsleft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repos = Arc::new(Repos::open(&dir.join("repos"), wshub::Travels::BOTH).unwrap());
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            Workspaces::configured(&["w".into()]),
+            Store::open(&dir.join("t.db"), 30).unwrap(),
+            None,
+            KnowledgeCfg::default(),
+            0,
+            Some(repos.clone()),
+            BTreeMap::new(),
+            false,
+        );
+        let unit = "w/app/.claude/worktrees/fix";
+        let mut links = Vec::new();
+        for (conn, host) in [(1, "navi"), (2, "flat")] {
+            let (tx, rx) = mpsc::channel(256);
+            hub.send(Cmd::CollectorOpen {
+                host: host.into(),
+                conn,
+                terminals: Vec::new(),
+                features: HostFeatures::default(),
+                place: Place {
+                    home: None,
+                    root: Some(format!("/{host}")),
+                },
+                addr: None,
+                tx,
+            })
+            .await
+            .unwrap();
+            hub.send(Cmd::WorkspaceSeen {
+                host: host.into(),
+                units: vec![SeenUnit {
+                    unit: unit.into(),
+                    kind: UnitKind::Worktree,
+                    size: 100,
+                    selected: true,
+                    excluded: BTreeMap::new(),
+                    unsyncable: None,
+                }],
+            })
+            .await
+            .unwrap();
+            links.push(rx);
+        }
+        let mut flat = links.pop().unwrap();
+        let setup_where = |want: fn(&WorkspaceSetup) -> bool| move |m: &ToCollector| matches!(m, ToCollector::WorkspaceSetup { setup } if want(setup));
+        next(&mut flat, setup_where(|s| s.units.len() == 1)).await;
+        let kept_repo = repos.ensure(unit).unwrap();
+        let says = |host: &str, state: UnitState, detail: Option<&str>| Cmd::WorkspaceReport {
+            host: host.into(),
+            status: WorkspaceStatus::default(),
+            units: vec![UnitStatus {
+                unit: unit.into(),
+                kind: UnitKind::Worktree,
+                state,
+                detail: detail.map(str::to_owned),
+                snapshot: None,
+                files: 0,
+                last_pass: None,
+                failing_since: None,
+                conflicts: Vec::new(),
+                held: None,
+                diverged: Vec::new(),
+                ignored: Vec::new(),
+            }],
+            full: false,
+        };
+        let card = |hub: Hub| async move {
+            let listed = hub.worktrees().await.unwrap();
+            let on_flat = listed.iter().find(|h| h.host == "flat").unwrap();
+            (
+                on_flat.worktrees[0].unit.clone(),
+                on_flat.worktrees[0].sync.clone(),
+            )
+        };
+        hub.send(Cmd::Worktrees {
+            host: "flat".into(),
+            worktrees: vec![Worktree {
+                workspace: "w".into(),
+                project: Some("app".into()),
+                name: "fix".into(),
+                path: "/flat/w/app/.claude/worktrees/fix".into(),
+                branch: Some("fix".into()),
+                head: "0123abcd".into(),
+                base: Some("main".into()),
+                ahead: Some(0),
+                behind: Some(0),
+                changed: 1,
+                untracked: 0,
+                size: None,
+                changed_at: 7,
+                missing: false,
+                locked: false,
+                made_by: None,
+                made_at: None,
+            }],
+        })
+        .await
+        .unwrap();
+        hub.send(says("flat", UnitState::InStep, None))
+            .await
+            .unwrap();
+        let (named, sync) = card(hub.clone()).await;
+        assert_eq!(named.as_deref(), Some(unit));
+        assert_eq!(
+            sync,
+            Some(UnitSync {
+                travels: true,
+                state: Some(UnitState::InStep),
+                ..UnitSync::default()
+            })
+        );
+
+        // navi removed it: flat hears so, and holds a copy
+        hub.send(says("navi", UnitState::Removed, None))
+            .await
+            .unwrap();
+        let told = next(&mut flat, setup_where(|s| !s.removed.is_empty())).await;
+        let ToCollector::WorkspaceSetup { setup } = told else {
+            unreachable!()
+        };
+        assert!(setup.units.is_empty());
+        assert_eq!(setup.removed[unit].by, "navi");
+        assert_eq!(
+            setup.removed[unit].holders,
+            BTreeMap::from([("flat".to_owned(), None)])
+        );
+        let why = "the worktree `fix` holds 1 changed file(s): land it first, or discard it";
+        hub.send(says("flat", UnitState::Kept, Some(why)))
+            .await
+            .unwrap();
+        next(
+            &mut flat,
+            setup_where(|s| {
+                s.removed
+                    .values()
+                    .any(|r| r.holders.values().any(Option::is_some))
+            }),
+        )
+        .await;
+        let (_, sync) = card(hub.clone()).await;
+        assert_eq!(
+            sync,
+            Some(UnitSync {
+                travels: false,
+                state: Some(UnitState::Kept),
+                detail: Some(why.into()),
+                conflicts: 0,
+                removed_on: Some("navi".into()),
+                copy: true,
+            })
+        );
+        let view = hub.workspace_state().await.unwrap().unwrap();
+        assert_eq!(view.removed[unit].holders["flat"].as_deref(), Some(why));
+
+        // flat's copy went: nothing of it is left on the hub
+        assert!(kept_repo.exists());
+        hub.send(says("flat", UnitState::Removed, None))
+            .await
+            .unwrap();
+        next(&mut flat, setup_where(|s| s.removed.is_empty())).await;
+        assert!(!kept_repo.exists(), "the hub's repository went with it");
+        let (_, sync) = card(hub.clone()).await;
+        assert_eq!(sync.and_then(|s| s.removed_on), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn launches_link_their_session_and_stops_answer() {
         let dir = std::env::temp_dir().join(format!("ccdash-launch-{}", std::process::id()));
@@ -5607,6 +5898,7 @@ mod tests {
                 worktree,
                 sessions: Vec::new(),
                 unit: None,
+                sync: None,
             }]
         );
         // NOTE: the panel asks the machine about a worktree it reported, and no other

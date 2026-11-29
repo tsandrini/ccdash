@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Workspace › New directories: what exists at unit depth and does not
-	// travel (over the threshold, left out by the globs, ignored, or a
-	// linked worktree that cannot), with Include and Ignore.
+	// travel (over the threshold, left out by the globs, ignored, a linked
+	// worktree that cannot, or a copy left of a worktree that was removed
+	// on another machine), with Include and Ignore.
 	import { workspaceUnitOp, type NewDir } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { fmtBytes, fmtStamp } from '#lib/format.js';
@@ -16,7 +17,8 @@
 		waiting: 'larger than the threshold, waits for you',
 		excluded: 'left out by the globs',
 		ignored: 'ignored by you',
-		unsyncable: 'cannot travel'
+		unsyncable: 'cannot travel',
+		removed: 'a copy of a removed worktree'
 	};
 
 	const waiting = $derived(dirs.filter((d) => d.state === 'waiting'));
@@ -48,7 +50,9 @@
 			</span>
 		</div>
 		{#if d.state !== 'ignored' && d.state !== 'unsyncable'}
-			<Button size="xs" disabled={busy !== null} onclick={() => act(d, 'include')}>Include</Button>
+			<Button size="xs" disabled={busy !== null} onclick={() => act(d, 'include')}
+				>{d.state === 'removed' ? 'Bring it back' : 'Include'}</Button
+			>
 		{/if}
 		{#if d.state === 'waiting'}
 			<Button variant="ghost" size="xs" disabled={busy !== null} onclick={() => act(d, 'ignore')}

@@ -2,7 +2,8 @@
 	// The linked git worktrees the machines report: where sessions change a
 	// repository without touching its base checkout. One card each with its
 	// branch, what is uncommitted in it, how far it is from the base
-	// checkout, its size, its last change and the sessions seen in it.
+	// checkout, its size, its last change, the sessions seen in it, and
+	// where it stands in the sync between machines.
 	// Narrowed to a workspace, a project or a machine by the caller.
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
@@ -10,10 +11,11 @@
 	import { Unauthorized, query } from '#lib/api/client.js';
 	import { fetchWorktrees } from '#lib/api/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import StateChip from '#lib/components/workspace/StateChip.svelte';
 	import { fmtBytes, fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
-	import { standing } from '#lib/worktrees.js';
+	import { standing, syncNote } from '#lib/worktrees.js';
 
 	let {
 		ws = null,
@@ -86,6 +88,7 @@
 	<div class="grid grid-cols-1 gap-2 md:grid-cols-2">
 		{#each rows as w (`${w.host}:${w.path}`)}
 			{@const s = standing(w)}
+			{@const sync = syncNote(w)}
 			<article
 				class="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-sm"
 				title={w.path}
@@ -116,6 +119,17 @@
 					{#if w.locked}· locked{/if}
 					{#if offline(w.host)}· {w.host} is offline, as of {fmtStamp(w.at)}{/if}
 				</span>
+				{#if sync}
+					<span
+						class="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+						title={sync.detail ?? undefined}
+						data-testid="worktree-card-sync"
+					>
+						<span class="font-medium">Between machines</span>
+						{#if sync.state}<StateChip state={sync.state} detail={sync.detail} />{/if}
+						{#if sync.text}<span class="min-w-0">{sync.text}</span>{/if}
+					</span>
+				{/if}
 				{#if w.made_by}
 					{@const maker = live.sessions.get(w.made_by)}
 					<span class="truncate text-xs text-muted-foreground">

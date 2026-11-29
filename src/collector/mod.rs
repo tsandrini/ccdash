@@ -366,7 +366,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
         asks
     });
     let sync = start_sync(&cfg, &host, &hub_tx);
-    let workspace = start_workspace(&cfg, &host, &hub_tx);
+    let workspace = start_workspace(&cfg, &host, &hub_tx, &local);
     tokio::spawn(run_actor(
         Actor::new(
             host.clone(),
@@ -589,6 +589,7 @@ fn start_workspace(
     cfg: &CollectorConfig,
     host: &str,
     hub: &mpsc::UnboundedSender<ToHub>,
+    local: &Local,
 ) -> Option<WsHandle> {
     // NOTE: worktrees travel without the workspace too: the same engine,
     // with no root and only worktree units
@@ -628,6 +629,13 @@ fn start_workspace(
         token_file: PathBuf::from(util::expand_env(&token_file.to_string_lossy())),
         starting: cfg.workspace.starting(),
         worktree_sync: cfg.worktrees.sync,
+        // NOTE: the hub's list of this machine's worktrees follows at once
+        worktrees_changed: cfg.worktrees.enable.then(|| {
+            let scans = local.sender();
+            Box::new(move || {
+                let _ = scans.try_send(LocalCmd::ScanWorktrees);
+            }) as Box<dyn Fn() + Send>
+        }),
     };
     match &root {
         Some(root) => info!(
@@ -1039,6 +1047,7 @@ impl Actor {
             self.worktree_scans.clone(),
             self.workspaces.entries(),
         );
+        let sync = self.workspace.clone();
         let path = PathBuf::from(path);
         tokio::spawn(async move {
             let answer = |changes, done, error| ToHub::WorktreeAnswer {
@@ -1061,9 +1070,13 @@ impl Actor {
                     match worktrees::door::remove_at(&repo, &path, false).await {
                         Ok(done) => {
                             info!("{}: {done}, for the panel", repo.display());
-                            // NOTE: the hub's list follows at once
+                            // NOTE: the hub's list follows at once, and the
+                            // removal travels where the worktree did
                             if let Some(scans) = scans {
                                 let _ = scans.try_send(entries);
+                            }
+                            if let Some(sync) = &sync {
+                                sync.send(WsCmd::Look);
                             }
                             answer(None, Some(done), None)
                         }
@@ -1840,7 +1853,11 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
             LocalCmd::Procs(polls, at) => a.to_hub(ToHub::Procs { polls, at }),
             LocalCmd::Usage(limits, at) => a.to_hub(ToHub::Usage { limits, at }),
             LocalCmd::Worktrees(found) => a.report_worktrees(found),
-            LocalCmd::ScanWorktrees => a.scan_worktrees(true),
+            LocalCmd::ScanWorktrees => {
+                a.scan_worktrees(true);
+                // NOTE: one that travels is found, or reported as removed, at once
+                a.kick_workspace(WsCmd::Look);
+            }
             LocalCmd::Machine(report) => {
                 a.machine = Some((*report).clone());
                 a.to_hub(ToHub::Machine { report });
