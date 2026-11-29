@@ -579,6 +579,17 @@ impl Git {
         Ok(out.ok.then(|| out.text()).filter(|s| !s.is_empty()))
     }
 
+    /// Whether `ancestor` is `descendant` or one of its ancestors; false
+    /// too when one of the two is not in the repository.
+    pub fn is_ancestor(&self, repo: &Repo, ancestor: &str, descendant: &str) -> Result<bool> {
+        let out = self.run(
+            Some(repo),
+            &["merge-base", "--is-ancestor", ancestor, descendant],
+            &Opts::default(),
+        )?;
+        Ok(out.ok)
+    }
+
     /// `merge-tree --write-tree` of `ours` and `theirs` on `base`: the
     /// merged tree and the conflicted paths with their blobs.
     pub fn merge_tree(&self, repo: &Repo, base: &str, ours: &str, theirs: &str) -> Result<Merged> {

@@ -109,6 +109,22 @@ four worker threads (a unit is in one pass at a time):
   remote was rewritten between two fetches) stays as it is here and is
   never shown as diverged, the next `git fetch` settles it. Stashes from
   the snapshot are recreated when missing (`git stash store`).
+- **Branches under a worktree.** A branch that a linked worktree of the
+  repository has checked out belongs to that worktree, whose files stand
+  on it: an apply neither moves nor deletes it. Until this copy holds what
+  the others say of the branch, its snapshots repeat their value instead
+  of its own, so the machine that moved the branch is not handed the old
+  tip back, and two machines with a worktree on one branch do not take
+  turns. Commits made in the worktree travel as before when they build on
+  what the others have. A branch deleted elsewhere while a worktree has it
+  here stays, and comes back there. Once the worktree is gone, the next
+  apply moves the branch when it was only behind; with commits of its own
+  it stays and the other tip is kept under
+  `refs/sync/diverged/<host>/<branch>`. One case cannot be followed:
+  another machine's checkout switching to a branch a worktree has checked
+  out here. The unit fails with "navi switched to fix, which the worktree
+  … has checked out here" until one of the two lets go of the branch. A
+  worktree's own files do not travel.
 - **Remotes and upstreams.** A repository's snapshot also carries its
   remotes (`remote.<name>.url`, `pushurl`, `fetch`, `push`) and branch
   upstreams (`branch.<name>.remote`, `merge`, `pushRemote`); nothing else
@@ -188,7 +204,8 @@ refs/sync/<me>` … `>>>>>>> refs/sync/<other>`), every other file merges
 - **Diverged branch**: `main` committed on two hosts within one window. The
   local branch stays, the other tip is `refs/sync/diverged/<host>/main`,
   the unit view shows both for you to merge or rebase by hand; the working
-  trees still merge.
+  trees still merge. The same is shown for a branch committed to in a
+  worktree here while another machine moved it, once that worktree is gone.
 
 ## 6. A new machine, an existing copy
 

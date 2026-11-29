@@ -99,6 +99,11 @@ worktree counts whoever made it: ccdash, Claude Code itself
 `git worktree add`. The collector only reads; it never changes a
 repository.
 
+A worktree stays on the machine that made it. The
+[workspace sync](workspace.md#3-how-a-change-travels) carries the base
+checkout, not the worktree's files, and never moves or deletes the branch
+a worktree has checked out.
+
 For each worktree the panel shows:
 
 | Shown                           | Meaning                                                                     |

@@ -8,7 +8,7 @@
 //! written. See `meta/plans/ccdash-hub/h9.md`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -30,6 +30,8 @@ pub const REF_PREFIXES: [&str; 3] = ["refs/heads/", "refs/tags/", "refs/remotes/
 /// Oversize files excluded from one `add` at most (argv has limits).
 const MAX_OVERSIZE_EXCLUDES: usize = 500;
 const MESSAGE_HEAD: &str = "ccdash snapshot";
+/// In a unit's scratch directory: see `left_alone`.
+const LEFT_ALONE: &str = "refs-left-alone";
 
 /// What a snapshot's message carries besides the tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -216,6 +218,38 @@ pub fn work_index(scratch: &Path) -> PathBuf {
     scratch.join("idx-work")
 }
 
+/// The branches (`refs/heads/<name>`) the unit's last apply left alone
+/// because a linked worktree has them checked out, as noted in its
+/// scratch directory. Until this copy holds what the chain says of such a
+/// branch, the unit's snapshots repeat the chain's value for it.
+pub fn left_alone(scratch: &Path) -> BTreeSet<String> {
+    fs::read_to_string(scratch.join(LEFT_ALONE))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Notes the branches an apply left alone, for `left_alone`.
+///
+/// # Errors
+///
+/// The scratch directory cannot be written.
+pub fn set_left_alone(scratch: &Path, branches: &BTreeSet<String>) -> Result<()> {
+    let path = scratch.join(LEFT_ALONE);
+    if branches.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("removing {}", path.display()))
+            }
+            _ => Ok(()),
+        };
+    }
+    let lines: String = branches.iter().map(|b| format!("{b}\n")).collect();
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, lines)
+        .and_then(|()| fs::rename(&tmp, &path))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
 /// Takes the snapshot: `Taken` moves `refs/sync/<host>`.
 ///
 /// # Errors
@@ -362,6 +396,33 @@ pub fn take(t: &Take) -> Result<Report> {
     let mut refs = BTreeMap::new();
     for prefix in REF_PREFIXES {
         refs.extend(t.git.refs(t.repo, prefix)?);
+    }
+    // NOTE: a branch an apply left alone under a worktree is not reported
+    // from here until this copy holds what the chain says of it: two hosts
+    // with a worktree on one branch would take turns for ever
+    let left = left_alone(t.scratch);
+    if !left.is_empty() {
+        let mut still = BTreeSet::new();
+        for name in &left {
+            let chain = t
+                .previous
+                .and_then(|p| p.meta.refs.get(name))
+                .filter(|_| branch.as_ref() != Some(name));
+            let Some(chain) = chain else {
+                continue;
+            };
+            let lacks = match refs.get(name) {
+                Some(here) => here != chain && !t.git.is_ancestor(t.repo, chain, here)?,
+                None => true,
+            };
+            if lacks {
+                refs.insert(name.clone(), chain.clone());
+                still.insert(name.clone());
+            }
+        }
+        if still != left {
+            set_left_alone(t.scratch, &still)?;
+        }
     }
     let stash_list = match t.git.rev(t.repo, "refs/stash")? {
         Some(_) => t.git.run(

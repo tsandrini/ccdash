@@ -5,10 +5,12 @@
 //! keep the local version, a path staged differently on both sides ends
 //! unstaged; both blobs are reported. HEAD, branches, tags and stashes
 //! follow the snapshot; a branch moved on both sides is set aside under
-//! `refs/sync/diverged/`; remotes and upstreams the unit lacks are added
-//! (`remotes.rs`). The working tree is written through `read-tree
-//! -u -m`, which refuses when a file changed underneath (the pass retries
-//! after the next snapshot). See `meta/plans/ccdash-hub/h9.md`.
+//! `refs/sync/diverged/`; a branch a linked worktree has checked out is
+//! left alone and noted (`snapshot::left_alone`); remotes and upstreams
+//! the unit lacks are added (`remotes.rs`). The working tree is written
+//! through `read-tree -u -m`, which refuses when a file changed underneath
+//! (the pass retries after the next snapshot). See
+//! `meta/plans/ccdash-hub/h9.md`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,8 +26,8 @@ use super::{
     UnitKind,
     git::{Conflicted, Git, Opts, Repo},
     remotes,
-    snapshot::{Local, Meta, expand, work_index},
-    units::blocker,
+    snapshot::{Local, Meta, expand, left_alone, set_left_alone, work_index},
+    units::{blocker, worktree_branches},
 };
 use crate::util::now_ms;
 
@@ -339,6 +341,23 @@ pub fn apply(a: &Apply) -> Result<Report> {
         }
     }
 
+    // NOTE: a branch belongs to the checkout that has it checked out; this
+    // checkout's own branch is its own whatever a worktree says
+    let mut held = worktree_branches(&a.repo.git_dir);
+    if let Some(branch) = &target_meta.branch {
+        if local.meta.branch.as_ref() != Some(branch)
+            && let Some(dir) = held.get(branch)
+        {
+            bail!(
+                "{} switched to {}, which the worktree {} has checked out here",
+                a.other,
+                branch.strip_prefix("refs/heads/").unwrap_or(branch),
+                dir.display()
+            );
+        }
+        held.remove(branch);
+    }
+
     // NOTE: the branch tips travel in a push of their own; applying without
     // their objects would lose a branch here, so the apply waits for them
     let mut missing = Vec::new();
@@ -412,15 +431,47 @@ pub fn apply(a: &Apply) -> Result<Report> {
         .into_iter()
         .flatten()
         .collect();
+    let was_left = left_alone(a.scratch);
+    let mut left = BTreeSet::new();
     for (name, sha) in &target_meta.refs {
-        if current.get(name) != Some(sha) {
-            a.git.update_ref(a.repo, name, sha)?;
+        let here = current.get(name);
+        if here == Some(sha) {
+            continue;
         }
+        if held.contains_key(name) {
+            left.insert(name.clone());
+            continue;
+        }
+        if let Some(here) = here
+            && was_left.contains(name)
+            && !a.git.is_ancestor(a.repo, here, sha)?
+        {
+            // NOTE: its worktree let go of it with commits the snapshot lacks:
+            // they stay, and what the others have is set aside when it holds more
+            if !a.git.is_ancestor(a.repo, sha, here)? {
+                report.diverged.push(Diverged {
+                    branch: name.clone(),
+                    local: here.clone(),
+                    remote: sha.clone(),
+                    host: a.other.to_owned(),
+                });
+            }
+            continue;
+        }
+        a.git.update_ref(a.repo, name, sha)?;
     }
     for name in current.keys() {
-        if !target_meta.refs.contains_key(name) {
+        if target_meta.refs.contains_key(name) {
+            continue;
+        }
+        if held.contains_key(name) {
+            left.insert(name.clone());
+        } else if !was_left.contains(name) {
             a.git.delete_ref(a.repo, name)?;
         }
+    }
+    if left != was_left {
+        set_left_alone(a.scratch, &left)?;
     }
     for d in &report.diverged {
         let short = d.branch.strip_prefix("refs/heads/").unwrap_or(&d.branch);
@@ -773,9 +824,9 @@ fn merge_refs(
         } else {
             match (l, r) {
                 (Some(l), Some(r)) => {
-                    if is_ancestor(a, l, r)? {
+                    if a.git.is_ancestor(a.repo, l, r)? {
                         Some(r.clone())
-                    } else if is_ancestor(a, r, l)? {
+                    } else if a.git.is_ancestor(a.repo, r, l)? {
                         Some(l.clone())
                     } else {
                         // NOTE: a remote-tracking ref that moved apart (the
@@ -831,15 +882,6 @@ fn meta_matches(a: &Meta, b: &Meta) -> bool {
         && a.stash == b.stash
         && a.dirs == b.dirs
         && shared(a, b) == shared(b, a)
-}
-
-fn is_ancestor(a: &Apply, ancestor: &str, descendant: &str) -> Result<bool> {
-    let out = a.git.run(
-        Some(a.repo),
-        &["merge-base", "--is-ancestor", ancestor, descendant],
-        &Opts::default(),
-    )?;
-    Ok(out.ok)
 }
 
 /// HEAD and the checked-out branch after the merge: the side that moved
@@ -1176,6 +1218,8 @@ pub fn own_snapshot(git: &Git, repo: &Repo, host: &str) -> Result<Option<Local>>
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::workspace::{
         Ignored,
@@ -2054,6 +2098,384 @@ mod tests {
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
         assert!(r.added.is_empty() && config_of(&krup_git, &plain).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One host's copy of the fixture repository.
+    struct Host {
+        git: Git,
+        repo: Repo,
+        scratch: PathBuf,
+    }
+
+    impl Host {
+        /// The host's snapshot of the copy as it stands.
+        fn fresh(&self) -> Local {
+            fresh(&self.git, &self.repo, &self.scratch)
+        }
+
+        /// A pass's apply of `from`'s snapshot, after a fresh one here.
+        fn try_pull(&self, from: &Self) -> Result<Report> {
+            let local = self.fresh();
+            let remote = own_snapshot(&from.git, &from.repo, &from.git.host)?.unwrap();
+            carry(&from.repo, &self.repo, &self.git, &from.git.host);
+            apply(&Apply {
+                git: &self.git,
+                repo: &self.repo,
+                scratch: &self.scratch,
+                excludes: None,
+                rules: &rules(),
+                host: &self.git.host,
+                local: Some(&local),
+                other: &from.git.host,
+                remote: &remote.commit,
+                busy: &|_| None,
+                prefer: None,
+                kind: UnitKind::Git,
+            })
+        }
+
+        fn pull(&self, from: &Self) -> Report {
+            self.try_pull(from).unwrap()
+        }
+
+        fn tip(&self, branch: &str) -> Option<String> {
+            self.git
+                .rev(&self.repo, &format!("refs/heads/{branch}"))
+                .unwrap()
+        }
+
+        /// A linked worktree at `dir` with `branch` checked out.
+        fn worktree(&self, dir: &Path, branch: &str) -> Repo {
+            self.git
+                .ok(
+                    Some(&self.repo),
+                    &["worktree", "add", "-q", &dir.to_string_lossy(), branch],
+                    &Opts::default(),
+                )
+                .unwrap();
+            Repo {
+                git_dir: self
+                    .repo
+                    .git_dir
+                    .join("worktrees")
+                    .join(dir.file_name().unwrap()),
+                work_tree: dir.to_path_buf(),
+            }
+        }
+
+        fn remove_worktree(&self, worktree: &Repo) {
+            self.git
+                .ok(
+                    Some(&self.repo),
+                    &["worktree", "remove", &worktree.work_tree.to_string_lossy()],
+                    &Opts::default(),
+                )
+                .unwrap();
+        }
+
+        /// A commit on `branch` that adds `file`, made of plumbing; the
+        /// worktree that has the branch checked out, when one is given,
+        /// is brought to it as a commit made there would leave it.
+        fn commit_on(&self, branch: &str, file: &str, worktree: Option<&Repo>) -> String {
+            let name = format!("refs/heads/{branch}");
+            let tip = self.git.rev(&self.repo, &name).unwrap().unwrap();
+            let idx = self.scratch.join("idx-test");
+            let _ = fs::remove_file(&idx);
+            let on_idx = Opts {
+                index: Some(&idx),
+                ..Opts::default()
+            };
+            self.git
+                .ok(Some(&self.repo), &["read-tree", &tip], &on_idx)
+                .unwrap();
+            let blob = self
+                .git
+                .ok(
+                    Some(&self.repo),
+                    &["hash-object", "-w", "--stdin"],
+                    &Opts {
+                        stdin: Some(file.as_bytes()),
+                        ..Opts::default()
+                    },
+                )
+                .unwrap()
+                .text();
+            self.git
+                .ok(
+                    Some(&self.repo),
+                    &[
+                        "update-index",
+                        "--add",
+                        "--cacheinfo",
+                        &format!("100644,{blob},{file}"),
+                    ],
+                    &on_idx,
+                )
+                .unwrap();
+            let tree = self.git.write_tree(&self.repo, &idx).unwrap();
+            let commit = self
+                .git
+                .commit_tree(&self.repo, &tree, &[&tip], file)
+                .unwrap();
+            self.git.update_ref(&self.repo, &name, &commit).unwrap();
+            if let Some(worktree) = worktree {
+                self.git
+                    .ok(Some(worktree), &["reset", "-q", "--hard"], &Opts::default())
+                    .unwrap();
+            }
+            commit
+        }
+    }
+
+    /// navi and flat with one repository each, both holding `branches` at
+    /// the first commit, in step on one snapshot.
+    fn two_hosts(name: &str, branches: &[&str]) -> (PathBuf, Host, Host) {
+        let (dir, navi_git, navi) = fixture(name);
+        let (flat_git, flat) = clone_as(&navi_git, &navi, &dir, "flat");
+        let first = navi_git.rev(&navi, "HEAD").unwrap().unwrap();
+        for branch in branches {
+            for (git, repo) in [(&navi_git, &navi), (&flat_git, &flat)] {
+                git.update_ref(repo, &format!("refs/heads/{branch}"), &first)
+                    .unwrap();
+            }
+        }
+        let navi = Host {
+            git: navi_git,
+            repo: navi,
+            scratch: dir.join("scratch-navi"),
+        };
+        let flat = Host {
+            git: flat_git,
+            repo: flat,
+            scratch: dir.join("scratch-flat"),
+        };
+        snapshot(&flat.git, &flat.repo, &flat.scratch, None);
+        snapshot(&navi.git, &navi.repo, &navi.scratch, None);
+        flat.pull(&navi);
+        navi.pull(&flat);
+        assert_eq!(navi.fresh().commit, flat.fresh().commit);
+        (dir, navi, flat)
+    }
+
+    /// A branch a linked worktree has checked out is that worktree's: the
+    /// checkout's apply does not move it, and its snapshots do not hand
+    /// the old value back to the host that moved it. Once the worktree is
+    /// gone the branch follows when it was only behind, and stays, with
+    /// the other tip set aside, when it holds commits of its own.
+    #[test]
+    fn a_branch_under_a_worktree_is_left_alone_and_the_hosts_settle() {
+        let (dir, navi, flat) = two_hosts("held", &["task", "side"]);
+        let first = flat.tip("task").unwrap();
+        let navi_task = navi.worktree(&dir.join("navi-task"), "task");
+        let flat_task = flat.worktree(&dir.join("flat-task"), "task");
+        let flat_side = flat.worktree(&dir.join("flat-side"), "side");
+        let in_step = flat.fresh().commit;
+
+        // navi commits in its worktree, and moves a branch nothing holds there
+        let task = navi.commit_on("task", "n-task.txt", Some(&navi_task));
+        let side = navi.commit_on("side", "n-side.txt", None);
+        let n1 = navi.fresh();
+        assert_ne!(n1.commit, in_step);
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(flat.tip("task").as_deref(), Some(first.as_str()));
+        assert_eq!(flat.tip("side").as_deref(), Some(first.as_str()));
+        assert_eq!(status(&flat.git, &flat_task), "", "nothing moved under it");
+        assert_eq!(status(&flat.git, &flat_side), "");
+        assert_eq!(
+            left_alone(&flat.scratch),
+            BTreeSet::from(["refs/heads/side".to_owned(), "refs/heads/task".to_owned()])
+        );
+        // NOTE: a snapshot saying `first` again would move navi's branch back,
+        // or, under a worktree there too, be answered for ever
+        let f1 = flat.fresh();
+        assert_eq!(f1.commit, n1.commit, "nothing to say: no turn-taking");
+        assert_eq!(f1.meta.refs["refs/heads/task"], task);
+
+        // a commit here that lacks navi's keeps this host quiet about the branch
+        let own = flat.commit_on("side", "f-side.txt", Some(&flat_side));
+        assert_eq!(flat.fresh().commit, n1.commit);
+        assert_eq!(status(&navi.git, &navi_task), "");
+
+        // the worktrees go: nothing is reported, the next apply settles both
+        flat.remove_worktree(&flat_task);
+        flat.remove_worktree(&flat_side);
+        assert_eq!(flat.fresh().commit, n1.commit);
+        fs::write(navi.repo.work_tree.join("more.txt"), "more").unwrap();
+        let n2 = navi.fresh();
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(flat.tip("task"), Some(task), "only behind: it follows");
+        assert_eq!(flat.tip("side").as_deref(), Some(own.as_str()));
+        assert_eq!(r.diverged.len(), 1, "{r:?}");
+        assert_eq!(
+            (r.diverged[0].branch.as_str(), &r.diverged[0].remote),
+            ("refs/heads/side", &side)
+        );
+        assert_eq!(
+            flat.git
+                .rev(&flat.repo, "refs/sync/diverged/navi/side")
+                .unwrap(),
+            Some(side)
+        );
+        assert!(left_alone(&flat.scratch).is_empty());
+
+        // the branch is the checkout's again: its tip travels
+        let f2 = flat.fresh();
+        assert_ne!(f2.commit, n2.commit);
+        assert_eq!(f2.meta.refs["refs/heads/side"], own);
+        let r = navi.pull(&flat);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(navi.tip("side"), Some(own));
+        assert_eq!(status(&navi.git, &navi_task), "");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A merge keeps to the rule; and two worktrees that commit apart on
+    /// one branch each keep their own, the host that merged holding the
+    /// other tip as diverged.
+    #[test]
+    fn a_merge_leaves_a_branch_under_a_worktree_alone() {
+        let (dir, navi, flat) = two_hosts("heldmerge", &["task", "both"]);
+        let first = flat.tip("task").unwrap();
+        let flat_task = flat.worktree(&dir.join("flat-task"), "task");
+
+        // navi moves the branch while files change on both hosts
+        let theirs = navi.commit_on("task", "n.txt", None);
+        fs::write(navi.repo.work_tree.join("n-file.txt"), "n").unwrap();
+        navi.fresh();
+        fs::write(flat.repo.work_tree.join("f-file.txt"), "f").unwrap();
+        let r = flat.pull(&navi);
+        let Outcome::Merged { commit } = &r.outcome else {
+            panic!("{r:?}");
+        };
+        assert!(r.diverged.is_empty(), "{r:?}");
+        assert_eq!(flat.tip("task").as_deref(), Some(first.as_str()));
+        assert_eq!(status(&flat.git, &flat_task), "");
+        let f1 = flat.fresh();
+        assert_eq!(&f1.commit, commit, "the merge stands as it was minted");
+        assert_eq!(f1.meta.refs["refs/heads/task"], theirs);
+        let r = navi.pull(&flat);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(navi.tip("task"), Some(theirs));
+        assert_eq!(navi.fresh().commit, f1.commit);
+
+        // a worktree on each host, a commit in each before either hears of the other
+        let navi_both = navi.worktree(&dir.join("navi-both"), "both");
+        let flat_both = flat.worktree(&dir.join("flat-both"), "both");
+        let n_own = navi.commit_on("both", "n-both.txt", Some(&navi_both));
+        let f_own = flat.commit_on("both", "f-both.txt", Some(&flat_both));
+        // NOTE: files change on both too: a merge that adds nothing to one
+        // side's files is answered "ahead" there and mints no commit
+        fs::write(navi.repo.work_tree.join("n-file.txt"), "n again").unwrap();
+        navi.fresh();
+        fs::write(flat.repo.work_tree.join("f-file.txt"), "f again").unwrap();
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::Merged { .. }), "{r:?}");
+        assert_eq!(r.diverged.len(), 1, "{r:?}");
+        assert_eq!(flat.tip("both").as_deref(), Some(f_own.as_str()));
+        let f2 = flat.fresh();
+        let r = navi.pull(&flat);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(navi.tip("both").as_deref(), Some(n_own.as_str()));
+        assert_eq!(navi.fresh().commit, f2.commit, "settled on flat's merge");
+        assert_eq!(flat.fresh().commit, f2.commit);
+        for (host, worktree) in [(&navi, &navi_both), (&flat, &flat_both)] {
+            assert_eq!(status(&host.git, worktree), "");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A branch deleted on another host stays under its worktree here and
+    /// comes back there; a worktree that takes the other host's commits
+    /// has its branch reported again.
+    #[test]
+    fn a_branch_deleted_elsewhere_stays_under_its_worktree_and_comes_back() {
+        let (dir, navi, flat) = two_hosts("helddel", &["task"]);
+        let first = flat.tip("task").unwrap();
+        let flat_task = flat.worktree(&dir.join("flat-task"), "task");
+
+        navi.git.delete_ref(&navi.repo, "refs/heads/task").unwrap();
+        let n1 = navi.fresh();
+        assert!(!n1.meta.refs.contains_key("refs/heads/task"));
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(flat.tip("task").as_deref(), Some(first.as_str()));
+        let f1 = flat.fresh();
+        assert_ne!(f1.commit, n1.commit, "it is alive here");
+        assert_eq!(f1.meta.refs.get("refs/heads/task"), Some(&first));
+        assert!(left_alone(&flat.scratch).is_empty());
+        navi.pull(&flat);
+        assert_eq!(navi.tip("task").as_deref(), Some(first.as_str()));
+
+        // navi moves it; here it waits until the worktree holds navi's commit
+        let theirs = navi.commit_on("task", "n.txt", None);
+        let n2 = navi.fresh();
+        flat.pull(&navi);
+        assert_eq!(flat.tip("task").as_deref(), Some(first.as_str()));
+        assert_eq!(flat.fresh().commit, n2.commit);
+        // NOTE: what `git merge --ff-only` in the worktree does
+        flat.git
+            .update_ref(&flat.repo, "refs/heads/task", &theirs)
+            .unwrap();
+        flat.git
+            .ok(
+                Some(&flat_task),
+                &["reset", "-q", "--hard"],
+                &Opts::default(),
+            )
+            .unwrap();
+        let own = flat.commit_on("task", "f.txt", Some(&flat_task));
+        let f2 = flat.fresh();
+        assert_eq!(f2.meta.refs["refs/heads/task"], own);
+        assert!(left_alone(&flat.scratch).is_empty());
+        navi.pull(&flat);
+        assert_eq!(navi.tip("task"), Some(own));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another host's checkout switching to a branch a worktree has
+    /// checked out here cannot be followed: the apply fails with the
+    /// reason and writes nothing, and goes through once the worktree is
+    /// gone.
+    #[test]
+    fn a_checkout_does_not_switch_to_a_branch_a_worktree_holds() {
+        let (dir, navi, flat) = two_hosts("heldhead", &["task"]);
+        let flat_task = flat.worktree(&dir.join("flat-task"), "task");
+        navi.git
+            .ok(
+                Some(&navi.repo),
+                &["symbolic-ref", "HEAD", "refs/heads/task"],
+                &Opts::default(),
+            )
+            .unwrap();
+        fs::write(navi.repo.work_tree.join("n.txt"), "n").unwrap();
+        let n1 = navi.fresh();
+        assert_eq!(n1.meta.branch.as_deref(), Some("refs/heads/task"));
+        let before = flat.fresh().commit;
+
+        let refused = format!("{:#}", flat.try_pull(&navi).unwrap_err());
+        assert!(
+            refused.starts_with("navi switched to task, which the worktree ")
+                && refused.contains("flat-task"),
+            "{refused}"
+        );
+        assert_eq!(
+            flat.git.head_branch(&flat.repo).unwrap().as_deref(),
+            Some("refs/heads/main")
+        );
+        assert!(!flat.repo.work_tree.join("n.txt").exists());
+        assert_eq!(flat.fresh().commit, before);
+
+        flat.remove_worktree(&flat_task);
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(
+            flat.git.head_branch(&flat.repo).unwrap().as_deref(),
+            Some("refs/heads/task")
+        );
+        assert!(flat.repo.work_tree.join("n.txt").is_file());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

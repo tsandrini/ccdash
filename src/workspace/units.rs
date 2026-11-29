@@ -333,6 +333,54 @@ pub fn measure(dir: &Path, always_exclude: &[String], excluded_too: bool) -> Mea
     m
 }
 
+/// The branches the linked worktrees of the repository at `git_dir` have
+/// checked out, each with its worktree's directory: what `git branch -d`
+/// refuses as "used by worktree at". Read from the worktrees' entries
+/// under `<git_dir>/worktrees/`, without a git call.
+///
+/// A worktree in a rebase or a bisect holds the branch it started from, as
+/// for git itself. An entry whose directory is gone holds nothing, unless
+/// it is locked (a drive that is away).
+///
+/// # Examples
+///
+/// ```ignore
+/// let held = worktree_branches(Path::new("/src/app/.git"));
+/// assert_eq!(
+///     held.get("refs/heads/fix"),
+///     Some(&PathBuf::from("/src/app/.claude/worktrees/fix"))
+/// );
+/// ```
+pub fn worktree_branches(git_dir: &Path) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
+    let entries = fs::read_dir(git_dir.join("worktrees"));
+    for admin in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+        let read = |file: &str| {
+            fs::read_to_string(admin.join(file))
+                .ok()
+                .map(|text| text.trim().to_owned())
+        };
+        let Some(dot) = read("gitdir").map(|path| admin.join(path)) else {
+            continue;
+        };
+        if !dot.exists() && !admin.join("locked").exists() {
+            continue;
+        }
+        let dir = dot.parent().unwrap_or(&dot).to_path_buf();
+        let head = read("HEAD").and_then(|h| h.strip_prefix("ref:").map(|b| b.trim().to_owned()));
+        let started_from = ["rebase-merge/head-name", "rebase-apply/head-name"]
+            .into_iter()
+            .filter_map(read)
+            .chain(read("BISECT_START").map(|b| format!("refs/heads/{b}")));
+        for branch in head.into_iter().chain(started_from) {
+            if branch.starts_with("refs/heads/") {
+                out.entry(branch).or_insert_with(|| dir.clone());
+            }
+        }
+    }
+    out
+}
+
 /// A git operation in progress makes the unit unsafe to snapshot or
 /// write; the reason, or None.
 pub fn blocker(git_dir: &Path) -> Option<&'static str> {
@@ -448,6 +496,68 @@ mod tests {
             Some("git is running (index.lock)")
         );
         assert_eq!(blocker(&root.join("tsandrini/ccdash/.git")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn worktrees_hold_the_branch_they_are_on_or_started_from() {
+        let root = std::env::temp_dir().join(format!("ccdash-held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let git_dir = root.join("app/.git");
+        assert!(worktree_branches(&git_dir).is_empty(), "no worktrees");
+        let sha = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        // an entry: its HEAD, whether its directory is there, further files
+        let entry = |name: &str, head: &str, there: bool, files: &[(&str, &str)]| {
+            let admin = git_dir.join("worktrees").join(name);
+            let dir = root.join("wt").join(name);
+            fs::create_dir_all(&admin).unwrap();
+            fs::write(admin.join("HEAD"), head).unwrap();
+            fs::write(
+                admin.join("gitdir"),
+                format!("{}\n", dir.join(".git").display()),
+            )
+            .unwrap();
+            if there {
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+            }
+            for (file, text) in files {
+                fs::create_dir_all(admin.join(file).parent().unwrap()).unwrap();
+                fs::write(admin.join(file), text).unwrap();
+            }
+        };
+        entry("fix", "ref: refs/heads/fix\n", true, &[]);
+        entry("detached", sha, true, &[]);
+        let head_name = [("rebase-merge/head-name", "refs/heads/topic\n")];
+        entry("rebasing", sha, true, &head_name);
+        let head_name = [("rebase-apply/head-name", "detached HEAD\n")];
+        entry("applying", sha, true, &head_name);
+        entry("bisecting", sha, true, &[("BISECT_START", "main\n")]);
+        entry("gone", "ref: refs/heads/gone\n", false, &[]);
+        entry(
+            "away",
+            "ref: refs/heads/away\n",
+            false,
+            &[("locked", "usb")],
+        );
+        let held = worktree_branches(&git_dir);
+        assert_eq!(
+            held.keys().map(String::as_str).collect::<Vec<_>>(),
+            vec![
+                "refs/heads/away",
+                "refs/heads/fix",
+                "refs/heads/main",
+                "refs/heads/topic",
+            ]
+        );
+        assert_eq!(held["refs/heads/fix"], root.join("wt/fix"));
+        // a path relative to the entry (`worktree.useRelativePaths`)
+        fs::write(
+            git_dir.join("worktrees/fix/gitdir"),
+            "../../../../wt/fix/.git\n",
+        )
+        .unwrap();
+        assert!(worktree_branches(&git_dir).contains_key("refs/heads/fix"));
         fs::remove_dir_all(&root).unwrap();
     }
 }
