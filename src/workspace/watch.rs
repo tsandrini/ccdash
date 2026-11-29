@@ -128,6 +128,26 @@ impl Registry {
         Ok(registry)
     }
 
+    /// Starts the reader thread with nothing watched for layout changes:
+    /// there is no root, units are registered one by one (worktrees that
+    /// travel without their workspace).
+    ///
+    /// # Errors
+    ///
+    /// inotify is unavailable.
+    pub fn rootless(tx: Sender<Event>) -> io::Result<Self> {
+        let inotify = Inotify::init()?;
+        let registry = Self {
+            watches: inotify.watches(),
+            map: Arc::new(Mutex::new(Map::default())),
+        };
+        let (map, watches) = (registry.map.clone(), registry.watches.clone());
+        thread::Builder::new()
+            .name("workspace-watch".into())
+            .spawn(move || run(inotify, map, watches, 1, &tx))?;
+        Ok(registry)
+    }
+
     fn watch_layout(&self, dir: &Path, level: u32) -> io::Result<()> {
         // NOTE: `Watches` is a handle on the shared fd; a clone adds to the same instance
         let wd = self.watches.clone().add(dir, mask())?;

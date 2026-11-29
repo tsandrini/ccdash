@@ -45,6 +45,12 @@ const QUIET: Duration = Duration::from_millis(250);
 const BURST_MAX: Duration = Duration::from_secs(2);
 /// Everything is snapshotted this often, in case an event went missing.
 const SWEEP_EVERY: Duration = Duration::from_secs(1800);
+/// The sweep of worktrees that travel without their workspace where
+/// nothing can be watched (no root to open on Windows).
+const UNWATCHED_EVERY: Duration = Duration::from_secs(30);
+/// Without a root nothing tells of a new worktree: the repositories are
+/// asked this often.
+const WORKTREES_EVERY: Duration = Duration::from_secs(10);
 /// Every unit's remote refs are fetched this often, against missed pushes.
 const REFRESH_EVERY: Duration = Duration::from_secs(300);
 /// Changed unit states go up at most this often.
@@ -69,6 +75,9 @@ const MEASURE_EVERY: Duration = Duration::from_secs(6 * 3600);
 pub enum Cmd {
     /// The hub's (or the cache's) configuration and unit list.
     Setup(WorkspaceSetup),
+    /// This machine's directories of the workspaces (name, directory), as
+    /// the hub named them: where units are found without a root.
+    Workspaces(Vec<(String, PathBuf)>),
     /// A push by `host` landed on the hub for `unit`.
     Changed { unit: String, host: String },
     /// Fetch and snapshot everything (or one unit) now, remotes and
@@ -175,7 +184,9 @@ impl Handle {
 /// How the thread runs.
 pub struct Settings {
     pub host: String,
-    pub root: PathBuf,
+    /// The workspace root; none when only worktrees travel
+    /// (`worktrees.sync` without `workspace.enable`).
+    pub root: Option<PathBuf>,
     /// `$XDG_STATE_HOME/ccdash/workspace`.
     pub state: PathBuf,
     /// The hub's git base, `https://host/git/`.
@@ -205,7 +216,7 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
     let db = Db::open(&settings.state.join("workspace.db"))?;
     let (tx, rx) = mpsc::channel();
     let busy = Busy::default();
-    let registry = match Registry::spawn(&settings.root, settings.starting.depth, {
+    let events = {
         let tx = tx.clone();
         let (wtx, wrx) = mpsc::channel::<Event>();
         thread::Builder::new()
@@ -218,22 +229,31 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
                 }
             })?;
         wtx
-    }) {
+    };
+    let watching = match &settings.root {
+        Some(root) => Registry::spawn(root, settings.starting.depth, events),
+        None => Registry::rootless(events),
+    };
+    let sweep_every = match (&settings.root, &watching) {
+        (None, Err(_)) => UNWATCHED_EVERY,
+        _ => SWEEP_EVERY,
+    };
+    let registry = match watching {
         Ok(r) => Some(r),
         Err(e) => {
-            warn!(
-                "workspace: cannot watch {} ({e}); sweeping every {:?} instead",
-                settings.root.display(),
-                SWEEP_EVERY
+            let what = settings.root.as_ref().map_or_else(
+                || "the worktrees".to_owned(),
+                |root| root.display().to_string(),
             );
+            warn!("workspace: cannot watch {what} ({e}); sweeping every {sweep_every:?} instead");
             None
         }
     };
     let shared = Arc::new(Shared {
         git,
-        layout: Layout {
-            root: settings.root.clone(),
-            state: settings.state.clone(),
+        layout: match &settings.root {
+            Some(root) => Layout::rooted(root.clone(), settings.state.clone()),
+            None => Layout::by_workspace(settings.state.clone()),
         },
         host: settings.host.clone(),
         hub_base: settings.hub_base.clone(),
@@ -271,6 +291,8 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         last_report: Instant::now(),
         last_full: Instant::now(),
         last_sweep: Instant::now(),
+        sweep_every,
+        last_discover: Instant::now(),
         last_refresh: Instant::now(),
         sweep_due: true,
         discover_due: true,
@@ -404,6 +426,9 @@ struct PassJob {
     open_conflicts: Vec<ConflictReport>,
     /// Nested units, relative to this one.
     children: Vec<String>,
+    /// A worktree whose repository is no unit: that repository's id, for
+    /// its store on the hub.
+    store: Option<String>,
     fetch: bool,
     apply: bool,
     /// May take the first snapshot although the hub holds others'.
@@ -669,6 +694,9 @@ struct Scheduler {
     last_report: Instant,
     last_full: Instant,
     last_sweep: Instant,
+    /// `SWEEP_EVERY`, or `UNWATCHED_EVERY` for worktrees nothing watches.
+    sweep_every: Duration,
+    last_discover: Instant,
     last_refresh: Instant,
     sweep_due: bool,
     discover_due: bool,
@@ -733,8 +761,14 @@ impl Scheduler {
     /// Timers, dispatch, reports.
     fn tick(&mut self) {
         let now = Instant::now();
-        if now.duration_since(self.last_sweep) >= SWEEP_EVERY {
+        if now.duration_since(self.last_sweep) >= self.sweep_every {
             self.sweep_due = true;
+            self.discover_due = true;
+        }
+        // NOTE: no root, no watch above the units: a new worktree is found by asking
+        if self.shared.layout.root.is_none()
+            && now.duration_since(self.last_discover) >= WORKTREES_EVERY
+        {
             self.discover_due = true;
         }
         if now.duration_since(self.last_refresh) >= REFRESH_EVERY {
@@ -745,6 +779,7 @@ impl Scheduler {
         }
         if self.discover_due {
             self.discover_due = false;
+            self.last_discover = now;
             self.discover();
         }
         if self.setup_known
@@ -836,6 +871,11 @@ impl Scheduler {
                 .busy
                 .covers(&dir, busy_now)
                 .map(|s| format!("a tool call of session {s} is in flight"));
+            let store = units::worktree_of(&id)
+                .filter(|(base, _)| {
+                    e.kind == UnitKind::Worktree && !self.setup.units.contains_key(*base)
+                })
+                .map(|(base, _)| base.to_owned());
             let job = PassJob {
                 unit: id.clone(),
                 kind: e.kind,
@@ -845,6 +885,7 @@ impl Scheduler {
                 pushed: e.pushed.clone(),
                 open_conflicts: e.conflicts.clone(),
                 children,
+                store,
                 fetch: e.due_fetch || e.due_apply,
                 apply: true,
                 adopt_said: e.adopt,
@@ -871,6 +912,11 @@ impl Scheduler {
         };
         match cmd {
             Cmd::Setup(setup) => self.take_setup(setup),
+            Cmd::Workspaces(dirs) => {
+                if self.shared.layout.set_workspaces(dirs) {
+                    self.discover_due = true;
+                }
+            }
             Cmd::Changed { unit, host } => {
                 debug!("workspace: {host} pushed {unit}");
                 match self.units.get_mut(&unit) {
@@ -1100,7 +1146,10 @@ impl Scheduler {
     /// Lists the directories at unit depth, starts the units the setup
     /// includes, measures the new ones.
     fn discover(&mut self) {
-        let found = units::discover(&self.shared.layout.root, self.setup.config.depth);
+        let found = match &self.shared.layout.root {
+            Some(root) => units::discover(root, self.setup.config.depth),
+            None => Vec::new(),
+        };
         let mut present: BTreeSet<String> = BTreeSet::new();
         for f in &found {
             present.insert(f.id.clone());
@@ -1161,7 +1210,12 @@ impl Scheduler {
                 .units
                 .get(&id)
                 .is_some_and(|e| e.kind != kind && (worktree || e.kind == UnitKind::Worktree));
-            let left_out = worktree && !self.shared.worktree_sync;
+            // NOTE: without a root only worktrees are this machine's to sync
+            let left_out = if worktree {
+                !self.shared.worktree_sync
+            } else {
+                self.shared.layout.root.is_none()
+            };
             if (other_kind || left_out)
                 && self
                     .units
@@ -1607,10 +1661,25 @@ impl Scheduler {
     /// worktrees, and as left out where it does not.
     fn discover_worktrees(&mut self, present: &mut BTreeSet<String>) {
         let mut here = BTreeSet::new();
-        for (base, kind) in &self.setup.units {
-            if *kind != UnitKind::Git {
-                continue;
-            }
+        // the repositories that travel, or, without a root, those of this
+        // machine's workspaces
+        let bases: Vec<String> = match &self.shared.layout.root {
+            Some(_) => self
+                .setup
+                .units
+                .iter()
+                .filter(|(_, kind)| **kind == UnitKind::Git)
+                .map(|(id, _)| id.clone())
+                .collect(),
+            None => self
+                .shared
+                .layout
+                .repositories()
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect(),
+        };
+        for base in &bases {
             let site = self.shared.layout.site(base, UnitKind::Git);
             let Ok(git_dir) = site.git_dir() else {
                 continue;
@@ -1755,6 +1824,7 @@ impl Scheduler {
         json!({
             "host": self.shared.host,
             "root": self.shared.layout.root,
+            "worktrees_only": self.shared.layout.root.is_none(),
             "setup_version": self.setup.version,
             "connected": self.connected,
             "status": self.overall(),
@@ -1787,7 +1857,12 @@ impl Scheduler {
             .filter(|e| matches!(e.state, UnitState::Seeding | UnitState::Creating) || e.creating)
             .count() as u64;
         WorkspaceStatus {
-            root: self.shared.layout.root.to_string_lossy().into_owned(),
+            root: self
+                .shared
+                .layout
+                .root
+                .as_ref()
+                .map_or_else(String::new, |root| root.to_string_lossy().into_owned()),
             setup_version: self.setup.version,
             watching: self.shared.registry.is_some(),
             units: total,
@@ -2209,6 +2284,22 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
             && pushed.as_deref() != Some(l.commit.as_str())
             && !hold_push
         {
+            // NOTE: before this host's first push of the worktree, so the
+            // hub makes its repository with the store to borrow from
+            if let (Some(base), None, Some(head), Some((_, name))) = (
+                &job.store,
+                &job.pushed,
+                &l.meta.head,
+                units::worktree_of(&job.unit),
+            ) && pushed.is_none()
+            {
+                let spec = RefNames::store(&shared.host, name, head);
+                shared
+                    .git
+                    .push(&repo, &shared.url(base), &[spec], true)
+                    .and_then(|taken| taken.map_err(|refused| anyhow!(refused.message)))
+                    .context("pushing what the worktree stands on to the hub")?;
+            }
             let specs = match job.kind {
                 UnitKind::Worktree => refs.push_head(&shared.host, l.meta.head.as_deref()),
                 UnitKind::Git | UnitKind::Plain => refs.push(&shared.host, &l.meta.stash),

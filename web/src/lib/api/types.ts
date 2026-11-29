@@ -789,9 +789,15 @@ at: number, worktrees: Array<WorktreeView>, };
  */
 export type HubFeatures = { 
 /**
- * The workspace sync (`[workspace] enable`).
+ * The sync through the hub's repositories is there: the workspace
+ * sync (`[workspace] enable`), or worktrees alone (`[worktrees]
+ * sync`).
  */
 workspace: boolean, 
+/**
+ * Worktrees travel as units (`[worktrees] sync`).
+ */
+worktree_sync: boolean, 
 /**
  * Files attached to prompts are kept here (`[attachments] enable`).
  */
@@ -2394,7 +2400,13 @@ export type WorktreeView = {
  * Sessions of its machine that run in it, or that changed a file in
  * it in their current turn: their ids.
  */
-sessions: Array<string>, workspace: string, 
+sessions: Array<string>, 
+/**
+ * The unit it is of the sync through the hub, where worktrees travel
+ * (`worktrees.sync`) and it is at a repository's
+ * `.claude/worktrees/<name>`; whether it travels is the unit's state.
+ */
+unit: string | null, workspace: string, 
 /**
  * The repository's directory under the workspace; None for the
  * workspace root's own repository.

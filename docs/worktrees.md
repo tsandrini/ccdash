@@ -13,6 +13,7 @@ repositories under your workspaces, and says which session works where.
 5. [Where it shows](#5-where-it-shows)
 6. [Sessions and claims](#6-sessions-and-claims)
 7. [Configuration](#7-configuration)
+8. [Between machines](#8-between-machines)
 
 ## 1. Making one
 
@@ -100,12 +101,10 @@ worktree counts whoever made it: ccdash, Claude Code itself
 repository.
 
 A worktree stays on the machine that made it unless `worktrees.sync` is
-on, on the hub and on the machine: then it travels as a unit of its own
-of the [workspace sync](workspace.md#2-units), with its uncommitted
-files, its staged state and its branch, and the other machines that sync
-worktrees make it too. Either way the sync of the repository itself
-carries the base checkout, not the worktree's files, and never moves or
-deletes the branch a worktree has checked out.
+on, on the hub and on the machine ([section 8](#8-between-machines)).
+Either way the sync of a repository itself carries the base checkout,
+not the worktree's files, and never moves or deletes the branch a
+worktree has checked out.
 
 For each worktree the panel shows:
 
@@ -157,10 +156,70 @@ the same files. ccdash treats them as the same place:
 | ------------------------------------- | ------- | ------------------------------------------------ |
 | `worktrees.enable` (collector)        | `true`  | report this machine's worktrees                  |
 | `worktrees.interval_secs` (collector) | `30`    | how often the repositories are asked             |
-| `worktrees.sync` (collector)          | `false` | this machine's worktrees travel, see section 4   |
-| `worktrees.sync` (hub)                | `false` | worktrees travel as units of the workspace sync  |
+| `worktrees.sync` (collector)          | `false` | this machine's worktrees travel, see section 8   |
+| `worktrees.sync` (hub)                | `false` | worktrees travel between the machines            |
 | `knowledge.worktrees` (hub)           | `false` | tell every starting session to work in worktrees |
 
 A repository that has no worktree costs one directory read per round; git
 runs only where worktrees exist. Sizes are measured at most every ten
 minutes.
+
+## 8. Between machines
+
+With `worktrees.sync` the worktrees of sessions travel: a worktree at
+`<repository>/.claude/worktrees/<name>` appears on your other machines a
+few seconds after it is made, with its uncommitted files, its staged
+state, its HEAD and its branch, and stays in step from then on. What you
+edit in it on one machine is in it on the others; the same lines changed
+on two machines end as conflict markers and an entry in the panel.
+
+```nix
+services.ccdash-hub.worktrees.sync = true;   # NixOS, the hub
+services.ccdash.worktrees.sync = true;       # Home Manager, every workstation
+```
+
+```toml
+# hub and collector config
+[worktrees]
+sync = true
+```
+
+It works in two settings:
+
+- **Next to the workspace sync** (`workspace.enable` on both sides): the
+  worktrees of the repositories that are units travel beside them
+  ([workspace](workspace.md#2-units)).
+- **On its own**, for those who keep their repositories in step
+  themselves: nothing but worktrees travels and a base checkout is never
+  touched. The repositories are the ones directly under the hub's
+  [workspaces](getting-started.md#2-workspaces-and-projects) (and a
+  workspace's own directory),
+  where they are cloned: a worktree of `app` in the workspace `work` is
+  made on another machine in that machine's `work/app`, wherever its
+  `work` is. A machine that has no clone there shows the worktree as
+  "waiting: no checkout of work/app on this machine" and makes it once
+  the clone is there. Commits the worktree stands on that the other
+  machine's clone lacks come with it. On the hub each repository with a
+  travelling worktree costs one bare copy of its objects, pushed once;
+  every worktree after the first adds only what is new in it. A new
+  worktree is found within ten seconds.
+
+A worktree's page (section 3) has a part **Between machines** while
+`worktrees.sync` is on on the hub: where the worktree stands on every
+machine (in step, behind, waiting for a checkout, removed there), its
+conflicts with **Keep mine** and **Take theirs**, and, for one that does
+not travel, why. The rest (history, held snapshots, pausing) is on its
+unit's page under Workspace.
+
+What does not travel: dependencies and build output (the directories the
+workspace sync never carries, `node_modules`, `target`, …); a new
+worktree on another machine gets what `ccdash worktree new` gives one,
+the ignored files of that machine's base checkout and direnv where it is
+allowed there.
+
+Limits today: a worktree removed on one machine stays on the others
+(there it is yours to remove), and is not made again where it was
+removed; a worktree is not put on a branch that another checkout of the
+repository has on the receiving machine, or that holds other commits
+there, and says so. On Windows without the workspace sync a worktree is
+looked at every half minute instead of being watched.

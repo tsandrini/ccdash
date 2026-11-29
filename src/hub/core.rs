@@ -719,6 +719,9 @@ impl Hub {
                 machine: None,
                 features: HubFeatures {
                     workspace: workspace.is_some(),
+                    worktree_sync: workspace
+                        .as_ref()
+                        .is_some_and(|ws: &WorkspaceCore| ws.repos.travels.worktrees),
                     attachments,
                 },
             },
@@ -2008,14 +2011,13 @@ impl Core {
     }
 
     fn workspace_seen(&mut self, host: &str, units: Vec<SeenUnit>) {
-        if self.workspace.is_none() {
+        let Some(travels) = self.workspace.as_ref().map(|ws| ws.repos.travels) else {
             return;
-        }
-        let worktrees = self.workspace.as_ref().is_some_and(|ws| ws.repos.worktrees);
+        };
         let (store, cmds, host) = (self.store.clone(), self.cmds.clone(), host.to_owned());
         tokio::spawn(async move {
             match store
-                .exec(move |conn| wshub::seen(conn, &host, &units, now_ms(), worktrees))
+                .exec(move |conn| wshub::seen(conn, &host, &units, now_ms(), travels))
                 .await
             {
                 Ok(Ok(changed)) => {
@@ -2034,6 +2036,11 @@ impl Core {
             return;
         };
         ws.repos.sizes_stale();
+        // NOTE: where worktrees alone travel, a push to any other path is to
+        // a repository's store: objects, no unit
+        if !ws.repos.travels.units && crate::workspace::units::worktree_of(unit).is_none() {
+            return;
+        }
         let (repos, store, cmds) = (ws.repos.clone(), self.store.clone(), self.cmds.clone());
         let (unit, host) = (unit.to_owned(), host.to_owned());
         let new_unit = !ws.setup.units.contains_key(&unit);
@@ -2893,6 +2900,25 @@ impl Core {
     /// Every machine's worktrees as last reported, each with the live
     /// sessions of that machine that run in it or changed a file in it in
     /// their current turn.
+    /// The unit a worktree at `path` on `host` is where worktrees travel:
+    /// its path below the machine's workspace root with the workspace
+    /// sync, else below its workspace, the workspace's name first.
+    fn worktree_unit(&self, host: &str, path: &str) -> Option<String> {
+        let travels = self.workspace.as_ref()?.repos.travels;
+        if !travels.worktrees {
+            return None;
+        }
+        let id = if travels.units {
+            self.workspaces.below_root(host, path)?
+        } else {
+            let below = self.workspaces.below(path)?;
+            format!("{}/{}", below.workspace, below.rest)
+        };
+        crate::workspace::units::worktree_of(&id)
+            .is_some()
+            .then_some(id)
+    }
+
     fn worktree_list(&self) -> Vec<HostWorktrees> {
         let mut all: Vec<HostWorktrees> = self
             .worktrees
@@ -2904,6 +2930,7 @@ impl Core {
                     .iter()
                     .map(|worktree| WorktreeView {
                         sessions: self.sessions_in(host, &worktree.path),
+                        unit: self.worktree_unit(host, &worktree.path),
                         worktree: worktree.clone(),
                     })
                     .collect(),
@@ -4802,7 +4829,7 @@ mod tests {
     fn cost_counters_fold_into_deltas_and_survive_restarts() {
         let dir = std::env::temp_dir().join(format!("ccdash-wscost-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let repos = Arc::new(Repos::open(&dir, false).unwrap());
+        let repos = Arc::new(Repos::open(&dir, wshub::Travels::UNITS).unwrap());
         let mut ws = WorkspaceCore {
             repos,
             setup: WorkspaceSetup::default(),
@@ -5578,7 +5605,8 @@ mod tests {
             listed[0].worktrees,
             [WorktreeView {
                 worktree,
-                sessions: Vec::new()
+                sessions: Vec::new(),
+                unit: None,
             }]
         );
         // NOTE: the panel asks the machine about a worktree it reported, and no other

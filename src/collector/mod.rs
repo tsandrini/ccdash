@@ -590,24 +590,36 @@ fn start_workspace(
     host: &str,
     hub: &mpsc::UnboundedSender<ToHub>,
 ) -> Option<WsHandle> {
-    if !cfg.workspace.enable {
+    // NOTE: worktrees travel without the workspace too: the same engine,
+    // with no root and only worktree units
+    if !cfg.workspace.enable && !cfg.worktrees.sync {
         return None;
     }
+    let what = if cfg.workspace.enable {
+        "workspace sync"
+    } else {
+        "worktree sync"
+    };
     let Some(token_file) = &cfg.hub.token_file else {
-        warn!("the workspace sync is on but hub.token_file is not set: not syncing");
+        warn!("the {what} is on but hub.token_file is not set: not syncing");
         return None;
     };
-    let Some(root) = cfg.workspace_root() else {
-        warn!("the workspace sync is on but workspace.root is not set: not syncing");
-        return None;
+    let root = if cfg.workspace.enable {
+        let Some(root) = cfg.workspace_root() else {
+            warn!("the workspace sync is on but workspace.root is not set: not syncing");
+            return None;
+        };
+        if !root.is_dir() {
+            warn!(
+                "the workspace sync is on but {} is not a directory: not syncing",
+                root.display()
+            );
+            return None;
+        }
+        Some(root)
+    } else {
+        None
     };
-    if !root.is_dir() {
-        warn!(
-            "the workspace sync is on but {} is not a directory: not syncing",
-            root.display()
-        );
-        return None;
-    }
     let settings = workspace::Settings {
         host: host.to_owned(),
         root: root.clone(),
@@ -617,11 +629,17 @@ fn start_workspace(
         starting: cfg.workspace.starting(),
         worktree_sync: cfg.worktrees.sync,
     };
-    info!(
-        "syncing the workspace {} through the hub at {}",
-        root.display(),
-        settings.hub_base
-    );
+    match &root {
+        Some(root) => info!(
+            "syncing the workspace {} through the hub at {}",
+            root.display(),
+            settings.hub_base
+        ),
+        None => info!(
+            "syncing the worktrees of this machine's workspaces through the hub at {}",
+            settings.hub_base
+        ),
+    }
     workspace::spawn(settings, hub.clone())
         .inspect_err(|e| warn!("workspace: {e:#}"))
         .ok()
@@ -1474,6 +1492,12 @@ impl Actor {
                 self.hub_host = host;
                 self.web_url = web_url;
                 self.workspaces = Workspaces::from_entries(&workspaces);
+                self.kick_workspace(WsCmd::Workspaces(
+                    workspaces
+                        .iter()
+                        .map(|w| (w.name.clone(), PathBuf::from(&w.dir)))
+                        .collect(),
+                ));
                 self.report_dirs(true);
                 self.report_skills(true);
                 self.scan_worktrees(true);

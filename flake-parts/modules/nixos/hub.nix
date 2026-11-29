@@ -36,6 +36,8 @@ let
   exe = getExe cfg.package;
   stateDir = "/var/lib/ccdash-hub";
   proxyEndpoint = "127.0.0.1:${toString cfg.port}";
+  # NOTE: the workspace sync and worktrees alone keep the same repositories
+  repositories = cfg.workspace.enable || cfg.worktrees.sync;
   local = cfg.localCollector;
   uiTokenFile = if cfg.tokenFile != null then cfg.tokenFile else "${stateDir}/ui-token";
   # NOTE: the home-manager module's `hub.local` reads this path too
@@ -298,6 +300,19 @@ in
       };
     };
 
+    worktrees = {
+      sync = mkEnableOption ''
+        worktrees travelling between the machines: the worktrees of
+        sessions (`<repository>/.claude/worktrees/<name>`) that the
+        collectors with `services.ccdash.worktrees.sync` offer become
+        units of their own, each with a bare repository here that borrows
+        its repository's objects. With {option}`workspace.enable` they
+        travel next to their repositories; without it they are all that
+        travels, and the same git, nginx location and nightly `git gc`
+        are set up for them
+      '';
+    };
+
     backup = {
       enable = mkEnableOption ''
         a nightly copy of the database through SQLite's backup API, checked
@@ -340,6 +355,7 @@ in
         push.key_file = mkDefault "${stateDir}/vapid.p8";
         sync.dir = mkDefault cfg.sync.directory;
         workspace.enable = mkDefault cfg.workspace.enable;
+        worktrees.sync = mkDefault cfg.worktrees.sync;
         reports.dir = mkDefault cfg.reports.directory;
         reports.max_mb = mkDefault cfg.reports.maxMb;
         attachments = {
@@ -412,7 +428,7 @@ in
         wants = [ "network-online.target" ];
         restartTriggers = [ configFile ];
         # NOTE: the hub spawns `git http-backend` and the pre-receive guard
-        path = lib.optional cfg.workspace.enable pkgs.git;
+        path = lib.optional repositories pkgs.git;
         serviceConfig = {
           ExecStart = "${exe} hub --config ${configFile}";
           User = "ccdash";
@@ -517,7 +533,7 @@ in
           '';
         };
         # NOTE: git pushes stream a pack of any size; a seed takes minutes
-        "/git/" = mkIf cfg.workspace.enable {
+        "/git/" = mkIf repositories {
           proxyPass = "http://${proxyEndpoint}";
           extraConfig = ''
             client_max_body_size 0;
@@ -530,7 +546,7 @@ in
         };
       };
     })
-    (mkIf cfg.workspace.enable {
+    (mkIf repositories {
       systemd.services.ccdash-hub-gc = {
         description = "ccdash hub: git gc over the workspace repositories";
         after = [ "ccdash-hub.service" ];

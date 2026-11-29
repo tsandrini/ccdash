@@ -88,11 +88,15 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
             tx,
         }
     });
-    let repos = if cfg.workspace.enable {
+    // NOTE: worktrees travel without the workspace too, through the same repositories
+    let repos = if cfg.workspace.enable || cfg.worktrees.sync {
         let root = cfg.sync_dir().join("workspace");
+        let travels = crate::workspace::hub::Travels {
+            units: cfg.workspace.enable,
+            worktrees: cfg.worktrees.sync,
+        };
         let repos = Arc::new(
-            crate::workspace::hub::Repos::open(&root, cfg.worktrees.sync)
-                .context("workspace repositories")?,
+            crate::workspace::hub::Repos::open(&root, travels).context("workspace repositories")?,
         );
         info!("keeping the workspace repositories in {}", root.display());
         Some(repos)

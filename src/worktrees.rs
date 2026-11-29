@@ -121,6 +121,10 @@ pub struct WorktreeView {
     /// Sessions of its machine that run in it, or that changed a file in
     /// it in their current turn: their ids.
     pub sessions: Vec<String>,
+    /// The unit it is of the sync through the hub, where worktrees travel
+    /// (`worktrees.sync`) and it is at a repository's
+    /// `.claude/worktrees/<name>`; whether it travels is the unit's state.
+    pub unit: Option<String>,
 }
 
 /// The worktrees a machine last reported.

@@ -7,6 +7,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use anyhow::{Context, Result, bail};
@@ -56,18 +57,95 @@ pub fn linked_worktree(dir: &Path) -> Option<String> {
     Some(format!("a linked worktree of {main}"))
 }
 
-/// Where everything lives: the workspace root and the collector's state
-/// directory for the workspace (`$XDG_STATE_HOME/ccdash/workspace`).
+/// Where everything lives: the collector's state directory for the sync
+/// (`$XDG_STATE_HOME/ccdash/workspace`), and how a unit's id leads to its
+/// directory. Under a workspace root an id is a path below it. Without
+/// one (worktrees travel, the workspace does not) an id starts with a
+/// workspace's name and goes on below this machine's directory of that
+/// workspace, as the hub names it.
 #[derive(Debug, Clone)]
 pub struct Layout {
-    pub root: PathBuf,
+    /// The workspace root; none when only worktrees travel.
+    pub root: Option<PathBuf>,
     pub state: PathBuf,
+    /// Workspace name → this machine's directory of it; read only
+    /// without a root.
+    workspaces: Arc<Mutex<BTreeMap<String, PathBuf>>>,
 }
 
 impl Layout {
-    /// The directory of the unit `id`: the one place it is decided.
+    /// Units are paths below `root`.
+    pub fn rooted(root: PathBuf, state: PathBuf) -> Self {
+        Self {
+            root: Some(root),
+            state,
+            workspaces: Arc::default(),
+        }
+    }
+
+    /// Units are found through this machine's workspaces, none known yet
+    /// (`set_workspaces`).
+    pub fn by_workspace(state: PathBuf) -> Self {
+        Self {
+            root: None,
+            state,
+            workspaces: Arc::default(),
+        }
+    }
+
+    /// Takes this machine's directories of the workspaces (name and
+    /// directory) as the hub last named them; whether they changed.
+    pub fn set_workspaces(&self, dirs: impl IntoIterator<Item = (String, PathBuf)>) -> bool {
+        let new: BTreeMap<String, PathBuf> = dirs.into_iter().collect();
+        let Ok(mut held) = self.workspaces.lock() else {
+            return false;
+        };
+        let changed = *held != new;
+        *held = new;
+        changed
+    }
+
+    /// The directory of the unit `id`: the one place it is decided. An id
+    /// in a workspace this machine has no directory of leads to a path
+    /// that does not exist.
     pub fn unit_dir(&self, id: &str) -> PathBuf {
-        self.root.join(id)
+        if let Some(root) = &self.root {
+            return root.join(id);
+        }
+        let (workspace, rest) = id.split_once('/').unwrap_or((id, ""));
+        let held = self.workspaces.lock().ok();
+        match held.as_ref().and_then(|w| w.get(workspace)) {
+            Some(dir) if rest.is_empty() => dir.clone(),
+            Some(dir) => dir.join(rest),
+            None => self.state.join("no-such-workspace").join(id),
+        }
+    }
+
+    /// Without a root: the repositories of this machine's workspaces that
+    /// can have worktrees, each with the id a unit of it would have: a
+    /// workspace's own directory (`work`) and the directories directly
+    /// under it (`work/app`), where they are repositories of their own.
+    pub fn repositories(&self) -> Vec<(String, PathBuf)> {
+        let Ok(held) = self.workspaces.lock() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let is_repository = |dir: &Path| matches!(dot_git(dir), Ok((_, false)));
+        for (name, dir) in held.iter() {
+            if is_repository(dir) {
+                out.push((name.clone(), dir.clone()));
+            }
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let Ok(child) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if !child.starts_with('.') && is_repository(&entry.path()) {
+                    out.push((format!("{name}/{child}"), entry.path()));
+                }
+            }
+        }
+        out.sort();
+        out
     }
 
     /// The unit `id` as it is on this machine.
@@ -183,6 +261,14 @@ impl RefNames {
             specs.push(format!("+{sha}:{TIPS_REFS}/{me}/stash/{n}"));
         }
         specs
+    }
+
+    /// The refspec that puts the commit `head` a worktree stands on into
+    /// its repository's store on the hub, where that repository is no
+    /// unit: the worktree's own repository borrows from there, so the
+    /// history is pushed once for all the repository's worktrees.
+    pub fn store(me: &str, worktree: &str, head: &str) -> String {
+        format!("+{head}:{TIPS_REFS}/{me}/store/{worktree}")
     }
 
     /// As `push`, for a unit that carries no ref but its own HEAD (a
@@ -710,10 +796,7 @@ mod tests {
                 ("tsandrini/ccdash", UnitKind::Git),
             ]
         );
-        let layout = Layout {
-            root: root.clone(),
-            state: root.join("state"),
-        };
+        let layout = Layout::rooted(root.clone(), root.join("state"));
         assert_eq!(
             layout
                 .site("tsandrini/ccdash", UnitKind::Git)
@@ -779,6 +862,61 @@ mod tests {
             Some("git is running (index.lock)")
         );
         assert_eq!(blocker(&root.join("tsandrini/ccdash/.git")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without a root a unit's id starts with a workspace's name and goes
+    /// on below this machine's directory of it; the repositories that can
+    /// have worktrees are a workspace's own directory and those directly
+    /// under it.
+    #[test]
+    fn without_a_root_units_are_found_through_the_workspaces() {
+        let root = std::env::temp_dir().join(format!("ccdash-rootless-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for d in [
+            "code/work/.git",
+            "code/work/app/.git",
+            "code/work/notes",
+            "code/work/.hidden/.git",
+            "code/work/deep/inner/.git",
+            "other/solo/.git",
+        ] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        // a linked worktree directly under a workspace is no repository
+        fs::create_dir_all(root.join("code/work/wt")).unwrap();
+        fs::write(
+            root.join("code/work/wt/.git"),
+            "gitdir: ../app/.git/worktrees/wt\n",
+        )
+        .unwrap();
+        let layout = Layout::by_workspace(root.join("state"));
+        assert!(layout.repositories().is_empty(), "no workspace named yet");
+        assert!(!layout.unit_dir("work/app").exists());
+        let dirs = || {
+            [
+                ("work".to_owned(), root.join("code/work")),
+                ("solo".to_owned(), root.join("other/solo")),
+            ]
+        };
+        assert!(layout.set_workspaces(dirs()));
+        assert!(!layout.set_workspaces(dirs()), "the same again");
+        assert_eq!(layout.unit_dir("work"), root.join("code/work"));
+        assert_eq!(
+            layout.unit_dir("work/app/.claude/worktrees/fix"),
+            root.join("code/work/app/.claude/worktrees/fix")
+        );
+        assert_eq!(
+            layout.repositories(),
+            [
+                ("solo".to_owned(), root.join("other/solo")),
+                ("work".to_owned(), root.join("code/work")),
+                ("work/app".to_owned(), root.join("code/work/app")),
+            ]
+        );
+        // a workspace this machine has no directory of
+        let nowhere = layout.unit_dir("elsewhere/app/.claude/worktrees/fix");
+        assert!(nowhere.starts_with(root.join("state")) && !nowhere.exists());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -934,10 +1072,7 @@ mod tests {
         );
 
         // a worktree unit's git directory is its entry; a repository is none
-        let layout = Layout {
-            root: root.join("wt"),
-            state: root.join("state"),
-        };
+        let layout = Layout::rooted(root.join("wt"), root.join("state"));
         assert_eq!(
             layout.site("fix", UnitKind::Worktree).git_dir().unwrap(),
             git_dir.join("worktrees/fix")
@@ -946,10 +1081,7 @@ mod tests {
             layout.site("fix", UnitKind::Worktree).refs,
             RefNames::worktree()
         );
-        let repository = Layout {
-            root: root.clone(),
-            state: root.join("state"),
-        };
+        let repository = Layout::rooted(root.clone(), root.join("state"));
         fs::create_dir_all(root.join("app")).unwrap();
         let refused = repository.site("app", UnitKind::Worktree).git_dir();
         assert!(format!("{:#}", refused.unwrap_err()).ends_with("is not a linked worktree"),);

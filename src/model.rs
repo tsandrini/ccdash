@@ -599,8 +599,12 @@ pub struct HubStatus {
 #[ts(export_to = "types.ts")]
 #[serde(default)]
 pub struct HubFeatures {
-    /// The workspace sync (`[workspace] enable`).
+    /// The sync through the hub's repositories is there: the workspace
+    /// sync (`[workspace] enable`), or worktrees alone (`[worktrees]
+    /// sync`).
     pub workspace: bool,
+    /// Worktrees travel as units (`[worktrees] sync`).
+    pub worktree_sync: bool,
     /// Files attached to prompts are kept here (`[attachments] enable`).
     pub attachments: bool,
 }

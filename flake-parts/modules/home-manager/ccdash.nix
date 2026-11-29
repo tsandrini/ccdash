@@ -27,6 +27,8 @@ let
     ;
 
   cfg = config.services.ccdash;
+  # NOTE: the workspace sync and worktrees alone run the same engine, which spawns git
+  repositories = cfg.workspace.enable || cfg.worktrees.sync;
   claudeCode = config.programs.claude-code;
   toml = pkgs.formats.toml { };
   configFile = toml.generate "ccdash-config.toml" cfg.settings;
@@ -450,6 +452,20 @@ in
       };
     };
 
+    worktrees = {
+      sync = mkEnableOption ''
+        this machine's worktrees travelling to the other machines: the
+        worktrees of sessions (`<repository>/.claude/worktrees/<name>`)
+        with their uncommitted files, staged state and branch, as units of
+        their own, and the other machines' worktrees made here. The hub
+        needs `services.ccdash-hub.worktrees.sync`. With
+        {option}`workspace.enable` they travel next to their
+        repositories; without it they are all that travels, for the
+        repositories directly under the hub's workspaces (and the
+        workspaces' own directories) that are cloned on this machine
+      '';
+    };
+
     launch = {
       direnv = mkOption {
         type = types.bool;
@@ -639,6 +655,7 @@ in
           suspend = mkDefault cfg.power.suspend;
           lock = mkDefault cfg.power.lock;
         };
+        worktrees.sync = mkDefault cfg.worktrees.sync;
         workspace = {
           enable = mkDefault cfg.workspace.enable;
           root = mkIf (cfg.workspace.root != null) (mkDefault cfg.workspace.root);
@@ -721,11 +738,11 @@ in
         Service = {
           # NOTE: the workspace sync spawns git; measured 2026-10-30 under these
           # limits at < 1 % of a core during real work, a seed at ~40 %
-          ExecStart = if cfg.workspace.enable then "${collector}" else "${exe} collector";
+          ExecStart = if repositories then "${collector}" else "${exe} collector";
           Restart = "on-failure";
           RestartSec = 2;
         }
-        // optionalAttrs cfg.workspace.enable {
+        // optionalAttrs repositories {
           CPUWeight = 20;
           IOWeight = 20;
           Nice = 10;

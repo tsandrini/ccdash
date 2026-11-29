@@ -2271,7 +2271,7 @@ impl App {
         self.git.as_ref().ok_or_else(|| {
             ApiError(
                 StatusCode::NOT_FOUND,
-                "the workspace sync is off on this hub (workspace.enable)".into(),
+                "nothing is synced through this hub (workspace.enable, worktrees.sync)".into(),
             )
         })
     }

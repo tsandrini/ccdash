@@ -1,9 +1,10 @@
 <script lang="ts">
 	// One worktree, for review: where it stands, the commands that land its
-	// work (ccdash never commits: they are for a terminal), what it holds
-	// that its base checkout lacks as a diff per file, and its removal once
-	// nothing would be lost. The diff is read on the worktree's machine when
-	// the page asks; nothing of it is kept.
+	// work (ccdash never commits: they are for a terminal), where it is on
+	// the other machines when worktrees travel, what it holds that its base
+	// checkout lacks as a diff per file, and its removal once nothing would
+	// be lost. The diff is read on the worktree's machine when the page
+	// asks; nothing of it is kept.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
@@ -16,6 +17,7 @@
 	import CodeBlock from '#lib/components/session/CodeBlock.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import WorktreeSync from '#lib/components/worktrees/WorktreeSync.svelte';
 	import { fmtBytes, fmtDuration, fmtStamp, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
@@ -180,6 +182,10 @@
 				</p>
 				<CodeBlock code={commands.join('\n')} lang="sh" />
 			</section>
+		{/if}
+
+		{#if live.hub?.features.worktree_sync && !w.missing}
+			<WorktreeSync unit={w.unit} {host} />
 		{/if}
 
 		{#if removable(w)}

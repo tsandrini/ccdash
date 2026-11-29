@@ -141,7 +141,9 @@ in
             "channel": False, "sync": False, "workspace": False,
             "attachments": True, "transcribe": False, "worktrees": True,
         }, host["features"]
-        assert snap["hub"]["features"] == {"workspace": False, "attachments": True}, snap["hub"]
+        assert snap["hub"]["features"] == {
+            "workspace": False, "worktree_sync": False, "attachments": True,
+        }, snap["hub"]
         assert snap["workspaces"] == ["code"], snap["workspaces"]
 
     with subtest("the panel is served, and the API wants a token"):

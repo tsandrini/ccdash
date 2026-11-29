@@ -50,6 +50,17 @@ impl Registry {
         Ok(registry)
     }
 
+    /// Without a root there is no directory to open for watching: the
+    /// units (worktrees that travel without their workspace) are looked at
+    /// on a timer instead.
+    ///
+    /// # Errors
+    ///
+    /// Always: unsupported.
+    pub fn rootless(_tx: Sender<Event>) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Registers one directory of a unit.
     ///
     /// # Errors

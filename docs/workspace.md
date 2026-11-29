@@ -64,7 +64,9 @@ branch another checkout of the repository has there, nor on one that holds
 other commits there; the unit says so and waits. A worktree removed on a
 machine is not made there again ("removed on this machine"); the other
 machines keep theirs. A machine without `worktrees.sync` leaves its
-worktrees where they are and lists them as not included.
+worktrees where they are and lists them as not included. Worktrees also
+travel without the workspace sync, for repositories you keep in step
+yourself: [worktrees](worktrees.md#8-between-machines).
 
 A plain directory inside a bundle-root repository is part of that
 repository's unit, not a unit of its own. Dot-directories count. Unit ids

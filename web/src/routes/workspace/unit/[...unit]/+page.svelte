@@ -211,7 +211,9 @@
 								<span class="font-mono">{short(d.remote)}</span> on {d.host},
 								<span class="font-mono">{short(d.local)}</span> here; the other tip is at
 								<code class="font-mono"
-									>refs/sync/diverged/{d.host}/{d.branch.replace('refs/heads/', '')}</code
+									>{row.kind === 'worktree'
+										? 'refs/worktree/sync'
+										: 'refs/sync'}/diverged/{d.host}/{d.branch.replace('refs/heads/', '')}</code
 								>
 								for you to merge or rebase.
 							</div>

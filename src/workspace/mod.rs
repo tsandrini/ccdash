@@ -552,6 +552,22 @@ impl Workspaces {
         })
     }
 
+    /// `path` on `host` as a path below that machine's workspace root
+    /// (`[workspace] root`), `/` separated: how the workspace sync names
+    /// a unit there. None outside the root, or for a machine without one.
+    pub fn below_root(&self, host: &str, path: &str) -> Option<String> {
+        let table = self.read();
+        let root = Place::base(table.places.get(host)?.root.as_deref())?;
+        let path = slashed(path);
+        let path = trimmed(&path);
+        let root_key = path_key(&root);
+        if !within(&path_key(path), &root_key) {
+            return None;
+        }
+        let rest = after_key(path, root_key.len())?.trim_matches('/');
+        (!rest.is_empty()).then(|| rest.to_owned())
+    }
+
     /// The workspace holding `cwd` (the longest matching directory).
     pub fn of(&self, cwd: &str) -> Option<String> {
         self.locate(cwd).map(|(name, _)| name)
@@ -1761,6 +1777,23 @@ mod tests {
             ws.locate("/home/alice/src/clients/acme/site"),
             Some(("acme".into(), Some("site".into())))
         );
+
+        // a path below a machine's root, as the workspace sync names a unit
+        assert_eq!(
+            ws.below_root(
+                "alice",
+                "/home/alice/src/clients/acme/.claude/worktrees/fix/"
+            ),
+            Some("clients/acme/.claude/worktrees/fix".into())
+        );
+        assert_eq!(ws.below_root("alice", "/home/alice/src"), None);
+        assert_eq!(ws.below_root("alice", "/home/alice/srcs/x"), None);
+        assert_eq!(
+            ws.below_root("win", r"C:\Users\Bob\code\work"),
+            None,
+            "no root"
+        );
+        assert_eq!(ws.below_root("nobody", "/home/alice/src/x"), None);
 
         // NOTE: a machine's directory of a workspace: its own, else a path of its own
         assert_eq!(
