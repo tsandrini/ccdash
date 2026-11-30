@@ -9,6 +9,8 @@
     flake-parts-builder.url = "github:tsandrini/flake-parts-builder";
 
     # --- YOUR DEPENDENCIES ---
+    # NOTE: the Rust build in layers, so a commit does not compile the dependencies again
+    crane.url = "github:ipetkov/crane";
     # NOTE: the VM tests only (`checks`); consumers can `follows` their own
     home-manager = {
       url = "github:nix-community/home-manager";

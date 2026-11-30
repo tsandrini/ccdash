@@ -150,6 +150,9 @@ in
         # NOTE: no pipe into grep -q: curl dies of the early close under pipefail
         solo.succeed("curl -sf -o /tmp/index.html http://127.0.0.1:7837/ && grep -qi '<html' /tmp/index.html")
         solo.fail("curl -sf http://127.0.0.1:7837/api/v1/snapshot")
+        # NOTE: through the link, so a new panel changes neither the hub's configuration nor its unit
+        solo.succeed("cmp /tmp/index.html /etc/ccdash/web/index.html")
+        solo.succeed("grep -qx 'web_dir = \"/etc/ccdash/web\"' /etc/ccdash/hub.toml")
 
     with subtest("every session gets the plugin"):
         solo.succeed("test -e /home/alice/.claude/skills/ccdash/.claude-plugin/plugin.json")

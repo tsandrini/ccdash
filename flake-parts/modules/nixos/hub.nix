@@ -35,6 +35,7 @@ let
   configFile = toml.generate "ccdash-hub.toml" cfg.settings;
   exe = getExe cfg.package;
   stateDir = "/var/lib/ccdash-hub";
+  webDir = "/etc/ccdash/web";
   proxyEndpoint = "127.0.0.1:${toString cfg.port}";
   # NOTE: the workspace sync and worktrees alone keep the same repositories
   repositories = cfg.workspace.enable || cfg.worktrees.sync;
@@ -61,7 +62,11 @@ in
       type = types.package;
       default = localFlake.packages.${pkgs.stdenv.hostPlatform.system}.ccdash-web;
       defaultText = literalExpression "ccdash.packages.\${system}.ccdash-web";
-      description = "The built panel the hub serves at `/` (`http.web_dir`).";
+      description = ''
+        The built panel the hub serves at `/`, linked at
+        {file}`/etc/ccdash/web` (`http.web_dir`). The hub reads its files on
+        every request, so a new panel is served without a restart.
+      '';
     };
 
     port = mkOption {
@@ -347,7 +352,7 @@ in
           listen = mkDefault [ proxyEndpoint ];
           token_file = mkDefault uiTokenFile;
           public_url = mkIf cfg.nginx.enable (mkDefault "https://${cfg.nginx.domain}");
-          web_dir = mkDefault "${cfg.webPackage}";
+          web_dir = mkDefault webDir;
         };
         collect.tokens = cfg.collectors // optionalAttrs local.enable { ${local.host} = localTokenFile; };
         workspaces.dirs = mkDefault cfg.workspaces;
@@ -377,8 +382,15 @@ in
       };
       users.groups.ccdash = { };
 
-      environment.systemPackages = [ cfg.package ];
-      environment.etc."ccdash/hub.toml".source = configFile;
+      environment = {
+        systemPackages = [ cfg.package ];
+        etc = {
+          "ccdash/hub.toml".source = configFile;
+          # NOTE: a path that stays: a new panel swaps this link, and neither the
+          # hub's configuration nor its unit changes, so nothing restarts
+          "ccdash/web".source = cfg.webPackage;
+        };
+      };
 
       assertions = [
         {

@@ -196,3 +196,8 @@ Then rebuild the hub and every workstation together. Hub and collectors
 speak a versioned protocol; a collector older or newer than its hub is
 refused (`refused: the hub speaks protocol 17, not 16` in its log) until
 both run the same release.
+
+A release that changes only the panel leaves the `ccdash` package as it
+was: the hub's machine alone has something to switch to (the link at
+`/etc/ccdash/web`), and neither the hub nor a collector restarts. Reload
+the panel to get it.

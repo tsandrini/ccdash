@@ -33,9 +33,11 @@ npm run check && npm run lint
 npm run build                 # → web/build, what a `cargo run` hub serves
 ```
 
-- The hub serves `http.web_dir` (the Nix build bakes in the `ccdash-web`
-  package; a `cargo run` hub falls back to `web/build`; `CCDASH_WEB_DIR`
-  overrides both), with `index.html` for every route.
+- The hub serves `http.web_dir` (the NixOS module links the `ccdash-web`
+  package at `/etc/ccdash/web`; a hub without the key falls back to
+  `web/build`; `CCDASH_WEB_DIR` overrides both), with `index.html` for
+  every route. It reads the files on every request, so a new build is
+  served without a restart.
 - The API's TypeScript types (`web/src/lib/api/types.ts`) are generated
   from the Rust models: `cargo test api` fails while the file is stale,
   `CCDASH_UPDATE_TYPES=1 cargo test api` rewrites it.
@@ -45,16 +47,45 @@ npm run build                 # → web/build, what a `cargo run` hub serves
 - The service worker only registers in the built app, so push and the
   offline shell are checked against `web/build` served by a hub.
 
+### On real data
+
+`npm run dev` works against a hub that is in use, so a change shows on
+real sessions a second after it is saved, with nothing deployed:
+
+```sh
+CCDASH_HUB=https://ccdash.example.org npm run dev    # the hub's public URL
+```
+
+- Open <http://localhost:5173>. The dev origin keeps a token of its own:
+  mint a link under Settings › Devices in the real panel and paste it into
+  the sign-in dialog (or open `http://localhost:5173/#token=…`).
+- Everything goes through Vite's proxy with the token the browser sends:
+  the API, the live stream, the view links of reports and attachments.
+  The dev server itself holds no credentials.
+- The buttons are real: Stop stops a session, Remove removes a worktree.
+- From another device: `npm run dev -- --host` listens on every address
+  (reach it by the machine's IP address; open port 5173 in its firewall).
+
 ## 3. Checks
 
 ```sh
 cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 cd web && npm run check && npm run lint
-nix flake check     # also runs the pre-commit hooks (editorconfig, markdownlint, typos, …)
-                    # and the VM tests
+nix flake check     # also runs the pre-commit hooks (editorconfig, markdownlint, typos, …),
+                    # `cargo test`, clippy and the VM tests
 nix build .#ccdash .#ccdash-web .#ccdash-aarch64-linux
+nix build .#checks.x86_64-linux.ccdash-test -L       # `cargo test` in the sandbox
 nix build .#checks.x86_64-linux.vm-single-node -L    # one VM test, with its log
 ```
+
+The Rust package is built in layers ([crane](https://crane.dev)): the
+dependencies are a derivation of their own that only `Cargo.toml` and
+`Cargo.lock` change, and `ccdash` compiles the crate on top of it. The
+tests and clippy are flake checks on the same layer
+(`checks.<system>.ccdash-test`, `ccdash-clippy`), not part of the package,
+so building or deploying a commit does not wait for them. The panel is a
+package of its own (`ccdash-web`) that `ccdash` does not depend on: a
+change under `web/` rebuilds the panel alone.
 
 The VM tests (`flake-parts/checks/`) boot NixOS with the modules as a user
 would set them up, a stand-in `claude` answering the collector:
@@ -103,6 +134,10 @@ share, so it builds on Windows too:
 nix run .#demo                               # or: cargo run -- demo
 nix run .#demo -- --listen 127.0.0.1:7841 --dir /tmp/ccdash-demo-2
 ```
+
+`nix run .#demo` brings the built panel with it. The `ccdash` binary by
+itself carries none: `cargo run -- demo` serves `web/build`, and an
+installed `ccdash demo` wants `CCDASH_WEB_DIR=<a built panel>`.
 
 `ccdash demo` writes a fresh database (`--dir`, by default a `ccdash-demo`
 temporary directory, emptied only when an earlier demo made it) and serves

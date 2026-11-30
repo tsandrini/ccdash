@@ -3,8 +3,12 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
-/** The hub `npm run dev` proxies the API, the stream and buttons to. */
+/** The hub `npm run dev` proxies to: a dev hub on this machine, or the
+ * real one by its public URL (`CCDASH_HUB=https://ccdash.example.org`). */
 const hub = process.env.CCDASH_HUB ?? 'http://127.0.0.1:7837';
+
+// NOTE: a hub behind a reverse proxy is picked by the request's Host
+const toHub = { target: hub, changeOrigin: true };
 
 export default defineConfig({
 	plugins: [
@@ -22,9 +26,13 @@ export default defineConfig({
 		})
 	],
 	server: {
+		// The API with the live stream, notification buttons, and the view
+		// links of reports and attachments (`/reports/<ws>/…` is a page)
 		proxy: {
-			'/api': { target: hub, changeOrigin: false },
-			'/act': { target: hub, changeOrigin: false }
+			'/api': toHub,
+			'/act': toHub,
+			'/reports/-/': toHub,
+			'/attachments/-/': toHub
 		}
 	}
 });
