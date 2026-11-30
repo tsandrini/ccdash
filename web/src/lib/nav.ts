@@ -10,6 +10,7 @@ import ActivityIcon from '@lucide/svelte/icons/activity';
 import BarChart3Icon from '@lucide/svelte/icons/bar-chart-3';
 import ComputerIcon from '@lucide/svelte/icons/computer';
 import FileChartColumnIcon from '@lucide/svelte/icons/file-chart-column';
+import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 import FolderSyncIcon from '@lucide/svelte/icons/folder-sync';
 import FilesIcon from '@lucide/svelte/icons/files';
@@ -64,7 +65,15 @@ export const areas: Area[] = [
 		group: 'work',
 		label: 'Projects',
 		icon: FolderKanbanIcon,
-		match: (path) => under('/projects')(path) || under('/notes')(path) || under('/worktrees')(path)
+		match: (path) => under('/projects')(path) || under('/notes')(path)
+	},
+	{
+		href: '/worktrees',
+		group: 'work',
+		label: 'Worktrees',
+		icon: FolderGitIcon,
+		match: under('/worktrees'),
+		on: () => live.anyHost('worktrees')
 	},
 	{
 		href: '/reports',

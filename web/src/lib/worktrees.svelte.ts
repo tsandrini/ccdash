@@ -1,0 +1,95 @@
+// The worktrees every machine reports, kept once for the whole panel: the
+// Worktrees area, a session's header, the cards in its chat and the side
+// pane read the same list, loaded again when a machine reports a change.
+
+import { Unauthorized } from './api/client';
+import { fetchWorkspace, fetchWorktrees, type WorkspaceView } from './api/index';
+import type { HostWorktrees } from './api/types';
+import { live } from './live/store.svelte';
+import { copiesOf, type Copy } from './worktrees';
+
+class Worktrees {
+	hosts = $state<HostWorktrees[] | null>(null);
+	failed = $state(false);
+	/** Every machine's worktrees as copies; empty until loaded. */
+	copies: Copy[] = $derived(copiesOf(this.hosts ?? []));
+	/** `live.worktrees.n` the list was last asked for. */
+	#asked = -1;
+
+	/** Loads the list unless it was asked for at this change count already. */
+	async refresh(n: number) {
+		if (n === this.#asked) return;
+		this.#asked = n;
+		await this.load();
+	}
+
+	async load() {
+		try {
+			this.hosts = (await fetchWorktrees()).hosts;
+			this.failed = false;
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+			this.failed = true;
+			// NOTE: asked again at the next call, not only at the next change
+			this.#asked = -1;
+		}
+	}
+}
+
+export const worktrees = new Worktrees();
+
+/**
+ * Keeps the shared list fresh while the calling component lives: loaded
+ * once the panel is connected, and again whenever a machine reports its
+ * worktrees changed. Call it while the component is set up.
+ *
+ * @returns The shared store.
+ */
+export function useWorktrees(): Worktrees {
+	$effect(() => {
+		const n = live.worktrees.n;
+		if (live.ready) worktrees.refresh(n);
+	});
+	return worktrees;
+}
+
+/** The sync's view is read again this often while a page shows it, for
+ * what no update announces (a unit's pushes). */
+const SYNC_POLL_MS = 30_000;
+
+/**
+ * The sync's view of the units (`GET /workspace`) while the calling
+ * component lives and the hub syncs worktrees: where a worktree was
+ * removed, and how machines without a copy stand with it. Read when a
+ * machine reports its worktrees changed (the hub says so when a worktree
+ * unit's state does), and every half minute.
+ *
+ * @returns An object whose `view` is the latest answer, null before the
+ *   first and where the hub has no sync.
+ */
+export function useSyncView(): { readonly view: WorkspaceView | null } {
+	let view = $state<WorkspaceView | null>(null);
+	const load = async () => {
+		if (document.visibilityState !== 'visible') return;
+		try {
+			view = await fetchWorkspace();
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+		}
+	};
+	const on = $derived(live.ready && Boolean(live.hub?.features.worktree_sync));
+	$effect(() => {
+		void live.worktrees.n;
+		if (on) load();
+	});
+	$effect(() => {
+		if (!on) return;
+		const timer = setInterval(load, SYNC_POLL_MS);
+		return () => clearInterval(timer);
+	});
+	return {
+		get view() {
+			return view;
+		}
+	};
+}

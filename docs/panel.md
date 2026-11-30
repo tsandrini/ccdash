@@ -83,6 +83,13 @@ state, the running tool (what it does, the call below), the text Claude
 is writing, the turn's tools and files, subagents and tasks, and a pending
 **Stop** ([sessions](sessions.md#4-interrupt)).
 
+**Worktrees** the session works in are listed in the header, and a call
+that made or removed one is a card in the chat that stays live. Both open
+the **side pane**, a second column next to the chat (a sheet over it on a
+phone) with the worktree's changed files as they change and the session's
+Interrupt and Kill beside them ([worktrees](worktrees.md#5-where-it-shows)).
+The button at the right of the header opens and closes it.
+
 **Code blocks** in replies, notes and the steps of a command have syntax
 colours in the theme's palette, line numbers (kept out of a selection) and a
 copy button. A language the panel does not know, or a chunk it could not
@@ -233,7 +240,9 @@ place; **Open on** and **Resolved** sit beside it, the other actions in its
 
 Each workspace's projects with their board (open issues), live sessions,
 progress, documents, memories and the note graph, and a reader and editor
-for every note ([knowledge](knowledge.md)).
+for every note ([knowledge](knowledge.md)). The worktrees of every
+repository and machine have a page of their own, **Worktrees**
+([worktrees](worktrees.md#5-where-it-shows)).
 
 **Search** is one thing everywhere: the box on Projects and `Ctrl K`, from any
 page. It looks through every note's title, summary and body by word prefix,

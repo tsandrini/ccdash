@@ -5,17 +5,23 @@
 	// above the composer; an ended session (also one only history still
 	// knows) offers Resume. A session that continues another as a copy, or
 	// was continued as one, links to it; its chat starts with the earlier
-	// session's part.
+	// session's part. The worktrees it works in are listed in the header and
+	// open in the side pane: a second column next to the chat, a sheet over
+	// it on a narrow screen.
 	import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
+	import { MediaQuery } from 'svelte/reactivity';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
+	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { resolvedNote } from '#lib/actions.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { renameSession } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import AskCard from '#lib/components/app/AskCard.svelte';
 	import Clock from '#lib/components/app/Clock.svelte';
@@ -27,11 +33,15 @@
 	import Composer from '#lib/components/session/Composer.svelte';
 	import DetailsTab from '#lib/components/session/DetailsTab.svelte';
 	import ShellTab from '#lib/components/session/ShellTab.svelte';
+	import SidePane from '#lib/components/session/SidePane.svelte';
 	import { Convo } from '#lib/components/session/convo.svelte.js';
 	import { fmtStamp, fmtUsd, known } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { pane } from '#lib/pane.svelte.js';
 	import { claimPaths, isAgent, label, linkName, signature, shown } from '#lib/session.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
+	import { useWorktrees } from '#lib/worktrees.svelte.js';
+	import { sessionWorktrees, standing } from '#lib/worktrees.js';
 
 	const id = $derived(page.params.id!);
 	let convo = $state<Convo>(new Convo(''));
@@ -121,6 +131,12 @@
 	}
 
 	const parent = $derived(session?.parent ? live.sessions.get(session.parent) : undefined);
+
+	const store = useWorktrees();
+	const worktrees = $derived(session ? sessionWorktrees(session, store.copies) : []);
+	/** Room for the pane as a column next to the chat. */
+	const wide = new MediaQuery('(min-width: 1024px)');
+	const side = $derived(session ? pane.of(session.id) : null);
 </script>
 
 <svelte:head>
@@ -141,195 +157,264 @@
 	</div>
 {:else}
 	{@const s = session}
-	<div class="flex h-full flex-col">
-		<header class="flex flex-col gap-1.5 border-b px-3 py-2 sm:px-4">
-			<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-				<StateBadge activity={shown(s)} />
-				<Clock since={s.activity_since} class="text-xs" />
-				{#if s.renaming}<span class="text-xs text-muted-foreground"
-						>renamed; adopted at the next prompt</span
-					>{/if}
-				<span class="ml-auto flex items-center gap-2">
-					{#if known(s.context_pct)}
-						<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-							><Meter pct={s.context_pct} label="context" /> {Math.round(s.context_pct)}%</span
-						>
-					{/if}
-					{#if known(s.lines_added) || known(s.lines_removed)}
-						<span class="text-xs text-muted-foreground tabular-nums" title="Lines added and removed"
-							>+{s.lines_added ?? 0} −{s.lines_removed ?? 0}</span
-						>
-					{/if}
-					{#if s.cost_usd}<span class="text-xs text-muted-foreground">{fmtUsd(s.cost_usd)}</span
+	<div class="flex h-full min-w-0">
+		<div class="flex h-full min-w-0 flex-1 flex-col">
+			<header class="flex flex-col gap-1.5 border-b px-3 py-2 sm:px-4">
+				<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<StateBadge activity={shown(s)} />
+					<Clock since={s.activity_since} class="text-xs" />
+					{#if s.renaming}<span class="text-xs text-muted-foreground"
+							>renamed; adopted at the next prompt</span
 						>{/if}
-					{#if s.remote_url}
-						<Button
-							variant="outline"
-							size="xs"
-							href={s.remote_url}
-							target="_blank"
-							rel="noopener noreferrer"
-						>
-							Open in Claude <ExternalLinkIcon />
-						</Button>
-					{/if}
-				</span>
-			</div>
-			{#if editing}
-				<form
-					class="flex items-center gap-2"
-					onsubmit={(e) => {
-						e.preventDefault();
-						saveTitle();
-					}}
-				>
-					<Input
-						bind:value={title}
-						maxlength={100}
-						aria-label="Session title"
-						class="h-8"
-						autofocus
-					/>
-					<Button type="submit" size="sm">Save</Button>
-					<Button type="button" variant="ghost" size="sm" onclick={() => (editing = false)}
-						>Cancel</Button
-					>
-				</form>
-				{#if renameError}<p class="text-xs text-critical" role="alert">{renameError}</p>{/if}
-			{:else}
-				<div class="flex min-w-0 items-center gap-2">
-					<h2 class="flex min-w-0 items-center gap-1 text-base font-semibold">
-						<span class="truncate">{label(s)}</span>
-						{#if s.activity !== 'gone'}
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label="Rename session"
-								title="Rename"
-								onclick={() => {
-									title = label(s);
-									editing = true;
-								}}><PencilIcon /></Button
-							>
-						{/if}
-					</h2>
-					<div class="ml-auto flex shrink-0 flex-col items-end gap-1">
-						<SessionActions session={s} pin={['open', 'resolve']} omit={['continue']} labelled />
-					</div>
-				</div>
-			{/if}
-			<Where session={s} workspace />
-			{#if isAgent(s)}
-				<p class="text-xs text-muted-foreground">
-					{#if parent}Started by <a class="underline" href="/sessions/{parent.id}"
-							>{label(parent)}</a
-						>{:else}Started by session {s.parent?.slice(0, 8)}{/if}
-				</p>
-			{/if}
-			{#if s.continues}
-				<p class="text-xs text-muted-foreground">
-					Continues <a class="underline" href="/sessions/{s.continues}"
-						>{linkName(s, live.sessions.get(s.continues), s.continues)}</a
-					> as a copy: the chat starts with that session's part.
-				</p>
-			{/if}
-			{#if s.continued_as}
-				<p class="text-xs text-muted-foreground">
-					Continued as <a class="underline" href="/sessions/{s.continued_as}"
-						>{linkName(s, live.sessions.get(s.continued_as), s.continued_as)}</a
-					>, a copy: the conversation goes on there.
-				</p>
-			{/if}
-			{#if s.asleep}
-				<p class="text-xs text-muted-foreground">
-					Asleep: Claude Code stopped its idle process. A message restarts it from its saved
-					conversation.
-				</p>
-			{/if}
-			{#if resolvedNote(s)}
-				<p class="text-xs font-medium text-your-turn">{resolvedNote(s)}</p>
-			{/if}
-			{#if s.waiting_for?.startsWith('error:')}
-				<p class="font-mono text-xs text-critical" role="alert">{s.waiting_for}</p>
-			{/if}
-			{#if s.claim && s.activity !== 'gone'}
-				<p class="truncate text-xs" title={claimPaths(s).join(', ')}>
-					<span class="font-medium text-muted-foreground">Claims</span>
-					{s.claim.what}{claimPaths(s).length ? ` · ${claimPaths(s).join(', ')}` : ''}
-				</p>
-			{/if}
-		</header>
-		<Tabs.Root value={tab} onValueChange={setTab} class="min-h-0 flex-1 gap-0">
-			<Tabs.List class="mx-3 mt-2 w-fit sm:mx-4">
-				<Tabs.Trigger value="chat">Chat</Tabs.Trigger>
-				<Tabs.Trigger value="shell">Shell</Tabs.Trigger>
-				<Tabs.Trigger value="details">Details</Tabs.Trigger>
-			</Tabs.List>
-			<div
-				bind:this={scroller}
-				{onscroll}
-				class="relative min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4"
-			>
-				<div class="mx-auto max-w-3xl">
-					<Tabs.Content value="chat"><ChatTab {convo} session={s} /></Tabs.Content>
-					<Tabs.Content value="shell"><ShellTab {convo} /></Tabs.Content>
-					<Tabs.Content value="details"><DetailsTab session={s} {convo} /></Tabs.Content>
-				</div>
-			</div>
-			{#if !atEnd && tab !== 'details'}
-				<div class="pointer-events-none relative">
-					<Button
-						variant="secondary"
-						size="sm"
-						class="pointer-events-auto absolute -top-12 right-4 shadow"
-						onclick={scrollToEnd}
-					>
-						<ArrowDownIcon /> Latest
-					</Button>
-				</div>
-			{/if}
-		</Tabs.Root>
-		{#if s.activity === 'gone'}
-			<footer class="border-t bg-background px-3 py-2 sm:px-4">
-				<div class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2">
-					<p class="text-xs text-muted-foreground">
-						Ended {fmtStamp(s.activity_since)}.{s.continued_as
-							? ' The conversation goes on in a copy; resuming this one starts another.'
-							: s.workspace
-								? ` Resume it in the background, on ${s.host} or another machine.`
-								: ' It ran outside every workspace, so it cannot be resumed from here.'}
-					</p>
 					<span class="ml-auto flex items-center gap-2">
-						{#if s.workspace}
-							<Button
-								size="sm"
-								variant={s.continued_as ? 'outline' : 'default'}
-								onclick={() => starter.show({ resume: resumableSession(s) })}>Resume…</Button
+						{#if known(s.context_pct)}
+							<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+								><Meter pct={s.context_pct} label="context" /> {Math.round(s.context_pct)}%</span
 							>
 						{/if}
-						{#if s.continued_as}
-							<Button size="sm" href="/sessions/{s.continued_as}">Open the copy</Button>
+						{#if known(s.lines_added) || known(s.lines_removed)}
+							<span
+								class="text-xs text-muted-foreground tabular-nums"
+								title="Lines added and removed">+{s.lines_added ?? 0} −{s.lines_removed ?? 0}</span
+							>
+						{/if}
+						{#if s.cost_usd}<span class="text-xs text-muted-foreground">{fmtUsd(s.cost_usd)}</span
+							>{/if}
+						{#if s.remote_url}
+							<Button
+								variant="outline"
+								size="xs"
+								href={s.remote_url}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								Open in Claude <ExternalLinkIcon />
+							</Button>
 						{/if}
 					</span>
 				</div>
-			</footer>
-		{:else if s.asks.length || (s.hooked && !isAgent(s)) || s.channel || s.asleep}
-			<footer class="flex flex-col gap-2 border-t bg-background px-3 py-2 sm:px-4">
-				<div class="mx-auto flex w-full max-w-3xl flex-col gap-2">
-					{#if s.asks.length}
-						<AskCard session={s.id} ask={s.asks[0]} count={s.asks.length} />
-					{/if}
-					{#if (s.hooked && !isAgent(s)) || s.channel || s.asleep}
-						<Composer
-							session={s}
-							onsent={(kind) => {
-								if (kind === 'message') convo.scheduleRefresh();
-								requestAnimationFrame(scrollToEnd);
-							}}
+				{#if editing}
+					<form
+						class="flex items-center gap-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							saveTitle();
+						}}
+					>
+						<Input
+							bind:value={title}
+							maxlength={100}
+							aria-label="Session title"
+							class="h-8"
+							autofocus
 						/>
-					{/if}
+						<Button type="submit" size="sm">Save</Button>
+						<Button type="button" variant="ghost" size="sm" onclick={() => (editing = false)}
+							>Cancel</Button
+						>
+					</form>
+					{#if renameError}<p class="text-xs text-critical" role="alert">{renameError}</p>{/if}
+				{:else}
+					<div class="flex min-w-0 items-center gap-2">
+						<h2 class="flex min-w-0 items-center gap-1 text-base font-semibold">
+							<span class="truncate">{label(s)}</span>
+							{#if s.activity !== 'gone'}
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									aria-label="Rename session"
+									title="Rename"
+									onclick={() => {
+										title = label(s);
+										editing = true;
+									}}><PencilIcon /></Button
+								>
+							{/if}
+						</h2>
+						<div class="ml-auto flex shrink-0 flex-col items-end gap-1">
+							<SessionActions session={s} pin={['open', 'resolve']} omit={['continue']} labelled />
+						</div>
+					</div>
+				{/if}
+				<Where session={s} workspace />
+				{#if worktrees.length}
+					<div
+						class="flex min-w-0 flex-wrap items-center gap-1 text-xs"
+						data-testid="session-worktrees"
+					>
+						<span class="font-medium text-muted-foreground">Worktrees</span>
+						{#each worktrees as w (w.path)}
+							{@const stand = standing(w)}
+							<button
+								type="button"
+								class="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent/40 {side?.open &&
+								side.target === w.path
+									? 'bg-sidebar-accent'
+									: ''}"
+								title="{w.path}: {stand.text}"
+								onclick={() => pane.show(s.id, 'changes', w.path)}
+							>
+								<FolderGitIcon class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+								<span class="truncate"
+									>{w.project && w.project !== s.project ? `${w.project} · ` : ''}{w.name}</span
+								>
+								{#if stand.tone !== 'secondary'}
+									<span class="shrink-0 text-muted-foreground">{stand.text}</span>
+								{/if}
+							</button>
+						{/each}
+					</div>
+				{/if}
+				{#if isAgent(s)}
+					<p class="text-xs text-muted-foreground">
+						{#if parent}Started by <a class="underline" href="/sessions/{parent.id}"
+								>{label(parent)}</a
+							>{:else}Started by session {s.parent?.slice(0, 8)}{/if}
+					</p>
+				{/if}
+				{#if s.continues}
+					<p class="text-xs text-muted-foreground">
+						Continues <a class="underline" href="/sessions/{s.continues}"
+							>{linkName(s, live.sessions.get(s.continues), s.continues)}</a
+						> as a copy: the chat starts with that session's part.
+					</p>
+				{/if}
+				{#if s.continued_as}
+					<p class="text-xs text-muted-foreground">
+						Continued as <a class="underline" href="/sessions/{s.continued_as}"
+							>{linkName(s, live.sessions.get(s.continued_as), s.continued_as)}</a
+						>, a copy: the conversation goes on there.
+					</p>
+				{/if}
+				{#if s.asleep}
+					<p class="text-xs text-muted-foreground">
+						Asleep: Claude Code stopped its idle process. A message restarts it from its saved
+						conversation.
+					</p>
+				{/if}
+				{#if resolvedNote(s)}
+					<p class="text-xs font-medium text-your-turn">{resolvedNote(s)}</p>
+				{/if}
+				{#if s.waiting_for?.startsWith('error:')}
+					<p class="font-mono text-xs text-critical" role="alert">{s.waiting_for}</p>
+				{/if}
+				{#if s.claim && s.activity !== 'gone'}
+					<p class="truncate text-xs" title={claimPaths(s).join(', ')}>
+						<span class="font-medium text-muted-foreground">Claims</span>
+						{s.claim.what}{claimPaths(s).length ? ` · ${claimPaths(s).join(', ')}` : ''}
+					</p>
+				{/if}
+			</header>
+			<Tabs.Root value={tab} onValueChange={setTab} class="min-h-0 flex-1 gap-0">
+				<div class="mx-3 mt-2 flex items-center gap-2 sm:mx-4">
+					<Tabs.List class="w-fit">
+						<Tabs.Trigger value="chat">Chat</Tabs.Trigger>
+						<Tabs.Trigger value="shell">Shell</Tabs.Trigger>
+						<Tabs.Trigger value="details">Details</Tabs.Trigger>
+					</Tabs.List>
+					<Button
+						variant={side?.open ? 'secondary' : 'ghost'}
+						size="sm"
+						class="ml-auto"
+						aria-label={side?.open ? 'Close the side pane' : 'Open the side pane'}
+						aria-pressed={side?.open ?? false}
+						title="What this session changes, next to the chat"
+						data-testid="pane-toggle"
+						onclick={() => pane.toggle(s.id)}
+					>
+						<PanelRightIcon />
+						<span class="hidden sm:inline">Side pane</span>
+					</Button>
 				</div>
-			</footer>
+				<div
+					bind:this={scroller}
+					{onscroll}
+					class="relative min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4"
+				>
+					<div class="mx-auto max-w-3xl">
+						<Tabs.Content value="chat"><ChatTab {convo} session={s} /></Tabs.Content>
+						<Tabs.Content value="shell"><ShellTab {convo} /></Tabs.Content>
+						<Tabs.Content value="details"><DetailsTab session={s} {convo} /></Tabs.Content>
+					</div>
+				</div>
+				{#if !atEnd && tab !== 'details'}
+					<div class="pointer-events-none relative">
+						<Button
+							variant="secondary"
+							size="sm"
+							class="pointer-events-auto absolute -top-12 right-4 shadow"
+							onclick={scrollToEnd}
+						>
+							<ArrowDownIcon /> Latest
+						</Button>
+					</div>
+				{/if}
+			</Tabs.Root>
+			{#if s.activity === 'gone'}
+				<footer class="border-t bg-background px-3 py-2 sm:px-4">
+					<div class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2">
+						<p class="text-xs text-muted-foreground">
+							Ended {fmtStamp(s.activity_since)}.{s.continued_as
+								? ' The conversation goes on in a copy; resuming this one starts another.'
+								: s.workspace
+									? ` Resume it in the background, on ${s.host} or another machine.`
+									: ' It ran outside every workspace, so it cannot be resumed from here.'}
+						</p>
+						<span class="ml-auto flex items-center gap-2">
+							{#if s.workspace}
+								<Button
+									size="sm"
+									variant={s.continued_as ? 'outline' : 'default'}
+									onclick={() => starter.show({ resume: resumableSession(s) })}>Resume…</Button
+								>
+							{/if}
+							{#if s.continued_as}
+								<Button size="sm" href="/sessions/{s.continued_as}">Open the copy</Button>
+							{/if}
+						</span>
+					</div>
+				</footer>
+			{:else if s.asks.length || (s.hooked && !isAgent(s)) || s.channel || s.asleep}
+				<footer class="flex flex-col gap-2 border-t bg-background px-3 py-2 sm:px-4">
+					<div class="mx-auto flex w-full max-w-3xl flex-col gap-2">
+						{#if s.asks.length}
+							<AskCard session={s.id} ask={s.asks[0]} count={s.asks.length} />
+						{/if}
+						{#if (s.hooked && !isAgent(s)) || s.channel || s.asleep}
+							<Composer
+								session={s}
+								onsent={(kind) => {
+									if (kind === 'message') convo.scheduleRefresh();
+									requestAnimationFrame(scrollToEnd);
+								}}
+							/>
+						{/if}
+					</div>
+				</footer>
+			{/if}
+		</div>
+		{#if side?.open && wide.current}
+			<SidePane session={s} class="w-[46%] max-w-3xl shrink-0 border-l" />
 		{/if}
 	</div>
+	{#if !wide.current}
+		<Sheet.Root
+			open={side?.open ?? false}
+			onOpenChange={(open) => {
+				if (!open) pane.close(s.id);
+			}}
+		>
+			<Sheet.Content
+				side="right"
+				class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+				showCloseButton={false}
+			>
+				<Sheet.Header class="sr-only">
+					<Sheet.Title>Side pane</Sheet.Title>
+					<Sheet.Description>What this session changes</Sheet.Description>
+				</Sheet.Header>
+				<SidePane session={s} />
+			</Sheet.Content>
+		</Sheet.Root>
+	{/if}
 {/if}

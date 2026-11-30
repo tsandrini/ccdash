@@ -24,7 +24,7 @@
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
-	import WorktreeList from '#lib/components/worktrees/WorktreeList.svelte';
+	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
 
 	const TABS = [
 		'board',
@@ -209,7 +209,7 @@
 					>{#if tab === 'now'}<NowTab {ws} {project} />{/if}</Tabs.Content
 				>
 				<Tabs.Content value="worktrees">
-					{#if tab === 'worktrees'}<WorktreeList {ws} project={project ?? undefined} />{/if}
+					{#if tab === 'worktrees'}<WorktreeTable ws={[ws]} project={project ?? undefined} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="progress">
 					{#if tab === 'progress'}<ProgressTab

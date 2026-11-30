@@ -77,14 +77,16 @@ copies on the other machines go too, each once nothing is lost with it
 
 ## 3. Reviewing and landing
 
-A worktree's name in the panel opens its page:
+A worktree's name in the panel opens its page, the copy on one machine:
 
 - **Changes**: the files it changed and one diff per file, from where its
   branch left the base checkout's to its working tree as it is now.
   Committed or not, new files included; ignored files never. The diff is
   read on the worktree's machine when the page asks and is not kept
   anywhere. It is cut at 512 kB, and a new file over 256 kB is listed
-  without its content.
+  without its content. While a session works in the worktree the list is
+  read again every few seconds (it says **live**), and a file that changed
+  between two readings is marked with how long ago.
 - **Land it**: the commands that commit what is uncommitted, merge the
   branch into the base checkout and remove the worktree, to copy into a
   terminal. ccdash itself commits nothing.
@@ -123,14 +125,49 @@ For each worktree the panel shows:
 | `changed 2h ago`, the size      | its newest uncommitted file, the bytes on disk with dependencies and builds |
 | `locked`                        | locked against removal; a running Claude Code session holds such a lock     |
 | `Made for …`                    | the session that had it made through ccdash                                 |
-| `Between machines …`            | where it stands in the sync, where worktrees travel (section 8)             |
+| a chip per machine              | where its copy there stands in the sync, where worktrees travel (section 8) |
 | `<machine> is offline, as of …` | the machine's last report, kept while it is away                            |
 
 ## 5. Where it shows
 
+**Worktrees**, in the sidebar, is the one page for all of them. The bar's
+workspaces and machine narrow it.
+
+- **By task**: one row per worktree. Where worktrees travel, the copies
+  on the machines are one row with a chip per machine (`in step`,
+  `sending`, `waiting`, `kept`, `stays here`, `removed`); elsewhere every
+  copy is a row of its own. A row has the repository, the branch, what it
+  holds, the sessions around it with their state, its last change and its
+  size. It sorts by its columns, and narrows by a search, by repository
+  and by state: has work, nothing of its own, kept after a removal,
+  conflicts, no running session.
+- A row's menu: open it, open its session, copy the commands that land
+  it, **Remove** (only where nothing is lost; it says why not otherwise),
+  and for one that travels **Ignore for the sync**, **Let it travel** or
+  **Bring it back** (section 8). Picked rows are removed or ignored
+  together.
+- **By machine**: what each machine holds (how many, how many with work,
+  their size), how its worktree units stand in the sync, and the units
+  themselves as Workspace › Units lists them.
+
+A **session's page** shows the worktrees the session works in:
+
+- In the chat, a call that made, entered or removed a worktree (the
+  plugin's tools, `ccdash worktree`, `git worktree add`, Claude Code's
+  `EnterWorktree`) is a card instead of a step: the worktree's name and
+  branch, and from then on what it holds now, its last change and where
+  it stands between machines.
+- The header lists them. A name, or a card, opens the worktree in the
+  **side pane**: a second column next to the chat (a sheet over it on a
+  phone), closed until asked for and remembered per session on the device.
+  Its **Changes** tab is the worktree's changed files as they change, each
+  opening its diff, with what the session is doing now, **Interrupt** and
+  **Kill** beside them ([sessions](sessions.md#4-interrupt)).
+
+Elsewhere:
+
 - **Projects**: the **Worktrees** tab of a project lists that
-  repository's, the one of a workspace all of its repositories'. A name
-  opens the worktree's page.
+  repository's, the one of a workspace all of its repositories'.
 - **Machines**: a machine's page lists the worktrees on that machine.
 - A session that runs inside a worktree carries its name next to the
   branch, and counts for the worktree's repository everywhere: its

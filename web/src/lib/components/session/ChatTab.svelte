@@ -1,12 +1,17 @@
 <script lang="ts">
 	// The exchanges (your prompt or a background task's notification,
-	// grouped steps, Claude's text, subagents, compactions), messages between
-	// sessions at their time, and the live block for what is happening now.
+	// grouped steps, Claude's text, subagents, compactions), a card where a
+	// call made or removed a worktree, messages between sessions at their
+	// time, and the live block for what is happening now.
 	import type { Item, Session } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { parse } from '#lib/attachments.svelte.js';
 	import { fmtStamp } from '#lib/format.js';
+	import { pane } from '#lib/pane.svelte.js';
 	import { busy, label, notice } from '#lib/session.js';
+	import { useWorktrees } from '#lib/worktrees.svelte.js';
+	import { eventName, eventWorktree, worktreeEvent, type WorktreeEvent } from '#lib/worktrees.js';
+	import WorktreeCard from '#lib/components/worktrees/WorktreeCard.svelte';
 	import Attachments from './Attachments.svelte';
 	import ConvItem from './ConvItem.svelte';
 	import LiveBlock from './LiveBlock.svelte';
@@ -20,11 +25,15 @@
 
 	let { convo, session: s }: { convo: Convo; session: Session } = $props();
 
+	const store = useWorktrees();
+
 	type Part =
 		| { kind: 'steps'; key: string; items: Item[]; omitted: number }
+		| { kind: 'worktree'; key: string; item: Item; event: WorktreeEvent }
 		| { kind: 'item'; key: string; item: Item };
 
-	/** Steps grouped into runs between Claude's messages. */
+	/** Steps grouped into runs between Claude's messages; a call that made
+	 * or removed a worktree stands between them as a card. */
 	function parts(items: Item[], omitted: number): Part[] {
 		const out: Part[] = [];
 		let run: Item[] = [];
@@ -36,6 +45,12 @@
 			left = 0;
 		};
 		for (const item of items) {
+			const event = item.kind === 'tool' ? worktreeEvent(item) : null;
+			if (event) {
+				flush();
+				out.push({ kind: 'worktree', key: `w${item.id}`, item, event });
+				continue;
+			}
 			if (GROUPED.has(item.kind)) {
 				run.push(item);
 				continue;
@@ -138,6 +153,20 @@
 							open={ex.id === lastExchange &&
 								busy(s) &&
 								i === parts(ex.items, ex.omitted).length - 1}
+						/>
+					{:else if part.kind === 'worktree'}
+						<WorktreeCard
+							event={part.event}
+							at={part.item.at}
+							worktree={eventWorktree(
+								part.event,
+								part.item.at,
+								ex.session ?? s.id,
+								s.host,
+								store.copies
+							)}
+							name={eventName(part.event, store.copies, s.project)}
+							onopen={(w) => pane.show(s.id, 'changes', w.path)}
 						/>
 					{:else}
 						<ConvItem item={part.item} isLastReply={part.item.id === lastReply} own={label(s)} />
