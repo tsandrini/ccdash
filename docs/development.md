@@ -47,6 +47,30 @@ npm run build                 # → web/build, what a `cargo run` hub serves
 - The service worker only registers in the built app, so push and the
   offline shell are checked against `web/build` served by a hub.
 
+### Interface conventions
+
+What is decided once and then the same everywhere:
+
+- **A list of things is a `DataTable`** (`web/src/lib/components/data-table/`,
+  on `@tanstack/table-core`): a search whose words are marked in the rows
+  (`Highlight`, `lib/match.ts`: any order, any case, accents or not),
+  filters as `FacetFilter` (several choices, each with its count), headers
+  that sort, pages, a column picker, ticks with what can be done to
+  several. The rows are in memory; the page filters, the table searches,
+  sorts and pages. With a `card` snippet the rows become cards on a narrow
+  width. Worktrees and Workspace › Units are built on it; a new list
+  starts there, never with a hand-made table.
+- **A page's view survives**: `new ViewState('<page>', defaults)`
+  (`lib/view.svelte.ts`) keeps the search, the filters, the sorting and
+  the page in the address and, per browser tab, in sessionStorage; bind to
+  `view.value.<key>`. What narrows every page (workspaces, machine) is the
+  bar's scope; what is a taste of the device (theme, text size, code
+  wrapping) is in `prefs`.
+- **Code is a `CodeBlock`**: colours, line numbers, copy, wrap.
+- **A session's side pane** takes a new kind of tab as an entry in
+  `PANE_TABS` (`lib/pane.svelte.ts`) and a component; the chat opens it
+  with `pane.show`.
+
 ### On real data
 
 `npm run dev` works against a hub that is in use, so a change shows on

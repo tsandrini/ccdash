@@ -90,10 +90,13 @@ phone) with the worktree's changed files as they change and the session's
 Interrupt and Kill beside them ([worktrees](worktrees.md#5-where-it-shows)).
 The button at the right of the header opens and closes it.
 
-**Code blocks** in replies, notes and the steps of a command have syntax
-colours in the theme's palette, line numbers (kept out of a selection) and a
-copy button. A language the panel does not know, or a chunk it could not
-fetch, leaves the block plain.
+**Code blocks** in replies, notes, diffs and the steps of a command have
+syntax colours in the theme's palette, line numbers (kept out of a
+selection), a copy button and one that wraps long lines instead of
+scrolling them sideways. Wrapping is a setting of the device (Settings ›
+Appearance) that the button flips for every block at once; a wrapped line
+keeps its number beside its first row. A language the panel does not know,
+or a chunk it could not fetch, leaves the block plain.
 
 **Task notifications** are what Claude Code tells a session when a
 background task reports: a subagent finished, a background command exited,

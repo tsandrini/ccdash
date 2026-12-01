@@ -195,6 +195,53 @@ export function tasksOf(copies: Copy[]): Task[] {
 /** A task holds work on some machine: nothing of it may be lost. */
 export const holdsWork = (t: Task) => t.copies.some((c) => !removable(c));
 
+/** The repository a task belongs to, as the filters name it. */
+export const repoKey = (t: { workspace: string; project: string | null }) =>
+	`${t.workspace}/${t.project ?? '.'}`;
+
+/** What a task can be filtered by; a task is in several at once. */
+export type TaskState = 'work' | 'clean' | 'kept' | 'conflicts' | 'orphan';
+
+/** The state filter's choices, in the order they are listed. */
+export const TASK_STATES: { value: TaskState; label: string }[] = [
+	{ value: 'work', label: 'Has work' },
+	{ value: 'clean', label: 'Nothing of its own' },
+	{ value: 'kept', label: 'Kept after removal' },
+	{ value: 'conflicts', label: 'Conflicts' },
+	{ value: 'orphan', label: 'No running session' }
+];
+
+/**
+ * The states a task is in.
+ *
+ * @param t - The task.
+ * @param running - Whether a running session works in it or had it made.
+ * @returns Its states, for the state filter.
+ */
+export function taskStates(t: Task, running: boolean): TaskState[] {
+	return [
+		holdsWork(t) ? 'work' : 'clean',
+		t.kept ? 'kept' : null,
+		t.conflicts > 0 ? 'conflicts' : null,
+		running ? null : 'orphan'
+	].filter((state): state is TaskState => state !== null);
+}
+
+/** What the filters and the search of the Worktrees area go by, per task. */
+export type TaskFacts = { t: Task; repo: string; states: TaskState[] };
+
+/**
+ * Whether a task passes the area's filters: one of the chosen
+ * repositories, and one of the chosen states; nothing chosen is any.
+ */
+export const passesFilters = (
+	facts: TaskFacts,
+	repos: readonly string[],
+	states: readonly string[]
+): boolean =>
+	(!repos.length || repos.includes(facts.repo)) &&
+	(!states.length || states.some((state) => facts.states.includes(state as TaskState)));
+
 /** How a task stands on one machine, for its chip in the row. */
 export type MachineChip = {
 	host: string;

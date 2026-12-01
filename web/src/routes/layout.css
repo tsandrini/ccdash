@@ -335,6 +335,14 @@ colours. NOTE: `pre` keeps its lines whole, the gutter counts on it. */
 	overflow-wrap: normal;
 	white-space: pre;
 }
+/* Wrapped (the block's wrap button): a line per row, so its number stays
+beside its first row. */
+.code-block .code-lines code.line {
+	display: block;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-doctag,

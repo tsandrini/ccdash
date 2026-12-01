@@ -79,7 +79,8 @@ copies on the other machines go too, each once nothing is lost with it
 
 A worktree's name in the panel opens its page, the copy on one machine:
 
-- **Changes**: the files it changed and one diff per file, from where its
+- **Changes**: the files it changed and one diff per file (**Collapse
+  all** and **Expand all** fold and open them together), from where its
   branch left the base checkout's to its working tree as it is now.
   Committed or not, new files included; ignored files never. The diff is
   read on the worktree's machine when the page asks and is not kept
@@ -133,22 +134,31 @@ For each worktree the panel shows:
 **Worktrees**, in the sidebar, is the one page for all of them. The bar's
 workspaces and machine narrow it.
 
-- **By task**: one row per worktree. Where worktrees travel, the copies
-  on the machines are one row with a chip per machine (`in step`,
-  `sending`, `waiting`, `kept`, `stays here`, `removed`); elsewhere every
-  copy is a row of its own. A row has the repository, the branch, what it
-  holds, the sessions around it with their state, its last change and its
-  size. It sorts by its columns, and narrows by a search, by repository
-  and by state: has work, nothing of its own, kept after a removal,
-  conflicts, no running session.
+- **By task**: one row per worktree, in the panel's table. Where
+  worktrees travel, the copies on the machines are one row with a chip per
+  machine (`in step`, `sending`, `waiting`, `kept`, `stays here`,
+  `removed`); elsewhere every copy is a row of its own. A row has the
+  repository, the branch, what it holds, the sessions around it with their
+  state, its last change and its size.
+- The search takes words in any order and marks them in the rows.
+  **Repository** and **State** (has work, nothing of its own, kept after a
+  removal, conflicts, no running session) each take several choices. A
+  column header sorts, a second one with Shift; the list is paged; the
+  search, the filters, the sorting and the page are in the address.
+- On a screen too narrow for every column (a monitor on its side) the
+  repository, the sessions and the size move under their neighbours; on a
+  phone the rows are cards and the sorting is a menu.
 - A row's menu: open it, open its session, copy the commands that land
   it, **Remove** (only where nothing is lost; it says why not otherwise),
   and for one that travels **Ignore for the sync**, **Let it travel** or
-  **Bring it back** (section 8). Picked rows are removed or ignored
+  **Bring it back** (section 8). Ticked rows are removed or ignored
   together.
 - **By machine**: what each machine holds (how many, how many with work,
-  their size), how its worktree units stand in the sync, and the units
-  themselves as Workspace › Units lists them.
+  their size) and how its worktree units stand in the sync. A machine
+  lists what needs a look first (conflicts, a kept copy, work to land,
+  then the newest change), eight lines until **Show all**, and folds to
+  its line of figures; the same search and filters narrow every machine
+  at once. Below, the units themselves as Workspace › Units lists them.
 
 A **session's page** shows the worktrees the session works in:
 

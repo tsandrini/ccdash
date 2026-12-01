@@ -1,19 +1,21 @@
 <script lang="ts">
 	// The Worktrees area: every worktree the machines report, on one page.
-	// By task (one row per worktree, its copies as chips) or by machine
-	// (what each holds, how its worktree units stand in the sync). The bar's
-	// workspaces and machine narrow both; the view and the repository
-	// are in the address.
+	// By task (the panel's table: one row per worktree, its copies as chips)
+	// or by machine (what each holds, how its worktree units stand in the
+	// sync). The bar's workspaces and machine narrow both; the view, the
+	// search, the filters, the sorting and the page are kept in the address
+	// and, for a return through the sidebar, per tab of the browser.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ComputerIcon from '@lucide/svelte/icons/computer';
 	import RowsIcon from '@lucide/svelte/icons/rows-3';
-	import { SmartSelect, type Choice } from '#lib/components/ui/smart-select/index.js';
+	import { PAGE_SIZES } from '#lib/components/data-table/DataTable.svelte';
 	import WorktreeMachines from '#lib/components/worktrees/WorktreeMachines.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
 	import { plural } from '#lib/format.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { cn } from '#lib/utils.js';
+	import { ViewState } from '#lib/view.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { holdsWork, tasksOf } from '#lib/worktrees.js';
 
@@ -22,8 +24,16 @@
 		{ id: 'machines', label: 'By machine', icon: ComputerIcon }
 	] as const;
 
-	const view = $derived(page.url.searchParams.get('view') === 'machines' ? 'machines' : 'tasks');
-	const repo = $derived(page.url.searchParams.get('repo') ?? '');
+	const view = new ViewState('worktrees', {
+		view: 'tasks',
+		q: '',
+		repo: [] as string[],
+		state: [] as string[],
+		sort: '-changed',
+		page: 1,
+		size: PAGE_SIZES[0] as number,
+		cols: [] as string[]
+	});
 
 	// NOTE: `/worktrees?host=…&path=…` was one worktree's page before the area
 	$effect(() => {
@@ -38,27 +48,7 @@
 			.filter((t) => !current.ws.length || current.ws.includes(t.workspace))
 			.filter((t) => !current.host || t.copies.some((c) => c.host === current.host))
 	);
-	const repos = $derived.by((): Choice[] => {
-		const counts: Record<string, number> = {};
-		for (const t of tasks) {
-			const key = `${t.workspace}/${t.project ?? '.'}`;
-			counts[key] = (counts[key] ?? 0) + 1;
-		}
-		return [
-			{ value: '', label: 'Every repository', meta: String(tasks.length) },
-			...Object.entries(counts)
-				.sort(([a], [b]) => a.localeCompare(b))
-				.map(([value, n]) => ({ value, label: value, meta: String(n) }))
-		];
-	});
 	const withWork = $derived(tasks.filter(holdsWork).length);
-
-	function set(key: string, value: string) {
-		const url = new URL(page.url.href);
-		if (value) url.searchParams.set(key, value);
-		else url.searchParams.delete(key);
-		goto(`${url.pathname}${url.search}`, { replace: true, reset: false });
-	}
 </script>
 
 <svelte:head>
@@ -78,41 +68,46 @@
 				{/if}
 			</p>
 		</div>
-		<div class="ml-auto flex flex-wrap items-center gap-2">
-			{#if view === 'tasks' && repos.length > 2}
-				<SmartSelect
-					value={repo}
-					options={repos}
-					label="Repository"
-					class="h-8 w-56 text-sm"
-					onchange={(value) => set('repo', value)}
-				/>
-			{/if}
-			<div class="flex rounded-md border p-0.5" role="tablist" aria-label="View">
-				{#each VIEWS as v (v.id)}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={view === v.id}
-						class={cn(
-							'inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm',
-							view === v.id
-								? 'bg-sidebar-accent font-medium'
-								: 'text-muted-foreground hover:text-foreground'
-						)}
-						onclick={() => set('view', v.id === 'tasks' ? '' : v.id)}
-					>
-						<v.icon class="size-4" aria-hidden="true" />
-						{v.label}
-					</button>
-				{/each}
-			</div>
+		<div class="ml-auto flex rounded-md border p-0.5" role="tablist" aria-label="View">
+			{#each VIEWS as v (v.id)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={view.value.view === v.id}
+					class={cn(
+						'inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm',
+						view.value.view === v.id
+							? 'bg-sidebar-accent font-medium'
+							: 'text-muted-foreground hover:text-foreground'
+					)}
+					onclick={() => (view.value.view = v.id)}
+				>
+					<v.icon class="size-4" aria-hidden="true" />
+					{v.label}
+				</button>
+			{/each}
 		</div>
 	</header>
 
-	{#if view === 'machines'}
-		<WorktreeMachines ws={current.ws} host={current.host || null} />
+	{#if view.value.view === 'machines'}
+		<WorktreeMachines
+			ws={current.ws}
+			host={current.host || null}
+			bind:search={view.value.q}
+			bind:repos={view.value.repo}
+			bind:states={view.value.state}
+		/>
 	{:else}
-		<WorktreeTable ws={current.ws} host={current.host || null} {repo} />
+		<WorktreeTable
+			ws={current.ws}
+			host={current.host || null}
+			bind:search={view.value.q}
+			bind:repos={view.value.repo}
+			bind:states={view.value.state}
+			bind:sort={view.value.sort}
+			bind:page={view.value.page}
+			bind:size={view.value.size}
+			bind:hidden={view.value.cols}
+		/>
 	{/if}
 </div>

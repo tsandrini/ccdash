@@ -1,7 +1,9 @@
 <script lang="ts">
-	// Settings › Appearance: the text size, the theme (system, light, dark)
-	// and the colour scheme, including the one a machine's wallpaper gives.
+	// Settings › Appearance: the text size, whether code wraps, the theme
+	// (system, light, dark) and the colour scheme, including the one a
+	// machine's wallpaper gives.
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs, TEXT_SIZES, type Theme } from '#lib/prefs.svelte.js';
 	import { paletteSwatch, SCHEMES, swatch, WALLPAPER } from '#lib/theme.js';
@@ -39,6 +41,22 @@
 		Text, buttons and spacing change together, on this device only. Auto is Small on a phone and
 		Normal on a tablet or a computer. Now {prefs.textScale}% of the browser's text size: a zoom set
 		in the browser or in the installed app's settings still applies on top of it.
+	</p>
+</section>
+
+<section class="flex flex-col gap-2">
+	<h2 class="text-base font-semibold">Code</h2>
+	<label class="flex items-center gap-2 text-sm">
+		<Switch
+			checked={prefs.codeWrap}
+			onCheckedChange={(on) => prefs.setCodeWrap(on)}
+			data-testid="code-wrap-setting"
+		/>
+		Wrap long lines in code blocks and diffs
+	</label>
+	<p class="text-xs text-muted-foreground">
+		Off, a long line scrolls sideways. The button at the top right of every code block flips this
+		too, for all of them at once.
 	</p>
 </section>
 

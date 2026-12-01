@@ -6,7 +6,9 @@
 	// between two readings is marked for a while. Nothing of it is kept.
 	import { untrack } from 'svelte';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import FoldVerticalIcon from '@lucide/svelte/icons/fold-vertical';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+	import UnfoldVerticalIcon from '@lucide/svelte/icons/unfold-vertical';
 	import type { Changes } from '#lib/api/types.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchWorktreeChanges } from '#lib/api/index.js';
@@ -136,6 +138,12 @@
 		)
 	);
 	const isOpen = (file: string) => opened[file] ?? expanded;
+	/** The files that have a diff to open. */
+	const openable = $derived((changes?.files ?? []).filter((f) => diffs[f.path]));
+	const anyOpen = $derived(openable.some((f) => isOpen(f.path)));
+	/** Opens every file's diff, or folds them all. */
+	const setAll = (open: boolean) =>
+		(opened = Object.fromEntries(openable.map((f) => [f.path, open])));
 	const fresh = (file: string) => {
 		const at = touched[file];
 		return at !== undefined && live.now - live.skew - at < FRESH_MS ? at : null;
@@ -172,7 +180,23 @@
 				live
 			</span>
 		{/if}
-		<Button variant="ghost" size="sm" class="ml-auto" disabled={loading || offline} onclick={load}>
+		<span class="ml-auto"></span>
+		{#if openable.length > 1}
+			<Button
+				variant="ghost"
+				size="sm"
+				data-testid="changes-fold"
+				title={anyOpen ? 'Fold every file' : "Open every file's diff"}
+				onclick={() => setAll(!anyOpen)}
+			>
+				{#if anyOpen}
+					<FoldVerticalIcon class="size-4" aria-hidden="true" /> Collapse all
+				{:else}
+					<UnfoldVerticalIcon class="size-4" aria-hidden="true" /> Expand all
+				{/if}
+			</Button>
+		{/if}
+		<Button variant="ghost" size="sm" disabled={loading || offline} onclick={load}>
 			<RefreshCwIcon class="size-4 {loading && !watch ? 'animate-spin' : ''}" aria-hidden="true" />
 			Read again
 		</Button>

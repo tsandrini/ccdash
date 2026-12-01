@@ -99,3 +99,34 @@ export async function highlight(code: string, name: string | null): Promise<stri
 		return null;
 	}
 }
+
+/**
+ * highlight.js's markup cut into one piece per line of the code, each
+ * well-formed on its own: a span that runs over a line break (a comment, a
+ * string) is closed at the break and opened again on the next line.
+ *
+ * @param html - The markup `highlight` returned: escaped text and
+ *   `<span class="hljs-…">` only.
+ * @returns The lines' markup, as many as the code has lines.
+ *
+ * @example
+ * splitLines('<span class="hljs-comment">/* a\nb *\/</span>')
+ * // ['<span class="hljs-comment">/* a</span>', '<span class="hljs-comment">b *\/</span>']
+ */
+export function splitLines(html: string): string[] {
+	const lines: string[] = [];
+	const open: string[] = [];
+	let line = '';
+	for (const [token] of html.matchAll(/<span[^>]*>|<\/span>|\n|[^<\n]+/g)) {
+		if (token === '\n') {
+			lines.push(line + '</span>'.repeat(open.length));
+			line = open.join('');
+		} else {
+			if (token === '</span>') open.pop();
+			else if (token.startsWith('<span')) open.push(token);
+			line += token;
+		}
+	}
+	lines.push(line + '</span>'.repeat(open.length));
+	return lines;
+}

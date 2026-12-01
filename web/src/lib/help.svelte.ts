@@ -14,6 +14,14 @@ export const KEY_GROUPS: KeyGroup[] = [
 		]
 	},
 	{
+		title: 'A table',
+		keys: [
+			['/', 'Into its search'],
+			['Esc', 'In the search: empty it'],
+			['Shift click', 'On a column header: sort by it as a second key']
+		]
+	},
+	{
 		title: 'A session',
 		keys: [
 			['i', 'Into the message field'],

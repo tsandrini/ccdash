@@ -15,6 +15,7 @@ const WALL_HOST_KEY = 'ccdash.wallhost';
 const PALETTE_KEY = 'ccdash.palette';
 const SIDEBAR_KEY = 'ccdash.sidebar';
 const GRID_KEY = 'ccdash.grid';
+const CODE_WRAP_KEY = 'ccdash.codewrap';
 const QUICK_KEY = 'ccdash.quick';
 const TEMPLATES_KEY = 'ccdash.templates';
 const DRAFT_KEY = 'ccdash.draft.';
@@ -185,6 +186,8 @@ class Prefs {
 	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
 	/** A light grid behind the project pages. */
 	grid = $state<boolean>(browser && localStorage.getItem(GRID_KEY) === 'on');
+	/** Long lines of a code block wrap instead of scrolling sideways. */
+	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');
 	quick = $state<string[]>(load(QUICK_KEY, DEFAULT_QUICK));
 	templates = $state<Template[]>(load(TEMPLATES_KEY, []));
 	/** Vim keys in the composer. */
@@ -322,6 +325,11 @@ class Prefs {
 	setGrid(on: boolean) {
 		this.grid = on;
 		localStorage.setItem(GRID_KEY, on ? 'on' : 'off');
+	}
+
+	setCodeWrap(on: boolean) {
+		this.codeWrap = on;
+		localStorage.setItem(CODE_WRAP_KEY, on ? 'on' : 'off');
 	}
 
 	setQuick(list: string[]) {
