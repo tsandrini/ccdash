@@ -4,6 +4,7 @@
 	// `note:` links (`[[slug]]` in notes) go to `onnote` instead of a new tab.
 	import { mount, unmount, untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { runnerContext, useRunner } from '#lib/run.svelte.js';
 	import CodeBlock from './CodeBlock.svelte';
 
 	let {
@@ -12,6 +13,8 @@
 		onnote
 	}: { html: string; clamp?: boolean; onnote?: (slug: string) => void } = $props();
 
+	// NOTE: a block mounted by hand has no parent to inherit the page's runner from
+	const context = runnerContext(useRunner());
 	let el = $state<HTMLDivElement | null>(null);
 	// svelte-ignore state_referenced_locally
 	let folded = $state(clamp);
@@ -32,7 +35,7 @@
 				// NOTE: the `pre` stays, emptied: `{@html}` removes the nodes it inserted by identity
 				pre.className = 'code-host';
 				pre.replaceChildren();
-				return mount(CodeBlock, { target: pre, props: { code: text, lang } });
+				return mount(CodeBlock, { target: pre, props: { code: text, lang }, context });
 			})
 		);
 		return () => blocks.forEach((block) => void unmount(block));

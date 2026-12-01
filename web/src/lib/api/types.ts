@@ -328,6 +328,17 @@ sessions: Array<ContextSession>, };
 
 export type ContextSession = { id: string, label: string, host: string, cwd: string, compactions: number, peak_pct: number | null, };
 
+/**
+ * A text frame on a terminal's socket. Unknown ones are ignored on both
+ * sides, so either may learn new ones first.
+ */
+export type Control = { "t": "resize", cols: number, rows: number, } | { "t": "ping" } | { "t": "pong" } | { "t": "ready", id: string, cols: number, rows: number, 
+/**
+ * It was started just now; false for one that was kept, whose
+ * screen is replayed before live output.
+ */
+fresh: boolean, } | { "t": "closed", reason: Ended, error: string | null, };
+
 export type Conversation = { exchanges: Array<Exchange>, 
 /**
  * Older exchanges exist; ask again with `before` set to the first one's `at`.
@@ -514,6 +525,11 @@ export type EditUse = { language: string, accepted: number, rejected: number, };
  * An editor open on a draft.
  */
 export type Editing = { id: string, host: string, since: number, };
+
+/**
+ * Why a terminal's socket ended.
+ */
+export type Ended = "exit" | "replaced" | "killed" | "error";
 
 /**
  * A progress entry with what the timeline shows around it.
@@ -717,7 +733,17 @@ transcribe: boolean,
 /**
  * Reports the worktrees of its repositories (`[worktrees] enable`).
  */
-worktrees: boolean, };
+worktrees: boolean, 
+/**
+ * Keeps shells the panel can open (`[shells] enable`, and tmux is
+ * there).
+ */
+terminal: boolean, };
+
+/**
+ * The shells a machine last reported.
+ */
+export type HostShells = { host: string, shells: Array<Shell>, };
 
 /**
  * A machine whose collector reports to the hub. The hub keeps every one
@@ -1765,6 +1791,35 @@ workspace: string | null,
 other: boolean, cost_usd: number, };
 
 /**
+ * A shell tmux keeps on a machine.
+ */
+export type Shell = { id: string, 
+/**
+ * The directory its foreground program is in now.
+ */
+cwd: string, 
+/**
+ * The program in its foreground (`fish`, `vim`, `cargo`).
+ */
+command: string, 
+/**
+ * The name it was given in the panel; none until it has one.
+ */
+title: string | null, 
+/**
+ * The Claude Code session whose page it was opened from.
+ */
+session: string | null, 
+/**
+ * When it was started, in milliseconds.
+ */
+created_at: number, 
+/**
+ * A browser is on it now.
+ */
+attached: boolean, };
+
+/**
  * Which side a conflict is resolved to.
  */
 export type Side = "mine" | "theirs";
@@ -2248,7 +2303,7 @@ refs: { [key in string]: string }, paused: boolean, };
 
 export type Unsubscribe = { endpoint: string, };
 
-export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, };
+export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, };
 
 /**
  * A full write of one note, as the importer and the tools produce it;

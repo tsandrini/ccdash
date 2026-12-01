@@ -155,6 +155,7 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         cfg.catalog_path().display()
     );
     info!("keeping reports in {}", cfg.reports_dir().display());
+    let terminals = crate::terminal::hub::Terminals::new().context("terminal tickets")?;
     let tokens = collect::Tokens::new(cfg.collect.tokens.clone());
     if cfg.collect.tokens.is_empty() {
         info!("no collector tokens configured: nothing will report");
@@ -179,6 +180,7 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
             reports.clone(),
             attachments.clone(),
             catalog.clone(),
+            terminals.clone(),
         ));
     }
     tokio::spawn(ticker(hub.sender()));

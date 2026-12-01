@@ -28,7 +28,8 @@ const NO_FEATURES: HostFeatures = {
 	workspace: false,
 	attachments: false,
 	transcribe: false,
-	worktrees: false
+	worktrees: false,
+	terminal: false
 };
 
 export type ConnKind = 'connecting' | 'live' | 'reconnecting' | 'offline';
@@ -58,6 +59,8 @@ class Live {
 	notes = $state<{ workspace: string; n: number }>({ workspace: '', n: 0 });
 	/** Bumped when a machine's worktrees changed: lists of them reload. */
 	worktrees = $state<{ host: string; n: number }>({ host: '', n: 0 });
+	/** Bumped when a machine's shells changed. */
+	terminals = $state<{ host: string; n: number }>({ host: '', n: 0 });
 	/** Ticks every second, hub time. */
 	now = $state(Date.now());
 	/** The snapshot arrived at least once. */
@@ -252,6 +255,9 @@ class Live {
 				break;
 			case 'worktrees':
 				this.worktrees = { host: update.host, n: this.worktrees.n + 1 };
+				break;
+			case 'terminals':
+				this.terminals = { host: update.host, n: this.terminals.n + 1 };
 				break;
 		}
 	}

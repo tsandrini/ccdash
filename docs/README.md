@@ -26,6 +26,7 @@ in step across machines. It runs on NixOS with flakes and Home Manager.
 | [Prompts and notifications](prompts-and-notifications.md) | answering prompts, Web Push, the channel, renaming            |
 | [Sessions](sessions.md)                                   | start, resume, resolve, kill, open, forget                    |
 | [Worktrees](worktrees.md)                                 | the worktrees of your repositories and the sessions in them   |
+| [Terminal](terminal.md)                                   | a shell on a machine in the panel, Run on suggested commands  |
 | [Knowledge](knowledge.md)                                 | notes, tools, injections, import and export                   |
 | [Reports](reports.md)                                     | HTML reports: the skill, publishing, the viewer, storage      |
 | [Machines](machines.md)                                   | uptime and basic numbers, lock, suspend, wake-on-LAN          |

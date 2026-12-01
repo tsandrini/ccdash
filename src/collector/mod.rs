@@ -7,7 +7,7 @@
 
 mod api;
 pub mod attachments;
-mod link;
+pub(crate) mod link;
 mod queue;
 pub mod reports;
 mod skills;
@@ -238,8 +238,9 @@ struct NotesCache {
 }
 
 /// What this collector does besides reporting, as its configuration says.
-fn features(cfg: &CollectorConfig) -> HostFeatures {
+fn features(cfg: &CollectorConfig, terminal: bool) -> HostFeatures {
     HostFeatures {
+        terminal,
         edit: !cfg.edit.command.is_empty(),
         attach: !cfg.attach.command.is_empty(),
         launch: !cfg.launch.command.is_empty(),
@@ -367,6 +368,12 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     });
     let sync = start_sync(&cfg, &host, &hub_tx);
     let workspace = start_workspace(&cfg, &host, &hub_tx, &local);
+    #[cfg(unix)]
+    let shells = crate::terminal::machine::Machine::start(&cfg, hub_tx.clone()).await;
+    #[cfg(unix)]
+    let features = features(&cfg, shells.is_some());
+    #[cfg(not(unix))]
+    let features = features(&cfg, false);
     tokio::spawn(run_actor(
         Actor::new(
             host.clone(),
@@ -379,7 +386,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             cfg.attach.command.clone(),
             cfg.edit.command.clone(),
         )
-        .with_features(features(&cfg))
+        .with_features(features)
         .with_config(cfg.clone())
         .with_skills(cfg.skills.plugin_dirs.clone())
         .with_sync(sync.clone())
@@ -388,7 +395,11 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             worktree_scans,
             Duration::from_secs(cfg.worktrees.interval_secs.max(5)),
         )
-        .with_power(cfg.power.clone(), report_now.clone()),
+        .with_power(cfg.power.clone(), report_now.clone())
+        .with_shells(
+            #[cfg(unix)]
+            shells,
+        ),
         rx,
     ));
     let resumed = Arc::new(Notify::new());
@@ -397,7 +408,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             cfg: cfg.hub.clone(),
             host: host.clone(),
             terminals: cfg.niri.terminals.clone(),
-            features: features(&cfg),
+            features,
             place: place(&cfg),
             queue: queue::Queue::open(paths::outbox_file(), cfg.queue.max_bytes),
             resumed: resumed.clone(),
@@ -794,6 +805,10 @@ struct Actor {
     worktrees: Option<Vec<Worktree>>,
     worktrees_at: i64,
     worktrees_every_ms: i64,
+    /// The shells of this machine; None when it keeps none
+    /// (`[shells] enable`, or no tmux).
+    #[cfg(unix)]
+    shells: Option<Arc<crate::terminal::machine::Machine>>,
 }
 
 impl Actor {
@@ -865,6 +880,8 @@ impl Actor {
             worktrees: None,
             worktrees_at: 0,
             worktrees_every_ms: 0,
+            #[cfg(unix)]
+            shells: None,
         }
     }
 
@@ -986,6 +1003,17 @@ impl Actor {
     fn with_power(mut self, power: Power, report_now: Arc<Notify>) -> Self {
         self.power = power;
         self.report_now = report_now;
+        self
+    }
+
+    #[cfg(unix)]
+    fn with_shells(mut self, shells: Option<Arc<crate::terminal::machine::Machine>>) -> Self {
+        self.shells = shells;
+        self
+    }
+
+    #[cfg(not(unix))]
+    fn with_shells(self) -> Self {
         self
     }
 
@@ -1515,6 +1543,10 @@ impl Actor {
                 self.report_skills(true);
                 self.scan_worktrees(true);
                 self.report_palette(true);
+                #[cfg(unix)]
+                if let Some(shells) = &self.shells {
+                    shells.report();
+                }
                 if let Some(report) = &self.machine {
                     self.to_hub(ToHub::Machine {
                         report: Box::new(report.clone()),
@@ -1568,6 +1600,7 @@ impl Actor {
                     | Update::Notes { .. }
                     | Update::Draft { .. }
                     | Update::Worktrees { .. }
+                    | Update::Terminals { .. }
                     | Update::Launch { .. } => {
                         return;
                     }
@@ -1672,6 +1705,18 @@ impl Actor {
             ToCollector::EditCancel { id } => self.cancel_edit(&id),
             ToCollector::Power { id, action } => self.power(id, action),
             ToCollector::WorktreeAsk { id, path, what } => self.worktree_ask(id, &path, what),
+            ToCollector::Terminal { ask, id, what } => {
+                #[cfg(unix)]
+                if let Some(shells) = &self.shells {
+                    shells.ask(ask, id, what);
+                    return;
+                }
+                let _ = (id, what);
+                self.to_hub(ToHub::TerminalAnswer {
+                    ask,
+                    error: Some(format!("{} keeps no shells", self.host)),
+                });
+            }
             ToCollector::Transcribe { id, attachment } => {
                 let (hub, cfg) = (self.hub.clone(), self.cfg.clone());
                 tokio::spawn(async move {

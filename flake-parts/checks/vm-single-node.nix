@@ -2,8 +2,9 @@
 # One machine as the hub and a workstation (`localCollector` + `hub.local`),
 # with a stand-in `claude`: the tokens the module generates, the collector's
 # link and feature report, the panel the hub serves, the plugin in every
-# session, the knowledge tools in and outside a workspace, and the link
-# coming back after the hub restarts.
+# session, the knowledge tools in and outside a workspace, a shell opened
+# through the hub that outlives the collector, and the link coming back
+# after the hub restarts.
 { inputs, self }:
 { pkgs, ... }:
 let
@@ -39,6 +40,11 @@ in
     ];
 
     networking.hostName = "solo";
+    # NOTE: the test's own hands: a browser's socket, and a look at the shells
+    environment.systemPackages = [
+      pkgs.websocat
+      pkgs.tmux
+    ];
     users.users.alice = {
       isNormalUser = true;
       uid = 1000;
@@ -70,6 +76,7 @@ in
           enable = true;
           hub.local = true;
           systemdTarget = "default.target";
+          shells.enable = true;
         };
       };
     };
@@ -140,6 +147,7 @@ in
             "edit": False, "attach": False, "launch": True,
             "channel": False, "sync": False, "workspace": False,
             "attachments": True, "transcribe": False, "worktrees": True,
+            "terminal": True,
         }, host["features"]
         assert snap["hub"]["features"] == {
             "workspace": False, "worktree_sync": False, "attachments": True,
@@ -167,6 +175,40 @@ in
         assert not out["isError"], out
         out = mcp("/home/alice/code/proj", "recall", {"query": "VM test"})
         assert not out["isError"] and "VM test" in out["content"][0]["text"], out
+
+    with subtest("a shell opened through the hub outlives the collector"):
+        api = f"curl -sf -H 'Authorization: Bearer {token}' -H 'content-type: application/json'"
+        as_alice = "runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000"
+
+        def shells():
+            return solo.succeed(
+                f"{as_alice} tmux -L ccdash list-sessions -F '#{{session_name}}' 2>/dev/null || true"
+            ).split()
+
+        ask = json.dumps({"host": "solo", "cwd": "/home/alice", "cols": 80, "rows": 24})
+        opened = json.loads(solo.succeed(f"{api} -d '{ask}' http://127.0.0.1:7837/api/v1/terminals"))
+        socket = f"ws://127.0.0.1:7837/terminals/-/ws?ticket={opened['ticket']}"
+        # NOTE: the shell starts with the socket; only a command that ran prints the sum
+        out = solo.succeed(
+            f"(sleep 3; echo 'echo shell-$((40+2))'; sleep 3) | timeout 20 websocat -b '{socket}' | tr -cd '[:print:][:space:]' || true"
+        )
+        assert "shell-42" in out, out
+        # a ticket opens one socket
+        again = solo.succeed(f"timeout 10 websocat -b '{socket}' </dev/null 2>&1 || true")
+        assert "401" in again, again
+        assert shells() == [f"ccdash-{opened['id']}"], shells()
+
+        # the tmux server is in a scope of its own, not in the collector's unit
+        seen = links()
+        solo.succeed(f"{as_alice} systemctl --user restart ccdash.service")
+        relinked(seen)
+        assert shells() == [f"ccdash-{opened['id']}"], shells()
+        solo.wait_until_succeeds(
+            f"{api} -o /tmp/shells.json http://127.0.0.1:7837/api/v1/terminals && grep -q {opened['id']} /tmp/shells.json"
+        )
+
+        solo.succeed(f"{api} -X DELETE 'http://127.0.0.1:7837/api/v1/terminals/{opened['id']}?host=solo'")
+        assert shells() == [], shells()
 
     with subtest("the link comes back after the hub restarts"):
         seen = links()

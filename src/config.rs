@@ -56,6 +56,7 @@ pub struct CollectorConfig {
     pub sync: Sync,
     pub workspace: Workspace,
     pub worktrees: Worktrees,
+    pub shells: Shells,
     pub power: Power,
 }
 
@@ -678,6 +679,39 @@ impl Default for Queue {
     fn default() -> Self {
         Self {
             max_bytes: 32 << 20,
+        }
+    }
+}
+
+/// Shells on this machine that the panel can open (`crate::terminal`):
+/// kept by a tmux server of ccdash's own, so they outlive the browser and
+/// the collector. Off unless turned on: with it, whoever holds a token of
+/// the hub's panel has a shell as this user.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shells {
+    pub enable: bool,
+    /// The tmux program (3.2 or later).
+    pub tmux: String,
+    /// The name of the tmux server's socket (`tmux -L`): ccdash's shells
+    /// live on a server of their own, apart from the user's tmux.
+    pub socket: String,
+    /// The shell a new one starts; tmux's own choice (`$SHELL`, else the
+    /// user's login shell) when empty.
+    pub shell: String,
+    /// Under systemd, start the tmux server in a scope of its own, so a
+    /// restart of the collector's unit leaves the shells running.
+    pub scope: bool,
+}
+
+impl Default for Shells {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            tmux: "tmux".into(),
+            socket: "ccdash".into(),
+            shell: String::new(),
+            scope: true,
         }
     }
 }

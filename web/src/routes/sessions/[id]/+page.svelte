@@ -38,6 +38,7 @@
 	import { fmtStamp, fmtUsd, known } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
+	import { provideRunner } from '#lib/run.svelte.js';
 	import { claimPaths, isAgent, label, linkName, signature, shown } from '#lib/session.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
@@ -131,6 +132,19 @@
 	}
 
 	const parent = $derived(session?.parent ? live.sessions.get(session.parent) : undefined);
+
+	// Run on a shell code block of this page: its commands wait in the
+	// pane's Terminal tab, for a shell on the session's machine.
+	const runner = provideRunner(
+		() => {
+			if (session) pane.show(session.id, 'terminal');
+		},
+		() => Boolean(session && live.features(session.host).terminal)
+	);
+	$effect(() => {
+		void id;
+		untrack(() => runner.queue.clear());
+	});
 
 	const store = useWorktrees();
 	const worktrees = $derived(session ? sessionWorktrees(session, store.copies) : []);
@@ -318,7 +332,7 @@
 						class="ml-auto"
 						aria-label={side?.open ? 'Close the side pane' : 'Open the side pane'}
 						aria-pressed={side?.open ?? false}
-						title="What this session changes, next to the chat"
+						title="What this session changes, and a shell on its machine, next to the chat"
 						data-testid="pane-toggle"
 						onclick={() => pane.toggle(s.id)}
 					>
@@ -408,10 +422,16 @@
 				side="right"
 				class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
 				showCloseButton={false}
+				onEscapeKeydown={(event) => {
+					// NOTE: Esc in the pane's terminal is the shell's (an editor's, a pager's)
+					if ((event.target as HTMLElement | null)?.closest?.('.xterm')) event.preventDefault();
+				}}
 			>
 				<Sheet.Header class="sr-only">
 					<Sheet.Title>Side pane</Sheet.Title>
-					<Sheet.Description>What this session changes</Sheet.Description>
+					<Sheet.Description
+						>What this session changes, and a shell on its machine</Sheet.Description
+					>
 				</Sheet.Header>
 				<SidePane session={s} />
 			</Sheet.Content>

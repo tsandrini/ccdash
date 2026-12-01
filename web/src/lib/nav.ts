@@ -18,6 +18,7 @@ import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import ListIcon from '@lucide/svelte/icons/list';
 import SettingsIcon from '@lucide/svelte/icons/settings';
+import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import type { Session } from './api/types';
 import { live } from './live/store.svelte';
 import { shown } from './session';
@@ -74,6 +75,14 @@ export const areas: Area[] = [
 		icon: FolderGitIcon,
 		match: under('/worktrees'),
 		on: () => live.anyHost('worktrees')
+	},
+	{
+		href: '/terminals',
+		group: 'work',
+		label: 'Terminals',
+		icon: SquareTerminalIcon,
+		match: under('/terminals'),
+		on: () => live.anyHost('terminal')
 	},
 	{
 		href: '/reports',

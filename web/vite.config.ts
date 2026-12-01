@@ -25,14 +25,18 @@ export default defineConfig({
 			serviceWorker: { register: false }
 		})
 	],
+	// NOTE: xterm.js breaks when its modules are minified again for an older target
+	build: { target: 'es2022' },
 	server: {
-		// The API with the live stream, notification buttons, and the view
-		// links of reports and attachments (`/reports/<ws>/…` is a page)
+		// The API with the live stream, notification buttons, the view links
+		// of reports and attachments (`/reports/<ws>/…` is a page), and the
+		// shells' sockets
 		proxy: {
 			'/api': toHub,
 			'/act': toHub,
 			'/reports/-/': toHub,
-			'/attachments/-/': toHub
+			'/attachments/-/': toHub,
+			'/terminals/-/': { ...toHub, ws: true }
 		}
 	}
 });

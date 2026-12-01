@@ -28,6 +28,8 @@ mod tests {
         crate::model::Skill::export_all(&cfg).unwrap();
         crate::worktrees::HostWorktrees::export_all(&cfg).unwrap();
         crate::worktrees::changes::Changes::export_all(&cfg).unwrap();
+        crate::terminal::hub::HostShells::export_all(&cfg).unwrap();
+        crate::terminal::Control::export_all(&cfg).unwrap();
         crate::knowledge::Upsert::export_all(&cfg).unwrap();
         crate::knowledge::Query::export_all(&cfg).unwrap();
         crate::knowledge::projects::Projects::export_all(&cfg).unwrap();

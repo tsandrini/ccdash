@@ -34,7 +34,7 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(90);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub struct Link {
     pub cfg: HubLink,
@@ -107,6 +107,13 @@ pub async fn run(
 }
 
 async fn connect(cfg: &HubLink) -> Result<Socket> {
+    dial(cfg, "").await
+}
+
+/// Opens a socket to the hub at `hub.url` with `below` appended, with
+/// this machine's token: the link itself, and one per terminal
+/// (`/terminal/<id>`).
+pub(crate) async fn dial(cfg: &HubLink, below: &str) -> Result<Socket> {
     if cfg.url.is_empty() {
         bail!("hub.url is not set");
     }
@@ -121,7 +128,7 @@ async fn connect(cfg: &HubLink) -> Result<Socket> {
     if token.is_empty() {
         bail!("{} is empty", path.display());
     }
-    let mut request = cfg.url.as_str().into_client_request()?;
+    let mut request = format!("{}{below}", cfg.url).into_client_request()?;
     request
         .headers_mut()
         .insert(AUTHORIZATION, format!("Bearer {token}").parse()?);

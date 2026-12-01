@@ -11,6 +11,7 @@
   craneLib,
   stdenv,
   git,
+  tmux,
 }:
 let
   cargoToml = lib.importTOML (flake-root + "/Cargo.toml");
@@ -64,8 +65,11 @@ craneLib.buildPackage (
           common
           // {
             inherit cargoArtifacts;
-            # NOTE: the workspace sync's tests drive real repositories
-            nativeCheckInputs = [ git ];
+            # NOTE: the workspace sync's tests drive real repositories, the terminal's a real tmux
+            nativeCheckInputs = [
+              git
+              tmux
+            ];
           }
         );
 

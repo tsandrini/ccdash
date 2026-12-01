@@ -22,6 +22,14 @@ export const KEY_GROUPS: KeyGroup[] = [
 		]
 	},
 	{
+		title: 'A terminal',
+		keys: [
+			['Ctrl Shift C', 'Copy the selection'],
+			['Ctrl Shift V', 'Paste'],
+			['Any other key', 'Goes to the shell: Ctrl K, Esc and ? too']
+		]
+	},
+	{
 		title: 'A session',
 		keys: [
 			['i', 'Into the message field'],

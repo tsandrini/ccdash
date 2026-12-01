@@ -15,6 +15,7 @@
 - [Prompts and notifications](prompts-and-notifications.md)
 - [Sessions](sessions.md)
 - [Worktrees](worktrees.md)
+- [Terminal](terminal.md)
 - [Attachments](attachments.md)
 - [Knowledge](knowledge.md)
 - [Reports](reports.md)

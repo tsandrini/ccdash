@@ -73,6 +73,8 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
+		// NOTE: in a terminal the key is the shell's (it cuts the line's end)
+		if ((event.target as HTMLElement | null)?.closest?.('.xterm')) return;
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
 			event.preventDefault();
 			if (palette.open) palette.close();

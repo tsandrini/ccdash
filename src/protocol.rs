@@ -17,6 +17,7 @@ use crate::{
     model::{Claim, HostFeatures, Kind, Palette, RateLimits, ScopedLimit, Session, Skill, Update},
     state::{AgentEntry, NiriEvent, ProcPoll},
     sync::{Keep, SyncStatus},
+    terminal::{Shell, TerminalAsk},
     wire::Envelope,
     workspace::{
         HeldAction, Place, SeenUnit, UnitStatus, WorkspaceConfig, WorkspaceSetup, WorkspaceStatus,
@@ -24,6 +25,9 @@ use crate::{
     worktrees::{Worktree, WorktreeAsk, changes::Changes},
 };
 
+/// 24: shells on the machines (`Terminal` down; `Terminals` and
+/// `TerminalAnswer` up; the bytes on a socket of their own, see
+/// `crate::terminal`).
 /// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
 /// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
@@ -60,7 +64,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -264,6 +268,18 @@ pub enum ToHub {
         changes: Option<Box<Changes>>,
         #[serde(default)]
         done: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// The shells tmux keeps on this machine, whenever that changed.
+    Terminals {
+        shells: Vec<Shell>,
+    },
+    /// What came of `Terminal` `ask`: done, or why not. A shell that was
+    /// opened or attached answers by dialling its socket instead; only its
+    /// failure comes here.
+    TerminalAnswer {
+        ask: String,
         #[serde(default)]
         error: Option<String>,
     },
@@ -597,6 +613,15 @@ pub enum ToCollector {
         id: String,
         path: String,
         what: WorktreeAsk,
+    },
+    /// Asks for the shell `id`: to start or attach it (the machine then
+    /// dials `/collect/terminal/<id>` for its bytes), to end or to name
+    /// it. Failures and what needs no socket are answered with
+    /// `TerminalAnswer`.
+    Terminal {
+        ask: String,
+        id: String,
+        what: TerminalAsk,
     },
 }
 

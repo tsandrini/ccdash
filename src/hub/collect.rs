@@ -267,6 +267,8 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
             done,
             error,
         },
+        ToHub::Terminals { shells } => Cmd::Terminals { host, shells },
+        ToHub::TerminalAnswer { ask, error } => Cmd::TerminalAnswer { host, ask, error },
         ToHub::Skills { skills } => Cmd::Skills { host, skills },
         ToHub::Palette { palette } => Cmd::Palette { host, palette },
         ToHub::Sync { status } => Cmd::SyncStatus { host, status },

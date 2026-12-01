@@ -69,7 +69,12 @@ What is decided once and then the same everywhere:
 - **Code is a `CodeBlock`**: colours, line numbers, copy, wrap.
 - **A session's side pane** takes a new kind of tab as an entry in
   `PANE_TABS` (`lib/pane.svelte.ts`) and a component; the chat opens it
-  with `pane.show`.
+  with `pane.show`. Each tab keeps a target of its own.
+- **A shell is a `TerminalView`** (`components/terminal/`): given a
+  machine and a shell's id it attaches, given none it starts one. It owns
+  the socket, the reconnecting, the size and the colours; a page only
+  places it. What is put at a prompt for the user goes through its
+  `place`, never as typed bytes, and never with a line break at its end.
 
 ### On real data
 
@@ -101,6 +106,10 @@ nix build .#ccdash .#ccdash-web .#ccdash-aarch64-linux
 nix build .#checks.x86_64-linux.ccdash-test -L       # `cargo test` in the sandbox
 nix build .#checks.x86_64-linux.vm-single-node -L    # one VM test, with its log
 ```
+
+The terminal's tests (`cargo test terminal::`) run a tmux server of their
+own on a socket named after the test; the dev shell and the sandboxed
+check bring tmux.
 
 The Rust package is built in layers ([crane](https://crane.dev)): the
 dependencies are a derivation of their own that only `Cargo.toml` and

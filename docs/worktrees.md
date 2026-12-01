@@ -172,7 +172,9 @@ A **session's page** shows the worktrees the session works in:
   phone), closed until asked for and remembered per session on the device.
   Its **Changes** tab is the worktree's changed files as they change, each
   opening its diff, with what the session is doing now, **Interrupt** and
-  **Kill** beside them ([sessions](sessions.md#4-interrupt)).
+  **Kill** beside them ([sessions](sessions.md#4-interrupt)). Its
+  **Terminal** tab is a shell in the worktree, where the commands that
+  land it are run ([terminal](terminal.md)).
 
 Elsewhere:
 

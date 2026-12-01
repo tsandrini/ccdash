@@ -109,3 +109,16 @@ came with protocol 11, the desktop's colours with protocol 12, the
 machine's report, lock and suspend with protocol 13, the `report` note
 kind with protocol 14, drafts opened in an editor on a machine with
 protocol 15.
+
+A terminal ([terminal](terminal.md), protocol 24) has a socket of its own
+on each side. The browser asks the API for a ticket and opens
+`/terminals/-/ws` with it; the hub asks the machine over its link, and the
+collector dials `/collect/terminal/<id>` for that one shell. The hub joins
+the two and passes frames through unread: binary frames are the
+terminal's bytes, text frames small JSON messages (`terminal::Control`:
+the size, a ping, "ready", "closed" and why). On the machine the collector
+is a control-mode client of a tmux server (`tmux -C`, `src/terminal/`),
+which owns the pty: keys go in as `send-keys -H`, output comes back as
+`%output` lines, and a shell opened again is drawn from `capture-pane`
+before live output follows. The list of shells is tmux's own, reported to
+the hub when it changes; the hub stores none of it.

@@ -39,6 +39,7 @@ mod state;
 mod store;
 mod sync;
 mod task_notification;
+mod terminal;
 mod tokens;
 mod usage;
 mod util;

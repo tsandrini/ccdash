@@ -334,6 +334,35 @@ in
       };
     };
 
+    shells = {
+      enable = mkEnableOption ''
+        shells on this machine in the hub's panel: a terminal in a session's
+        side pane and on the Terminals page, and Run on the commands Claude
+        suggests, which puts each at a shell's prompt unsent. tmux keeps
+        them on a server of ccdash's own, so they outlive the browser and a
+        restart of the collector. Whoever holds a token of the panel has a
+        shell as this user with it. Sets {option}`settings.shells.enable`
+        and {option}`settings.shells.tmux`
+      '';
+
+      package = mkOption {
+        type = types.package;
+        default = pkgs.tmux;
+        defaultText = literalExpression "pkgs.tmux";
+        description = "The tmux that keeps the shells (3.2 or later).";
+      };
+
+      shell = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = literalExpression ''"''${pkgs.fish}/bin/fish"'';
+        description = ''
+          The shell a new one starts, as {option}`settings.shells.shell`.
+          `null` leaves it to tmux: `$SHELL`, else the user's login shell.
+        '';
+      };
+    };
+
     power.lock = mkEnableOption ''
       locking this machine's graphical session from the panel (Machines ›
       the machine › Lock, also on its card while the session is unlocked).
@@ -656,6 +685,11 @@ in
           lock = mkDefault cfg.power.lock;
         };
         worktrees.sync = mkDefault cfg.worktrees.sync;
+        shells = mkIf cfg.shells.enable {
+          enable = mkDefault true;
+          tmux = mkDefault "${cfg.shells.package}/bin/tmux";
+          shell = mkIf (cfg.shells.shell != null) (mkDefault cfg.shells.shell);
+        };
         workspace = {
           enable = mkDefault cfg.workspace.enable;
           root = mkIf (cfg.workspace.root != null) (mkDefault cfg.workspace.root);

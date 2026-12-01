@@ -3,13 +3,18 @@
 	// `highlight` does not know), line numbers beside the text, the language,
 	// a copy button and one that wraps long lines instead of scrolling them
 	// sideways (a setting of the device, flipped from any block). A single
-	// line carries the buttons at its end instead of a bar above it.
+	// line carries the buttons at its end instead of a bar above it. On a
+	// session's page a block of shell commands has Run: its commands go to
+	// a shell on the session's machine, each placed at the prompt unsent.
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
+	import PlayIcon from '@lucide/svelte/icons/play';
 	import TextWrapIcon from '@lucide/svelte/icons/text-wrap';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { highlight, splitLines } from '#lib/highlight.js';
 	import { prefs } from '#lib/prefs.svelte.js';
+	import { commandsOf, runnable } from '#lib/commands.js';
+	import { useRunner } from '#lib/run.svelte.js';
 	import { cn, copyText } from '#lib/utils.js';
 
 	let {
@@ -26,6 +31,8 @@
 	const gutter = $derived(Array.from({ length: lines }, (_, i) => i + 1).join('\n'));
 	const bar = $derived(lines > 1 && Boolean(lang));
 	const wrap = $derived(prefs.codeWrap);
+	const runner = useRunner();
+	const commands = $derived(runner?.able() && runnable(lang) ? commandsOf(text) : []);
 
 	let coloured = $state<string | null>(null);
 	let copied = $state<boolean | null>(null);
@@ -71,7 +78,26 @@
 			{lang}
 		</figcaption>
 	{/if}
-	<div class="absolute right-1 z-[1] flex items-center gap-0.5 {bar ? 'top-0' : 'top-1.5'}">
+	<!-- NOTE: without a bar the buttons float over the line's end: they bring their own ground -->
+	<div
+		class="absolute right-1 z-[1] flex items-center gap-0.5 {bar
+			? 'top-0'
+			: 'top-1 rounded bg-muted px-0.5 py-0.5 shadow-[-6px_0_6px_var(--muted)]'}"
+	>
+		{#if commands.length}
+			<button
+				type="button"
+				class="inline-flex h-5 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+				title="Opens a shell on the session's machine and puts {commands.length === 1
+					? 'the command'
+					: `the ${commands.length} commands, one at a time,`} at its prompt, unsent"
+				data-testid="code-run"
+				onclick={() => runner?.run(commands)}
+			>
+				<PlayIcon class="size-3" />
+				Run
+			</button>
+		{/if}
 		<button
 			type="button"
 			class={cn(
@@ -115,7 +141,7 @@
 					>
 				{/if}
 				<!-- eslint-disable svelte/no-at-html-tags -->
-				<code class="line pr-12 pl-3"
+				<code class="line pr-24 pl-3"
 					>{#if row.html !== null}{@html row.html}{:else}{row.text}{/if}</code
 				>
 				<!-- eslint-enable svelte/no-at-html-tags -->
@@ -130,7 +156,7 @@
 				>
 			{/if}
 			<!-- eslint-disable svelte/no-at-html-tags -->
-			<pre class="min-w-0 flex-1 overflow-x-auto py-2 pr-12 pl-3"><code
+			<pre class="min-w-0 flex-1 overflow-x-auto py-2 pr-24 pl-3"><code
 					>{#if coloured !== null}{@html coloured}{:else}{text}{/if}</code
 				></pre>
 			<!-- eslint-enable svelte/no-at-html-tags -->

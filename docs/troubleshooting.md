@@ -62,6 +62,7 @@ The panel offers only what the machine does.
 | Open, Edit in the editor          | `services.ccdash.terminal` and `editor`                                                           |
 | Start a session (no machine)      | a connected collector with Claude Code (`launch.command`)                                         |
 | Lock, Suspend                     | `power.lock`, `power.suspend`                                                                     |
+| Terminals, Run on a code block    | `shells.enable` on the machine, and tmux 3.2 or later there ([terminal](terminal.md))             |
 | The Claude state, Workspace pages | `sync.enable`; the hub's and the collectors' `workspace.enable`                                   |
 
 On Windows the switches of `ccdash win setup` turn these on

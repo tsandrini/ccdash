@@ -43,6 +43,7 @@ use crate::{
     state::{AgentEntry, Effects, NiriEvent, PREVIEW_LEN, ProcPoll, RanOn, State, StoreMsg},
     store::{self, Store},
     sync::{SyncHost, SyncStatus},
+    terminal::{Shell, TerminalAsk, hub::HostShells},
     util::{self, now_ms},
     wire::Envelope,
     workspace::{
@@ -306,6 +307,32 @@ pub enum Cmd {
     },
     /// Every machine's worktrees as last reported, with their sessions.
     WorktreeList(oneshot::Sender<Vec<HostWorktrees>>),
+    /// The shells a collector's tmux keeps.
+    Terminals {
+        host: String,
+        shells: Vec<Shell>,
+    },
+    /// Every machine's shells as last reported.
+    TerminalList(oneshot::Sender<Vec<HostShells>>),
+    /// Whether `host` can be asked for a shell now, or why not.
+    TerminalHost {
+        host: String,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// Asks `host` for the shell `id`. `answer` hears the machine's
+    /// refusal, or that an ending or a naming is done; a shell that comes
+    /// up answers by its socket instead.
+    TerminalAsk {
+        host: String,
+        id: String,
+        what: TerminalAsk,
+        answer: oneshot::Sender<Result<(), String>>,
+    },
+    TerminalAnswer {
+        host: String,
+        ask: String,
+        error: Option<String>,
+    },
     /// Asks `host` about its worktree at `path`.
     WorktreeAsk {
         host: String,
@@ -756,6 +783,9 @@ impl Hub {
             worktrees: HashMap::new(),
             worktree_waits: HashMap::new(),
             next_worktree_ask: 0,
+            terminals: HashMap::new(),
+            terminal_waits: HashMap::new(),
+            next_terminal_ask: 0,
             skills: HashMap::new(),
             workspace,
             wake_via,
@@ -906,6 +936,43 @@ impl Hub {
     }
 
     /// The worktrees every machine last reported, by machine.
+    /// Every machine's shells as last reported.
+    pub async fn terminals(&self) -> Result<Vec<HostShells>> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Cmd::TerminalList(tx)).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Whether `host` can be asked for a shell now; why not otherwise.
+    pub async fn terminal_host(&self, host: &str) -> Result<Result<(), String>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::TerminalHost {
+            host: host.to_owned(),
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Asks `host` for the shell `id`; the receiver hears the machine's
+    /// refusal, or that an ending or a naming is done.
+    pub async fn terminal_ask(
+        &self,
+        host: &str,
+        id: &str,
+        what: TerminalAsk,
+    ) -> Result<oneshot::Receiver<Result<(), String>>> {
+        let (answer, rx) = oneshot::channel();
+        self.send(Cmd::TerminalAsk {
+            host: host.to_owned(),
+            id: id.to_owned(),
+            what,
+            answer,
+        })
+        .await?;
+        Ok(rx)
+    }
+
     pub async fn worktrees(&self) -> Result<Vec<HostWorktrees>> {
         let (tx, rx) = oneshot::channel();
         self.send(Cmd::WorktreeList(tx)).await?;
@@ -1130,6 +1197,13 @@ struct Core {
     /// by ask id: the machine asked and where the answer goes.
     worktree_waits: HashMap<String, (String, oneshot::Sender<Result<WorktreeReply, String>>)>,
     next_worktree_ask: u64,
+    /// The shells each machine last reported; kept while it is offline
+    /// (they run on), gone with a hub restart until it reports again.
+    terminals: HashMap<String, Vec<Shell>>,
+    /// Asks about shells that wait for a machine's answer, by ask id: the
+    /// machine asked and where the answer goes.
+    terminal_waits: HashMap<String, (String, oneshot::Sender<Result<(), String>>)>,
+    next_terminal_ask: u64,
     /// The skills each host reported.
     skills: HashMap<String, Vec<crate::model::Skill>>,
     /// The workspace sync, when it is on.
@@ -1421,6 +1495,41 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::WorktreeList(reply) => {
                 let _ = reply.send(core.worktree_list());
+            }
+            Cmd::Terminals { host, shells } => {
+                core.terminals.insert(host.clone(), shells);
+                let _ = core.updates.send(Update::Terminals { host });
+            }
+            Cmd::TerminalList(reply) => {
+                let mut hosts: Vec<HostShells> = core
+                    .terminals
+                    .iter()
+                    .map(|(host, shells)| HostShells {
+                        host: host.clone(),
+                        shells: shells.clone(),
+                    })
+                    .collect();
+                hosts.sort_by(|a, b| a.host.cmp(&b.host));
+                let _ = reply.send(hosts);
+            }
+            Cmd::TerminalHost { host, reply } => {
+                let _ = reply.send(core.terminal_host(&host));
+            }
+            Cmd::TerminalAsk {
+                host,
+                id,
+                what,
+                answer,
+            } => core.terminal_ask(&host, id, what, answer),
+            Cmd::TerminalAnswer { host, ask, error } => {
+                // NOTE: an answer from another machine than the one asked is not one
+                if let Some((asked, answer)) = core.terminal_waits.remove(&ask) {
+                    if asked == host {
+                        let _ = answer.send(error.map_or(Ok(()), Err));
+                    } else {
+                        core.terminal_waits.insert(ask, (asked, answer));
+                    }
+                }
             }
             Cmd::WorktreeAsk {
                 host,
@@ -2945,6 +3054,43 @@ impl Core {
         }
         lines.sort();
         lines
+    }
+
+    /// Why `host` cannot be asked for a shell now; nothing when it can.
+    fn terminal_host(&self, host: &str) -> Result<(), String> {
+        match self.hosts.get(host) {
+            None => Err(format!("no machine called {host}")),
+            Some(s) if !s.connected || !self.links.contains_key(host) => {
+                Err(format!("{host} is not connected"))
+            }
+            Some(s) if !s.features.terminal => Err(format!(
+                "{host} keeps no shells: `[shells] enable` is off in its collector, or it has no tmux"
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Asks `host` for the shell `id`; refused at once for a machine that
+    /// is offline or keeps no shells.
+    fn terminal_ask(
+        &mut self,
+        host: &str,
+        id: String,
+        what: TerminalAsk,
+        answer: oneshot::Sender<Result<(), String>>,
+    ) {
+        if let Err(why) = self.terminal_host(host) {
+            let _ = answer.send(Err(why));
+            return;
+        }
+        // NOTE: a shell that came up never answers here: its wait goes once nobody listens
+        self.terminal_waits
+            .retain(|_, (_, answer)| !answer.is_closed());
+        self.next_terminal_ask += 1;
+        let ask = format!("terminal-{}", self.next_terminal_ask);
+        self.terminal_waits
+            .insert(ask.clone(), (host.to_owned(), answer));
+        self.tell(host, ToCollector::Terminal { ask, id, what });
     }
 
     /// Asks `host` about its worktree at `path`; refused for a machine

@@ -106,6 +106,8 @@ pub struct App {
     git: Option<GitState>,
     /// Every past session, from the synced transcripts.
     catalog: Catalog,
+    /// Tickets for the machines' shells (see `crate::terminal::hub`).
+    pub(crate) terminals: Arc<crate::terminal::hub::Terminals>,
 }
 
 /// What `auth` checks a bearer against.
@@ -149,6 +151,7 @@ pub async fn serve(
     reports: Arc<reports::Reports>,
     attachments: Option<Arc<attachments::Attachments>>,
     catalog: Catalog,
+    terminals: Arc<crate::terminal::hub::Terminals>,
 ) {
     let api = Router::new()
         .route("/snapshot", get(snapshot))
@@ -172,6 +175,7 @@ pub async fn serve(
         .route("/worktrees", get(worktrees))
         .route("/worktrees/changes", get(worktree_changes))
         .route("/worktrees/remove", post(worktree_remove))
+        .merge(crate::terminal::hub::api())
         .route("/here", get(here))
         .route("/drafts/{key}", put(put_draft).delete(delete_draft))
         .route("/drafts/{key}/edit", post(edit_draft))
@@ -245,6 +249,11 @@ pub async fn serve(
         .route("/reports/-/view/{key}", get(reports::view))
         .merge(reports::upload_routes(tokens.clone(), reports.max_bytes()))
         .merge(attachments::routes(tokens.clone()))
+        .merge(crate::terminal::hub::sockets(
+            terminals.clone(),
+            hub.clone(),
+            tokens.clone(),
+        ))
         .route(
             "/collect",
             get(collect::collect).with_state((
@@ -272,6 +281,7 @@ pub async fn serve(
             reports,
             attachments,
             catalog,
+            terminals,
         });
     if let Err(e) = axum::serve(
         listener,

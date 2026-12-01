@@ -6,6 +6,7 @@ import type {
 	Analytics,
 	Answer,
 	Changes,
+	HostShells,
 	HostWorktrees,
 	Conversation,
 	Coverage,
@@ -149,6 +150,31 @@ export const fetchWorktreeChanges = (host: string, path: string) =>
 /** Removes a worktree on its machine. Refused (409) while it holds work. */
 export const removeWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/remove', { host, path });
+
+/** The shells tmux keeps on every machine, as last reported. */
+export const fetchTerminals = () => getJson<{ hosts: HostShells[] }>('terminals');
+
+/** A ticket for a new shell on `host`, in `cwd` (its home when that is no
+ * directory there); good for one socket, for half a minute. */
+export const openTerminal = (body: {
+	host: string;
+	cwd: string;
+	cols: number;
+	rows: number;
+	title?: string;
+	session?: string;
+}) => postJson<{ id: string; ticket: string }>('terminals', body);
+
+/** A ticket to attach the kept shell `id`: it is taken over from whoever is on it. */
+export const attachTerminal = (id: string, host: string, cols: number, rows: number) =>
+	postJson<{ ticket: string }>(`terminals/${encodeURIComponent(id)}/ticket`, { host, cols, rows });
+
+/** Ends a shell with everything running in it. */
+export const killTerminal = (id: string, host: string) =>
+	del<{ ended: string }>(`terminals/${encodeURIComponent(id)}${query({ host })}`);
+
+export const renameTerminal = (id: string, host: string, title: string) =>
+	postJson<{ renamed: string }>(`terminals/${encodeURIComponent(id)}/title`, { host, title });
 
 /** The skills a composer offers after `/`: the host's and the workspace's. */
 export const fetchSkills = (host: string, workspace: string | null) =>

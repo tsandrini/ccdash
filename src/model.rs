@@ -549,6 +549,9 @@ pub struct HostFeatures {
     pub transcribe: bool,
     /// Reports the worktrees of its repositories (`[worktrees] enable`).
     pub worktrees: bool,
+    /// Keeps shells the panel can open (`[shells] enable`, and tmux is
+    /// there).
+    pub terminal: bool,
 }
 
 /// A prompt being written in the panel, kept on the hub so it survives a
@@ -705,6 +708,10 @@ pub enum Update {
     },
     /// The worktrees of `host` changed; the panel reloads what it shows.
     Worktrees {
+        host: String,
+    },
+    /// The shells of `host` changed.
+    Terminals {
         host: String,
     },
 }

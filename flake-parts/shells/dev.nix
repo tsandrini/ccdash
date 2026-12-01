@@ -19,6 +19,7 @@
   rust-analyzer,
   nodejs,
   prefetch-npm-deps,
+  tmux,
   pre-commit ? null,
 }:
 mkShell {
@@ -47,6 +48,7 @@ mkShell {
     rust-analyzer
     nodejs # the panel: `npm ci` and `npm run dev` in web/
     prefetch-npm-deps # `npmDepsHash` after a lock file change
+    tmux # the terminal's tests run a server of their own
   ];
 
   shellHook = ''
