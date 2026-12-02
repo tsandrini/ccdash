@@ -9,9 +9,10 @@ export type Range =
 
 export const MINUTE = 60_000;
 const DAY = 86_400_000;
-/** Retention is 30 days; the API serves 31. */
+/** The longest span History draws (a lane per session), anywhere in the past. */
 export const MAX_RANGE_MINUTES = 31 * 1440;
-/** The workspace sync's traffic and cost rows are kept for a year. */
+/** The longest span Analytics sums up; also how long the workspace sync's
+ * traffic and cost rows are kept. */
 export const YEAR_RANGE_MINUTES = 366 * 1440;
 
 export const HISTORY_QUICK: Range[] = [
@@ -32,7 +33,10 @@ export const ANALYTICS_QUICK: Range[] = [
 	{ kind: 'days', days: 3 },
 	{ kind: 'days', days: 7 },
 	{ kind: 'days', days: 14 },
-	{ kind: 'days', days: 30 }
+	{ kind: 'days', days: 30 },
+	{ kind: 'days', days: 90 },
+	{ kind: 'days', days: 180 },
+	{ kind: 'days', days: 365 }
 ];
 
 export const WORKSPACE_QUICK: Range[] = [
@@ -44,29 +48,39 @@ export const WORKSPACE_QUICK: Range[] = [
 	{ kind: 'days', days: 365 }
 ];
 
-export type RangeSetup = { quick: Range[]; fallback: Range; maxMinutes: number };
+export type RangeSetup = {
+	quick: Range[];
+	fallback: Range;
+	/** The longest span the page shows. */
+	maxMinutes: number;
+	/** How far back its data goes; null is as far as the history is kept. */
+	backMinutes: number | null;
+};
 
-/** The page's quick ranges, its range when the URL names none, and how
- * far back its data goes. */
+/** The page's quick ranges, its range when the URL names none, how long a
+ * span it shows and how far back its data goes. */
 export function rangeSetup(path: string): RangeSetup | null {
 	const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 	if (under('/history'))
 		return {
 			quick: HISTORY_QUICK,
 			fallback: { kind: 'days', days: 1 },
-			maxMinutes: MAX_RANGE_MINUTES
+			maxMinutes: MAX_RANGE_MINUTES,
+			backMinutes: null
 		};
 	if (under('/analytics') || under('/machines'))
 		return {
 			quick: ANALYTICS_QUICK,
 			fallback: { kind: 'days', days: 7 },
-			maxMinutes: MAX_RANGE_MINUTES
+			maxMinutes: YEAR_RANGE_MINUTES,
+			backMinutes: null
 		};
 	if (under('/workspace/stats'))
 		return {
 			quick: WORKSPACE_QUICK,
 			fallback: { kind: 'days', days: 7 },
-			maxMinutes: YEAR_RANGE_MINUTES
+			maxMinutes: YEAR_RANGE_MINUTES,
+			backMinutes: YEAR_RANGE_MINUTES
 		};
 	return null;
 }
@@ -98,7 +112,7 @@ export function shiftRange(range: Range, direction: 1 | -1, t: number): Range | 
 	return { kind: 'absolute', from: from - span, to: to - span };
 }
 
-/** Twice the span around the same middle, never past now or retention. */
+/** Twice the span around the same middle, never past now or the longest span. */
 export function zoomOut(range: Range, t: number, maxMinutes = MAX_RANGE_MINUTES): Range {
 	const { from, to } = resolveRange(range, t);
 	const span = Math.min((to - from) * 2, maxMinutes * MINUTE);
@@ -113,6 +127,13 @@ export function untilNow(from: number, t: number): Range {
 	today.setHours(0, 0, 0, 0);
 	if (start.getHours() || start.getMinutes()) return { kind: 'absolute', from, to: t };
 	return { kind: 'days', days: Math.round((today.getTime() - start.getTime()) / DAY) + 1 };
+}
+
+/** The local midnight a moment's day began at. */
+export function dayStart(time: number): number {
+	const day = new Date(time);
+	day.setHours(0, 0, 0, 0);
+	return day.getTime();
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -133,31 +154,57 @@ export function fromInputValue(text: string): number | null {
 	return toInputValue(time).startsWith(`${m[1]}-${m[2]}-${m[3]}`) ? time : null;
 }
 
-export type RangeProblem = 'incomplete' | 'backwards' | 'future' | 'too_old';
+export type RangeProblem = 'incomplete' | 'backwards' | 'future' | 'too_long' | 'too_old';
 
+/** The limits of a page's range: its longest span and how far back it goes. */
+export type RangeLimits = Pick<RangeSetup, 'maxMinutes' | 'backMinutes'>;
+
+const DEFAULT_LIMITS: RangeLimits = { maxMinutes: MAX_RANGE_MINUTES, backMinutes: null };
+
+/**
+ * What is wrong with a span typed by hand.
+ *
+ * @param from - Its start, null when not filled in.
+ * @param to - Its end, null when not filled in.
+ * @param t - Now, on the hub's clock.
+ * @param limits - The page's longest span and reach.
+ * @returns The problem, or null for a span the page can show.
+ */
 export function rangeProblem(
 	from: number | null,
 	to: number | null,
 	t: number,
-	maxMinutes = MAX_RANGE_MINUTES
+	limits: RangeLimits = DEFAULT_LIMITS
 ): RangeProblem | null {
 	if (from === null || to === null) return 'incomplete';
 	if (from >= to) return 'backwards';
 	if (from > t) return 'future';
-	if (from < t - maxMinutes * MINUTE) return 'too_old';
+	// NOTE: a minute's slack: "30 days" typed to the minute is 30 days
+	if (to - from > (limits.maxMinutes + 1) * MINUTE) return 'too_long';
+	if (limits.backMinutes !== null && from < t - limits.backMinutes * MINUTE) return 'too_old';
 	return null;
 }
 
-export const problemText = (problem: RangeProblem, maxMinutes = MAX_RANGE_MINUTES): string =>
+export const problemText = (problem: RangeProblem, limits: RangeLimits = DEFAULT_LIMITS): string =>
 	({
 		incomplete: 'Fill in both times.',
 		backwards: 'The start has to be before the end.',
 		future: 'The range starts in the future.',
-		too_old:
-			maxMinutes > MAX_RANGE_MINUTES
-				? 'ccdash keeps a year of these.'
-				: 'ccdash keeps 30 days of history.'
+		too_long: `A span here is ${Math.floor(limits.maxMinutes / 1440)} days at most.`,
+		too_old: 'ccdash keeps a year of these.'
 	})[problem];
+
+/** `range` no longer than `maxMinutes`: its end is kept, its start gives way. */
+export function clampRange(range: Range, maxMinutes: number): Range {
+	if (range.kind === 'days') {
+		return { kind: 'days', days: Math.min(range.days, Math.floor(maxMinutes / 1440)) };
+	}
+	if (range.kind === 'relative') {
+		return { kind: 'relative', minutes: Math.min(range.minutes, maxMinutes) };
+	}
+	const from = Math.max(range.from, range.to - maxMinutes * MINUTE);
+	return { kind: 'absolute', from, to: range.to };
+}
 
 export function spanText(from: number, to: number): string {
 	const start = toInputValue(from).replace('T', ' ');
@@ -200,9 +247,10 @@ export function decodeRange(text: string): Range | null {
 	if (quick) {
 		const n = Number(quick[1]);
 		if (!n) return null;
-		if (quick[2] === 'd') return { kind: 'days', days: Math.min(n, 31) };
+		// NOTE: the page's own longest span is applied where the range is read
+		if (quick[2] === 'd') return { kind: 'days', days: Math.min(n, 366) };
 		const minutes = quick[2] === 'h' ? n * 60 : n;
-		return { kind: 'relative', minutes: Math.min(minutes, MAX_RANGE_MINUTES) };
+		return { kind: 'relative', minutes: Math.min(minutes, YEAR_RANGE_MINUTES) };
 	}
 	const abs = /^(\d+)-(\d+)$/.exec(text);
 	if (abs) {

@@ -61,7 +61,7 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
             "no workspaces (`[workspaces] dirs`): the knowledge tools refuse every session until one is set"
         );
     }
-    let store = Store::open(&cfg.store_path(), cfg.store.retention_days)?;
+    let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
     let token = Arc::new(http::load_token(&cfg)?);
     let public_url = cfg.public_url();
     let push = cfg

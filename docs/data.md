@@ -34,8 +34,21 @@ On each workstation the collector keeps only what it cannot deliver yet:
 
 ## 2. What the database keeps
 
-Every row carries the host it came from. Kept for `store.retention_days`
-(30 by default):
+Every row carries the host it came from. **Nothing is deleted by age
+unless you set one**:
+
+| Key                    | Default | What goes after that many days                                                                            |
+| ---------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `store.retention_days` | `0`     | everything below; `0` keeps it for good                                                                   |
+| `store.text_days`      | `0`     | the texts alone (`events`, `session_messages`): the numbers stay; `0` keeps the texts as long as the rest |
+
+The texts are most of the database; the numbers are about a tenth of
+them. With `text_days` an old session still counts in History and
+Analytics, but its page has no conversation left (Sessions › Past still
+has it while the state sync holds its transcript). Settings › History in
+the panel shows what is kept since when and how large each part is. A
+first clean-up after setting an age goes in passes of 50 000 rows, a few
+seconds apart.
 
 | Table              | Holds                                                                                                                                                                                                                                                                                     |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,6 +59,8 @@ Every row carries the host it came from. Kept for `store.retention_days`
 | `limit_samples`    | per-model weekly limits from each `/usage` poll                                                                                                                                                                                                                                           |
 | `telemetry`        | with telemetry on: API requests (tokens, cost, latency), errors, approvals, commits, edits, active time                                                                                                                                                                                   |
 | `session_messages` | messages between sessions and from you                                                                                                                                                                                                                                                    |
+| `event_facts`      | every row of `events` again without its long texts (what was said, a tool's output and command line): kinds, tools, durations, outcomes. History and Analytics read this one, so a year of it is quick to sum up; the database keeps it in step by itself                                 |
+| `worktree_log`     | a row for every life of a worktree on a machine: when it was made or first reported, when it was gone, the most files and commits it held, the sessions seen in it. Written when something about one changes                                                                              |
 
 Claims end with their session or their deadline; revoked device tokens go
 after a while. Not pruned: `notes`, `links`, `notes_fts` (knowledge), live

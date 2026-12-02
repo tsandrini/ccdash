@@ -1,7 +1,14 @@
 <script lang="ts">
 	// Context: compactions and how full sessions got.
 	import type { Analytics } from '#lib/api/types.js';
-	import { bucketEdges, bucketName, columns, hourly, PEAK_LABELS } from '#lib/analytics.js';
+	import {
+		bucketEdges,
+		bucketHeader,
+		bucketName,
+		bucketUnit,
+		columns,
+		PEAK_LABELS
+	} from '#lib/analytics.js';
 	import { COLOR, fmtCount, pct, spansHosts, type SortColumn } from '#lib/charts.js';
 	import { place, plural } from '#lib/format.js';
 	import { rangeState } from '#lib/range.svelte.js';
@@ -51,10 +58,10 @@
 </Tiles>
 <Pair>
 	<Figure
-		title={hourly(data) ? 'Compactions per hour' : 'Compactions per day'}
+		title={`Compactions per ${bucketUnit(data)}`}
 		sub="Automatic and manual (/compact)"
 		table={{
-			headers: ['Day', 'Compactions', 'Automatic'],
+			headers: [bucketHeader(data), 'Compactions', 'Automatic'],
 			rows: data.buckets.map((d) => [bucketName(data, d.start), d.compactions, d.compactions_auto])
 		}}
 	>

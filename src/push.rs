@@ -779,7 +779,7 @@ mod tests {
     async fn sends_signed_encrypted_messages_and_drops_gone_subscriptions() {
         let dir = std::env::temp_dir().join(format!("ccdash-push-send-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let keys = Keys::load_or_create(&dir.join("vapid.p8")).unwrap();
         let cfg = config::Push {
             subject: Some("mailto:me@example.org".into()),

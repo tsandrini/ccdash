@@ -27,6 +27,14 @@ const dateFmt = new Intl.DateTimeFormat(undefined, {
 	day: 'numeric'
 });
 
+const fullDateFmt = new Intl.DateTimeFormat(undefined, {
+	year: 'numeric',
+	month: 'short',
+	day: 'numeric'
+});
+
+/** A day with its year, for what may be long ago: "11 Oct 2026". */
+export const fmtFullDate = (ts: number) => fullDateFmt.format(new Date(ts));
 export const fmtTime = (ts: number) => timeFmt.format(new Date(ts));
 export const fmtStamp = (ts: number) => stampFmt.format(new Date(ts));
 export const fmtDate = (ts: number) => dateFmt.format(new Date(ts));

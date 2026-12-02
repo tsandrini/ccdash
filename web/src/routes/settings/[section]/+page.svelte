@@ -1,11 +1,13 @@
 <script lang="ts">
 	// Settings in sections: Devices (pairing, this device, push), Appearance
 	// (theme, colours), Composer (the editor, vim, Edit in an editor, quick
-	// replies, templates), Machines (hosts, a pointer to Claude state).
+	// replies, templates), Machines (hosts, a pointer to Claude state),
+	// History (what the hub keeps, since when, how large).
 	import { page } from '$app/state';
 	import Appearance from '#lib/components/settings/Appearance.svelte';
 	import Composer from '#lib/components/settings/Composer.svelte';
 	import Devices from '#lib/components/settings/Devices.svelte';
+	import History from '#lib/components/settings/History.svelte';
 	import Machines from '#lib/components/settings/Machines.svelte';
 	import { SECTIONS, type Section } from '#lib/settings.js';
 
@@ -13,7 +15,8 @@
 		devices: Devices,
 		appearance: Appearance,
 		composer: Composer,
-		machines: Machines
+		machines: Machines,
+		history: History
 	};
 	const section = $derived<Section>(
 		SECTIONS.find(([id]) => id === page.params.section)?.[0] ?? 'devices'

@@ -278,6 +278,7 @@ mod tests {
         let clock = Clock {
             offset_ms: 0,
             bucket_ms: 1_000_000,
+            origin_ms: 0,
             first: 0,
             count: 1,
         };
@@ -336,6 +337,7 @@ mod tests {
         let clock = Clock {
             offset_ms: 0,
             bucket_ms: 1_000_000,
+            origin_ms: 0,
             first: 0,
             count: 1,
         };

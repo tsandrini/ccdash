@@ -2,7 +2,7 @@
 	// Turns: what fills a turn (Claude, tools, permission prompts), tools and
 	// shell commands by total time, the slowest calls, the commands that fail most.
 	import type { Analytics } from '#lib/api/types.js';
-	import { bucketEdges, bucketName, columns, hourly } from '#lib/analytics.js';
+	import { bucketEdges, bucketHeader, bucketName, bucketUnit, columns } from '#lib/analytics.js';
 	import { COLOR, fmtHoursAxis, hostTag, pct, roleLegend } from '#lib/charts.js';
 	import { fmtDuration, fmtStamp, plural, toolName } from '#lib/format.js';
 	import { rangeState } from '#lib/range.svelte.js';
@@ -49,14 +49,14 @@
 </Tiles>
 <Figure
 	title="Where turn time goes"
-	sub="Finished turns, by the {hourly(data) ? 'hour' : 'day'} they started"
+	sub="Finished turns, by the {bucketUnit(data)} they started"
 	legend={roleLegend([
 		['tools', 'Tools'],
 		['working', 'Claude'],
 		['permission', 'Permission prompt']
 	])}
 	table={{
-		headers: ['Day', 'Turns', 'Claude', 'Tools', 'Permission'],
+		headers: [bucketHeader(data), 'Turns', 'Claude', 'Tools', 'Permission'],
 		rows: data.buckets.map((d) => [
 			bucketName(data, d.start),
 			d.turns,

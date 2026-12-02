@@ -3,7 +3,10 @@
 	// time. A "to" at the current minute makes the range reach now.
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { fmtFullDate } from '#lib/format.js';
+	import { kept } from '#lib/kept.svelte.js';
 	import {
+		dayStart,
 		fromInputValue,
 		MINUTE,
 		problemText,
@@ -28,14 +31,27 @@
 	let error = $state('');
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+	// Where the history starts, for a page that reaches as far back as it is kept.
+	$effect(() => {
+		if (rangeState.limits.backMinutes === null) kept.want();
+	});
+	const starts = $derived(rangeState.limits.backMinutes === null ? kept.value?.since : null);
+	/** Everything kept, when the page shows a span that long. */
+	const everything = $derived.by((): Range | null => {
+		if (!starts) return null;
+		const all = untilNow(dayStart(starts), rangeState.now());
+		const days = all.kind === 'days' ? all.days : 0;
+		return days > 30 && days <= rangeState.maxMinutes / 1440 ? all : null;
+	});
+
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		const now = rangeState.now();
 		const f = fromInputValue(from);
 		const t = fromInputValue(to);
-		const problem = rangeProblem(f, t, now, rangeState.maxMinutes);
+		const problem = rangeProblem(f, t, now, rangeState.limits);
 		if (problem || f === null || t === null) {
-			error = problemText(problem ?? 'incomplete', rangeState.maxMinutes);
+			error = problemText(problem ?? 'incomplete', rangeState.limits);
 			return;
 		}
 		onapply(
@@ -60,6 +76,17 @@
 					onclick={() => onapply(r)}>{quickLabel(r)}</Button
 				>
 			{/each}
+			{#if everything && !quick.some((r) => sameRange(r, everything))}
+				{@const on = sameRange(everything, value)}
+				<Button
+					variant={on ? 'secondary' : 'ghost'}
+					size="sm"
+					class="justify-start font-normal"
+					aria-pressed={on}
+					title="Since {fmtFullDate(starts ?? 0)}, where the history starts"
+					onclick={() => onapply(everything)}>Everything kept</Button
+				>
+			{/if}
 		</div>
 	</section>
 	<form onsubmit={submit} class="flex flex-col gap-2 border-t pt-3">
@@ -82,7 +109,9 @@
 				class="h-8 text-xs"
 			/>
 		</label>
-		<p class="text-xs text-muted-foreground">Local time ({zone})</p>
+		<p class="text-xs text-muted-foreground">
+			Local time ({zone}){#if starts}. The history starts {fmtFullDate(starts)}.{/if}
+		</p>
 		{#if error}<p class="text-xs text-critical" role="alert">{error}</p>{/if}
 		<div class="flex justify-end gap-2">
 			<Button

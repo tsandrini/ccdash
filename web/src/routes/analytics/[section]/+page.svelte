@@ -15,6 +15,7 @@
 	import TokensSection from '#lib/components/analytics/TokensSection.svelte';
 	import TurnsSection from '#lib/components/analytics/TurnsSection.svelte';
 	import WaitsSection from '#lib/components/analytics/WaitsSection.svelte';
+	import WorktreesSection from '#lib/components/analytics/WorktreesSection.svelte';
 	import { encodeRange, rangeParams, reachesNow, type Range } from '#lib/range.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { rangeState } from '#lib/range.svelte.js';
@@ -27,6 +28,7 @@
 		parallel: ParallelSection,
 		limits: LimitsSection,
 		projects: ProjectsSection,
+		worktrees: WorktreesSection,
 		turns: TurnsSection,
 		context: ContextSection,
 		tokens: TokensSection,

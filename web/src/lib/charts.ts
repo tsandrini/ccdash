@@ -48,6 +48,14 @@ export type TipLines = (string | null | undefined | false)[];
 
 export const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric' });
 export const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'numeric' });
+/** A day of a span longer than a month: "5 Oct". */
+export const monthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+/** The same with its weekday: "Mon 5 Oct". */
+export const weekdayDate = new Intl.DateTimeFormat(undefined, {
+	weekday: 'short',
+	day: 'numeric',
+	month: 'short'
+});
 export const compact = new Intl.NumberFormat(undefined, {
 	notation: 'compact',
 	maximumFractionDigits: 1

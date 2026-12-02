@@ -34,7 +34,10 @@ links can be shared and the back button works.
   **Start a session** is here ([sessions](sessions.md)).
 - **Sessions** groups every session: those that need you, then working,
   parked and idle, then the ones Claude started (which show the session that
-  started them and "Finished" instead of "Your turn").
+  started them and "Finished" instead of "Your turn"). Within a group the
+  one with the latest activity comes first; **Sort** beside the tabs puts
+  the one longest in its state first instead, or orders by start, name or
+  machine.
 - **Sessions › Past** is every earlier conversation the hub holds, from
   every machine: a search over what was said, filters for the machines
   (any number), project and time, cards with what you asked and where it
@@ -301,7 +304,8 @@ the whole entry in place.
 
 **History** draws the sessions of a time range as lanes coloured by state,
 with the totals, time per project, the most used tools and the 5-hour
-limit over time.
+limit over time. A span is 31 days at most, anywhere in the past the hub
+keeps.
 
 ![History over the last hour: totals, each machine's share, four sessions as lanes (working, on a permission prompt, your turn) and the time per project](images/history.png)
 
@@ -316,6 +320,7 @@ limit over time.
 | Parallel    | how many sessions worked or waited at once; time everything waited with nothing working                            |
 | Limits      | 5-hour, 7-day and per-model weekly limits, their pace, each workspace's share                                      |
 | Projects    | time, prompts, cost, lines, tool calls, compactions and CPU per directory                                          |
+| Worktrees   | how many were made, landed or dropped, how long one lives, per repository, which are open the longest              |
 | Turns       | what fills a turn, the slowest tools and commands, the commands that fail most                                     |
 | Context     | compactions and how full sessions got                                                                              |
 | Tokens      | tokens by type, cache hits, API latency, commits, edits by language (needs telemetry)                              |
@@ -329,7 +334,24 @@ always count.
 
 The time range in the top bar: quick ranges or an exact span, `‹ ›` to
 step, `⊖` to double it, and dragging across a time chart zooms in. Every
-chart has a tooltip and a table view.
+chart has a tooltip and a table view. Analytics takes a span of up to a
+year: two days or less are summed by the hour, up to a quarter by the day,
+anything longer by the week from Monday. The picker says where the history
+starts, and **Everything kept** is the span from there to now. A range that
+reaches back past it starts where the history does.
+
+**Worktrees** comes from a log the hub keeps of what the machines report:
+it starts the day the hub first hears of a worktree, and what was there
+that day counts as open, never as made. A worktree that travels counts
+once. How one ended is read off the last thing a machine said of it:
+nothing uncommitted and nothing its repository lacked is **landed**; one
+that still held either is **dropped**; one that never held either was
+**never used**.
+
+**Settings › History** says since when the hub keeps its history, how
+large the database is and, after **Measure**, where the space goes: the
+texts (prompts, replies, tool output) apart from the numbers History and
+Analytics sum up ([data](data.md#2-what-the-database-keeps)).
 
 The Tokens section and the approval sources under Permissions need Claude
 Code's OpenTelemetry export: `services.ccdash.claudeCode.telemetry.enable`

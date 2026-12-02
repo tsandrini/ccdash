@@ -30,7 +30,7 @@ html: string, };
 
 export type Analytics = { since: number, until: number, now: number, 
 /**
- * `DAY` or `HOUR` in ms.
+ * An hour, a day or a week in ms; a week starts on Monday.
  */
 bucket_ms: number, buckets: Array<Bucket>, 
 /**
@@ -69,7 +69,11 @@ anatomy: Anatomy, context: ContextHealth, permissions: Permissions, waiting: Wai
 /**
  * None until Claude Code has sent OpenTelemetry data at all.
  */
-telemetry: Telemetry | null, };
+telemetry: Telemetry | null, 
+/**
+ * The worktrees of the range, from the hub's log of them.
+ */
+worktrees: WorktreeStats, };
 
 export type Anatomy = { turns: number, claude_ms: number, tools_ms: number, permission_ms: number, 
 /**
@@ -343,7 +347,13 @@ export type Conversation = { exchanges: Array<Exchange>,
 /**
  * Older exchanges exist; ask again with `before` set to the first one's `at`.
  */
-more: boolean, };
+more: boolean, 
+/**
+ * Nothing older can be shown because it is past the age the texts
+ * are kept for (`store.text_days`): the session's numbers are still
+ * there, what was said is not.
+ */
+texts_gone: boolean, };
 
 /**
  * What the sync has cost this host since its collector started:
@@ -800,6 +810,16 @@ answers: number, answer_p50_ms: number | null, sessions: number, working_ms: num
  */
 your_turn_ms: number, parked_ms: number, prompts: number, cost_usd: number, lines_added: number, lines_removed: number, tools: number, tool_failures: number, compactions: number, tokens: number, cpu_secs: number, peak_mem_bytes: number, };
 
+export type HostWorktreeUse = { host: string, 
+/**
+ * Worktrees first seen on this machine.
+ */
+made: number, 
+/**
+ * Copies open on it at the range's end.
+ */
+open: number, };
+
 /**
  * The worktrees a machine last reported.
  */
@@ -912,6 +932,38 @@ replaced: boolean, };
  * Which version of a conflicted file stays.
  */
 export type Keep = "hub" | "copy";
+
+/**
+ * What the history holds and what it costs, for the panel.
+ */
+export type Kept = { 
+/**
+ * When the oldest thing kept was recorded; none in an empty history.
+ */
+since: number | null, 
+/**
+ * When the oldest text kept was written, where texts have gone that
+ * their numbers outlive; None while every event still has its text.
+ */
+texts_since: number | null, 
+/**
+ * `store.retention_days`: days everything is kept; 0 is for good.
+ */
+retention_days: number, 
+/**
+ * `store.text_days`: days the long texts are kept; 0 is as long as
+ * the rest.
+ */
+text_days: number, 
+/**
+ * The database with its write-ahead log, in bytes.
+ */
+bytes: number, sessions: number, events: number, 
+/**
+ * Each table with its indexes, largest first; none until measured,
+ * which reads the whole database.
+ */
+tables: Array<TableSize> | null, measured_at: number | null, };
 
 export type Kind = "interactive" | "background";
 
@@ -1227,6 +1279,21 @@ summary: string | null, status: Status, stale_reason: string | null, version: nu
  * `closed_by`; progress carries `issue`; imports carry `source`.
  */
 extra: Record<string, unknown>, body: string, };
+
+export type OpenWorktree = { name: string, workspace: string, project: string | null, 
+/**
+ * The machine it was first seen on, and where it is there.
+ */
+host: string, path: string, 
+/**
+ * Every machine that has a copy.
+ */
+hosts: Array<string>, since: number, 
+/**
+ * False for one that was there when the log began: `since` is then
+ * when it was first seen.
+ */
+known_start: boolean, files: number, ahead: number, };
 
 /**
  * Colours generated from a machine's wallpaper, which a panel can follow.
@@ -1585,6 +1652,12 @@ export type Reply = { text: string, };
  * A unit's repository on the hub and its size.
  */
 export type RepoSize = { unit: string, bytes: number, };
+
+export type RepoWorktrees = { workspace: string, project: string | null, made: number, landed: number, dropped: number, unused: number, open: number, median_life_ms: number | null, 
+/**
+ * The most files each held at once, summed.
+ */
+files: number, };
 
 export type Resolve = { keep: Keep, };
 
@@ -2066,6 +2139,16 @@ export type SyncView = { hosts: Array<SyncHost>,
  */
 files: number, bytes: number, conflicts: Array<SyncConflict>, };
 
+/**
+ * A table's share of the database.
+ */
+export type TableSize = { name: string, 
+/**
+ * What it is part of: `texts`, `numbers`, `knowledge`, `sync` or
+ * `other`.
+ */
+part: string, bytes: number, };
+
 export type TargetWorkspace = { name: string, projects: Array<string>, 
 /**
  * The host's directory of the workspace, where a session starts; none
@@ -2506,6 +2589,61 @@ bytes: number,
  * Bytes pushed per day (local dates), the last 30 days.
  */
 growth: Array<[string, number]>, };
+
+export type WorktreeBucket = { made: number, landed: number, dropped: number, unused: number, 
+/**
+ * Open at the bucket's end.
+ */
+open: number, };
+
+export type WorktreeStats = { 
+/**
+ * When the hub began to log worktrees: before it nothing is known.
+ * None while no machine has reported any.
+ */
+since: number | null, 
+/**
+ * One per bucket of the range, in step with `Analytics::buckets`.
+ */
+series: Array<WorktreeBucket>, made: number, 
+/**
+ * Ended with nothing uncommitted and nothing the base checkout
+ * lacked.
+ */
+landed: number, 
+/**
+ * Ended while it still held uncommitted files or commits of its own.
+ */
+dropped: number, 
+/**
+ * Ended without ever having held either.
+ */
+unused: number, 
+/**
+ * Open at the range's end.
+ */
+open: number, 
+/**
+ * Sessions seen working in one of them.
+ */
+sessions: number, life_bounds_ms: Array<number>, 
+/**
+ * How long the ones that ended in the range lived, binned by
+ * `life_bounds_ms`; those made before the log began are left out.
+ */
+lives: [number, number, number, number, number, number], median_life_ms: number | null, 
+/**
+ * Per repository, most made first.
+ */
+repos: Array<RepoWorktrees>, 
+/**
+ * Per machine: where they were made, and how many copies are open.
+ */
+hosts: Array<HostWorktreeUse>, 
+/**
+ * The open ones, the longest open first.
+ */
+oldest: Array<OpenWorktree>, };
 
 /**
  * A worktree with the sessions seen working in it.

@@ -115,7 +115,15 @@
 			>
 		</div>
 	{/if}
-	{#if convo.loaded && !convo.exchanges.length && s.hooked}
+	{#if convo.loaded && convo.textsGone}
+		<p class="text-center text-sm text-muted-foreground" data-testid="texts-gone">
+			{convo.exchanges.length ? 'What was said before this' : 'What was said in this session'} is no longer
+			kept: the hub keeps texts for a set time (<code class="font-mono">store.text_days</code>),
+			their numbers for longer.
+			<a class="underline underline-offset-2" href="/sessions/past">Past sessions</a> may still have the
+			transcript.
+		</p>
+	{:else if convo.loaded && !convo.exchanges.length && s.hooked}
 		<p class="text-center text-sm text-muted-foreground">No messages yet.</p>
 	{/if}
 	{#each rows as row (row.key)}

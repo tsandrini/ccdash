@@ -2,7 +2,7 @@
 // columns, the bins' labels, the wait outcomes, and the limit outlook.
 
 import type { Analytics, Bucket, Forecast } from './api/types';
-import { dayFmt, shortDay } from './charts';
+import { dayFmt, monthDay, shortDay, weekdayDate } from './charts';
 import { fmtTime } from './format';
 
 export const SECTIONS = [
@@ -11,6 +11,7 @@ export const SECTIONS = [
 	['parallel', 'Parallel'],
 	['limits', 'Limits'],
 	['projects', 'Projects'],
+	['worktrees', 'Worktrees'],
 	['turns', 'Turns'],
 	['context', 'Context'],
 	['tokens', 'Tokens'],
@@ -18,13 +19,35 @@ export const SECTIONS = [
 ] as const;
 export type Section = (typeof SECTIONS)[number][0];
 
-export const hourly = (data: Analytics) => data.bucket_ms < 86_400_000;
+const DAY = 86_400_000;
+
+export const hourly = (data: Analytics) => data.bucket_ms < DAY;
+/** Long spans are summed by weeks from Monday. */
+export const weekly = (data: Analytics) => data.bucket_ms > DAY;
+
+/** What a bucket is, for a chart's caption: "per day", "per week". */
+export const bucketUnit = (data: Analytics) =>
+	hourly(data) ? 'hour' : weekly(data) ? 'week' : 'day';
+
+/** The same as a table's column header. */
+export const bucketHeader = (data: Analytics) =>
+	({ hour: 'Hour', day: 'Day', week: 'Week' })[bucketUnit(data)];
 
 export const bucketLabel = (data: Analytics, ts: number) =>
-	hourly(data) ? fmtTime(ts) : data.buckets.length > 10 ? shortDay.format(ts) : dayFmt.format(ts);
+	hourly(data)
+		? fmtTime(ts)
+		: weekly(data) || data.buckets.length > 10
+			? shortDay.format(ts)
+			: dayFmt.format(ts);
 
 export const bucketName = (data: Analytics, ts: number) =>
-	hourly(data) ? `${dayFmt.format(ts)} ${fmtTime(ts)}` : dayFmt.format(ts);
+	hourly(data)
+		? `${dayFmt.format(ts)} ${fmtTime(ts)}`
+		: weekly(data)
+			? `${monthDay.format(ts)} – ${monthDay.format(ts + data.bucket_ms - DAY)}`
+			: data.buckets.length > 31
+				? weekdayDate.format(ts)
+				: dayFmt.format(ts);
 
 /** A bucket as a column. */
 export type Col = { key: string; label: string; b: Bucket };

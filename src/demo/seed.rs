@@ -159,7 +159,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ccdash-demo-seed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(&dir.join("ccdash.db"), 30).unwrap();
+        let store = Store::open(&dir.join("ccdash.db"), Default::default()).unwrap();
         let reports = Reports::open(&dir.join("reports"), 32).unwrap();
         let dirs: Vec<String> = WORKSPACES.iter().map(|w| format!("{ROOT}/{w}")).collect();
         let now = now_ms();

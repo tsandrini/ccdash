@@ -7,11 +7,13 @@ import { page } from '$app/state';
 import { live } from './live/store.svelte';
 import {
 	MAX_RANGE_MINUTES,
+	clampRange,
 	decodeRange,
 	encodeRange,
 	rangeParams,
 	rangeSetup,
-	type Range
+	type Range,
+	type RangeLimits
 } from './range';
 
 /** The page's URL as a plain one (`page.url` is read-only). */
@@ -25,14 +27,24 @@ export const rangeState = {
 	get current(): Range {
 		const setup = rangeSetup(page.url.pathname);
 		const text = page.url.searchParams.get('range') ?? '';
-		return decodeRange(text) ?? setup?.fallback ?? { kind: 'days', days: 7 };
+		const range = decodeRange(text) ?? setup?.fallback ?? { kind: 'days', days: 7 };
+		// NOTE: a link made on a page with longer spans (a year of Analytics) may be followed here
+		return clampRange(range, setup?.maxMinutes ?? MAX_RANGE_MINUTES);
 	},
 	get quick(): Range[] {
 		return rangeSetup(page.url.pathname)?.quick ?? [];
 	},
-	/** How far back the page's data goes. */
+	/** The longest span the page shows. */
 	get maxMinutes(): number {
 		return rangeSetup(page.url.pathname)?.maxMinutes ?? MAX_RANGE_MINUTES;
+	},
+	/** The page's longest span and how far back its data goes. */
+	get limits(): RangeLimits {
+		const setup = rangeSetup(page.url.pathname);
+		return {
+			maxMinutes: setup?.maxMinutes ?? MAX_RANGE_MINUTES,
+			backMinutes: setup?.backMinutes ?? null
+		};
 	},
 	/** Hub time. */
 	now(): number {

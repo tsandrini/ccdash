@@ -2,7 +2,7 @@
 	// Tokens: by type, cache hit rate, API latency per model, commits, edits
 	// by language, and your active time against Claude's (needs telemetry).
 	import type { Analytics } from '#lib/api/types.js';
-	import { bucketEdges, bucketName, columns, hourly } from '#lib/analytics.js';
+	import { bucketEdges, bucketHeader, bucketName, bucketUnit, columns } from '#lib/analytics.js';
 	import { COLOR, fmtCount, fmtTokens, pct, roleLegend } from '#lib/charts.js';
 	import { fmtDuration, fmtStamp, fmtUsd, plural } from '#lib/format.js';
 	import { rangeState } from '#lib/range.svelte.js';
@@ -107,7 +107,7 @@
 		/>
 	</Tiles>
 	<Figure
-		title={hourly(data) ? 'Tokens per hour' : 'Tokens per day'}
+		title={`Tokens per ${bucketUnit(data)}`}
 		sub="Fresh input, cache writes and output; cache reads show as the hit rate"
 		legend={roleLegend([
 			['input', 'Input'],
@@ -115,7 +115,7 @@
 			['output', 'Output']
 		])}
 		table={{
-			headers: ['Day', 'Input', 'Cache writes', 'Cache reads', 'Output', 'Requests'],
+			headers: [bucketHeader(data), 'Input', 'Cache writes', 'Cache reads', 'Output', 'Requests'],
 			rows: data.buckets.map((d) => [
 				bucketName(data, d.start),
 				d.tokens_input,
@@ -151,7 +151,7 @@
 	</Figure>
 	<Pair>
 		<Figure
-			title={hourly(data) ? 'Cache hit rate per hour' : 'Cache hit rate per day'}
+			title={`Cache hit rate per ${bucketUnit(data)}`}
 			sub="Share of input read from the prompt cache"
 		>
 			<Columns
@@ -163,7 +163,7 @@
 			/>
 		</Figure>
 		<Figure
-			title={hourly(data) ? 'Active time per hour' : 'Active time per day'}
+			title={`Active time per ${bucketUnit(data)}`}
 			sub="You at the keyboard, and Claude working"
 			legend={roleLegend(
 				[
@@ -245,7 +245,7 @@
 		</Figure>
 	</Pair>
 	<Pair>
-		<Figure title={hourly(data) ? 'Commits per hour' : 'Commits per day'} sub="Made by Claude Code">
+		<Figure title={`Commits per ${bucketUnit(data)}`} sub="Made by Claude Code">
 			<Columns
 				data={cols}
 				series={[

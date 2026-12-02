@@ -18,6 +18,8 @@ export class Convo {
 	id: string;
 	exchanges = $state<Exchange[]>([]);
 	more = $state(false);
+	/** What came before the first exchange is past the age texts are kept for. */
+	textsGone = $state(false);
 	stats = $state<Stats | null>(null);
 	resources = $state<[number, number, number][] | null>(null);
 	messages = $state<Message[]>([]);
@@ -70,9 +72,11 @@ export class Convo {
 		if (mode === 'older') {
 			this.exchanges = [...conv.exchanges, ...this.exchanges];
 			this.more = conv.more;
+			this.textsGone = conv.texts_gone;
 		} else if (mode === 'initial' || !conv.more || !this.exchanges.length) {
 			this.exchanges = conv.exchanges;
 			this.more = conv.more;
+			this.textsGone = conv.texts_gone;
 		} else {
 			const cut = conv.exchanges[0].at;
 			const kept = this.exchanges.filter((e) => e.at < cut);

@@ -21,6 +21,7 @@ use crate::{protocol::WorkspaceDir, workspace::UnitState};
 pub mod changes;
 pub mod door;
 pub mod front;
+pub mod log;
 
 /// Where a repository keeps the worktrees of sessions, below its root.
 pub const DIR: &str = ".claude/worktrees";

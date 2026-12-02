@@ -111,6 +111,12 @@ impl AgentEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StoreMsg {
+    /// A machine's worktrees as it reported them, for the log of them
+    /// over time.
+    Worktrees {
+        ts: i64,
+        seen: Vec<crate::worktrees::log::Seen>,
+    },
     Event {
         ts: i64,
         session: String,

@@ -165,7 +165,7 @@ in
       example = literalExpression ''
         {
           workspaces.dirs = [ "~/code/work" ];
-          store.retention_days = 90;
+          store.text_days = 365;
           notify.workspaces = [ "work" ];
         }
       '';

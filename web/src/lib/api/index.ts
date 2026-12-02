@@ -7,6 +7,7 @@ import type {
 	Answer,
 	Changes,
 	HostShells,
+	Kept,
 	HostWorktrees,
 	Conversation,
 	Coverage,
@@ -348,6 +349,11 @@ export const fetchAnalytics = (params: {
 	workspace?: string;
 	host?: string;
 }) => getJson<Analytics>(`analytics${query(params)}`);
+
+/** What the history holds, since when and how large; `measure` reads
+ * every table's size anew, which takes a while on a large database. */
+export const fetchKept = (measure = false) =>
+	getJson<Kept>(`store${query({ measure: measure ? 'true' : undefined })}`);
 
 /** The notes as a `.zip`: markdown with frontmatter and an `INDEX.md`. */
 export async function exportNotes(notes: NoteRef[]): Promise<Blob> {

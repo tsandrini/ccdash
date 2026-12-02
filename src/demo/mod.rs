@@ -40,7 +40,7 @@ pub fn run(dir: Option<PathBuf>, listen: SocketAddr) -> Result<()> {
             let workspaces = Workspaces::new(&cfg.workspaces.dirs, "");
             let mut limits = timeline::Limits::new(now);
             {
-                let store = Store::open(&cfg.store_path(), cfg.store.retention_days)?;
+                let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
                 let reports = Reports::open(&cfg.reports_dir(), cfg.reports.max_mb)?;
                 seed::seed(&store, &reports, &workspaces, now, &mut limits).await?;
             }

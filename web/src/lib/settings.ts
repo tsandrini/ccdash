@@ -4,6 +4,7 @@ export const SECTIONS = [
 	['devices', 'Devices'],
 	['appearance', 'Appearance'],
 	['composer', 'Composer'],
-	['machines', 'Machines']
+	['machines', 'Machines'],
+	['history', 'History']
 ] as const;
 export type Section = (typeof SECTIONS)[number][0];

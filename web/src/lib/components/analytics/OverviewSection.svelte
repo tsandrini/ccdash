@@ -2,7 +2,15 @@
 	// Overview: the totals, the By host table, activity per bucket, when
 	// you prompt, turn and wait histograms, cost, lines, memory and CPU.
 	import type { Analytics } from '#lib/api/types.js';
-	import { bucketEdges, bucketName, columns, hourly, sum, type Col } from '#lib/analytics.js';
+	import {
+		bucketEdges,
+		bucketHeader,
+		bucketName,
+		bucketUnit,
+		type Col,
+		columns,
+		sum
+	} from '#lib/analytics.js';
 	import {
 		byteSeries,
 		COLOR,
@@ -36,7 +44,7 @@
 	const cols = $derived(columns(data));
 	const edges = $derived(bucketEdges(data));
 	const peak = $derived(Math.max(0, ...data.buckets.map((d) => d.peak_mem_bytes)));
-	const unit = $derived(hourly(data) ? 'hour' : 'day');
+	const unit = $derived(bucketUnit(data));
 	const hostColumns = $derived.by(() => {
 		const cols: SortColumn<Record<string, unknown>>[] = [
 			{ key: 'host', label: 'Host', text: true },
@@ -127,11 +135,11 @@
 	columns={hostColumns}
 />
 <Figure
-	title={hourly(data) ? 'Hourly activity' : 'Daily activity'}
+	title={`${{ hour: 'Hourly', day: 'Daily', week: 'Weekly' }[unit]} activity`}
 	sub="Time each {unit} that sessions were working or waiting on you"
 	legend={stateLegend(STATES)}
 	table={{
-		headers: ['Day', 'Working', 'Needs permission', 'Your turn', 'Prompts'],
+		headers: [bucketHeader(data), 'Working', 'Needs permission', 'Your turn', 'Prompts'],
 		rows: data.buckets.map((d) => [
 			bucketName(data, d.start),
 			fmtDuration(d.working_ms),
@@ -180,10 +188,10 @@
 </Pair>
 <Pair>
 	<Figure
-		title={hourly(data) ? 'Cost per hour' : 'Cost per day'}
+		title={`Cost per ${bucketUnit(data)}`}
 		sub="API-equivalent, from statusline totals"
 		table={{
-			headers: ['Day', 'Cost'],
+			headers: [bucketHeader(data), 'Cost'],
 			rows: data.buckets.map((d) => [bucketName(data, d.start), fmtUsd(d.cost_usd)])
 		}}
 	>
@@ -214,10 +222,10 @@
 	</Figure>
 </Pair>
 <Figure
-	title={hourly(data) ? 'Lines changed per hour' : 'Lines changed per day'}
+	title={`Lines changed per ${bucketUnit(data)}`}
 	sub="Added above the line, removed below"
 	table={{
-		headers: ['Day', 'Added', 'Removed'],
+		headers: [bucketHeader(data), 'Added', 'Removed'],
 		rows: data.buckets.map((d) => [bucketName(data, d.start), d.lines_added, d.lines_removed])
 	}}
 >

@@ -156,7 +156,7 @@ pub fn history(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<His
 fn prompts_by_host(conn: &Connection, scope: &Scope) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT coalesce(x.host, e.host), count(*)
-            FROM events e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
             WHERE e.kind = 'prompt' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
             GROUP BY 1"
     ))?;
@@ -249,7 +249,7 @@ fn tools(conn: &Connection, scope: &Scope) -> Result<Vec<ToolCount>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT json_extract(e.data, '$.name') AS tool, count(*),
                 coalesce(sum(json_extract(e.data, '$.ok') = 0), 0)
-            FROM events e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
             WHERE e.kind = 'tool' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND tool IS NOT NULL
             GROUP BY tool ORDER BY 2 DESC, tool LIMIT 12"
@@ -331,7 +331,7 @@ fn transitions_in(
     scope: &Scope,
 ) -> Result<HashMap<String, Vec<(i64, Transition)>>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT session, ts, data FROM events
+        "SELECT session, ts, data FROM event_facts
             WHERE kind = 'activity' AND ts >= ?1 AND ts < ?2 ORDER BY ts",
     )?;
     let mut out: HashMap<String, Vec<(i64, Transition)>> = HashMap::new();
@@ -350,7 +350,7 @@ fn transitions_in(
 /// Events that can end a wait, per session, in order.
 fn closes_in(conn: &Connection, scope: &Scope) -> Result<HashMap<String, Vec<Close>>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT session, kind, ts, json_extract(data, '$.ms') FROM events
+        "SELECT session, kind, ts, json_extract(data, '$.ms') FROM event_facts
             WHERE kind IN ({CLOSERS}) AND ts >= ?1 AND ts < ?2 ORDER BY ts, rowid"
     ))?;
     let mut out: HashMap<String, Vec<Close>> = HashMap::new();
@@ -374,7 +374,7 @@ fn closes_in(conn: &Connection, scope: &Scope) -> Result<HashMap<String, Vec<Clo
 fn state_before(conn: &Connection, session: &str, since: i64) -> Result<Option<Activity>> {
     let data: Option<String> = conn
         .prepare_cached(
-            "SELECT data FROM events WHERE session = ?1 AND kind = 'activity' AND ts < ?2
+            "SELECT data FROM event_facts WHERE session = ?1 AND kind = 'activity' AND ts < ?2
                 ORDER BY ts DESC LIMIT 1",
         )?
         .query_row(params![session, since], |r| r.get(0))
@@ -389,7 +389,7 @@ fn state_before(conn: &Connection, session: &str, since: i64) -> Result<Option<A
 fn state_after(conn: &Connection, session: &str, until: i64) -> Result<Option<Activity>> {
     let data: Option<String> = conn
         .prepare_cached(
-            "SELECT data FROM events WHERE session = ?1 AND kind = 'activity' AND ts >= ?2
+            "SELECT data FROM event_facts WHERE session = ?1 AND kind = 'activity' AND ts >= ?2
                 ORDER BY ts LIMIT 1",
         )?
         .query_row(params![session, until], |r| r.get(0))

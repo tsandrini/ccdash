@@ -3,7 +3,15 @@
 	// apart from parked time; how each wait ended; the ones you came back
 	// to late.
 	import type { Analytics } from '#lib/api/types.js';
-	import { bucketEdges, bucketName, columns, hourly, OUTCOMES, sum } from '#lib/analytics.js';
+	import {
+		bucketEdges,
+		bucketHeader,
+		bucketName,
+		bucketUnit,
+		columns,
+		OUTCOMES,
+		sum
+	} from '#lib/analytics.js';
 	import { COLOR, hostTag } from '#lib/charts.js';
 	import { fmtDuration, fmtStamp, place, plural } from '#lib/format.js';
 	import { MINUTE } from '#lib/range.js';
@@ -62,11 +70,11 @@
 </Tiles>
 <Pair>
 	<Figure
-		title={hourly(data) ? 'Answer time per hour' : 'Answer time per day'}
+		title={`Answer time per ${bucketUnit(data)}`}
 		sub="Median time from Claude handing over to your reply, for replies within {hour}"
 		empty={!anyAnswers && 'No replies in this range.'}
 		table={{
-			headers: [hourly(data) ? 'Hour' : 'Day', 'Replies', 'Median'],
+			headers: [bucketHeader(data), 'Replies', 'Median'],
 			rows: data.buckets.map((d) => [
 				bucketName(data, d.start),
 				d.answers,

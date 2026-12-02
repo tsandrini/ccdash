@@ -94,9 +94,40 @@ export type Groups = {
 	gone: Session[];
 };
 
-/** The sessions in the groups the pages show, each sorted by attention. */
-export function group(sessions: Session[]): Groups {
-	const all = sessions.filter((s) => !stub(s)).sort(byAttention);
+/** The orders the Sessions page offers for the sessions of a group. */
+export const SESSION_SORTS = [
+	['latest', 'Latest activity'],
+	['longest', 'Longest in its state'],
+	['newest', 'Newest'],
+	['oldest', 'Oldest'],
+	['name', 'Name'],
+	['machine', 'Machine']
+] as const;
+export type SessionSort = (typeof SESSION_SORTS)[number][0];
+
+const byName = (a: Session, b: Session) => label(a).localeCompare(label(b));
+const ORDERS: Record<SessionSort, (a: Session, b: Session) => number> = {
+	latest: (a, b) => b.last_event_at - a.last_event_at,
+	longest: (a, b) => a.activity_since - b.activity_since,
+	newest: (a, b) => b.started_at - a.started_at,
+	oldest: (a, b) => a.started_at - b.started_at,
+	name: byName,
+	machine: (a, b) => a.host.localeCompare(b.host) || byName(a, b)
+};
+
+/**
+ * The sessions in the groups the pages show.
+ *
+ * @param sessions - The sessions in scope.
+ * @param sort - The order within a group; by default the one that has
+ *   been in its state the longest comes first, as attention reads them.
+ * @returns The groups, each in that order.
+ */
+export function group(sessions: Session[], sort: SessionSort = 'longest'): Groups {
+	const within = ORDERS[sort];
+	const all = sessions
+		.filter((s) => !stub(s))
+		.sort((a, b) => ACTIVITY[a.activity].rank - ACTIVITY[b.activity].rank || within(a, b));
 	const listed = new Set(all.map((s) => s.id));
 	const mine = all.filter((s) => !isAgent(s));
 	const agents = all.filter(isAgent);

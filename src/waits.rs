@@ -217,7 +217,7 @@ fn handed_over_before(edges: &Edges) -> Result<Option<i64>> {
     let last: Option<(i64, String)> = edges
         .conn
         .prepare_cached(&format!(
-            "SELECT ts, kind FROM events WHERE session = ?1 AND ts < ?2 AND kind IN ({CLOSERS})
+            "SELECT ts, kind FROM event_facts WHERE session = ?1 AND ts < ?2 AND kind IN ({CLOSERS})
                 ORDER BY ts DESC, rowid DESC LIMIT 1"
         ))?
         .query_row(params![edges.session, edges.since], |r| {
@@ -228,7 +228,7 @@ fn handed_over_before(edges: &Edges) -> Result<Option<i64>> {
     let handed: Option<i64> = edges
         .conn
         .prepare_cached(
-            "SELECT min(ts) FROM events WHERE session = ?1 AND kind = 'activity'
+            "SELECT min(ts) FROM event_facts WHERE session = ?1 AND kind = 'activity'
                 AND ts >= ?2 AND ts < ?3 AND json_extract(data, '$.to') = 'your_turn'",
         )?
         .query_row(params![edges.session, after, edges.since], |r| r.get(0))?;
@@ -243,7 +243,7 @@ fn close_after(edges: &Edges) -> Result<Option<Close>> {
     Ok(edges
         .conn
         .prepare_cached(&format!(
-            "SELECT kind, ts, json_extract(data, '$.ms') FROM events
+            "SELECT kind, ts, json_extract(data, '$.ms') FROM event_facts
                 WHERE session = ?1 AND ts >= ?2 AND kind IN ({CLOSERS})
                 ORDER BY ts, rowid LIMIT 1"
         ))?

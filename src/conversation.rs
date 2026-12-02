@@ -31,6 +31,10 @@ pub struct Conversation {
     pub exchanges: Vec<Exchange>,
     /// Older exchanges exist; ask again with `before` set to the first one's `at`.
     pub more: bool,
+    /// Nothing older can be shown because it is past the age the texts
+    /// are kept for (`store.text_days`): the session's numbers are still
+    /// there, what was said is not.
+    pub texts_gone: bool,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -323,7 +327,22 @@ pub fn conversation(
             break;
         }
     }
-    Ok(Conversation { exchanges, more })
+    // NOTE: the numbers of an event outlive its text where the texts have an age
+    let texts_gone = !more && {
+        let oldest = exchanges.first().map_or(before, |first| first.at);
+        conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM event_facts f WHERE f.session = ?1 AND f.ts < ?2
+                AND f.kind IN ('prompt', 'reply', 'tool')
+                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.rowid = f.event
+                    AND e.session = f.session AND e.ts = f.ts))",
+        )?
+        .query_row(params![session, oldest], |r| r.get(0))?
+    };
+    Ok(Conversation {
+        exchanges,
+        more,
+        texts_gone,
+    })
 }
 
 fn has_events(conn: &Connection, session: &str, before: i64) -> Result<bool> {
@@ -994,6 +1013,44 @@ mod tests {
             "subagent",
             json!({"agent_type": "Explore", "description": "find it", "ms": 3, "tools": 4, "text": "found"}),
         );
+    }
+
+    #[test]
+    fn a_conversation_says_when_its_texts_are_past_their_age() {
+        use serde_json::json;
+        let conn = db();
+        let put = |ts: i64, kind: &str, data: Value| {
+            conn.execute(
+                "INSERT INTO events VALUES (?1, 'h', 's', ?2, ?3)",
+                params![ts, kind, data.to_string()],
+            )
+            .unwrap();
+        };
+        put(10, "prompt", json!({ "text": "first" }));
+        put(11, "reply", json!({ "text": "one" }));
+        put(20, "prompt", json!({ "text": "second" }));
+        put(21, "reply", json!({ "text": "two" }));
+        let whole = conversation(&conn, "s", None, 10).unwrap();
+        assert_eq!((whole.exchanges.len(), whole.texts_gone), (2, false));
+        // more to page back to is said as that, not as gone
+        let page = conversation(&conn, "s", None, 1).unwrap();
+        assert_eq!((page.more, page.texts_gone), (true, false));
+
+        // the first exchange's texts are dropped; its numbers stay
+        conn.execute("DELETE FROM events WHERE ts < 20", [])
+            .unwrap();
+        let rest = conversation(&conn, "s", None, 10).unwrap();
+        assert_eq!(
+            (rest.exchanges.len(), rest.more, rest.texts_gone),
+            (1, false, true)
+        );
+        // and all of them
+        conn.execute("DELETE FROM events", []).unwrap();
+        let none = conversation(&conn, "s", None, 10).unwrap();
+        assert_eq!((none.exchanges.len(), none.texts_gone), (0, true));
+        // a session that never said anything has nothing gone
+        let never = conversation(&conn, "other", None, 10).unwrap();
+        assert!(!never.texts_gone);
     }
 
     #[test]

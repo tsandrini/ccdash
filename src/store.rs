@@ -1,21 +1,30 @@
 //! SQLite history: events, statusline samples, and one row per session,
 //! every row tagged with the host it came from. The hub is the only writer
 //! (one thread); readers open their own read-only connections.
+//!
+//! Every event is kept twice: whole in `events`, which the conversation
+//! reads, and without its long texts in `event_facts`, which History and
+//! Analytics sum up. The second is a fraction of the first, so a year of
+//! it is quick to read, and it stays when the texts are given an age
+//! (`store.text_days`). Nothing is deleted by age unless the configuration
+//! says so.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::oneshot;
-use tracing::warn;
+use tracing::{info, warn};
+use ts_rs::TS;
 
 use crate::{
     agent_message, claims,
@@ -30,7 +39,43 @@ use crate::{
     wrap_up,
 };
 
-pub(crate) const SCHEMA: &str = "
+/// An event's payload without the keys that hold long text (a prompt's
+/// and a reply's words, a tool's output and command line), as SQL over
+/// the column `$data`: what `event_facts` keeps. What counts (kinds,
+/// tools, durations, outcomes) stays.
+macro_rules! slim {
+    ($data:literal) => {
+        concat!(
+            "CASE WHEN json_valid(",
+            $data,
+            ") THEN json_remove(",
+            $data,
+            ", '$.text', '$.output', '$.command', '$.description', '$.message', ",
+            "'$.error', '$.reason') ELSE '{}' END"
+        )
+    };
+}
+
+/// Copies into `event_facts` every event: the history from before the
+/// table existed.
+fn fill_facts(conn: &Connection) -> Result<usize> {
+    let copied = conn.execute(
+        concat!(
+            "INSERT INTO event_facts (ts, host, session, kind, data, event)
+                SELECT ts, host, session, kind, ",
+            slim!("data"),
+            ", rowid FROM events ORDER BY rowid"
+        ),
+        [],
+    )?;
+    Ok(copied)
+}
+
+/// The history's tables. `event_facts` is kept in step with `events` by
+/// triggers, so every way a row gets there (the writer, an import, a
+/// rewrite of stored data) is covered by the database itself.
+pub(crate) const SCHEMA: &str = concat!(
+    "
 CREATE TABLE IF NOT EXISTS events (
     ts INTEGER NOT NULL,
     host TEXT NOT NULL,
@@ -95,7 +140,32 @@ CREATE TABLE IF NOT EXISTS sessions (
     launched INTEGER,
     cwd_key TEXT
 );
-";
+",
+    "
+CREATE TABLE IF NOT EXISTS event_facts (
+    ts INTEGER NOT NULL,
+    host TEXT NOT NULL,
+    session TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL,
+    event INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS event_facts_session_ts ON event_facts (session, ts);
+CREATE INDEX IF NOT EXISTS event_facts_ts ON event_facts (ts);
+CREATE TRIGGER IF NOT EXISTS event_facts_insert AFTER INSERT ON events BEGIN
+    INSERT INTO event_facts (ts, host, session, kind, data, event)
+        VALUES (new.ts, new.host, new.session, new.kind, ",
+    slim!("new.data"),
+    ", new.rowid);
+END;
+CREATE TRIGGER IF NOT EXISTS event_facts_update AFTER UPDATE OF kind, data ON events BEGIN
+    UPDATE event_facts SET kind = new.kind, data = ",
+    slim!("new.data"),
+    "
+        WHERE session = old.session AND ts = old.ts AND event = old.rowid;
+END;
+"
+);
 
 const INSERT_SAMPLE: &str = "
 INSERT INTO samples (ts, host, session, context_pct, cost_usd, five_hour, seven_day, model,
@@ -162,20 +232,188 @@ enum Job {
 pub struct Store {
     tx: mpsc::Sender<Job>,
     path: PathBuf,
+    keep: Keep,
+    measured: Arc<Mutex<Option<Measured>>>,
+}
+
+/// The tables' sizes as last measured, and when.
+type Measured = (i64, Vec<TableSize>);
+
+/// What the history holds and what it costs, for the panel.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct Kept {
+    /// When the oldest thing kept was recorded; none in an empty history.
+    pub since: Option<i64>,
+    /// When the oldest text kept was written, where texts have gone that
+    /// their numbers outlive; None while every event still has its text.
+    pub texts_since: Option<i64>,
+    /// `store.retention_days`: days everything is kept; 0 is for good.
+    pub retention_days: u32,
+    /// `store.text_days`: days the long texts are kept; 0 is as long as
+    /// the rest.
+    pub text_days: u32,
+    /// The database with its write-ahead log, in bytes.
+    pub bytes: u64,
+    pub sessions: u64,
+    pub events: u64,
+    /// Each table with its indexes, largest first; none until measured,
+    /// which reads the whole database.
+    pub tables: Option<Vec<TableSize>>,
+    pub measured_at: Option<i64>,
+}
+
+/// A table's share of the database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct TableSize {
+    pub name: String,
+    /// What it is part of: `texts`, `numbers`, `knowledge`, `sync` or
+    /// `other`.
+    pub part: String,
+    pub bytes: u64,
+}
+
+/// What a table is part of, as [`TableSize::part`] names it.
+fn part_of(table: &str) -> &'static str {
+    match table {
+        "events" | "session_messages" => "texts",
+        "event_facts" | "samples" | "proc_samples" | "telemetry" | "limit_samples" | "sessions" => {
+            "numbers"
+        }
+        t if t.starts_with("notes") || t == "links" => "knowledge",
+        t if t.starts_with("sync_") || t.starts_with("workspace_") => "sync",
+        _ => "other",
+    }
+}
+
+/// When the oldest thing History and Analytics show was recorded: the
+/// first event, or the first worktree where those were logged earlier.
+pub fn oldest(conn: &Connection) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT min(at) FROM (SELECT min(ts) AS at FROM event_facts
+            UNION ALL SELECT min(first_at) FROM worktree_log)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Every table's size with its indexes, largest first. Reads the whole
+/// database.
+fn table_sizes(conn: &Connection) -> Result<Vec<TableSize>> {
+    let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT coalesce(m.tbl_name, s.name), sum(s.pgsize)
+            FROM dbstat s LEFT JOIN sqlite_master m ON m.name = s.name
+            GROUP BY 1",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    for row in rows {
+        let (table, bytes) = row?;
+        // NOTE: a full-text index keeps its pages in tables named after it
+        let table = match table.split_once("_fts") {
+            Some((base, _)) => format!("{base}_fts"),
+            None => table,
+        };
+        *sizes.entry(table).or_default() += u64::try_from(bytes).unwrap_or(0);
+    }
+    let mut tables: Vec<TableSize> = sizes
+        .into_iter()
+        .map(|(name, bytes)| TableSize {
+            part: part_of(&name).to_owned(),
+            name,
+            bytes,
+        })
+        .collect();
+    tables.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    Ok(tables)
+}
+
+/// How long the history is kept: nothing goes by age unless one is set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// Days everything is kept (`store.retention_days`); 0 keeps it for good.
+    pub days: u32,
+    /// Days the long texts are kept (`store.text_days`): prompts, replies
+    /// and tool output go after them, their numbers stay. 0 keeps the
+    /// texts as long as the rest.
+    pub text_days: u32,
+}
+
+impl Keep {
+    const DAY_MS: i64 = 86_400_000;
+
+    /// Before when everything goes, at `now`; none when nothing does.
+    fn cutoff(self, now: i64) -> Option<i64> {
+        (self.days > 0).then(|| now - i64::from(self.days) * Self::DAY_MS)
+    }
+
+    /// Before when the texts go, at `now`: the shorter of the two ages.
+    fn text_cutoff(self, now: i64) -> Option<i64> {
+        let days = match (self.days, self.text_days) {
+            (0, 0) => return None,
+            (0, days) | (days, 0) => days,
+            (all, texts) => all.min(texts),
+        };
+        Some(now - i64::from(days) * Self::DAY_MS)
+    }
 }
 
 impl Store {
     /// Opens (creating if needed) the database and starts the writer thread.
-    pub fn open(path: &Path, retention_days: u32) -> Result<Self> {
+    pub fn open(path: &Path, keep: Keep) -> Result<Self> {
         let conn = open_writer(path)?;
         let (tx, rx) = mpsc::channel();
-        let retention_ms = i64::from(retention_days) * 86_400_000;
         thread::Builder::new()
             .name("store".into())
-            .spawn(move || writer(conn, rx, retention_ms))?;
+            .spawn(move || writer(conn, rx, keep))?;
         Ok(Self {
             tx,
             path: path.to_owned(),
+            keep,
+            measured: Arc::default(),
+        })
+    }
+
+    /// What the history holds and what it costs. With `measure` every
+    /// table's size is read anew, which takes a while on a large database;
+    /// without it the last measurement is handed over, if there was one.
+    pub fn kept(&self, measure: bool) -> Result<Kept> {
+        let conn = self.reader()?;
+        if measure {
+            let tables = table_sizes(&conn)?;
+            *self.measured.lock().expect("measured") = Some((now_ms(), tables));
+        }
+        let measured = self.measured.lock().expect("measured").clone();
+        let size = |suffix: &str| {
+            fs::metadata(format!("{}{suffix}", self.path.display())).map_or(0, |m| m.len())
+        };
+        let count = |table: &str| -> Result<u64> {
+            let n: i64 =
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            Ok(u64::try_from(n).unwrap_or(0))
+        };
+        // NOTE: an event has its text unless the texts were given an age: a day's slack
+        let texts_since: Option<i64> = conn
+            .query_row(
+                "SELECT e.at FROM (SELECT min(ts) AS at FROM events) e,
+                    (SELECT min(ts) AS at FROM event_facts) f
+                WHERE e.at IS NULL OR e.at > f.at + 86400000",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(Kept {
+            since: oldest(&conn)?,
+            texts_since,
+            retention_days: self.keep.days,
+            text_days: self.keep.text_days,
+            bytes: size("") + size("-wal"),
+            sessions: count("sessions")?,
+            events: count("event_facts")?,
+            measured_at: measured.as_ref().map(|(at, _)| *at),
+            tables: measured.map(|(_, tables)| tables),
         })
     }
 
@@ -209,6 +447,9 @@ impl Store {
     }
 }
 
+/// What is left of the write-ahead log's file between bursts of writes.
+const WAL_KEPT_BYTES: i64 = 64 << 20;
+
 /// Opens the database for writing with the settings every writer needs:
 /// WAL, full syncs (consumer flash has no power-loss protection), 8 KiB
 /// pages and incremental vacuum for the retention churn. Page size and
@@ -226,6 +467,8 @@ pub fn open_writer(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "FULL")?;
+    // NOTE: a large clean-up grows the write-ahead log; it is cut back to this once it is reused
+    conn.pragma_update(None, "journal_size_limit", WAL_KEPT_BYTES)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.busy_timeout(Duration::from_secs(5))?;
     create(&conn)?;
@@ -245,6 +488,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::attachments::SCHEMA)?;
     conn.execute_batch(crate::sync::hub::SCHEMA)?;
     conn.execute_batch(crate::workspace::hub::SCHEMA)?;
+    conn.execute_batch(crate::worktrees::log::SCHEMA)?;
     migrate(conn)?;
     rewrite(conn)
 }
@@ -258,11 +502,26 @@ pub(crate) fn memory() -> Connection {
     conn
 }
 
-fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, retention_ms: i64) {
+fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, keep: Keep) {
     let mut last_prune = 0;
-    while let Ok(first) = rx.recv() {
+    // Rows past their age are left for another pass.
+    let mut more = false;
+    loop {
+        // NOTE: with a pass owed, the wait for work is short: an idle hub finishes the clean-up too
+        let first = if more {
+            match rx.recv_timeout(Duration::from_millis(PRUNE_AGAIN_MS.unsigned_abs())) {
+                Ok(job) => Some(job),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(job) => Some(job),
+                Err(_) => break,
+            }
+        };
         let mut batch: Vec<(String, StoreMsg)> = Vec::new();
-        for job in std::iter::once(first).chain(rx.try_iter()) {
+        for job in first.into_iter().chain(rx.try_iter()) {
             match job {
                 Job::Msg(host, msg) => batch.push((host, *msg)),
                 Job::Exec(f) => {
@@ -278,11 +537,13 @@ fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, retention_ms: i64) {
             warn!("store: {e:#}");
         }
         let now = now_ms();
-        if now - last_prune > PRUNE_EVERY_MS {
+        let due = if more { PRUNE_AGAIN_MS } else { PRUNE_EVERY_MS };
+        if now - last_prune >= due {
             last_prune = now;
-            if let Err(e) = prune(&conn, now - retention_ms) {
+            more = prune(&conn, keep, now).unwrap_or_else(|e| {
                 warn!("store prune: {e:#}");
-            }
+                false
+            });
         }
     }
 }
@@ -406,28 +667,104 @@ fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Result<()
             }
             StoreMsg::Draft { key, text, at } => crate::drafts::put(&tx, key, text, *at)?,
             StoreMsg::DraftRemove { key } => crate::drafts::remove(&tx, key)?,
+            StoreMsg::Worktrees { ts, seen } => {
+                crate::worktrees::log::record(&tx, host, *ts, seen)?;
+            }
         }
     }
     tx.commit()?;
     Ok(())
 }
 
-fn prune(conn: &Connection, cutoff: i64) -> Result<()> {
-    conn.execute("DELETE FROM events WHERE ts < ?1", [cutoff])?;
-    conn.execute("DELETE FROM samples WHERE ts < ?1", [cutoff])?;
-    conn.execute("DELETE FROM proc_samples WHERE ts < ?1", [cutoff])?;
-    conn.execute("DELETE FROM telemetry WHERE ts < ?1", [cutoff])?;
-    conn.execute("DELETE FROM limit_samples WHERE ts < ?1", [cutoff])?;
-    messages::prune(conn, cutoff)?;
-    claims::prune(conn, now_ms())?;
-    tokens::prune(conn, now_ms())?;
-    conn.execute(
-        "DELETE FROM sessions WHERE started_at < ?1
-            AND (ended_at < ?1 OR (ended_at IS NULL AND id NOT IN (SELECT session FROM events)))",
+/// The most rows one pass takes out of a table: an age that is set for
+/// the first time may have months to drop, and the writer has events to
+/// store meanwhile.
+const PRUNE_ROWS: usize = 50_000;
+/// How soon the next pass follows one that left rows behind.
+const PRUNE_AGAIN_MS: i64 = 5_000;
+
+/// Deletes the rows of `table` older than `cutoff`, `PRUNE_ROWS` at most.
+fn drop_before(conn: &Connection, table: &str, cutoff: i64) -> Result<usize> {
+    Ok(conn.execute(
+        &format!(
+            "DELETE FROM {table} WHERE rowid IN
+                (SELECT rowid FROM {table} WHERE ts < ?1 ORDER BY ts LIMIT {PRUNE_ROWS})"
+        ),
         [cutoff],
-    )?;
-    conn.execute_batch("PRAGMA incremental_vacuum")?;
-    Ok(())
+    )?)
+}
+
+/// Drops what is older than `keep` allows; with no age set, only what
+/// ends by itself (lapsed claims, revoked tokens).
+///
+/// Returns whether rows that should go are left for the next pass.
+fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
+    claims::prune(conn, now)?;
+    tokens::prune(conn, now)?;
+    let mut dropped = 0;
+    let mut more = false;
+    if let Some(cutoff) = keep.text_cutoff(now) {
+        let events = drop_before(conn, "events", cutoff)?;
+        more |= events == PRUNE_ROWS;
+        dropped += events;
+        messages::prune(conn, cutoff)?;
+    }
+    if let Some(cutoff) = keep.cutoff(now) {
+        for table in [
+            "event_facts",
+            "samples",
+            "proc_samples",
+            "telemetry",
+            "limit_samples",
+        ] {
+            let rows = drop_before(conn, table, cutoff)?;
+            more |= rows == PRUNE_ROWS;
+            dropped += rows;
+        }
+        // NOTE: a session goes with the last of its numbers, not before
+        if !more {
+            dropped += conn.execute(
+                "DELETE FROM sessions WHERE started_at < ?1
+                    AND (ended_at < ?1
+                        OR (ended_at IS NULL AND id NOT IN (SELECT session FROM event_facts)))",
+                [cutoff],
+            )?;
+            conn.execute("DELETE FROM worktree_log WHERE gone_at < ?1", [cutoff])?;
+        }
+    }
+    if dropped > 0 {
+        info!("store: {dropped} rows past their age dropped");
+    }
+    // NOTE: at every pass: pages emptied by anything else, or left by an older hub, go too
+    more |= give_back(conn)?;
+    Ok(more)
+}
+
+/// The most pages one pass hands back (160 MiB of 8 KiB pages): moving
+/// them is a write like any other, and the writer has events to store.
+const GIVE_BACK_PAGES: u32 = 20_000;
+
+/// Hands pages that deletions emptied back to the file system,
+/// `GIVE_BACK_PAGES` at most.
+///
+/// Returns whether emptied pages are left for the next pass to hand back.
+fn give_back(conn: &Connection) -> Result<bool> {
+    let free = |conn: &Connection| -> Result<i64> {
+        Ok(conn.pragma_query_value(None, "freelist_count", |r| r.get(0))?)
+    };
+    let before = free(conn)?;
+    if before == 0 {
+        return Ok(false);
+    }
+    {
+        // NOTE: the pragma frees a page per row it returns: it has to be read to its end
+        let mut stmt = conn.prepare(&format!("PRAGMA incremental_vacuum({GIVE_BACK_PAGES})"))?;
+        let mut rows = stmt.query([])?;
+        while rows.next()?.is_some() {}
+    }
+    let left = free(conn)?;
+    // NOTE: a database made without incremental vacuum hands nothing back: no use in coming again
+    Ok(left > 0 && left < before)
 }
 
 /// The database holds prompts and replies: owner-only. SQLite gives the
@@ -522,6 +859,17 @@ fn rewrite(conn: &Connection) -> Result<()> {
             [],
         )?;
         tx.pragma_update(None, "user_version", 4)?;
+        tx.commit()?;
+    }
+    if done < 5 {
+        let tx = conn.unchecked_transaction()?;
+        // The numbers of every event, apart from its texts.
+        tx.execute("DELETE FROM event_facts", [])?;
+        let copied = fill_facts(&tx)?;
+        if copied > 0 {
+            info!("store: the numbers of {copied} events copied apart from their texts");
+        }
+        tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
     // NOTE: at every open (an import or an older hub writes none), in one transaction
@@ -1081,16 +1429,250 @@ mod tests {
         let done: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(done, 4);
+        assert_eq!(done, 5);
+        // the numbers followed every rewrite, and hold no text
+        let facts: Vec<(String, String)> = conn
+            .prepare("SELECT kind, data FROM event_facts ORDER BY event")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let fact_kinds: Vec<&str> = facts.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(fact_kinds, kinds);
+        assert!(
+            facts.iter().all(|(_, data)| !data.contains("text")),
+            "{facts:?}"
+        );
+        assert!(facts[4].1.contains("Explore"), "{facts:?}");
+        drop(conn);
+
+        // opened again: nothing is copied twice
+        let conn = open_writer(&path).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM event_facts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 7);
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_event_is_kept_whole_and_without_its_texts() {
+        let conn = memory();
+        let output = "x".repeat(5000);
+        conn.execute(
+            "INSERT INTO events VALUES (10, 'h', 's', 'tool', ?1)",
+            [
+                json!({ "name": "Bash", "summary": "cargo test", "ms": 1200, "ok": false,
+                "command": "cargo test --all", "output": output })
+                .to_string(),
+            ],
+        )
+        .unwrap();
+        // NOTE: what is no JSON must not stop the event from being stored
+        conn.execute(
+            "INSERT INTO events VALUES (11, 'h', 's', 'prompt', 'not json')",
+            [],
+        )
+        .unwrap();
+        let facts: Vec<(i64, String, String)> = conn
+            .prepare("SELECT ts, kind, data FROM event_facts ORDER BY ts")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(facts.len(), 2);
+        let tool: Value = serde_json::from_str(&facts[0].2).unwrap();
+        assert_eq!(
+            tool,
+            json!({ "name": "Bash", "summary": "cargo test", "ms": 1200, "ok": false })
+        );
+        assert_eq!((facts[1].1.as_str(), facts[1].2.as_str()), ("prompt", "{}"));
+        let whole: String = conn
+            .query_row("SELECT data FROM events WHERE ts = 10", [], |r| r.get(0))
+            .unwrap();
+        assert!(whole.len() > 5000);
+    }
+
+    #[test]
+    fn a_first_large_clean_up_goes_in_passes() {
+        let conn = memory();
+        let now = 1_000 * 86_400_000;
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..=PRUNE_ROWS {
+            tx.execute(
+                "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', 's', 1.0)",
+                [i64::try_from(i).unwrap()],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at)
+                VALUES ('s', 'h', '/w', 'interactive', 0, 1)",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let keep = Keep {
+            days: 30,
+            text_days: 0,
+        };
+        let left = |conn: &Connection| -> (i64, i64) {
+            (
+                conn.query_row("SELECT count(*) FROM samples", [], |r| r.get(0))
+                    .unwrap(),
+                conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+                    .unwrap(),
+            )
+        };
+        // the oldest first; the session waits for the last of its numbers
+        assert!(prune(&conn, keep, now).unwrap(), "more is left");
+        assert_eq!(left(&conn), (1, 1));
+        assert!(!prune(&conn, keep, now).unwrap());
+        assert_eq!(left(&conn), (0, 0));
+    }
+
+    #[test]
+    fn what_is_dropped_makes_the_file_smaller() {
+        let dir = std::env::temp_dir().join(format!("ccdash-shrink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("t.db");
+        let conn = open_writer(&path).unwrap();
+        let now = 1_000 * 86_400_000;
+        let text = json!({ "text": "x".repeat(4000) }).to_string();
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..2000 {
+            tx.execute(
+                "INSERT INTO events VALUES (?1, 'h', 's', 'reply', ?2)",
+                params![i, text],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let pages = |conn: &Connection| -> i64 {
+            conn.pragma_query_value(None, "page_count", |r| r.get(0))
+                .unwrap()
+        };
+        let full = pages(&conn);
+        let keep = Keep {
+            days: 0,
+            text_days: 30,
+        };
+        while prune(&conn, keep, now).unwrap() {}
+        let free: i64 = conn
+            .pragma_query_value(None, "freelist_count", |r| r.get(0))
+            .unwrap();
+        assert_eq!(free, 0, "every emptied page went back");
+        assert!(
+            pages(&conn) < full / 4,
+            "{} of {full} pages left",
+            pages(&conn)
+        );
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_goes_by_age_unless_an_age_is_set() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_000 * DAY;
+        let filled = || {
+            let conn = memory();
+            for (ts, session) in [
+                (now - 400 * DAY, "old"),
+                (now - 40 * DAY, "mid"),
+                (now - DAY, "new"),
+            ] {
+                conn.execute(
+                    "INSERT INTO events VALUES (?1, 'h', ?2, 'reply', '{\"text\":\"words\"}')",
+                    params![ts, session],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', ?2, 1.0)",
+                    params![ts, session],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at)
+                        VALUES (?1, 'h', '/w', 'interactive', ?2, ?2)",
+                    params![session, ts],
+                )
+                .unwrap();
+            }
+            conn
+        };
+        let counts = |conn: &Connection| {
+            ["events", "event_facts", "samples", "sessions"].map(|table| {
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+            })
+        };
+
+        let conn = filled();
+        prune(&conn, Keep::default(), now).unwrap();
+        assert_eq!(counts(&conn), [3, 3, 3, 3], "the default keeps everything");
+
+        // the texts get an age: the words go, the numbers and the sessions stay
+        let conn = filled();
+        prune(
+            &conn,
+            Keep {
+                days: 0,
+                text_days: 30,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(counts(&conn), [1, 3, 3, 3]);
+
+        // everything gets one, the texts a shorter one
+        let conn = filled();
+        prune(
+            &conn,
+            Keep {
+                days: 365,
+                text_days: 30,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(counts(&conn), [1, 2, 2, 2]);
+
+        // an age for everything alone covers the texts too
+        let conn = filled();
+        prune(
+            &conn,
+            Keep {
+                days: 30,
+                text_days: 0,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(counts(&conn), [1, 1, 1, 1]);
+        let conn = filled();
+        prune(
+            &conn,
+            Keep {
+                days: 30,
+                text_days: 365,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(counts(&conn), [1, 1, 1, 1], "texts never outlive the rest");
     }
 
     #[test]
     fn writes_and_restores() {
         let dir = std::env::temp_dir().join(format!("ccdash-store-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let t = now_ms();
         store.send(
             "testhost",

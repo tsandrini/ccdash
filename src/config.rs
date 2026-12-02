@@ -628,10 +628,26 @@ pub struct Telemetry {
 #[serde(default, deny_unknown_fields)]
 pub struct Store {
     pub path: Option<PathBuf>,
+    /// Days the history is kept; 0, the default, keeps it for good.
     pub retention_days: u32,
+    /// Days the long texts of the history are kept (prompts, replies,
+    /// tool output): after them a session's numbers stay for History and
+    /// Analytics, its conversation does not. 0, the default, keeps the
+    /// texts as long as the rest.
+    pub text_days: u32,
     /// Bytes of a Bash call's output (or a failed call's error) kept with
     /// its event, for the session page's Shell view; 0 keeps none.
     pub tool_output_bytes: usize,
+}
+
+impl Store {
+    /// How long the history is kept.
+    pub fn keep(&self) -> crate::store::Keep {
+        crate::store::Keep {
+            days: self.retention_days,
+            text_days: self.text_days,
+        }
+    }
 }
 
 impl Default for Http {
@@ -831,7 +847,8 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             path: None,
-            retention_days: 30,
+            retention_days: 0,
+            text_days: 0,
             tool_output_bytes: 8192,
         }
     }
@@ -978,7 +995,7 @@ mod tests {
     fn partial_configs_keep_defaults() {
         let hub: HubConfig = toml::from_str("[http]\nlisten = [\"[::]:9000\"]\n").unwrap();
         assert_eq!(hub.http.listen, vec!["[::]:9000".parse().unwrap()]);
-        assert_eq!(hub.store.retention_days, 30);
+        assert_eq!((hub.store.retention_days, hub.store.text_days), (0, 0));
         let collector: CollectorConfig =
             toml::from_str("[hub]\nurl = \"wss://h/collect\"\n[agents]\ninterval_secs = 9\n")
                 .unwrap();

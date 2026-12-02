@@ -1,17 +1,32 @@
 <script lang="ts">
 	// Every session in scope, grouped: needs you, working, parked, idle,
-	// background agents, ended.
+	// background agents, ended. Within a group the latest activity comes
+	// first, or what the Sort menu says.
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchHistory, type Lane, type Session } from '#lib/api/index.js';
 	import SessionCard from '#lib/components/app/SessionCard.svelte';
 	import SessionsTabs from '#lib/components/past/SessionsTabs.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
-	import { group } from '#lib/session.js';
+	import { group, SESSION_SORTS, type SessionSort } from '#lib/session.js';
+	import { ViewState } from '#lib/view.svelte.js';
 
 	const STRIP_MS = 60 * 60_000;
 
-	const groups = $derived(group(live.list.filter((s) => scope.covers(s))));
+	const view = new ViewState('sessions', { sort: 'latest' as string });
+	const sort = $derived<SessionSort>(
+		SESSION_SORTS.find(([id]) => id === view.value.sort)?.[0] ?? 'latest'
+	);
+	const sortLabel = $derived(SESSION_SORTS.find(([id]) => id === sort)?.[1] ?? '');
+	const groups = $derived(
+		group(
+			live.list.filter((s) => scope.covers(s)),
+			sort
+		)
+	);
 
 	let lanes = $state(new Map<string, Lane>());
 
@@ -53,7 +68,26 @@
 </script>
 
 <div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
-	<SessionsTabs />
+	<SessionsTabs>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button variant="ghost" size="sm" class="gap-1" data-testid="sessions-sort" {...props}>
+						<span class="text-muted-foreground">Sort:</span>
+						{sortLabel}
+						<ChevronDownIcon class="size-3 opacity-60" />
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end">
+				<DropdownMenu.RadioGroup value={sort} onValueChange={(value) => (view.value.sort = value)}>
+					{#each SESSION_SORTS as [id, name] (id)}
+						<DropdownMenu.RadioItem value={id}>{name}</DropdownMenu.RadioItem>
+					{/each}
+				</DropdownMenu.RadioGroup>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</SessionsTabs>
 	{#if live.ready && !groups.all.length}
 		<p class="p-6 text-center text-sm text-muted-foreground">
 			No Claude Code sessions are running. <a

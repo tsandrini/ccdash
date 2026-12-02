@@ -1,7 +1,7 @@
 //! Trends for the analytics view: activity, prompts, turn lengths, cost,
-//! lines changed and resource use, in day buckets (hour buckets for spans of
-//! two days or less) of the viewer's time zone. Each section past the
-//! overview has its own module.
+//! lines changed and resource use, in day buckets of the viewer's time zone
+//! (hour buckets for spans of two days or less, weeks from Monday for more
+//! than a quarter). Each section past the overview has its own module.
 
 mod context;
 mod limits;
@@ -10,6 +10,7 @@ mod permissions;
 mod telemetry;
 mod turns;
 mod waiting;
+mod worktrees;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -17,6 +18,7 @@ use anyhow::Result;
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
 use serde_json::Value;
+use tracing::{debug, info};
 use ts_rs::TS;
 
 use crate::{
@@ -34,12 +36,19 @@ pub use self::{
     telemetry::Telemetry,
     turns::Anatomy,
     waiting::Waiting,
+    worktrees::WorktreeStats,
 };
 
 const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = 3_600_000;
+const WEEK_MS: i64 = 7 * DAY_MS;
 /// Spans up to this long get hour buckets.
 const HOURLY_UP_TO_MS: i64 = 2 * DAY_MS + HOUR_MS;
+/// Spans up to this long get day buckets, longer ones weeks from Monday:
+/// a quarter is the most days a chart shows as columns of their own.
+const DAILY_UP_TO_MS: i64 = 93 * DAY_MS;
+/// 1970-01-05, the first Monday: weeks are counted from it.
+const FIRST_MONDAY_MS: i64 = 4 * DAY_MS;
 const MINUTE_MS: i64 = 60_000;
 /// Upper bounds of the duration histogram bins; the last bin is open.
 const BOUNDS_MS: [i64; 5] = [30_000, 120_000, 300_000, 900_000, 3_600_000];
@@ -53,7 +62,7 @@ pub struct Analytics {
     pub since: i64,
     pub until: i64,
     pub now: i64,
-    /// `DAY` or `HOUR` in ms.
+    /// An hour, a day or a week in ms; a week starts on Monday.
     pub bucket_ms: i64,
     pub buckets: Vec<Bucket>,
     /// Prompts by weekday (Monday first) and local hour.
@@ -82,6 +91,8 @@ pub struct Analytics {
     pub waiting: Waiting,
     /// None until Claude Code has sent OpenTelemetry data at all.
     pub telemetry: Option<Telemetry>,
+    /// The worktrees of the range, from the hub's log of them.
+    pub worktrees: WorktreeStats,
 }
 
 #[derive(Debug, Default, Serialize, TS)]
@@ -240,13 +251,41 @@ fn percentile(sorted: &[i64], pct: usize) -> Option<i64> {
 struct Clock {
     offset_ms: i64,
     bucket_ms: i64,
+    /// Where bucket 0 starts in local time: the first Monday for weeks.
+    origin_ms: i64,
     first: i64,
     count: usize,
 }
 
 impl Clock {
+    /// The buckets of `since..until` for a viewer `tz_min` east of UTC.
+    fn spanning(since: i64, until: i64, tz_min: i64) -> Self {
+        let span = until - since;
+        let bucket_ms = if span <= HOURLY_UP_TO_MS {
+            HOUR_MS
+        } else if span <= DAILY_UP_TO_MS {
+            DAY_MS
+        } else {
+            WEEK_MS
+        };
+        let mut clock = Self {
+            offset_ms: tz_min * MINUTE_MS,
+            bucket_ms,
+            origin_ms: if bucket_ms == WEEK_MS {
+                FIRST_MONDAY_MS
+            } else {
+                0
+            },
+            first: 0,
+            count: 0,
+        };
+        clock.first = clock.bucket(since);
+        clock.count = usize::try_from(clock.bucket(until - 1) - clock.first + 1).unwrap_or(1);
+        clock
+    }
+
     fn bucket(&self, ts: i64) -> i64 {
-        (ts + self.offset_ms).div_euclid(self.bucket_ms)
+        (ts + self.offset_ms - self.origin_ms).div_euclid(self.bucket_ms)
     }
 
     fn index(&self, ts: i64) -> usize {
@@ -256,7 +295,7 @@ impl Clock {
     }
 
     fn start(&self, bucket: i64) -> i64 {
-        bucket * self.bucket_ms - self.offset_ms
+        bucket * self.bucket_ms + self.origin_ms - self.offset_ms
     }
 
     /// `(weekday, hour)`, Monday = 0.
@@ -266,6 +305,55 @@ impl Clock {
         let weekday = (local.div_euclid(DAY_MS) + 3).rem_euclid(7);
         let hour = local.rem_euclid(DAY_MS) / HOUR_MS;
         (weekday as usize, hour as usize)
+    }
+}
+
+/// How long each part of a request took, for the log: a long span is the
+/// one thing here that can be slow.
+struct Phases {
+    began: std::time::Instant,
+    last: std::time::Instant,
+    parts: Vec<(&'static str, u128)>,
+}
+
+impl Phases {
+    /// A request slower than this is said at info level.
+    const SLOW_MS: u128 = 2_000;
+
+    fn start() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            began: now,
+            last: now,
+            parts: Vec::new(),
+        }
+    }
+
+    fn done(&mut self, part: &'static str) {
+        let now = std::time::Instant::now();
+        self.parts.push((part, (now - self.last).as_millis()));
+        self.last = now;
+    }
+
+    fn log(&self, scope: &Scope) {
+        let total = self.began.elapsed().as_millis();
+        let days = (scope.until - scope.since) / DAY_MS;
+        let parts: Vec<String> = self
+            .parts
+            .iter()
+            .map(|(part, ms)| format!("{part} {ms}"))
+            .collect();
+        if total >= Self::SLOW_MS {
+            info!(
+                "analytics over {days} days took {total} ms ({})",
+                parts.join(", ")
+            );
+        } else {
+            debug!(
+                "analytics over {days} days took {total} ms ({})",
+                parts.join(", ")
+            );
+        }
     }
 }
 
@@ -279,30 +367,19 @@ pub fn analytics(
     limits: Option<&RateLimits>,
     workspaces: &Workspaces,
 ) -> Result<Analytics> {
-    let bucket_ms = if scope.until - scope.since <= HOURLY_UP_TO_MS {
-        HOUR_MS
-    } else {
-        DAY_MS
-    };
-    let offset_ms = tz_min * MINUTE_MS;
-    let first = (scope.since + offset_ms).div_euclid(bucket_ms);
-    let last = (scope.until - 1 + offset_ms).div_euclid(bucket_ms);
-    let mut clock = Clock {
-        offset_ms,
-        bucket_ms,
-        first,
-        count: 0,
-    };
-    let mut buckets: Vec<Bucket> = (first..=last)
-        .map(|b| Bucket {
-            start: clock.start(b),
+    let clock = Clock::spanning(scope.since, scope.until, tz_min);
+    let bucket_ms = clock.bucket_ms;
+    let mut phases = Phases::start();
+    let mut buckets: Vec<Bucket> = (0..clock.count)
+        .map(|i| Bucket {
+            start: clock.start(clock.first + i as i64),
             ..Bucket::default()
         })
         .collect();
-    clock.count = buckets.len();
     let mut uses = Uses::default();
 
     let lanes = lanes(conn, scope, live)?;
+    phases.done("lanes");
     for lane in &lanes {
         uses.each(&lane.cwd, &lane.host, |t| t.sessions += 1);
         for &(from, to, activity) in &lane.segments {
@@ -346,11 +423,12 @@ pub fn analytics(
         h.answer_p50_ms = percentile(&ms, 50);
     }
 
+    phases.done("waits");
     let mut heatmap = [[0; 24]; 7];
     let mut turn_lengths = Vec::new();
     let mut open: HashMap<String, i64> = HashMap::new();
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.session, e.ts, e.kind FROM events e LEFT JOIN sessions x ON x.id = e.session
+        "SELECT e.session, e.ts, e.kind FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
             WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'reply', 'error')
             ORDER BY e.ts, e.rowid"
@@ -377,7 +455,9 @@ pub fn analytics(
         }
     }
 
+    phases.done("prompts");
     let events = session_events(conn, scope, live)?;
+    phases.done("events");
     for session in &events {
         for ev in &session.events {
             uses.each(&session.cwd, &session.host, |t| match ev.kind.as_str() {
@@ -394,11 +474,17 @@ pub fn analytics(
         }
     }
     let anatomy = turns::anatomy(&events, &clock, &mut buckets);
+    phases.done("turns");
     let context = context::context(conn, scope, &events, &clock, &mut buckets)?;
+    phases.done("context");
     let telemetry = telemetry::telemetry(conn, scope, &clock, &mut buckets, &mut uses)?;
+    phases.done("telemetry");
     let permissions = permissions::permissions(&events);
+    phases.done("permissions");
     let models = sample_deltas(conn, scope, &clock, &mut buckets, &mut uses)?;
+    phases.done("samples");
     let memory = resources(conn, scope, &clock, &mut buckets, &mut uses)?;
+    phases.done("resources");
 
     let busiest = |a: &Tally, b: &Tally| {
         (b.working_ms + b.permission_ms + b.your_turn_ms)
@@ -409,6 +495,13 @@ pub fn analytics(
     projects.sort_by(|a, b| busiest(&a.tally, &b.tally));
     let mut hosts: Vec<HostUse> = uses.hosts.into_values().collect();
     hosts.sort_by(|a, b| busiest(&a.tally, &b.tally));
+    let parallel = parallel::parallel(&lanes, scope.since, scope.until);
+    phases.done("parallel");
+    let limits = limits::limits(conn, scope, limits, workspaces)?;
+    phases.done("limits");
+    let worktrees = worktrees::worktrees(conn, scope, &clock)?;
+    phases.done("worktrees");
+    phases.log(scope);
     Ok(Analytics {
         since: scope.since,
         until: scope.until,
@@ -424,13 +517,14 @@ pub fn analytics(
         hosts,
         memory,
         sessions: lanes.len(),
-        parallel: parallel::parallel(&lanes, scope.since, scope.until),
-        limits: limits::limits(conn, scope, limits, workspaces)?,
+        parallel,
+        limits,
         anatomy,
         context,
         permissions,
         waiting,
         telemetry,
+        worktrees,
     })
 }
 
@@ -448,7 +542,7 @@ fn session_events(
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.session, coalesce(x.cwd, '?'), coalesce(x.title, x.name), e.ts, e.kind, e.data,
                 coalesce(x.host, e.host)
-            FROM events e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
             WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'task_notification', 'agent_message', 'reply', 'error',
                     'tool', 'permission', 'activity', 'compact', 'denied')
@@ -674,13 +768,10 @@ fn resources(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::SCHEMA;
     use rusqlite::params;
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
-        conn
+        crate::store::memory()
     }
 
     fn event(conn: &Connection, session: &str, ts: i64, kind: &str, data: &str) {
@@ -697,6 +788,7 @@ mod tests {
         let clock = Clock {
             offset_ms: 120 * MINUTE_MS,
             bucket_ms: DAY_MS,
+            origin_ms: 0,
             first: 0,
             count: usize::MAX,
         };
@@ -710,6 +802,7 @@ mod tests {
         let clock = Clock {
             offset_ms: 0,
             bucket_ms: DAY_MS,
+            origin_ms: 0,
             first: 0,
             count: 2,
         };
@@ -718,6 +811,69 @@ mod tests {
             parts.push((i, ms))
         });
         assert_eq!(parts, [(0, 1000), (1, 500)]);
+    }
+
+    #[test]
+    fn a_long_span_is_summed_by_weeks_from_monday() {
+        let conn = db();
+        // 2026-10-11, a Sunday, at midnight an hour east of UTC
+        let sunday = 1_791_673_200_000;
+        let tz = 60;
+        conn.execute(
+            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('a', 'h', '/w', 'interactive', ?1)",
+            [sunday],
+        )
+        .unwrap();
+        // Sunday 23:30 local, Monday 00:30 local, and a Tuesday 30 weeks on
+        event(
+            &conn,
+            "a",
+            sunday + 23 * HOUR_MS + 30 * MINUTE_MS,
+            "prompt",
+            r#"{"text":"x"}"#,
+        );
+        event(
+            &conn,
+            "a",
+            sunday + 24 * HOUR_MS + 30 * MINUTE_MS,
+            "prompt",
+            r#"{"text":"x"}"#,
+        );
+        event(
+            &conn,
+            "a",
+            sunday + 30 * WEEK_MS + 2 * DAY_MS,
+            "prompt",
+            r#"{"text":"x"}"#,
+        );
+        let scope = Scope {
+            since: sunday,
+            until: sunday + 31 * WEEK_MS,
+            now: sunday + 31 * WEEK_MS,
+            dirs: None,
+            host: None,
+        };
+        let year = analytics(&conn, &scope, tz, &[], None, &Workspaces::default()).unwrap();
+        assert_eq!(year.bucket_ms, WEEK_MS);
+        // the span starts on a Sunday: its week began the Monday before
+        assert_eq!(year.buckets[0].start, sunday - 6 * DAY_MS);
+        assert_eq!(year.buckets[1].start, sunday + DAY_MS);
+        let prompts: Vec<(usize, u32)> = year
+            .buckets
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.prompts > 0)
+            .map(|(i, b)| (i, b.prompts))
+            .collect();
+        assert_eq!(prompts, [(0, 1), (1, 1), (31, 1)]);
+        assert_eq!(year.buckets.len(), 32);
+        // a quarter still has a column per day
+        let quarter = Scope {
+            until: sunday + 93 * DAY_MS,
+            ..scope
+        };
+        let quarter = analytics(&conn, &quarter, tz, &[], None, &Workspaces::default()).unwrap();
+        assert_eq!((quarter.bucket_ms, quarter.buckets.len()), (DAY_MS, 93));
     }
 
     #[test]

@@ -154,6 +154,13 @@ in
         }, snap["hub"]
         assert snap["workspaces"] == ["code"], snap["workspaces"]
 
+    with subtest("nothing of the history goes by age unless an age is set"):
+        kept = json.loads(solo.succeed(
+            f"curl -sf -H 'Authorization: Bearer {token}' http://127.0.0.1:7837/api/v1/store"
+        ))
+        assert (kept["retention_days"], kept["text_days"]) == (0, 0), kept
+        assert kept["bytes"] > 0 and kept["tables"] is None, kept
+
     with subtest("the panel is served, and the API wants a token"):
         # NOTE: no pipe into grep -q: curl dies of the early close under pipefail
         solo.succeed("curl -sf -o /tmp/index.html http://127.0.0.1:7837/ && grep -qi '<html' /tmp/index.html")

@@ -188,6 +188,7 @@ pub async fn serve(
         .route("/prompts", get(prompts))
         .route("/history", get(history))
         .route("/analytics", get(analytics))
+        .route("/store", get(kept))
         .route("/limits", get(limits))
         .route("/stream", get(stream))
         .route("/projects", get(projects_view))
@@ -1534,6 +1535,11 @@ async fn open_issue(app: &App, workspace: &str, slug: &str) -> Result<LaunchIssu
     })
 }
 
+/// The longest span History draws: its lanes are one per session.
+const HISTORY_SPAN_MS: i64 = 31 * DAY_MS;
+/// The longest span Analytics sums up: a leap year and a day.
+const ANALYTICS_SPAN_MS: i64 = 367 * DAY_MS;
+
 /// Time range and workspace of a history or analytics request.
 #[derive(Deserialize)]
 struct RangeQuery {
@@ -1549,15 +1555,20 @@ struct RangeQuery {
 }
 
 impl RangeQuery {
-    /// Clamped to the retention window; at least a minute long.
-    fn scope(&self, workspaces: &Workspaces, default_ms: i64) -> Result<Scope, ApiError> {
+    /// Any span of the past, `longest_ms` long at most and a minute at
+    /// least: when it ends is kept, its start gives way.
+    fn scope(
+        &self,
+        workspaces: &Workspaces,
+        default_ms: i64,
+        longest_ms: i64,
+    ) -> Result<Scope, ApiError> {
         let now = now_ms();
-        let oldest = now - 31 * DAY_MS;
-        let until = self.until.unwrap_or(now).clamp(oldest + 60_000, now);
+        let until = self.until.unwrap_or(now).clamp(60_000, now);
         let since = self
             .since
             .unwrap_or(until - default_ms)
-            .clamp(oldest, until - 60_000);
+            .clamp((until - longest_ms).max(0), until - 60_000);
         let dirs = match &self.workspace {
             None => None,
             Some(names) => Some(workspace_dirs(workspaces, names)?),
@@ -1589,31 +1600,70 @@ fn workspace_dirs(workspaces: &Workspaces, names: &str) -> Result<Vec<String>, A
     Ok(dirs)
 }
 
+/// Starts `scope` where the history does, at the start of that day for a
+/// viewer `tz_min` east of UTC: a span reaching back past it would be
+/// mostly empty. One wholly before the history is left as asked.
+fn from_the_start(conn: &rusqlite::Connection, scope: &mut Scope, tz_min: i64) -> Result<()> {
+    if let Some(oldest) = crate::store::oldest(conn)? {
+        let offset = tz_min * 60_000;
+        let day = (oldest + offset).div_euclid(DAY_MS) * DAY_MS - offset;
+        if scope.since < day && day < scope.until - 60_000 {
+            scope.since = day;
+        }
+    }
+    Ok(())
+}
+
 async fn history(
     State(app): State<App>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<History>, ApiError> {
-    let scope = query.scope(&app.workspaces, DAY_MS)?;
+    let mut scope = query.scope(&app.workspaces, DAY_MS, HISTORY_SPAN_MS)?;
+    let tz = query.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let live = app.hub.snapshot().await?.sessions;
     let store = app.store.clone();
-    let history =
-        tokio::task::spawn_blocking(move || history::history(&store.reader()?, &scope, &live))
-            .await
-            .map_err(anyhow::Error::from)??;
+    let history = tokio::task::spawn_blocking(move || {
+        let conn = store.reader()?;
+        from_the_start(&conn, &mut scope, tz)?;
+        history::history(&conn, &scope, &live)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     Ok(Json(history))
+}
+
+#[derive(Deserialize)]
+struct KeptQuery {
+    /// Read every table's size anew; it reads the whole database.
+    #[serde(default)]
+    measure: bool,
+}
+
+/// What the history holds, since when, and what it costs.
+async fn kept(
+    State(app): State<App>,
+    Query(query): Query<KeptQuery>,
+) -> Result<Json<crate::store::Kept>, ApiError> {
+    let store = app.store.clone();
+    let kept = tokio::task::spawn_blocking(move || store.kept(query.measure))
+        .await
+        .map_err(anyhow::Error::from)??;
+    Ok(Json(kept))
 }
 
 async fn analytics(
     State(app): State<App>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<Analytics>, ApiError> {
-    let scope = query.scope(&app.workspaces, 7 * DAY_MS)?;
+    let mut scope = query.scope(&app.workspaces, 7 * DAY_MS, ANALYTICS_SPAN_MS)?;
     let tz = query.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let snapshot = app.hub.snapshot().await?;
     let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let analytics = tokio::task::spawn_blocking(move || {
+        let conn = store.reader()?;
+        from_the_start(&conn, &mut scope, tz)?;
         analytics::analytics(
-            &store.reader()?,
+            &conn,
             &scope,
             tz,
             &snapshot.sessions,
@@ -2824,7 +2874,7 @@ mod tests {
     async fn bearers_are_the_bootstrap_token_or_a_live_device() {
         let dir = std::env::temp_dir().join(format!("ccdash-auth-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let guard = Guard {
             bootstrap: Arc::new("boot".into()),
             store: store.clone(),

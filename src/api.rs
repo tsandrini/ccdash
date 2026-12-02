@@ -29,6 +29,7 @@ mod tests {
         crate::worktrees::HostWorktrees::export_all(&cfg).unwrap();
         crate::worktrees::changes::Changes::export_all(&cfg).unwrap();
         crate::terminal::hub::HostShells::export_all(&cfg).unwrap();
+        crate::store::Kept::export_all(&cfg).unwrap();
         crate::terminal::Control::export_all(&cfg).unwrap();
         crate::knowledge::Upsert::export_all(&cfg).unwrap();
         crate::knowledge::Query::export_all(&cfg).unwrap();

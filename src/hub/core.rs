@@ -1490,7 +1490,29 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 core.dirs.insert(host, dirs);
             }
             Cmd::Worktrees { host, worktrees } => {
-                core.worktrees.insert(host.clone(), (now_ms(), worktrees));
+                let now = now_ms();
+                let seen = worktrees
+                    .iter()
+                    .map(|w| crate::worktrees::log::Seen {
+                        path: w.path.clone(),
+                        workspace: w.workspace.clone(),
+                        project: w.project.clone(),
+                        name: w.name.clone(),
+                        branch: w.branch.clone(),
+                        files: w.changed + w.untracked,
+                        ahead: w.ahead.unwrap_or(0),
+                        made_by: w.made_by.clone(),
+                        made_at: w.made_at,
+                        sessions: core.sessions_in(&host, &w.path),
+                        travels: core
+                            .worktree_unit(&host, &w.path)
+                            .and_then(|unit| core.unit_sync(&host, &unit))
+                            .is_some_and(|sync| sync.travels),
+                    })
+                    .collect();
+                core.store
+                    .send(&host, StoreMsg::Worktrees { ts: now, seen });
+                core.worktrees.insert(host.clone(), (now, worktrees));
                 let _ = core.updates.send(Update::Worktrees { host });
             }
             Cmd::WorktreeList(reply) => {
@@ -5184,7 +5206,7 @@ mod tests {
                 "hub".into(),
                 "http://hub".into(),
                 workspaces.clone(),
-                Store::open(&dir.join("t.db"), 30).unwrap(),
+                Store::open(&dir.join("t.db"), Default::default()).unwrap(),
                 None,
                 KnowledgeCfg::default(),
                 0,
@@ -5289,7 +5311,7 @@ mod tests {
     async fn one_session_runs_on_one_machine() {
         let dir = std::env::temp_dir().join(format!("ccdash-guard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
@@ -5408,7 +5430,7 @@ mod tests {
     async fn hub_on_navi(name: &str) -> (Hub, mpsc::Receiver<ToCollector>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
@@ -5711,7 +5733,7 @@ mod tests {
     async fn a_launch_for_an_issue_claims_it_when_the_session_reports() {
         let dir = std::env::temp_dir().join(format!("ccdash-issue-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
@@ -5784,7 +5806,7 @@ mod tests {
             "hub".into(),
             "http://hub".into(),
             Workspaces::configured(&["w".into()]),
-            Store::open(&dir.join("t.db"), 30).unwrap(),
+            Store::open(&dir.join("t.db"), Default::default()).unwrap(),
             None,
             KnowledgeCfg::default(),
             0,
@@ -5952,7 +5974,7 @@ mod tests {
     async fn launches_link_their_session_and_stops_answer() {
         let dir = std::env::temp_dir().join(format!("ccdash-launch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let saved = store.clone();
         let hub = Hub::spawn(
             "hub".into(),
@@ -6324,7 +6346,7 @@ mod tests {
     async fn a_message_finds_a_session_only_the_store_knows_unless_it_ended() {
         let dir = std::env::temp_dir().join(format!("ccdash-tell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let rows = store.clone();
         let hub = Hub::spawn(
             "hub".into(),
@@ -6412,7 +6434,7 @@ mod tests {
     async fn claims_place_a_root_session_under_a_project() {
         let dir = std::env::temp_dir().join(format!("ccdash-claimproj-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let reader = store.clone();
         let hub = Hub::spawn(
             "hub".into(),
@@ -6533,7 +6555,7 @@ mod tests {
             "hub".into(),
             "http://hub".into(),
             Workspaces::configured(&["~/w".into()]),
-            Store::open(&dir.join("t.db"), 30).unwrap(),
+            Store::open(&dir.join("t.db"), Default::default()).unwrap(),
             None,
             KnowledgeCfg::default(),
             0,
@@ -6708,7 +6730,7 @@ mod tests {
     async fn machines_suspend_wake_and_are_kept() {
         let dir = std::env::temp_dir().join(format!("ccdash-power-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store = Store::open(&dir.join("t.db"), 30).unwrap();
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let listener = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         listener
             .set_read_timeout(Some(Duration::from_secs(5)))
