@@ -2726,7 +2726,12 @@ locked: boolean,
  * The session that had it made through ccdash, and when (in
  * milliseconds); None for one made another way.
  */
-made_by: string | null, made_at: number | null, };
+made_by: string | null, made_at: number | null, 
+/**
+ * Its changes are in the base checkout now, as uncommitted changes
+ * that follow it ("Try it here", `tryout`).
+ */
+tried: boolean, };
 
 /**
  * What a write did.

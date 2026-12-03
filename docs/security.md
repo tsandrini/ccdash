@@ -65,6 +65,13 @@ token" there and can take one of its own.
   File names are reduced to letters, digits, `.`, `_` and `-` before they
   reach a disk or a prompt. On a workstation the fetched files are the
   owner's alone (0600 under a 0700 directory).
+- What the panel asks a machine about a worktree (its changes, its
+  removal, its changes brought into the repository's own checkout and
+  taken out again) reaches only a worktree of that machine's own last
+  report, and only its own repository. A removal never takes work with
+  it; Try it here writes uncommitted files, never over the checkout's own
+  changes, and commits nothing
+  ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
 - The OpenTelemetry receiver on a workstation takes no token, so the
   collector binds it to loopback only.
 - Lock and suspend reach only a machine whose collector has `power.lock`

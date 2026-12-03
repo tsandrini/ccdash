@@ -117,13 +117,34 @@ fn files_of(numstat: &str, name_status: &str) -> Vec<ChangedFile> {
         .collect()
 }
 
-/// What the worktree at `path` holds that its base checkout lacks.
+/// The lines of a file git does not track yet, as a diff would add them;
+/// None for a binary file, one over `NEW_FILE_MAX` or one that cannot be
+/// read.
+fn lines_of(file: &Path) -> Option<u32> {
+    let meta = std::fs::symlink_metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > NEW_FILE_MAX {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    // NOTE: git's own test for a binary file: a NUL in its first 8000 bytes
+    if bytes.iter().take(8000).any(|b| *b == 0) {
+        return None;
+    }
+    let lines = bytes.iter().filter(|b| **b == b'\n').count()
+        + usize::from(bytes.last().is_some_and(|b| *b != b'\n'));
+    u32::try_from(lines).ok()
+}
+
+/// What the worktree at `path` holds that its base checkout lacks: the
+/// files, and with `diff` one diff of all of it (without, `diff` is empty
+/// and nothing of the files' content is read but the new ones' length).
 ///
 /// # Errors
 ///
 /// In words for the panel: git did not answer there, or the directory is
 /// no worktree.
-pub async fn of(path: &Path) -> Result<Changes, String> {
+pub async fn of(path: &Path, diff: bool) -> Result<Changes, String> {
+    let with_diff = diff;
     let listed = git(path, &["worktree", "list", "--porcelain"])
         .await
         .ok_or("git did not answer in that directory")?;
@@ -149,12 +170,16 @@ pub async fn of(path: &Path) -> Result<Changes, String> {
         .unwrap_or_default();
     let mut files = files_of(&numstat, &name_status);
 
-    let mut args = vec!["diff"];
-    args.extend(PLAIN);
-    args.push(&from);
-    let (mut diff, mut truncated) = git_capped(path, &args, DIFF_MAX)
-        .await
-        .ok_or("git did not give the diff")?;
+    let (mut diff, mut truncated) = if with_diff {
+        let mut args = vec!["diff"];
+        args.extend(PLAIN);
+        args.push(&from);
+        git_capped(path, &args, DIFF_MAX)
+            .await
+            .ok_or("git did not give the diff")?
+    } else {
+        (String::new(), false)
+    };
 
     let untracked = git(path, &["ls-files", "--others", "--exclude-standard", "-z"])
         .await
@@ -168,7 +193,9 @@ pub async fn of(path: &Path) -> Result<Changes, String> {
             removed: Some(0),
         };
         let left = DIFF_MAX.saturating_sub(diff.len());
-        if size > NEW_FILE_MAX || left == 0 {
+        if !with_diff {
+            new.added = lines_of(&path.join(rel));
+        } else if size > NEW_FILE_MAX || left == 0 {
             truncated = true;
         } else {
             let mut args = vec!["diff", "--no-index"];
@@ -249,7 +276,7 @@ mod tests {
         );
         let fix = app.join(".claude/worktrees/fix");
 
-        let none = of(&fix).await.unwrap();
+        let none = of(&fix, true).await.unwrap();
         assert!(none.files.is_empty() && none.diff.is_empty() && !none.truncated);
         assert_eq!(none.base.len(), 8);
 
@@ -262,7 +289,7 @@ mod tests {
         std::fs::write(app.join("later.txt"), "later\n").unwrap();
         fixture_commit(&app, "later");
 
-        let changes = of(&fix).await.unwrap();
+        let changes = of(&fix, true).await.unwrap();
         let brief: Vec<_> = changes
             .files
             .iter()
@@ -279,7 +306,24 @@ mod tests {
         assert!(changes.diff.contains("+three") && changes.diff.contains("-two"));
         assert!(changes.diff.contains("+# new"), "{}", changes.diff);
         assert!(!changes.diff.contains("later") && !changes.diff.contains("ignored"));
-        assert!(of(&root).await.is_err(), "no repository there");
+        // without the diff: the same files and numbers, nothing of their content
+        std::fs::write(fix.join("img.bin"), [0u8, 159, 146, 150]).unwrap();
+        std::fs::write(fix.join("open.txt"), "no newline at its end").unwrap();
+        let whole = of(&fix, true).await.unwrap();
+        let brief = of(&fix, false).await.unwrap();
+        assert_eq!(brief.files, whole.files);
+        assert_eq!(
+            brief.files.last().map(|f| (f.path.as_str(), f.added)),
+            Some(("open.txt", Some(1)))
+        );
+        assert!(
+            brief
+                .files
+                .iter()
+                .any(|f| f.path == "img.bin" && f.added.is_none())
+        );
+        assert!(brief.diff.is_empty() && !brief.truncated && brief.base == whole.base);
+        assert!(of(&root, true).await.is_err(), "no repository there");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -4,16 +4,19 @@
 // Enter, or skipped. Nothing here runs anything by itself.
 
 import { getContext, setContext } from 'svelte';
+import { goto } from '$app/navigation';
 
 const KEY = 'ccdash.run';
 
-/** The commands waiting for a session's shell. */
-class Queue {
+/** The commands waiting for a shell. */
+export class Queue {
 	commands = $state<string[]>([]);
 	/** The index of the next one to place. */
 	next = $state(0);
-	/** Run was pressed and no shell has taken it up yet. */
+	/** Run was pressed and nothing has seen to a shell for it yet. */
 	pressed = $state(false);
+	/** The first command is still to be placed, once the shell is ready. */
+	owed = $state(false);
 
 	get left(): string[] {
 		return this.commands.slice(this.next);
@@ -24,6 +27,7 @@ class Queue {
 		this.commands = commands;
 		this.next = 0;
 		this.pressed = true;
+		this.owed = true;
 	}
 
 	/** The next command, taken off the queue; none when it is empty. */
@@ -37,7 +41,44 @@ class Queue {
 		this.commands = [];
 		this.next = 0;
 		this.pressed = false;
+		this.owed = false;
 	}
+}
+
+/** Commands on their way to a new shell that no session's page opens:
+ * the Terminals page takes them up. */
+export type Handoff = {
+	host: string;
+	/** Where the shell starts. */
+	cwd: string;
+	commands: string[];
+	/** The shell's name. */
+	title: string;
+};
+
+class Handoffs {
+	waiting = $state<Handoff | null>(null);
+
+	/** The hand-off, taken: it is for one shell. */
+	take(): Handoff | null {
+		const handoff = this.waiting;
+		this.waiting = null;
+		return handoff;
+	}
+}
+
+export const handoffs = new Handoffs();
+
+/**
+ * Opens a shell on a machine with commands to place at its prompt, one at
+ * a time and unsent, from a page that is no session's: the Terminals page
+ * shows it.
+ *
+ * @param handoff - The machine, the directory, the commands and a name.
+ */
+export function runOn(handoff: Handoff): void {
+	handoffs.waiting = handoff;
+	goto('/terminals');
 }
 
 /** What a session's page offers its code blocks. */

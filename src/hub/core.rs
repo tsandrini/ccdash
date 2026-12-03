@@ -3142,8 +3142,11 @@ impl Core {
         }
         self.next_worktree_ask += 1;
         let id = format!("worktree-{}", self.next_worktree_ask);
-        if what == WorktreeAsk::Remove {
-            info!("{id}: removing {path} on {host}, for the panel");
+        match what {
+            WorktreeAsk::Remove => info!("{id}: removing {path} on {host}, for the panel"),
+            WorktreeAsk::Try => info!("{id}: trying {path} in its repository on {host}"),
+            WorktreeAsk::Back => info!("{id}: putting {path} back on {host}"),
+            WorktreeAsk::Changes | WorktreeAsk::Summary => {}
         }
         self.worktree_waits
             .insert(id.clone(), (host.to_owned(), reply));
@@ -5898,6 +5901,7 @@ mod tests {
                 locked: false,
                 made_by: None,
                 made_at: None,
+                tried: false,
             }],
         })
         .await
@@ -6049,6 +6053,7 @@ mod tests {
             locked: false,
             made_by: Some("s1".into()),
             made_at: Some(5),
+            tried: false,
         };
         assert!(hub.worktrees().await.unwrap().is_empty());
         hub.send(Cmd::Worktrees {

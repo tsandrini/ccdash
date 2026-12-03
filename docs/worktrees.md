@@ -85,12 +85,20 @@ A worktree's name in the panel opens its page, the copy on one machine:
   Committed or not, new files included; ignored files never. The diff is
   read on the worktree's machine when the page asks and is not kept
   anywhere. It is cut at 512 kB, and a new file over 256 kB is listed
-  without its content. While a session works in the worktree the list is
-  read again every few seconds (it says **live**), and a file that changed
-  between two readings is marked with how long ago.
+  without its content. The list follows the worktree: its machine reports
+  about a second after a session's tool ran in it or wrote one of its
+  files, and the page reads it again then (it says **live** while a
+  session works there). A file that changed between two readings is
+  marked with how long ago. Nothing asks on a timer.
+- **Try it**: its changes in the repository's own checkout, for what
+  already runs there ([section 3.1](#31-trying-it-under-the-dev-server)).
 - **Land it**: the commands that commit what is uncommitted, merge the
-  branch into the base checkout and remove the worktree, to copy into a
-  terminal. ccdash itself commits nothing.
+  branch into the base checkout and remove the worktree. **Run them in a
+  shell** opens one on the worktree's machine, in the repository, and
+  puts the first command at the prompt, unsent: you change the commit
+  message and press Enter, then take the next one from the strip above
+  ([terminal](terminal.md#3-run-on-the-commands-claude-suggests)). ccdash
+  itself commits nothing.
 - **Remove the worktree**: offered once nothing would be lost with it,
   and for one whose directory is gone. The machine removes it by the
   rules of `ccdash worktree remove`, without `--discard`.
@@ -98,14 +106,61 @@ A worktree's name in the panel opens its page, the copy on one machine:
 The machine has to be connected: for one that is offline the page shows
 its last report and says so.
 
+### 3.1 Trying it under the dev server
+
+A worktree is a second directory: the dev server you already have running
+in the repository, with its database and its `.env`, does not see what a
+session wrote there. **Try it here** brings the worktree's changes into
+the repository's own checkout on that machine:
+
+```sh
+ccdash worktree try api rate-limits   # or Try it here in the panel
+ccdash worktree back api              # Put it back
+```
+
+- The files the worktree changed since its branch left the base
+  checkout's (committed or not, new files included, ignored files never)
+  are copied over the base checkout's, as **uncommitted changes**. Nothing
+  is committed, staged or merged, and the worktree itself is not touched.
+- From then on the base checkout **follows the worktree**: every two
+  seconds what changed there is copied again, a file the worktree no
+  longer changes goes back to what the base checkout's commit has. A dev
+  server that watches its files reloads as the session writes.
+- **Put it back** restores exactly those files to the base checkout's
+  commit and removes the new ones. A worktree that is removed while tried
+  takes its files with it.
+
+The base checkout's own work is never written over:
+
+| The base checkout                                        | What happens                                               |
+| -------------------------------------------------------- | ---------------------------------------------------------- |
+| has changes of its own in a file the worktree changed    | nothing is tried at all; the answer names the files        |
+| changed such a file in its commits since the branch left | nothing is tried; bring the worktree up to date first      |
+| already has another worktree tried                       | refused: one at a time per repository, put that one back   |
+| you edit a tried file there afterwards                   | your edit stays; Put it back leaves that file and names it |
+| the worktree later changes a file you have changes in    | that file is left alone, the others follow                 |
+
+A tried worktree carries **tried on \<machine\>** in the list. Its landing
+commands start with `ccdash worktree back`, since git merges into no
+checkout that holds the same files uncommitted. `ccdash worktree try` and
+`back` refuse inside a Claude Code session, and the plugin has no such
+tool: what is in your own checkout is yours to decide.
+
+Where the repository itself travels between your machines
+([workspace](workspace.md)), the tried files are uncommitted changes of
+its checkout like any others: they reach the other machines, and so does
+putting them back.
+
 ## 4. What is listed
 
 Each collector asks git in the repositories of its machine: the
 workspace's own directory and the directories directly under it. A
 worktree counts whoever made it: ccdash, Claude Code itself
 (`claude --worktree`, the `EnterWorktree` tool), or you with
-`git worktree add`. The collector only reads; it never changes a
-repository.
+`git worktree add`. Listing only reads. A collector changes a repository
+only when you ask it to: a removal ([section 2](#2-removing-one)), Try it
+here ([section 3.1](#31-trying-it-under-the-dev-server)), and the sync of
+worktrees where it is on ([section 8](#8-between-machines)).
 
 A worktree stays on the machine that made it unless `worktrees.sync` is
 on, on the hub and on the machine ([section 8](#8-between-machines)).
@@ -126,6 +181,7 @@ For each worktree the panel shows:
 | `changed 2h ago`, the size      | its newest uncommitted file, the bytes on disk with dependencies and builds |
 | `locked`                        | locked against removal; a running Claude Code session holds such a lock     |
 | `Made for …`                    | the session that had it made through ccdash                                 |
+| `tried on <machine>`            | its changes are in the base checkout there now (section 3.1)                |
 | a chip per machine              | where its copy there stands in the sync, where worktrees travel (section 8) |
 | `<machine> is offline, as of …` | the machine's last report, kept while it is away                            |
 
@@ -150,11 +206,15 @@ dropped, how long one lives, per repository) is a section of
 - On a screen too narrow for every column (a monitor on its side) the
   repository, the sessions and the size move under their neighbours; on a
   phone the rows are cards and the sorting is a menu.
-- A row's menu: open it, open its session, copy the commands that land
-  it, **Remove** (only where nothing is lost; it says why not otherwise),
-  and for one that travels **Ignore for the sync**, **Let it travel** or
+- A row's menu: open it, open its session, **Try it here** or **Put it
+  back** (section 3.1), **Land it…** (a shell on its machine with the
+  commands that land it, each for you to send), copy those commands,
+  **Remove** (only where nothing is lost; it says why not otherwise), and
+  for one that travels **Ignore for the sync**, **Let it travel** or
   **Bring it back** (section 8). Ticked rows are removed or ignored
-  together.
+  together. Where a worktree is on several machines, the menu acts on the
+  copy of the machine picked in the bar, else the one a session works in,
+  else this machine's.
 - **By machine**: what each machine holds (how many, how many with work,
   their size) and how its worktree units stand in the sync. A machine
   lists what needs a look first (conflicts, a kept copy, work to land,
@@ -174,9 +234,10 @@ A **session's page** shows the worktrees the session works in:
   phone), closed until asked for and remembered per session on the device.
   Its **Changes** tab is the worktree's changed files as they change, each
   opening its diff, with what the session is doing now, **Interrupt** and
-  **Kill** beside them ([sessions](sessions.md#4-interrupt)). Its
-  **Terminal** tab is a shell in the worktree, where the commands that
-  land it are run ([terminal](terminal.md)).
+  **Kill** beside them ([sessions](sessions.md#4-interrupt)), and **Try it
+  here** and **Land it…** for the worktree. Its **Terminal** tab is a
+  shell in the worktree, where the commands that land it are run
+  ([terminal](terminal.md)).
 
 Elsewhere:
 
@@ -189,7 +250,8 @@ Elsewhere:
 
 The list follows the machines: a collector looks again every half minute,
 at once after `ccdash worktree`, a tool or the sync made or removed one,
-and tells the hub when something changed.
+about a second after a session's tool touched a worktree (that
+repository alone), and tells the hub when something changed.
 
 ## 6. Sessions and claims
 

@@ -93,6 +93,13 @@ Blocks marked `sh`, `bash`, `shell`, `zsh`, `fish`, `console` or
 `terminal` have Run. A command is placed as it is written: a loop in bash's
 syntax will not run in fish.
 
+The commands that land a worktree go the same way without a reply to
+press Run on: **Land it…** in a worktree's menu, **Run them in a shell**
+on its page, and **Land it…** in a session's Changes tab
+([worktrees](worktrees.md#3-reviewing-and-landing)). From the Worktrees
+pages the shell is started on the worktree's machine in its repository
+and shown on the Terminals page, with the same strip above it.
+
 ## 4. The Terminals page
 
 **Terminals** lists every shell your machines keep: its name, machine,

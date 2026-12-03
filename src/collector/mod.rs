@@ -363,8 +363,10 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     let report_now = Arc::new(Notify::new());
     let worktree_scans = cfg.worktrees.enable.then(|| {
         let (asks, asked) = mpsc::channel(1);
-        tokio::spawn(worktrees_loop(asked, local.sender()));
-        asks
+        let (touches, touched) = mpsc::unbounded_channel();
+        tokio::spawn(worktrees_loop(asked, touched, local.sender()));
+        tokio::spawn(tryout_loop(local.sender()));
+        (asks, touches)
     });
     let sync = start_sync(&cfg, &host, &hub_tx);
     let workspace = start_workspace(&cfg, &host, &hub_tx, &local);
@@ -509,12 +511,87 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
 
 /// Looks at the worktrees under the workspaces it is handed, one scan at
 /// a time, and gives the actor what it found.
-async fn worktrees_loop(mut asks: mpsc::Receiver<Vec<WorkspaceDir>>, tx: mpsc::Sender<LocalCmd>) {
-    let mut scanner = worktrees::Scanner::default();
-    while let Some(workspaces) = asks.recv().await {
-        let found = scanner.scan(&workspaces).await;
-        if tx.send(LocalCmd::Worktrees(found)).await.is_err() {
+/// How often a base checkout is brought in step with the worktree tried
+/// in it.
+const TRYOUT_EVERY: Duration = Duration::from_secs(2);
+
+/// Keeps what is tried in a base checkout in step with its worktree
+/// (`worktrees::tryout`), and has the worktrees looked at again when a
+/// tryout ended because its worktree went.
+async fn tryout_loop(tx: mpsc::Sender<LocalCmd>) {
+    let dir = worktrees::tryout::dir();
+    let mut tick = tokio::time::interval(TRYOUT_EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        // NOTE: nothing was ever tried on most machines: no directory, no work
+        if !dir.is_dir() {
+            continue;
+        }
+        let followed = worktrees::tryout::follow(&dir).await;
+        if followed.ended > 0 && tx.send(LocalCmd::ScanWorktrees).await.is_err() {
             return;
+        }
+    }
+}
+
+/// How long a touched worktree is left to settle before its repository is
+/// read again, and the longest that waits while touches keep coming.
+const TOUCH_SETTLE: Duration = Duration::from_secs(1);
+const TOUCH_MAX: Duration = Duration::from_secs(3);
+
+/// Looks at the worktrees when asked: every repository of the workspaces
+/// (`asks`), or the one repository a tool just touched a worktree of
+/// (`touches`), once it settled. What it finds goes to the actor, which
+/// reports it when it differs from the last report.
+async fn worktrees_loop(
+    mut asks: mpsc::Receiver<Vec<WorkspaceDir>>,
+    mut touches: mpsc::UnboundedReceiver<worktrees::RepoAt>,
+    tx: mpsc::Sender<LocalCmd>,
+) {
+    use tokio::time::Instant;
+    let mut scanner = worktrees::Scanner::default();
+    let mut last: Option<Vec<Worktree>> = None;
+    let mut touched: HashSet<worktrees::RepoAt> = HashSet::new();
+    // The first touch still waiting, and when the touched are read.
+    let mut due: Option<(Instant, Instant)> = None;
+    loop {
+        let settled = async {
+            match due {
+                Some((_, at)) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            asked = asks.recv() => {
+                let Some(workspaces) = asked else { return };
+                let found = scanner.scan(&workspaces).await;
+                touched.clear();
+                due = None;
+                last = Some(found.clone());
+                if tx.send(LocalCmd::Worktrees(found)).await.is_err() {
+                    return;
+                }
+            }
+            Some(repo) = touches.recv() => {
+                touched.insert(repo);
+                let now = Instant::now();
+                let first = due.map_or(now, |(first, _)| first);
+                due = Some((first, (now + TOUCH_SETTLE).min(first + TOUCH_MAX)));
+            }
+            () = settled => {
+                due = None;
+                let Some(all) = last.as_mut() else {
+                    touched.clear();
+                    continue;
+                };
+                for repo in touched.drain() {
+                    scanner.rescan(all, &repo).await;
+                }
+                if tx.send(LocalCmd::Worktrees(all.clone())).await.is_err() {
+                    return;
+                }
+            }
         }
     }
 }
@@ -799,6 +876,9 @@ struct Actor {
     /// Asks `worktrees_loop` for a scan of these workspaces; None when
     /// worktrees are not reported (`[worktrees] enable`).
     worktree_scans: Option<mpsc::Sender<Vec<WorkspaceDir>>>,
+    /// Tells `worktrees_loop` of a repository with a worktree a tool just
+    /// touched: it is read again once it settled.
+    worktree_touches: Option<mpsc::UnboundedSender<worktrees::RepoAt>>,
     /// The worktrees last reported (`ToHub::Worktrees`), None until the
     /// first scan after a welcome; when a scan was last asked for, and
     /// how far apart scans are.
@@ -877,6 +957,7 @@ impl Actor {
             machine: None,
             report_now: Arc::new(Notify::new()),
             worktree_scans: None,
+            worktree_touches: None,
             worktrees: None,
             worktrees_at: 0,
             worktrees_every_ms: 0,
@@ -1024,10 +1105,15 @@ impl Actor {
 
     fn with_worktrees(
         mut self,
-        scans: Option<mpsc::Sender<Vec<WorkspaceDir>>>,
+        scans: Option<(
+            mpsc::Sender<Vec<WorkspaceDir>>,
+            mpsc::UnboundedSender<worktrees::RepoAt>,
+        )>,
         every: Duration,
     ) -> Self {
+        let (scans, touches) = scans.unzip();
         self.worktree_scans = scans;
+        self.worktree_touches = touches;
         self.worktrees_every_ms = i64::try_from(every.as_millis()).unwrap_or(i64::MAX);
         self
     }
@@ -1050,6 +1136,57 @@ impl Actor {
         let _ = scans.try_send(self.workspaces.entries());
     }
 
+    /// The directory of the repository a reported worktree belongs to.
+    fn repo_dir(&self, worktree: &Worktree) -> Option<PathBuf> {
+        let ws = self
+            .workspaces
+            .entries()
+            .into_iter()
+            .find(|ws| ws.name == worktree.workspace)?;
+        Some(match &worktree.project {
+            Some(project) => PathBuf::from(ws.dir).join(project),
+            None => PathBuf::from(ws.dir),
+        })
+    }
+
+    /// Has a worktree's repository read again a moment after a tool of a
+    /// session touched it (ran in it, wrote one of its files, or named it
+    /// in a command), so what the panel shows of its changes follows the
+    /// session without asking again and again.
+    fn note_touch(&self, envelope: &Envelope) {
+        let (Some(touches), Some(all)) = (&self.worktree_touches, &self.worktrees) else {
+            return;
+        };
+        let p = &envelope.payload;
+        if !matches!(
+            p["hook_event_name"].as_str(),
+            Some("PostToolUse" | "PostToolUseFailure" | "Stop" | "SubagentStop")
+        ) {
+            return;
+        }
+        let input = &p["tool_input"];
+        let places = [
+            p["cwd"].as_str(),
+            input["file_path"].as_str(),
+            input["notebook_path"].as_str(),
+        ];
+        let command = input["command"].as_str();
+        for w in all.iter().filter(|w| !w.missing) {
+            let touched = places
+                .iter()
+                .flatten()
+                .any(|place| Path::new(place).starts_with(&w.path))
+                || command.is_some_and(|command| command.contains(&w.path));
+            if touched && let Some(dir) = self.repo_dir(w) {
+                let _ = touches.send(worktrees::RepoAt {
+                    workspace: w.workspace.clone(),
+                    project: w.project.clone(),
+                    dir,
+                });
+            }
+        }
+    }
+
     /// Answers the hub about a worktree: what it holds, or its removal.
     /// Only a worktree of the last report is looked at or touched, so the
     /// hub cannot point this machine at a path of its choosing.
@@ -1059,17 +1196,7 @@ impl Actor {
             .as_ref()
             .and_then(|all| all.iter().find(|w| w.path == path))
             .cloned();
-        let repo = known.as_ref().and_then(|w| {
-            let ws = self
-                .workspaces
-                .entries()
-                .into_iter()
-                .find(|ws| ws.name == w.workspace)?;
-            Some(match &w.project {
-                Some(project) => PathBuf::from(ws.dir).join(project),
-                None => PathBuf::from(ws.dir),
-            })
-        });
+        let repo = known.as_ref().and_then(|w| self.repo_dir(w));
         let (hub, scans, entries) = (
             self.hub.clone(),
             self.worktree_scans.clone(),
@@ -1090,10 +1217,34 @@ impl Actor {
                 return;
             };
             let message = match what {
-                WorktreeAsk::Changes => match worktrees::changes::of(&path).await {
-                    Ok(changes) => answer(Some(Box::new(changes)), None, None),
-                    Err(why) => answer(None, None, Some(why)),
-                },
+                WorktreeAsk::Changes | WorktreeAsk::Summary => {
+                    match worktrees::changes::of(&path, what == WorktreeAsk::Changes).await {
+                        Ok(changes) => answer(Some(Box::new(changes)), None, None),
+                        Err(why) => answer(None, None, Some(why)),
+                    }
+                }
+                WorktreeAsk::Try | WorktreeAsk::Back => {
+                    let dir = worktrees::tryout::dir();
+                    let done = match what {
+                        WorktreeAsk::Try => worktrees::tryout::start(&dir, &repo, &path).await,
+                        _ => worktrees::tryout::stop(&dir, &repo).await,
+                    };
+                    match done {
+                        Ok(done) => {
+                            info!("{}: {done}, for the panel", repo.display());
+                            // NOTE: the hub's list says so at once, and the base checkout
+                            // travels where the workspace does
+                            if let Some(scans) = scans {
+                                let _ = scans.try_send(entries);
+                            }
+                            if let Some(sync) = &sync {
+                                sync.send(WsCmd::Look);
+                            }
+                            answer(None, Some(done), None)
+                        }
+                        Err(why) => answer(None, None, Some(why)),
+                    }
+                }
                 WorktreeAsk::Remove => {
                     match worktrees::door::remove_at(&repo, &path, false).await {
                         Ok(done) => {
@@ -1847,6 +1998,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                     a.kick_sync(SyncCmd::Changed);
                 }
                 a.note_tool(&envelope);
+                a.note_touch(&envelope);
                 a.note_interrupt(&envelope);
                 a.to_hub(ToHub::Envelope { envelope });
             }

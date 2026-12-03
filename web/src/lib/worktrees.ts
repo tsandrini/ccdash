@@ -22,6 +22,11 @@ type Worktree = Omit<WorktreeView, 'sessions'>;
 
 export type Standing = { text: string; tone: 'destructive' | 'default' | 'secondary' };
 
+/** Whether a worktree can be tried in its repository's base checkout: one
+ * in the sessions' place that holds something the base checkout lacks. */
+export const tryable = (w: Worktree) =>
+	!w.missing && repoOf(w) !== null && w.changed + w.untracked + (w.ahead ?? 0) > 0;
+
 /** What stands between a worktree and its removal, most pressing first. */
 export function standing(w: Worktree): Standing {
 	if (w.missing) return { text: 'directory gone', tone: 'destructive' };
@@ -88,6 +93,8 @@ export function landing(w: Worktree): string[] {
 	const repo = repoOf(w);
 	const uncommitted = w.changed + w.untracked > 0;
 	const lines: string[] = [];
+	// NOTE: git merges into no checkout that holds the same files uncommitted
+	if (repo && w.tried) lines.push(`ccdash worktree back ${quoted(repo)}`);
 	if (uncommitted) {
 		lines.push(`git -C ${quoted(w.path)} add -A`);
 		lines.push(`git -C ${quoted(w.path)} commit -m "<subject>"`);

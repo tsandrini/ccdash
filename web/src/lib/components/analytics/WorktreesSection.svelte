@@ -55,6 +55,11 @@
 		{ key: 'made', label: 'Made here' },
 		{ key: 'open', label: 'Copies open' }
 	];
+	/** What an open worktree holds now, in words. */
+	const held = (o: { files: number; ahead: number }) =>
+		[o.files ? plural(o.files, 'file') : '', o.ahead ? plural(o.ahead, 'commit') : '']
+			.filter(Boolean)
+			.join(', ') || 'nothing';
 	/** The log began inside the range: what is before it is not known. */
 	const partial = $derived(w.since !== null && w.since > data.since);
 </script>
@@ -173,49 +178,26 @@
 			sub="What is still there, the oldest first"
 			empty={!w.oldest.length && 'No worktree is open.'}
 		>
-			<div class="overflow-x-auto">
-				<table class="w-full border-collapse text-xs tabular-nums">
-					<thead>
-						<tr class="text-left text-muted-foreground">
-							<th class="py-1 pr-3 font-normal">Worktree</th>
-							<th class="py-1 pr-3 font-normal">Repository</th>
-							<th class="py-1 pr-3 font-normal">On</th>
-							<th class="py-1 pr-3 text-right font-normal">Open for</th>
-							<th class="py-1 text-right font-normal">Holds</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each w.oldest as o (o.host + o.path)}
-							<tr class="border-t">
-								<td class="max-w-48 truncate py-1 pr-3">
-									<a class="font-medium hover:underline" href={worktreeHref(o)}>{o.name}</a>
-								</td>
-								<td class="max-w-40 truncate py-1 pr-3 text-muted-foreground"
-									>{o.project ?? o.workspace}</td
-								>
-								<td class="py-1 pr-3 text-muted-foreground">{o.hosts.join(', ')}</td>
-								<td
-									class="py-1 pr-3 text-right whitespace-nowrap"
-									title={o.known_start
-										? `Made ${fmtFullDate(o.since)}`
-										: `There when the log began, ${fmtFullDate(o.since)}`}
-									>{o.known_start ? '' : 'over '}{fmtDuration(Math.max(0, live.now - o.since))}</td
-								>
-								<td class="py-1 text-right whitespace-nowrap text-muted-foreground">
-									{o.files || o.ahead
-										? [
-												o.files ? plural(o.files, 'file') : '',
-												o.ahead ? plural(o.ahead, 'commit') : ''
-											]
-												.filter(Boolean)
-												.join(', ')
-										: 'nothing'}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<!-- NOTE: a list, as the late waits are: columns here squeezed the machines to a letter's width -->
+			<ol class="divide-y text-sm" data-testid="worktrees-oldest">
+				{#each w.oldest as o (o.host + o.path)}
+					<li class="flex gap-3 py-2">
+						<span
+							class="min-w-[9ch] font-medium whitespace-nowrap tabular-nums"
+							title={o.known_start
+								? `Made ${fmtFullDate(o.since)}`
+								: `There when the log began, ${fmtFullDate(o.since)}`}
+							>{o.known_start ? '' : 'over '}{fmtDuration(Math.max(0, live.now - o.since))}</span
+						>
+						<span class="min-w-0 flex-1">
+							<a class="underline" href={worktreeHref(o)}>{o.name}</a>
+							<span class="block text-xs text-muted-foreground">
+								{o.project ?? o.workspace} · on {o.hosts.join(', ')} · holds {held(o)}
+							</span>
+						</span>
+					</li>
+				{/each}
+			</ol>
 		</Figure>
 	</Pair>
 	<Figure

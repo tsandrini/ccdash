@@ -3,6 +3,9 @@
 	// open below. A shell is a real one on its machine (tmux keeps it): it
 	// runs on when this page, or the browser, is closed, and is here again
 	// from any device. Open takes it over from wherever else it is open.
+	// Commands another page sends along (a worktree's Land) get a shell of
+	// their own here and wait above it, to be placed one at a time.
+	import { untrack } from 'svelte';
 	import type { ColumnDef } from '@tanstack/table-core';
 	import { page } from '$app/state';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -10,7 +13,8 @@
 	import { killTerminal } from '#lib/api/index.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
-	import TerminalView from '#lib/components/terminal/TerminalView.svelte';
+	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
+	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -19,6 +23,7 @@
 	import { fmtDuration } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
+	import { handoffs, Queue } from '#lib/run.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { label } from '#lib/session.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
@@ -36,8 +41,14 @@
 	});
 
 	/** Shells started here, from before the machines list them. */
-	let fresh = $state<{ key: string; host: string; cwd: string; id: string | null }[]>([]);
+	let fresh = $state<
+		{ key: string; host: string; cwd: string; id: string | null; title?: string }[]
+	>([]);
 	let counter = 0;
+	/** The commands a worktree's Land (or another page) sent along, for the shell opened for them. */
+	const queue = new Queue();
+	let terminal = $state<TerminalView>();
+	let phase = $state<TerminalState>('connecting');
 	let newHost = $state('');
 	let newCwd = $state('');
 	let ending = $state<HostShell | null>(null);
@@ -57,6 +68,7 @@
 			id: started ? started.id : id,
 			key: started?.key ?? id,
 			cwd: started?.cwd ?? '',
+			title: started?.title,
 			fresh: Boolean(started)
 		};
 	});
@@ -71,12 +83,33 @@
 			newHost = asked && able.some((h) => h.name === asked) ? asked : (able[0]?.name ?? '');
 	});
 
-	function start() {
-		if (!newHost) return;
+	/** Starts a shell on `host` in `cwd` and opens it below. */
+	function startOn(host: string, cwd: string, title?: string) {
 		const key = `new-${++counter}`;
-		fresh = [...fresh, { key, host: newHost, cwd: newCwd.trim(), id: null }];
-		view.value.open = `${newHost}/${key}`;
+		fresh = [...fresh, { key, host, cwd, id: null, title }];
+		view.value.open = `${host}/${key}`;
 	}
+
+	function start() {
+		if (newHost) startOn(newHost, newCwd.trim());
+	}
+
+	// Commands sent along from another page: a shell of their own, and the
+	// strip puts the first at its prompt once it is ready.
+	$effect(() => {
+		if (!handoffs.waiting || !live.ready) return;
+		untrack(() => {
+			const handoff = handoffs.take();
+			if (!handoff) return;
+			if (!able.some((h) => h.name === handoff.host)) {
+				error = `${handoff.host} is offline or keeps no shells: the commands were not placed.`;
+				return;
+			}
+			queue.load(handoff.commands);
+			queue.pressed = false;
+			startOn(handoff.host, handoff.cwd, handoff.title);
+		});
+	});
 
 	async function end(shell: HostShell) {
 		ending = null;
@@ -310,11 +343,15 @@
 							>Close (it runs on)</Button
 						>
 					</span>
+					<RunStrip {queue} view={terminal} ready={phase === 'ready'} fresh={opened.fresh} />
 					<TerminalView
+						bind:this={terminal}
 						host={opened.host}
 						id={opened.id}
 						cwd={opened.cwd}
+						title={opened.title}
 						class="min-h-0 flex-1"
+						onstate={(state) => (phase = state)}
 						onid={(id) => {
 							fresh = fresh.map((f) => (f.key === opened.key ? { ...f, id } : f));
 							// NOTE: the link names the shell from here on, so it opens again after a reload

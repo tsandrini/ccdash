@@ -14,7 +14,7 @@
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import type { Session } from '#lib/api/types.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { removeWorktree, workspaceUnitOp } from '#lib/api/index.js';
+	import { putBackWorktree, removeWorktree, tryWorktree, workspaceUnitOp } from '#lib/api/index.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import DataTable, { PAGE_SIZES } from '#lib/components/data-table/DataTable.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -31,6 +31,8 @@
 	import {
 		holdsWork,
 		landing,
+		repoOf,
+		tryable,
 		machineChips,
 		passesFilters,
 		removable,
@@ -44,6 +46,7 @@
 		type Standing,
 		type TaskFacts
 	} from '#lib/worktrees.js';
+	import { runOn } from '#lib/run.svelte.js';
 	import WorktreeFilters from './WorktreeFilters.svelte';
 
 	/** The table's own width from which every column has room. */
@@ -267,6 +270,50 @@
 	const unitOp = (list: Row[], op: 'include' | 'ignore', done: string) =>
 		each(list, done, (r) => workspaceUnitOp(r.t.unit!, { op, host: null, value: null }));
 
+	/** The copy a worktree is landed from: the row's own where a machine
+	 * is picked or a session works in it, else the one on the machine
+	 * this device sits on, where it has one. */
+	function landCopy(r: Row): Copy {
+		if (host || r.w.sessions.length) return r.w;
+		return r.t.copies.find((c) => c.host === live.here && !c.missing) ?? r.w;
+	}
+
+	/** Whether a shell can be had on the machine a worktree is landed on. */
+	const landable = (r: Row) => {
+		const on = landCopy(r).host;
+		return live.connected(on) && live.features(on).terminal;
+	};
+
+	/** A shell on that machine, in the repository, with the commands that
+	 * land the worktree waiting to be placed one at a time. */
+	function land(r: Row) {
+		const copy = landCopy(r);
+		runOn({
+			host: copy.host,
+			cwd: repoOf(copy) ?? copy.path,
+			commands: landing(copy),
+			title: `land ${r.t.name}`
+		});
+	}
+
+	/** Try it here, or put it back: asked of the copy a landing would use. */
+	async function tryout(r: Row, what: 'try' | 'back') {
+		const copy = what === 'back' ? (r.t.copies.find((c) => c.tried) ?? r.w) : landCopy(r);
+		busy = true;
+		try {
+			const call = what === 'try' ? tryWorktree : putBackWorktree;
+			note = (await call(copy.host, copy.path)).message;
+			error = '';
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+			error = e instanceof Error ? e.message : String(e);
+			note = '';
+		} finally {
+			busy = false;
+		}
+		store.load();
+	}
+
 	async function copyLanding(r: Row) {
 		const ok = await copyText(landing(r.w).join('\n'));
 		note = ok ? `The commands that land ${r.t.name} are on the clipboard.` : '';
@@ -371,6 +418,7 @@
 {#snippet holdsCell(r: Row)}
 	<div class="flex min-w-0 flex-col items-start gap-1">
 		<Badge variant={r.stand.tone} class="whitespace-nowrap">{r.stand.text}</Badge>
+		{@render triedMark(r)}
 		{#if tier === 'middle'}{@render sessionsOf(r)}{/if}
 	</div>
 {/snippet}
@@ -417,6 +465,18 @@
 	>
 {/snippet}
 
+{#snippet triedMark(r: Row)}
+	{@const on = r.t.copies.find((c) => c.tried)}
+	{#if on}
+		<Badge
+			variant="outline"
+			class="shrink-0 whitespace-nowrap"
+			title="Its changes are in the repository's own checkout on {on.host} now, and follow it"
+			data-testid="worktree-tried">tried on {on.host}</Badge
+		>
+	{/if}
+{/snippet}
+
 {#snippet actionsCell(r: Row)}
 	{@const commands = landing(r.w)}
 	<DropdownMenu.Root>
@@ -438,6 +498,35 @@
 					{#snippet child({ props })}
 						<a href="/sessions/{r.sessions[0].id}" {...props}>Open its session</a>
 					{/snippet}
+				</DropdownMenu.Item>
+			{/if}
+			{#if r.t.copies.some((c) => c.tried)}
+				<DropdownMenu.Item disabled={busy} onSelect={() => tryout(r, 'back')}>
+					<span class="flex flex-col">
+						<span>Put it back</span>
+						<span class="text-xs text-muted-foreground"
+							>Its files leave the repository's own checkout again</span
+						>
+					</span>
+				</DropdownMenu.Item>
+			{:else if tryable(landCopy(r)) && live.connected(landCopy(r).host)}
+				<DropdownMenu.Item disabled={busy} onSelect={() => tryout(r, 'try')}>
+					<span class="flex flex-col">
+						<span>Try it here</span>
+						<span class="text-xs text-muted-foreground"
+							>Its changes in the repository's own checkout on {landCopy(r).host}, following it</span
+						>
+					</span>
+				</DropdownMenu.Item>
+			{/if}
+			{#if commands.length && landable(r)}
+				<DropdownMenu.Item onSelect={() => land(r)}>
+					<span class="flex flex-col">
+						<span>Land it…</span>
+						<span class="text-xs text-muted-foreground"
+							>A shell on {landCopy(r).host} with its commands, each for you to send</span
+						>
+					</span>
 				</DropdownMenu.Item>
 			{/if}
 			{#if commands.length}
@@ -494,6 +583,7 @@
 				><Highlight text={r.t.name} {words} /></a
 			>
 			<Badge variant={r.stand.tone} class="ml-auto shrink-0">{r.stand.text}</Badge>
+			{@render triedMark(r)}
 			{@render actionsCell(r)}
 		</span>
 		<span class="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

@@ -2335,6 +2335,8 @@ fn tool_summary(name: &str, input: &Value, cwd: &str) -> String {
 /// Argument keys that make a one-line summary of an MCP or unknown tool
 /// call, best first.
 const ARGUMENT_KEYS: &[&str] = &[
+    // NOTE: before `project` and the rest: a worktree's card finds it by this name
+    "task",
     "url",
     "element",
     "query",
@@ -3902,6 +3904,11 @@ mod tests {
                 "mcp__plugin_ccdash_ccdash__remember",
                 json!({"title": "A fact", "body": "long\nbody", "slug": "a-fact"}),
                 "A fact",
+            ),
+            (
+                "mcp__plugin_ccdash_ccdash__worktree_new",
+                json!({"project": "app", "task": "fix-login"}),
+                "fix-login",
             ),
             (
                 "mcp__plugin_hm_playwright__browser_evaluate",

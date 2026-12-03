@@ -10,6 +10,7 @@
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import type { Session } from '#lib/api/types.js';
 	import { ApiError, Unauthorized } from '#lib/api/client.js';
@@ -18,13 +19,15 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
+	import TryButton from '#lib/components/worktrees/TryButton.svelte';
 	import WorktreeChanges from '#lib/components/worktrees/WorktreeChanges.svelte';
 	import WorktreeSync from '#lib/components/worktrees/WorktreeSync.svelte';
 	import { fmtBytes, fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { busy, label, shown } from '#lib/session.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
-	import { landing, removable, standing } from '#lib/worktrees.js';
+	import { runOn } from '#lib/run.svelte.js';
+	import { landing, removable, repoOf, standing, tryable } from '#lib/worktrees.js';
 
 	const host = $derived(page.url.searchParams.get('host') ?? '');
 	const path = $derived(page.url.searchParams.get('path') ?? '');
@@ -33,6 +36,8 @@
 	const worktree = $derived(store.copies.find((w) => w.host === host && w.path === path) ?? null);
 
 	let error = $state('');
+	/** What the machine said to Try it here or Put it back. */
+	let said = $state('');
 	let removing = $state(false);
 	let notice = $state('');
 
@@ -61,6 +66,8 @@
 	);
 	const stand = $derived(worktree ? standing(worktree) : null);
 	const commands = $derived(worktree ? landing(worktree) : []);
+	/** The repository's directory name, for the words about trying it. */
+	const repoName = $derived((worktree && repoOf(worktree)?.split('/').pop()) || 'the repository');
 	const offline = $derived(!live.connected(host));
 	const maker = $derived(worktree?.made_by ? live.sessions.get(worktree.made_by) : undefined);
 	/** The running sessions seen in it. */
@@ -155,6 +162,34 @@
 			<p class="text-sm text-destructive" role="alert">{error}</p>
 		{/if}
 
+		{#if w.tried || tryable(w)}
+			<section class="flex flex-col gap-1" data-testid="worktree-tryout">
+				<h2 class="text-base font-semibold">Try it</h2>
+				<p class="text-sm text-muted-foreground">
+					{#if w.tried}
+						Its changes are in {repoName} on {host} now, uncommitted, and follow it as it changes: what
+						runs there (a dev server, the tests) sees them. Putting it back restores those files; one
+						you changed there since is left as it is.
+					{:else}
+						Puts its changes into {repoName} on {host} as uncommitted changes that follow it, so what
+						already runs there with its data shows them. Refused where {repoName} has changes of its own
+						in the same files; one worktree at a time.
+					{/if}
+				</p>
+				<span class="flex flex-wrap items-center gap-2">
+					<TryButton
+						{w}
+						onsaid={(message, refused) => {
+							said = refused ? '' : message;
+							error = refused ? message : '';
+							store.load();
+						}}
+					/>
+					{#if said}<span class="text-sm text-muted-foreground" role="status">{said}</span>{/if}
+				</span>
+			</section>
+		{/if}
+
 		{#if commands.length}
 			<section class="flex flex-col gap-1">
 				<h2 class="text-base font-semibold">Land it</h2>
@@ -162,6 +197,25 @@
 					For your terminal: ccdash commits nothing. Each line runs on its own.
 				</p>
 				<CodeBlock code={commands.join('\n')} lang="sh" />
+				{#if live.connected(host) && live.features(host).terminal}
+					<span>
+						<Button
+							variant="outline"
+							size="sm"
+							data-testid="worktree-land"
+							title="A shell on {host} in its repository; each line is put at the prompt for you to change and send"
+							onclick={() =>
+								runOn({
+									host,
+									cwd: repoOf(w) ?? w.path,
+									commands,
+									title: `land ${w.name}`
+								})}
+						>
+							<SquareTerminalIcon /> Run them in a shell on {host}
+						</Button>
+					</span>
+				{/if}
 			</section>
 		{/if}
 

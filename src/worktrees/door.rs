@@ -123,7 +123,7 @@ fn base_checkout(repo: &Path) -> Result<()> {
 /// Whether two paths are the same place, as the file system has them: a
 /// link, or git's own spelling of a path, is the place it leads to, and
 /// one that is gone is told by the directory that held it.
-fn same_place(a: &Path, b: &Path) -> bool {
+pub(super) fn same_place(a: &Path, b: &Path) -> bool {
     use crate::workspace::units::real;
     real(a) == real(b)
 }

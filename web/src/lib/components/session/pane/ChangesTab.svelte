@@ -2,22 +2,26 @@
 	// The pane's Changes tab: the worktree the session works in (a pick
 	// among them when there are several), where it stands, and its changed
 	// files as they change, with the session's brake beside them: what it is
-	// doing now, Interrupt and Kill.
+	// doing now, Interrupt and Kill. Land it sends the lines that land the
+	// worktree to the Terminal tab.
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import Clock from '#lib/components/app/Clock.svelte';
 	import SessionActions from '#lib/components/app/SessionActions.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import StateChip from '#lib/components/workspace/StateChip.svelte';
+	import TryButton from '#lib/components/worktrees/TryButton.svelte';
 	import WorktreeChanges from '#lib/components/worktrees/WorktreeChanges.svelte';
 	import { fmtDuration, toolTitle } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import type { PaneProps } from '#lib/pane.svelte.js';
+	import { useRunner } from '#lib/run.svelte.js';
 	import { busy, shown } from '#lib/session.js';
 	import { cn } from '#lib/utils.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
-	import { sessionWorktrees, standing, syncNote, worktreeHref } from '#lib/worktrees.js';
+	import { landing, sessionWorktrees, standing, syncNote, worktreeHref } from '#lib/worktrees.js';
 
 	let { session: s, target, ontarget }: PaneProps = $props();
 
@@ -33,6 +37,11 @@
 	const w = $derived(asked ?? mine[0] ?? null);
 	const stand = $derived(w ? standing(w) : null);
 	const sync = $derived(w ? syncNote(w) : null);
+	const runner = useRunner();
+	/** What the machine said to Try it here or Put it back. */
+	let said = $state<{ text: string; refused: boolean } | null>(null);
+	/** The lines that land it, for a shell: ccdash commits nothing itself. */
+	const commands = $derived(w ? landing(w) : []);
 	const stamp = $derived(
 		w ? `${w.changed}:${w.untracked}:${w.ahead}:${w.changed_at}:${w.missing}` : ''
 	);
@@ -106,6 +115,24 @@
 					>{w.name}</a
 				>
 				{#if stand}<Badge variant={stand.tone} class="ml-auto shrink-0">{stand.text}</Badge>{/if}
+				<TryButton
+					{w}
+					size="xs"
+					onsaid={(message, refused) => {
+						said = { text: message, refused };
+						store.load();
+					}}
+				/>
+				{#if commands.length && runner?.able()}
+					<Button
+						variant="outline"
+						size="xs"
+						class="shrink-0"
+						data-testid="pane-land"
+						title="Its commands go to the Terminal tab, each put at the prompt for you to change and send"
+						onclick={() => runner.run(commands)}>Land it…</Button
+					>
+				{/if}
 			</span>
 			<span class="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
 				<span class="truncate">{[w.workspace, w.project ?? 'workspace root'].join(' · ')}</span>
@@ -122,6 +149,19 @@
 				{/if}
 			</span>
 		</header>
+		{#if said}
+			<p
+				class={cn('text-xs', said.refused ? 'text-destructive' : 'text-muted-foreground')}
+				role={said.refused ? 'alert' : 'status'}
+				data-testid="pane-tryout-said"
+			>
+				{said.text}
+			</p>
+		{:else if w.tried}
+			<p class="text-xs text-muted-foreground">
+				Tried: its changes are in the repository's own checkout now and follow it.
+			</p>
+		{/if}
 		{#if w.missing}
 			<p class="text-sm text-muted-foreground">Its directory is gone; git still lists it.</p>
 		{:else}

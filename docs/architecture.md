@@ -110,6 +110,13 @@ machine's report, lock and suspend with protocol 13, the `report` note
 kind with protocol 14, drafts opened in an editor on a machine with
 protocol 15.
 
+What the panel asks a machine about one of its worktrees goes down as one
+message with an id and comes back as one answer (`WorktreeAsk`, protocol
+21): its changed files with or without the diff, its removal, and since
+protocol 25 its changes brought into the repository's own checkout and
+taken out again ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
+The machine only acts on a worktree of its own last report.
+
 A terminal ([terminal](terminal.md), protocol 24) has a socket of its own
 on each side. The browser asks the API for a ticket and opens
 `/terminals/-/ws` with it; the hub asks the machine over its link, and the

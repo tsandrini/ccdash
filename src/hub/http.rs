@@ -175,6 +175,8 @@ pub async fn serve(
         .route("/worktrees", get(worktrees))
         .route("/worktrees/changes", get(worktree_changes))
         .route("/worktrees/remove", post(worktree_remove))
+        .route("/worktrees/try", post(worktree_try))
+        .route("/worktrees/back", post(worktree_back))
         .merge(crate::terminal::hub::api())
         .route("/here", get(here))
         .route("/drafts/{key}", put(put_draft).delete(delete_draft))
@@ -1089,15 +1091,44 @@ async fn worktree_ask(
     answer.map_err(|why| ApiError(StatusCode::CONFLICT, why))
 }
 
+/// Which reading of a worktree's changes is asked for.
+#[derive(Deserialize)]
+struct ChangesQuery {
+    /// False for the files alone, without the diff (default: with it).
+    diff: Option<bool>,
+}
+
 /// What a worktree holds that its base checkout lacks, computed on its
-/// machine now: the files and one diff.
+/// machine now: the files and one diff, or with `diff=false` the files
+/// alone (`diff` is empty then).
 async fn worktree_changes(
     State(app): State<App>,
     Query(at): Query<WorktreeAt>,
+    Query(query): Query<ChangesQuery>,
 ) -> Result<Json<Changes>, ApiError> {
-    match worktree_ask(&app, &at, WorktreeAsk::Changes).await? {
+    let what = if query.diff == Some(false) {
+        WorktreeAsk::Summary
+    } else {
+        WorktreeAsk::Changes
+    };
+    match worktree_ask(&app, &at, what).await? {
         WorktreeReply::Changes(changes) => Ok(Json(*changes)),
         WorktreeReply::Done(_) => Err(ApiError(
+            StatusCode::BAD_GATEWAY,
+            format!("{} answered something else", at.host),
+        )),
+    }
+}
+
+/// What a machine did about a worktree, in its words.
+async fn worktree_done(
+    app: &App,
+    at: &WorktreeAt,
+    what: WorktreeAsk,
+) -> Result<Json<Value>, ApiError> {
+    match worktree_ask(app, at, what).await? {
+        WorktreeReply::Done(done) => Ok(Json(json!({ "message": done }))),
+        WorktreeReply::Changes(_) => Err(ApiError(
             StatusCode::BAD_GATEWAY,
             format!("{} answered something else", at.host),
         )),
@@ -1110,13 +1141,27 @@ async fn worktree_remove(
     State(app): State<App>,
     Json(at): Json<WorktreeAt>,
 ) -> Result<Json<Value>, ApiError> {
-    match worktree_ask(&app, &at, WorktreeAsk::Remove).await? {
-        WorktreeReply::Done(done) => Ok(Json(json!({ "message": done }))),
-        WorktreeReply::Changes(_) => Err(ApiError(
-            StatusCode::BAD_GATEWAY,
-            format!("{} answered something else", at.host),
-        )),
-    }
+    worktree_done(&app, &at, WorktreeAsk::Remove).await
+}
+
+/// "Try it here": brings a worktree's changes into its repository's base
+/// checkout on its machine, as uncommitted changes that follow it. 409
+/// with the machine's words when the base checkout has work of its own in
+/// the same files, or another worktree is tried there.
+async fn worktree_try(
+    State(app): State<App>,
+    Json(at): Json<WorktreeAt>,
+) -> Result<Json<Value>, ApiError> {
+    worktree_done(&app, &at, WorktreeAsk::Try).await
+}
+
+/// "Put it back": takes a tried worktree's changes out of the base
+/// checkout again.
+async fn worktree_back(
+    State(app): State<App>,
+    Json(at): Json<WorktreeAt>,
+) -> Result<Json<Value>, ApiError> {
+    worktree_done(&app, &at, WorktreeAsk::Back).await
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose

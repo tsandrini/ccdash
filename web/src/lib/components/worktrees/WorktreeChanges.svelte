@@ -1,9 +1,11 @@
 <script lang="ts">
 	// What a worktree holds that its base checkout lacks: the changed files
 	// with their size of change, each opening its diff. Read on the
-	// worktree's machine when asked; while `watch` is set (a session works
-	// in it) it is read again every few seconds, and a file that changed
-	// between two readings is marked for a while. Nothing of it is kept.
+	// worktree's machine when its report changes (`stamp`): the machine
+	// reports a moment after a session's tool touched the worktree, so
+	// nothing here asks on a timer. The files alone are read while no diff
+	// is open, the diff with them once one is. A file that changed between
+	// two readings is marked for a while. Nothing of it is kept.
 	import { untrack } from 'svelte';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import FoldVerticalIcon from '@lucide/svelte/icons/fold-vertical';
@@ -30,14 +32,12 @@
 		path: string;
 		/** Changes when the machine reports the worktree changed: read again. */
 		stamp?: string;
-		/** Read again every few seconds: something works in it now. */
+		/** A session works in it now: said beside the heading. */
 		watch?: boolean;
 		/** Every file's diff is open from the start (the worktree's page). */
 		expanded?: boolean;
 	} = $props();
 
-	/** Between two readings while watched. */
-	const WATCH_MS = 4000;
 	/** A refused reading is asked again after this long, this many times: a
 	 * machine that just linked may not answer its first request. */
 	const RETRY_MS = 3000;
@@ -55,6 +55,12 @@
 	/** Files whose diff the reader opened or closed, by path. */
 	let opened = $state<Record<string, boolean>>({});
 	let reading = false;
+	/** Asked for while a reading was on its way: read once more after it. */
+	let again = false;
+	/** The reading shown has the diff, not the files alone. */
+	let withDiff = $state(false);
+	/** A change came while the page was hidden: read when it shows again. */
+	let stale = false;
 	let shown = '';
 	let retries = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
@@ -63,27 +69,38 @@
 	// NOTE: by value: the caller's worktree is a new object at every report of its machine
 	const target = $derived(`${host}\n${path}`);
 	const mark = $derived(stamp);
-	const watching = $derived(watch && !offline && live.ready);
+	/** A diff is to be shown: the reading needs it. */
+	const whole = $derived(expanded || Object.values(opened).some(Boolean));
 
 	const sign = (c: Changes) => `${c.base}\n${c.truncated}\n${JSON.stringify(c.files)}\n${c.diff}`;
+	const size = (f: Changes['files'][number]) => `${f.status}:${f.added}:${f.removed}`;
 
 	async function load() {
-		if (reading) return;
+		// NOTE: nothing asks on a timer, so a change that comes during a reading is read after it
+		if (reading) {
+			again = true;
+			return;
+		}
 		reading = true;
 		loading = true;
 		const asked = target;
+		const diff = whole;
 		try {
-			const next = await fetchWorktreeChanges(host, path);
+			const next = await fetchWorktreeChanges(host, path, diff);
 			if (target !== asked) return;
 			if (changes && shown === asked) {
-				const before: Record<string, string> = {};
-				for (const f of changes.files) before[f.path] = `${f.status}:${f.added}:${f.removed}`;
+				const before = Object.fromEntries(changes.files.map((f) => [f.path, f]));
 				const now = Date.now();
-				for (const f of next.files)
-					if (before[f.path] !== `${f.status}:${f.added}:${f.removed}`) touched[f.path] = now;
+				for (const f of next.files) {
+					const was = before[f.path];
+					// NOTE: a file without numbers in one kind of reading may have them in the other
+					const unsure = diff !== withDiff && (was?.added === null || f.added === null);
+					if (!was || (size(was) !== size(f) && !unsure)) touched[f.path] = now;
+				}
 			}
 			// NOTE: an unchanged answer leaves the open diffs as they are
 			if (!changes || shown !== asked || sign(changes) !== sign(next)) changes = next;
+			withDiff = diff;
 			shown = asked;
 			error = '';
 			retries = 0;
@@ -100,7 +117,17 @@
 		} finally {
 			reading = false;
 			loading = false;
+			if (again) {
+				again = false;
+				if (!offline) load();
+			}
 		}
+	}
+
+	/** Reads it now, or once the page shows again. */
+	function wanted() {
+		if (document.visibilityState === 'visible') load();
+		else stale = true;
 	}
 
 	// Another worktree: nothing of the last one stays.
@@ -111,21 +138,29 @@
 		opened = {};
 		error = '';
 		retries = 0;
+		withDiff = false;
 		return () => clearTimeout(retry);
 	});
 
 	$effect(() => {
 		void target;
 		void mark;
-		if (live.ready && !offline) untrack(load);
+		if (live.ready && !offline) untrack(wanted);
+	});
+
+	// A diff was opened and the reading shown has none: read the whole.
+	$effect(() => {
+		if (whole && !withDiff && live.ready && !offline) untrack(load);
 	});
 
 	$effect(() => {
-		if (!watching) return;
-		const timer = setInterval(() => {
-			if (document.visibilityState === 'visible') load();
-		}, WATCH_MS);
-		return () => clearInterval(timer);
+		const seen = () => {
+			if (!stale || document.visibilityState !== 'visible') return;
+			stale = false;
+			if (!offline) load();
+		};
+		document.addEventListener('visibilitychange', seen);
+		return () => document.removeEventListener('visibilitychange', seen);
 	});
 
 	const diffs = $derived(
@@ -138,8 +173,12 @@
 		)
 	);
 	const isOpen = (file: string) => opened[file] ?? expanded;
+	/** Whether a file has a diff to open: known from the diff once it is read,
+	 * before that from its numbers (a file without them has no text). */
+	const canOpen = (f: Changes['files'][number]) =>
+		withDiff ? Boolean(diffs[f.path]) : f.added !== null;
 	/** The files that have a diff to open. */
-	const openable = $derived((changes?.files ?? []).filter((f) => diffs[f.path]));
+	const openable = $derived((changes?.files ?? []).filter(canOpen));
 	const anyOpen = $derived(openable.some((f) => isOpen(f.path)));
 	/** Opens every file's diff, or folds them all. */
 	const setAll = (open: boolean) =>
@@ -173,7 +212,7 @@
 		{#if watch && !offline}
 			<span
 				class="inline-flex items-center gap-1 text-xs text-muted-foreground"
-				title="Read again every {WATCH_MS / 1000} seconds while a session works in it"
+				title="A session works in it: read again a moment after each of its tools"
 			>
 				<i class="inline-block size-1.5 animate-pulse rounded-full bg-working" aria-hidden="true"
 				></i>
@@ -230,15 +269,15 @@
 						type="button"
 						class="flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-1 text-left hover:bg-accent/40 disabled:hover:bg-transparent"
 						aria-expanded={isOpen(f.path)}
-						disabled={!diff}
-						title={diff ? undefined : 'No text to show for this file'}
+						disabled={!canOpen(f)}
+						title={canOpen(f) ? undefined : 'No text to show for this file'}
 						onclick={() => (opened[f.path] = !isOpen(f.path))}
 					>
 						<ChevronRightIcon
 							class={cn(
 								'size-3.5 shrink-0 self-center text-muted-foreground transition-transform',
-								isOpen(f.path) && diff && 'rotate-90',
-								!diff && 'opacity-0'
+								isOpen(f.path) && canOpen(f) && 'rotate-90',
+								!canOpen(f) && 'opacity-0'
 							)}
 							aria-hidden="true"
 						/>
@@ -264,6 +303,8 @@
 					</button>
 					{#if diff && isOpen(f.path)}
 						<CodeBlock code={cut(diff)} lang="diff" class="mt-0 mb-2" bodyClass="max-h-[70vh]" />
+					{:else if !withDiff && isOpen(f.path) && canOpen(f)}
+						<p class="px-6 pb-2 text-xs text-muted-foreground">Reading its diff on {host}…</p>
 					{/if}
 				</li>
 			{/each}

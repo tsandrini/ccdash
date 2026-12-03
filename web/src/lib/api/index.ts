@@ -144,13 +144,24 @@ export const fetchTargets = () => getJson<{ hosts: LaunchTarget[] }>('launch-tar
 export const fetchWorktrees = () => getJson<{ hosts: HostWorktrees[] }>('worktrees');
 
 /** What a worktree holds that its base checkout lacks, read on its machine
- * now. Refused (409) while the machine is offline. */
-export const fetchWorktreeChanges = (host: string, path: string) =>
-	getJson<Changes>(`worktrees/changes${query({ host, path })}`);
+ * now: the files and one diff, or without `diff` the files alone (a small
+ * answer; `diff` is empty). Refused (409) while the machine is offline. */
+export const fetchWorktreeChanges = (host: string, path: string, diff = true) =>
+	getJson<Changes>(`worktrees/changes${query({ host, path, diff: diff ? undefined : 'false' })}`);
 
 /** Removes a worktree on its machine. Refused (409) while it holds work. */
 export const removeWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/remove', { host, path });
+
+/** "Try it here": brings a worktree's changes into its repository's base
+ * checkout on its machine, as uncommitted changes that follow it. Refused
+ * (409) where the base checkout has work of its own in the same files. */
+export const tryWorktree = (host: string, path: string) =>
+	postJson<{ message: string }>('worktrees/try', { host, path });
+
+/** "Put it back": takes a tried worktree's changes out of the base checkout. */
+export const putBackWorktree = (host: string, path: string) =>
+	postJson<{ message: string }>('worktrees/back', { host, path });
 
 /** The shells tmux keeps on every machine, as last reported. */
 export const fetchTerminals = () => getJson<{ hosts: HostShells[] }>('terminals');

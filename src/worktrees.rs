@@ -22,6 +22,7 @@ pub mod changes;
 pub mod door;
 pub mod front;
 pub mod log;
+pub mod tryout;
 
 /// Where a repository keeps the worktrees of sessions, below its root.
 pub const DIR: &str = ".claude/worktrees";
@@ -93,16 +94,27 @@ pub struct Worktree {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub made_at: Option<i64>,
+    /// Its changes are in the base checkout now, as uncommitted changes
+    /// that follow it ("Try it here", `tryout`).
+    #[serde(default)]
+    pub tried: bool,
 }
 
 /// What the panel asks a machine about one of its worktrees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorktreeAsk {
-    /// What it holds that its base checkout lacks.
+    /// What it holds that its base checkout lacks: the files and one diff.
     Changes,
+    /// The same without the diff: the files and the size of their change.
+    Summary,
     /// Remove it, when nothing is lost with it.
     Remove,
+    /// Bring its changes into the base checkout, to follow it from then
+    /// on (`tryout::start`).
+    Try,
+    /// Take them out of the base checkout again (`tryout::stop`).
+    Back,
 }
 
 /// A machine's answer to a [`WorktreeAsk`].
@@ -347,6 +359,15 @@ pub struct Scanner {
     sizes: HashMap<String, (Option<u64>, Instant)>,
 }
 
+/// A repository whose worktrees are reported: how the list names it and
+/// where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RepoAt {
+    pub workspace: String,
+    pub project: Option<String>,
+    pub dir: PathBuf,
+}
+
 impl Scanner {
     /// Every linked worktree of the repositories under `workspaces`, in
     /// the order of workspace, project and name.
@@ -365,6 +386,21 @@ impl Scanner {
         all
     }
 
+    /// Reads one repository's worktrees again and puts them where they
+    /// stand in `all`, the list of a scan: for a worktree that just
+    /// changed, without going over every repository.
+    pub async fn rescan(&mut self, all: &mut Vec<Worktree>, repo: &RepoAt) {
+        let found = self
+            .of_repository(&repo.workspace, repo.project.as_deref(), &repo.dir)
+            .await;
+        let its = |w: &Worktree| w.workspace == repo.workspace && w.project == repo.project;
+        // NOTE: a repository's worktrees stand together in a scan
+        let at = all.iter().position(its).unwrap_or(all.len());
+        all.retain(|w| !its(w));
+        let at = at.min(all.len());
+        all.splice(at..at, found);
+    }
+
     async fn of_repository(
         &mut self,
         workspace: &str,
@@ -378,6 +414,7 @@ impl Scanner {
         let Some(base) = listed.next() else {
             return Vec::new();
         };
+        let tried = tryout::tried(&tryout::dir());
         let mut found = Vec::new();
         for entry in listed {
             let path = PathBuf::from(&entry.path);
@@ -402,6 +439,7 @@ impl Scanner {
                 locked: entry.locked,
                 made_by: None,
                 made_at: None,
+                tried: tryout::is_tried(&tried, &path),
             };
             if !worktree.missing {
                 self.read(&mut worktree, &path, &base.head).await;
@@ -614,6 +652,55 @@ mod tests {
         // NOTE: git spells the path its own way (on Windows `/` and the long name)
         let real = |path: &Path| std::fs::canonicalize(path).unwrap();
         assert!(real(Path::new(&w.path)).starts_with(real(&app)));
+
+        // one repository read again stands where it stood, the others as they were
+        let lib = root.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        fixture_git(&lib, &["init", "-q", "-b", "main"]);
+        std::fs::write(lib.join("l.rs"), "l\n").unwrap();
+        fixture_commit(&lib, "base");
+        fixture_git(
+            &lib,
+            &["worktree", "add", "-q", ".claude/worktrees/z", "-b", "z"],
+        );
+        fixture_git(
+            &app,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                ".claude/worktrees/also",
+                "-b",
+                "also",
+            ],
+        );
+        let mut all = scanner.scan(&workspaces).await;
+        let names = |all: &[Worktree]| all.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&all), ["also", "fix", "z"]);
+        std::fs::write(fix.join("more.txt"), "more\n").unwrap();
+        std::fs::write(lib.join(".claude/worktrees/z/unseen.txt"), "z\n").unwrap();
+        let app_at = RepoAt {
+            workspace: "w".into(),
+            project: Some("app".into()),
+            dir: app.clone(),
+        };
+        scanner.rescan(&mut all, &app_at).await;
+        assert_eq!(names(&all), ["also", "fix", "z"]);
+        assert_eq!((all[1].untracked, all[2].untracked), (2, 0));
+        assert_eq!(all, {
+            let mut whole = scanner.scan(&workspaces).await;
+            whole[2].untracked = 0;
+            whole[2].changed_at = all[2].changed_at;
+            whole[2].size = all[2].size;
+            whole
+        });
+        fixture_git(
+            &app,
+            &["worktree", "remove", "--force", ".claude/worktrees/also"],
+        );
+        scanner.rescan(&mut all, &app_at).await;
+        assert_eq!(names(&all), ["fix", "z"]);
+        std::fs::remove_file(fix.join("more.txt")).unwrap();
 
         // the base checkout moves on, the worktree's directory goes away
         std::fs::write(app.join("src/b.rs"), "b\n").unwrap();

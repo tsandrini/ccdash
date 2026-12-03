@@ -28,6 +28,9 @@ use crate::{
 /// 24: shells on the machines (`Terminal` down; `Terminals` and
 /// `TerminalAnswer` up; the bytes on a socket of their own, see
 /// `crate::terminal`).
+/// 25: a worktree's changes tried in its base checkout (`WorktreeAsk::Try`
+/// and `::Back` down, `tried` on a `Worktree`), and its changed files
+/// without the diff (`WorktreeAsk::Summary`).
 /// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
 /// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
@@ -64,7 +67,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]

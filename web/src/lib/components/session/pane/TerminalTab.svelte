@@ -10,6 +10,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { killTerminal, renameTerminal } from '#lib/api/index.js';
+	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -24,9 +25,6 @@
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 
 	let { session: s, target, ontarget }: PaneProps = $props();
-
-	/** A shell that just started takes a moment to draw its prompt. */
-	const PROMPT_MS = 500;
 
 	const store = useTerminals();
 	const runner = useRunner();
@@ -45,10 +43,6 @@
 	let name = $state('');
 	let ending = $state<Tab | null>(null);
 	let error = $state('');
-	/** A command waits for the shell to be ready, to be placed by itself. */
-	let placeWhenReady = $state(false);
-	/** A command was not placed: a program has the shell's whole screen. */
-	let busy = $state(false);
 
 	const able = $derived(live.connected(s.host) && live.features(s.host).terminal);
 	const kept = $derived(store.shells.filter((sh) => sh.host === s.host && sh.session === s.id));
@@ -65,7 +59,6 @@
 	const current = $derived(
 		tabs.find((t) => t.key === target || (t.id !== null && t.id === target)) ?? tabs.at(-1) ?? null
 	);
-	const waiting = $derived(runner?.queue.left ?? []);
 	/** The worktrees the session works in: other places to start a shell. */
 	const places = $derived(
 		sessionWorktrees(s, worktrees.copies).filter((w) => w.path !== s.cwd.replace(/\/+$/, ''))
@@ -78,38 +71,21 @@
 		ontarget(key);
 	}
 
-	/** Places the next waiting command at the current shell's prompt. */
-	function place() {
-		const view = current && views[current.key];
-		if (!view || !runner || states[current!.key] !== 'ready') return;
-		const command = runner.queue.left[0];
-		if (command === undefined) return;
-		busy = !view.place(command);
-		if (!busy) runner.queue.take();
-	}
-
 	// The shown tab's terminal is mounted from then on.
 	$effect(() => {
 		if (current && !shown[current.key]) shown[current.key] = true;
 	});
 
-	// Run was pressed: a shell comes up when there is none, and the first
-	// command lands at its prompt once it is ready. Once per press.
+	// Run was pressed: a shell comes up when there is none; the strip puts
+	// the first command at its prompt once it is ready.
 	$effect(() => {
 		if (!runner?.queue.pressed) return;
 		// NOTE: not before the kept shells are known: one of them takes the commands
 		if (store.hosts === null && !store.failed) return;
 		untrack(() => {
 			runner.queue.pressed = false;
-			placeWhenReady = true;
 			if (able && !tabs.length) open();
 		});
-	});
-	$effect(() => {
-		if (!placeWhenReady || !current || states[current.key] !== 'ready') return;
-		placeWhenReady = false;
-		const fresh = untrack(() => started.some((t) => t.key === current.key));
-		setTimeout(place, fresh ? PROMPT_MS : 0);
 	});
 
 	const failed = (e: unknown) => {
@@ -251,32 +227,13 @@
 		</div>
 		{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 
-		{#if waiting.length}
-			<div
-				class="flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-xs"
-				data-testid="run-strip"
-			>
-				<span class="font-medium whitespace-nowrap">
-					Next of {waiting.length}
-				</span>
-				<code class="min-w-0 flex-1 truncate font-mono" title={waiting[0]}
-					>{waiting[0].split('\n')[0]}{waiting[0].includes('\n') ? ' …' : ''}</code
-				>
-				<Button
-					size="xs"
-					disabled={!current || states[current.key] !== 'ready'}
-					title="Puts it at the prompt, unsent: change it or press Enter"
-					data-testid="run-place"
-					onclick={place}>Place at the prompt</Button
-				>
-				<Button variant="ghost" size="xs" onclick={() => runner?.queue.take()}>Skip</Button>
-				<Button variant="ghost" size="xs" onclick={() => runner?.queue.clear()}>Clear</Button>
-				{#if busy}
-					<span class="basis-full text-muted-foreground" role="status" data-testid="run-busy">
-						A program has this shell's screen. Leave it first, or start a new shell.
-					</span>
-				{/if}
-			</div>
+		{#if runner}
+			<RunStrip
+				queue={runner.queue}
+				view={current ? views[current.key] : undefined}
+				ready={Boolean(current && states[current.key] === 'ready')}
+				fresh={Boolean(current && started.some((t) => t.key === current.key))}
+			/>
 		{/if}
 
 		{#if !tabs.length}

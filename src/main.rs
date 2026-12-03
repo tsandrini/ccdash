@@ -292,6 +292,22 @@ enum Worktree {
         #[arg(long)]
         discard: bool,
     },
+    /// Bring a task's changes into the repository's own checkout, as
+    /// uncommitted changes that follow the worktree: for the dev server
+    /// that runs there. One at a time per repository; never over the
+    /// checkout's own changes. Not for a session.
+    Try {
+        /// The repository's directory (`.` for the one here).
+        repo: PathBuf,
+        task: String,
+    },
+    /// Take what is tried in a repository out of its checkout again: the
+    /// files go back to what its commit has; one changed there since is
+    /// left as it is. Not for a session.
+    Back {
+        /// The repository's directory (`.` for the one here).
+        repo: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -869,6 +885,29 @@ fn worktree(what: Worktree) -> Result<()> {
             }
             let repo = here.join(repo);
             runtime.block_on(worktrees::front::remove(&repo, None, &task, discard))?
+        }
+        Worktree::Try { .. } | Worktree::Back { .. }
+            if std::env::var_os("CLAUDECODE").is_some() =>
+        {
+            // NOTE: a session changes repositories in worktrees, never in their own checkout
+            bail!("what is tried in a repository's own checkout is for its owner to decide");
+        }
+        Worktree::Try { repo, task } => {
+            let repo = here.join(repo);
+            let worktree = repo.join(".claude").join("worktrees").join(&task);
+            if !worktree.is_dir() {
+                bail!("there is no worktree {task} in {}", repo.display());
+            }
+            let dir = worktrees::tryout::dir();
+            runtime
+                .block_on(worktrees::tryout::start(&dir, &repo, &worktree))
+                .map_err(anyhow::Error::msg)?
+        }
+        Worktree::Back { repo } => {
+            let dir = worktrees::tryout::dir();
+            runtime
+                .block_on(worktrees::tryout::stop(&dir, &here.join(repo)))
+                .map_err(anyhow::Error::msg)?
         }
     };
     println!("{text}");

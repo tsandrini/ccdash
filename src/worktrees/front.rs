@@ -203,6 +203,7 @@ mod tests {
             locked: false,
             made_by: Some("s1-and-more".into()),
             made_at: Some(1),
+            tried: false,
         };
         assert_eq!(
             line(&w, Some("s1-and-more")),
