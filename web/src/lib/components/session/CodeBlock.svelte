@@ -6,6 +6,9 @@
 	// line carries the buttons at its end instead of a bar above it. On a
 	// session's page a block of shell commands has Run: its commands go to
 	// a shell on the session's machine, each placed at the prompt unsent.
+	// A block of a text (`guess`) that names no language is one of commands
+	// when it reads as one, and is then shown as `sh`; what a tool printed
+	// is never guessed at.
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import PlayIcon from '@lucide/svelte/icons/play';
@@ -13,26 +16,36 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { highlight, splitLines } from '#lib/highlight.js';
 	import { prefs } from '#lib/prefs.svelte.js';
-	import { commandsOf, runnable } from '#lib/commands.js';
+	import { commandsOf, readsAsCommands, runnable } from '#lib/commands.js';
 	import { useRunner } from '#lib/run.svelte.js';
 	import { cn, copyText } from '#lib/utils.js';
 
 	let {
 		code,
 		lang = null,
+		guess = false,
 		class: className,
 		bodyClass
-	}: { code: string; lang?: string | null; class?: string; bodyClass?: string } = $props();
+	}: {
+		code: string;
+		lang?: string | null;
+		/** Without a language, take it for commands when it reads as commands. */
+		guess?: boolean;
+		class?: string;
+		bodyClass?: string;
+	} = $props();
 
 	const COPIED_MS = 1500;
 
 	const text = $derived(code.replace(/\n$/, ''));
 	const lines = $derived(text.split('\n').length);
 	const gutter = $derived(Array.from({ length: lines }, (_, i) => i + 1).join('\n'));
-	const bar = $derived(lines > 1 && Boolean(lang));
+	/** The block's language: the one it names, `sh` for commands that name none. */
+	const shown = $derived(lang || (guess && readsAsCommands(text) ? 'sh' : null));
+	const bar = $derived(lines > 1 && Boolean(shown));
 	const wrap = $derived(prefs.codeWrap);
 	const runner = useRunner();
-	const commands = $derived(runner?.able() && runnable(lang) ? commandsOf(text) : []);
+	const commands = $derived(runner?.able() && runnable(shown) ? commandsOf(text) : []);
 
 	let coloured = $state<string | null>(null);
 	let copied = $state<boolean | null>(null);
@@ -41,7 +54,7 @@
 	$effect(() => {
 		let stale = false;
 		coloured = null;
-		highlight(text, lang).then((html) => {
+		highlight(text, shown).then((html) => {
 			if (!stale) coloured = html;
 		});
 		return () => {
@@ -75,7 +88,7 @@
 >
 	{#if bar}
 		<figcaption class="border-b bg-muted/60 px-3 py-0.5 text-xs text-muted-foreground">
-			{lang}
+			{shown}
 		</figcaption>
 	{/if}
 	<!-- NOTE: without a bar the buttons float over the line's end: they bring their own ground -->
@@ -88,7 +101,7 @@
 			<button
 				type="button"
 				class="inline-flex h-5 items-center gap-1 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				title="Opens a shell on the session's machine and puts {commands.length === 1
+				title="Opens a shell {runner?.where()} and puts {commands.length === 1
 					? 'the command'
 					: `the ${commands.length} commands, one at a time,`} at its prompt, unsent"
 				data-testid="code-run"

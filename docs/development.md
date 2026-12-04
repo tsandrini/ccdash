@@ -30,6 +30,7 @@ Node and npm are in the devshell.
 cd web && npm ci
 npm run dev                   # Vite on :5173; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
 npm run check && npm run lint
+npm test                      # web/tests: Node's own runner, for helpers that import nothing
 npm run build                 # → web/build, what a `cargo run` hub serves
 ```
 
@@ -99,7 +100,7 @@ CCDASH_HUB=https://ccdash.example.org npm run dev    # the hub's public URL
 
 ```sh
 cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
-cd web && npm run check && npm run lint
+cd web && npm run check && npm run lint && npm test
 nix flake check     # also runs the pre-commit hooks (editorconfig, markdownlint, typos, …),
                     # `cargo test`, clippy and the VM tests
 nix build .#ccdash .#ccdash-web .#ccdash-aarch64-linux

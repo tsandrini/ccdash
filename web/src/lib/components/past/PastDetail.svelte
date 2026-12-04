@@ -25,6 +25,7 @@
 	import Prose from '#lib/components/session/Prose.svelte';
 	import { fmtBytes, fmtDuration, fmtUsd, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { provideHandoff } from '#lib/run.svelte.js';
 	import {
 		cannotResume,
 		fmtAgo,
@@ -75,6 +76,15 @@
 	const s = $derived(detail?.session);
 	const why = $derived(s ? cannotResume(s) : null);
 	const machineOnline = (h: string) => live.hosts.some((x) => x.name === h && x.connected);
+
+	// Run on the commands of this session's replies: it has no pane any
+	// more, so a shell on the machine it ran on (else another that holds
+	// it), in its directory, on the Terminals page.
+	provideHandoff(() => {
+		if (!s) return null;
+		const host = [s.host, ...s.hosts].find((h) => machineOnline(h) && live.features(h).terminal);
+		return host ? { host, cwd: s.cwd, title: pastTitle(s).slice(0, 40) } : null;
+	});
 
 	// A new session (or search): load it, back to its overview.
 	$effect(() => {

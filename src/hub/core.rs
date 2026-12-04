@@ -1258,6 +1258,9 @@ struct Around {
     /// Whether a starting session is told about worktrees
     /// (`knowledge.worktrees`).
     worktrees: bool,
+    /// Whether a starting session is told how to hand commands over: its
+    /// machine keeps shells, so the panel has Run.
+    shells: bool,
 }
 
 async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
@@ -2902,6 +2905,7 @@ impl Core {
                     },
                     Injection::SessionStart => Around {
                         worktrees: self.knowledge.worktrees,
+                        shells: self.hosts.get(&c.host).is_some_and(|h| h.features.terminal),
                         ..Around::default()
                     },
                 };
@@ -4986,7 +4990,7 @@ fn inject(
                 .map(knowledge::Note::card)
                 .collect();
             let notes = knowledge::session_start(&cards, &c.workspace, c.project.as_deref(), now);
-            worktrees::guided(notes, around.worktrees)
+            crate::terminal::guided(worktrees::guided(notes, around.worktrees), around.shells)
         }
         Injection::Prompt { since } => {
             let mut out = String::new();
@@ -5729,6 +5733,30 @@ mod tests {
         hub.send(context(2, bad)).await.unwrap();
         let again = text(&mut rx, 2).await.unwrap_or_default();
         assert!(!again.contains("not a project of w"), "{again}");
+
+        // on a machine that keeps shells a session is told how to hand commands over
+        assert!(!again.contains("Commands for the user"), "{again}");
+        let (tx, mut rx) = mpsc::channel(64);
+        hub.send(Cmd::CollectorOpen {
+            host: "navi".into(),
+            conn: 2,
+            terminals: Vec::new(),
+            features: HostFeatures {
+                terminal: true,
+                ..HostFeatures::default()
+            },
+            place: Place::default(),
+            addr: None,
+            tx,
+        })
+        .await
+        .unwrap();
+        hub.send(context(3, bad)).await.unwrap();
+        let told = text(&mut rx, 3).await.unwrap_or_default();
+        assert!(
+            told.contains("### Commands for the user") && told.contains("```sh block"),
+            "{told}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

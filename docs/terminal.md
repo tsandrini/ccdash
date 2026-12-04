@@ -89,9 +89,30 @@ What counts as one command:
 | blank lines, `#` comments between commands              | left out                                  |
 | a `$` prompt in front                                   | dropped; lines without one are the output |
 
-Blocks marked `sh`, `bash`, `shell`, `zsh`, `fish`, `console` or
-`terminal` have Run. A command is placed as it is written: a loop in bash's
-syntax will not run in fish.
+Which blocks have Run:
+
+- A block marked `sh`, `bash`, `shell`, `zsh`, `fish`, `console` or
+  `terminal`.
+- A block of a reply that names **no language** and reads as commands:
+  every line is shaped like one, and at least half of them start with a
+  program ccdash knows, a path, or carry what commands carry (a flag, a
+  path, a quoted word, a pipe). Such a block is shown as `sh`. Output,
+  configuration and prose in a bare block stay as they are; a single
+  unusual command alone (`niri msg output DP-1 scale 2`) is not guessed
+  at. What a tool printed never has Run.
+- A line that starts with `!` and a space (Claude Code's "type this at my
+  prompt") is placed without them.
+
+A session started on a machine that keeps shells is told to put the
+commands it hands over in a block marked `sh`, so that nothing has to be
+guessed.
+
+A **past session** (Sessions › Past) has Run as well. It has no side pane
+any more, so the shell is started on the Terminals page: on the machine
+the session ran on, or another that holds it, in the session's directory.
+
+A command is placed as it is written: a loop in bash's syntax will not run
+in fish.
 
 The commands that land a worktree go the same way without a reply to
 press Run on: **Land it…** in a worktree's menu, **Run them in a shell**

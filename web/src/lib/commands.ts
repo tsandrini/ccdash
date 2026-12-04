@@ -14,12 +14,111 @@ const SHELLS = new Set([
 	'fish',
 	'console',
 	'terminal',
-	'shellsession'
+	'shellsession',
+	'shell-session'
 ]);
 
 /** Whether a code block of this language can be run. */
 export const runnable = (lang: string | null | undefined) =>
 	Boolean(lang && SHELLS.has(lang.toLowerCase()));
+
+/** Programs and shell words a command commonly starts with: such a line is
+ * a command whatever follows. Anything else has to look like one
+ * (`looksRun`). */
+const KNOWN = new Set(
+	`alias ansible ansible-playbook apt apt-get awk bash brew bun bunx cargo cat ccdash cd chmod chown claude
+	cmake cp curl cut date dd deno df diff dig direnv dnf docker docker-compose du echo env eval exec export fd
+	find fish for gh git go gpg grep gunzip gzip head helm home-manager hostname if ip journalctl jq just kill
+	killall kubectl less ln ls lsblk make man mkdir mount mv nc nix nix-build nix-shell nixos-rebuild node
+	nohup npm npx openssl pacman ping pip pip3 pkill pnpm podman printf ps psql pwd python python3 rg rm
+	rmdir rsync rustc rustup scp sed sh shutdown sleep sort source sqlite3 ss ssh ssh-keygen stat su sudo
+	systemctl tail tar tee terraform time tmux touch tr uname unset until unzip uv uvx vim wc wget which while
+	xargs yarn zip zsh`.split(/\s+/)
+);
+/** Words a command may stand behind. */
+const PREFIXES = new Set([
+	'sudo',
+	'doas',
+	'env',
+	'time',
+	'nohup',
+	'exec',
+	'command',
+	'then',
+	'do',
+	'else'
+]);
+/** Where programs and scripts are kept: an absolute path elsewhere is a
+ * command only with arguments after it. */
+const ROOTS = /^\/(?:home|nix|usr|bin|sbin|opt|run|tmp|var|etc|srv|mnt|root)\//;
+const NAME = /^[a-z][a-z0-9._+-]*$/;
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s*/;
+
+/**
+ * How much one command of a block without a language reads as something to
+ * type at a shell.
+ *
+ * @returns `'sure'` when it starts with a program people know, a path to
+ *   one, or a name followed by what commands are followed by (a flag, a
+ *   path, a quoted word, a pipe); `'maybe'` when it is only shaped like a
+ *   command (`nh os switch`); `'no'` for a line of prose, of output or of a
+ *   configuration.
+ */
+function reads(command: string): 'sure' | 'maybe' | 'no' {
+	let line = command.split('\n')[0].trim();
+	// NOTE: variables before a command (`FOO=1 make`); alone they are a setting, not a command
+	for (let m = ASSIGNMENT.exec(line); m; m = ASSIGNMENT.exec(line)) line = line.slice(m[0].length);
+	let [head = '', ...rest] = line.split(/\s+/);
+	let behind = false;
+	while (PREFIXES.has(head) && rest.length) {
+		// NOTE: `sudo -u name command`: the flags of the word in front are skipped
+		while (rest[0]?.startsWith('-')) rest.shift();
+		[head = '', ...rest] = rest;
+		behind = true;
+	}
+	if (!head) return 'no';
+	if (KNOWN.has(head)) return 'sure';
+	// What a shell line does not end with, and a line of a program or a configuration does.
+	if (/[;{]$/.test(line) && !/\)\s*\{$/.test(line)) return 'no';
+	if (/^(?:\.{1,2}|~)\//.test(head) || ROOTS.test(head)) return 'sure';
+	if (head.startsWith('/')) return rest.length ? 'sure' : 'no';
+	if (!NAME.test(head)) return 'no';
+	// A sentence: outside of quotes, a word that ends as words in prose do.
+	const bare = rest.join(' ').replace(/"[^"]*"|'[^']*'/g, '""');
+	if (bare.split(' ').some((word) => /[a-z][,.:!?]$/i.test(word))) return 'no';
+	const shaped = rest.some(
+		(word) => /^--?(?:[A-Za-z]|$)/.test(word) || /^[~.]?\//.test(word) || /^["']/.test(word)
+	);
+	const piped = /\s(?:\||&&|\|\||>>?|<)\s/.test(line);
+	// NOTE: a script's name alone (`pi-roll`): no word of prose stands alone with a dash in it
+	const script = !rest.length && /[-_]/.test(head);
+	return behind || shaped || piped || script ? 'sure' : 'maybe';
+}
+
+/**
+ * Whether a code block that names no language holds commands. Claude often
+ * fences the commands it hands over without one, so the language alone
+ * cannot decide. A block is taken for commands when every command in it is
+ * at least shaped like one and half of them or more surely are, so output,
+ * configuration and prose stay as they are.
+ *
+ * @param code - The block's text.
+ * @returns True when the block can have Run.
+ *
+ * @example
+ * readsAsCommands('git -C ~/app add -A\ngit -C ~/app commit -m "fix"') // true
+ * readsAsCommands('git apply fix.patch\nnh os switch') // true
+ * readsAsCommands('error: linker `cc` not found') // false
+ * readsAsCommands('listen 80;\nserver_name example.org;') // false
+ */
+export function readsAsCommands(code: string): boolean {
+	// NOTE: nobody hands over this much to type, and it is read at every render
+	if (code.length > 8000) return false;
+	const commands = commandsOf(code);
+	if (!commands.length || commands.length > 40) return false;
+	const read = commands.map(reads);
+	return !read.includes('no') && read.filter((r) => r === 'sure').length * 2 >= read.length;
+}
 
 const OPENERS = new Set([
 	'if',
@@ -98,7 +197,9 @@ function scan(line: string, open: Open): '\\' | '|' | null {
  * The commands of a block, in order. Blank lines and comment lines between
  * commands are left out; a leading `$ ` is dropped, and in a block that
  * has such prompts only the lines after one are commands (the rest is
- * what they printed). A line ending in `\` is joined with the next.
+ * what they printed). A leading `! ` is dropped too: Claude Code's way to
+ * say "type this at my prompt". A line ending in `\` is joined with the
+ * next.
  *
  * @param code - The block's text.
  * @returns The commands; one may span lines.
@@ -135,7 +236,10 @@ export function commandsOf(code: string): string[] {
 		let line = raw;
 		if (command === null) {
 			if (prompted && !PROMPT.test(line)) continue;
-			line = line.replace(PROMPT, '').trimStart();
+			line = line
+				.replace(PROMPT, '')
+				.trimStart()
+				.replace(/^! (?=\S)/, '');
 			if (!line.trim() || line.startsWith('#')) continue;
 			command = '';
 		}

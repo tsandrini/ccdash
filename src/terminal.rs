@@ -27,6 +27,25 @@ pub mod replay;
 #[cfg(unix)]
 pub mod tmux;
 
+/// What a starting session is told on a machine that keeps shells: the
+/// panel offers Run on a block of commands, and a block that names its
+/// language is one it never has to guess about.
+pub const RUN_GUIDE: &str = "### Commands for the user (ccdash)\n\
+    Put commands the user is to run themselves in a ```sh block, one command per line \
+    and nothing else in it: the panel offers Run on such a block and puts each command \
+    at a shell's prompt for them to send.";
+
+/// A session's starting context with [`RUN_GUIDE`] after it, where the
+/// session's machine keeps shells (`on`); the guide alone when there is
+/// nothing else.
+pub fn guided(text: Option<String>, on: bool) -> Option<String> {
+    match (text, on) {
+        (Some(text), true) => Some(format!("{}\n{RUN_GUIDE}\n", text.trim_end())),
+        (None, true) => Some(format!("{RUN_GUIDE}\n")),
+        (text, false) => text,
+    }
+}
+
 /// The smallest and largest screen a browser may ask for.
 pub const COLS: (u16, u16) = (2, 1000);
 pub const ROWS: (u16, u16) = (1, 500);
@@ -145,6 +164,20 @@ pub mod close {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_run_guide_follows_the_context_where_shells_are_kept() {
+        assert_eq!(guided(None, false), None);
+        assert_eq!(
+            guided(Some("notes\n".into()), false).as_deref(),
+            Some("notes\n")
+        );
+        assert_eq!(guided(None, true), Some(format!("{RUN_GUIDE}\n")));
+        assert_eq!(
+            guided(Some("notes\n".into()), true),
+            Some(format!("notes\n{RUN_GUIDE}\n"))
+        );
+    }
 
     #[test]
     fn control_frames_are_tagged_json() {

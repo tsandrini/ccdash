@@ -1,8 +1,9 @@
 # The panel: the SvelteKit app built into static files the hub serves
 # (`http.web_dir`). `npmDepsHash` follows `web/package-lock.json`: after a
 # lock change, `prefetch-npm-deps web/package-lock.json` prints the new one.
-# `passthru.lint` runs `npm run check` and `npm run lint` in the sandbox
-# (a flake check), since the pre-commit hooks need a local node_modules.
+# `passthru.lint` runs `npm run check`, `npm run lint` and `npm test` in the
+# sandbox (a flake check), since the pre-commit hooks need a local
+# node_modules.
 {
   lib,
   flake-root,
@@ -56,6 +57,7 @@ buildNpmPackage (
           runHook preCheck
           npm run check
           npm run lint
+          npm test
           runHook postCheck
         '';
         installPhase = "touch $out";

@@ -35,7 +35,7 @@
 				// NOTE: the `pre` stays, emptied: `{@html}` removes the nodes it inserted by identity
 				pre.className = 'code-host';
 				pre.replaceChildren();
-				return mount(CodeBlock, { target: pre, props: { code: text, lang }, context });
+				return mount(CodeBlock, { target: pre, props: { code: text, lang, guess: true }, context });
 			})
 		);
 		return () => blocks.forEach((block) => void unmount(block));
