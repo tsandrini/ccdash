@@ -646,6 +646,10 @@ mod tests {
         std::fs::write(app.join("gone.txt"), "bye\n").unwrap();
         std::fs::write(app.join("own.txt"), "own\n").unwrap();
         std::fs::write(app.join(".gitignore"), "build/\n.claude/\n").unwrap();
+        // NOTE: what is tested runs git as the machine has it set up, the fixture's git is cut
+        // off from that: without this a restored file has other line ends than the fixture's
+        // git expects (`core.autocrlf` on Windows) and reads as changed
+        std::fs::write(app.join(".gitattributes"), "* -text\n").unwrap();
         fixture_commit(&app, "base");
         fixture_git(
             &app,
