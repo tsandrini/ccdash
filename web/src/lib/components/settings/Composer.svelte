@@ -4,13 +4,12 @@
 	// how photos are attached. These are shared: the same on every device.
 	// Which machine puts a recording into words and which one opens the
 	// editor are this device's.
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { editHostFor } from '#lib/drafts.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs, type Template } from '#lib/prefs.svelte.js';
 	import { definitionOf, shared } from '#lib/settings.svelte.js';
 	import { bridgeWatch } from '#lib/vim.js';
-	import SettingRow from './kit/SettingRow.svelte';
+	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
 	import SharedSetting from './kit/SharedSetting.svelte';
 	import TextControl from './kit/TextControl.svelte';
@@ -29,9 +28,6 @@
 	$effect(() => bridgeWatch((present) => (helper = present)));
 
 	const vimrc = $derived(definitionOf('composer.vimrc'));
-	/** The settings this device had of its own that differ from the shared ones, by their names. */
-	const differing = $derived(Object.keys(shared.differing).map((key) => definitionOf(key).label));
-
 	const selectClass =
 		'h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm dark:bg-input/30';
 
@@ -41,27 +37,6 @@
 		await shared.set('composer.vimrc', text);
 	}
 </script>
-
-{#if differing.length}
-	<div
-		class="flex flex-col gap-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm"
-		role="status"
-		data-testid="settings-differing"
-	>
-		<p>
-			These settings are shared between your devices now, and this device had its own:
-			<span class="font-medium">{differing.join(', ')}</span>. The shared ones are in use.
-		</p>
-		<div class="flex flex-wrap gap-2">
-			<Button size="sm" variant="outline" onclick={() => shared.useOwn()}
-				>Use this device's everywhere</Button
-			>
-			<Button size="sm" variant="ghost" onclick={() => shared.keepShared()}
-				>Keep the shared ones</Button
-			>
-		</div>
-	</div>
-{/if}
 
 <SettingsGroup title="The field" where="shared">
 	{#snippet description()}
@@ -148,11 +123,7 @@
 </SettingsGroup>
 
 <SettingsGroup title="This device's machines" where="device">
-	<SettingRow
-		id="device.dictation_host"
-		label="Dictation is put into words on"
-		help="The microphone in a message field records; a machine makes words of the recording, which land in the field for you to read over and send. The recording is not kept."
-	>
+	<DeviceRow key="device.dictation_host">
 		{#if transcribers.length}
 			<select
 				class={selectClass}
@@ -174,12 +145,8 @@
 				<code class="font-mono">[transcribe] command</code> in its collector's configuration).
 			{/if}
 		{/snippet}
-	</SettingRow>
-	<SettingRow
-		id="device.edit_host"
-		label="Edit in an editor opens on"
-		help="Ctrl G opens the draft in an editor on a machine, through its collector. Auto is the machine this device sits at, else the session's own, else the first that can."
-	>
+	</DeviceRow>
+	<DeviceRow key="device.edit_host">
 		{#if editors.length}
 			<select
 				class={selectClass}
@@ -212,5 +179,5 @@
 				<code class="font-mono">editor</code>).
 			{/if}
 		{/snippet}
-	</SettingRow>
+	</DeviceRow>
 </SettingsGroup>

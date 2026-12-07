@@ -12,7 +12,7 @@
 	}: {
 		title: string;
 		/** Where the group's settings live; a row that differs says so itself. */
-		where?: 'shared' | 'device';
+		where?: 'shared' | 'device' | 'file';
 		/** A sentence or two under the heading. */
 		description?: Snippet;
 		/** The group's `SettingRow`s. */

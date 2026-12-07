@@ -115,9 +115,11 @@ sends one ([prompts and notifications](prompts-and-notifications.md)).
 
 ## 6. Settings worth a look
 
-- **Settings › Devices**: the paired devices, push on this one, a test.
+- **Settings › Devices**: the paired devices, and one more by a link.
+- **Settings › Notifications**: push on this device, what it is notified
+  about, a test.
 - **Settings › Composer**: vim keys (off by default), line numbers, quick
-  replies and templates, per device.
+  replies and templates, the same on every device.
 - **Settings › Appearance**: the size of the panel on this device (smaller
   by default on a phone), light, dark or the system's, and the colour
   schemes.

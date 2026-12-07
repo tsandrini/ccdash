@@ -6,11 +6,12 @@
 // again when the hub says one changed, and kept on the device for the
 // first paint and for when the hub is away.
 //
-// What a device kept for itself before the settings were shared (quick
-// replies, templates, the vimrc, the composer's look, the photo size) is
-// taken over once: the first device to come gives its own where the hub
-// has none; a later device whose own differ keeps them aside
-// (`differing`) until its owner picks.
+// What a device kept for itself before a setting was shared (quick
+// replies, templates, the vimrc, the composer's look, the photo size, the
+// graph's display) is taken over once per setting: the first device to
+// come gives its own where the hub has none; a later device whose own
+// differ keeps them aside (`differing`) until its owner picks. After that
+// the device's old copy is dropped.
 
 import { browser } from '$app/env';
 import generated from './api/settings.json' with { type: 'json' };
@@ -34,7 +35,8 @@ export function definitionOf(key: string): SettingDefinition {
 
 /** What the hub last answered, kept on the device. */
 const CACHE_KEY = 'ccdash.shared';
-/** This device's own values were looked at once. */
+/** The settings whose old value on this device was looked at: a list of
+ * keys. NOTE: the first version wrote `1`, for the ones in `FIRST`. */
 const TAKEN_KEY = 'ccdash.shared.taken';
 /** Its own values that differ from the shared ones, until its owner picks. */
 const DIFFERING_KEY = 'ccdash.shared.differing';
@@ -52,28 +54,65 @@ function stored<T>(key: string): T | undefined {
 const text = (key: string) => (browser ? (localStorage.getItem(key) ?? undefined) : undefined);
 const part = (key: string, field: string) => stored<Record<string, unknown>>(key)?.[field];
 
-/** Where a device kept each of these settings for itself, before they
- * were shared. */
-const OWN: Record<string, () => unknown> = {
-	'composer.vim': () => {
-		const mode = text('ccdash.vim');
-		// NOTE: "on" at a desk meant "on here": shared, that is auto, which leaves a phone alone
-		const fine = browser && !matchMedia('(pointer: coarse)').matches;
-		return mode === 'on' && fine ? 'auto' : mode;
+/** Where a device kept a setting for itself before it was shared: the
+ * browser's key (`from`), and its value as the shared setting takes it. */
+const OWN: Record<string, { from: string; read: () => unknown }> = {
+	'composer.vim': {
+		from: 'ccdash.vim',
+		read: () => {
+			const mode = text('ccdash.vim');
+			// NOTE: "on" at a desk meant "on here": shared, that is auto, which leaves a phone alone
+			const fine = browser && !matchMedia('(pointer: coarse)').matches;
+			return mode === 'on' && fine ? 'auto' : mode;
+		}
 	},
-	'composer.vimrc': () => text('ccdash.vimrc'),
-	'composer.numbers': () => part('ccdash.editor', 'numbers'),
-	'composer.markdown': () => part('ccdash.editor', 'markdown'),
-	'composer.wrap': () => part('ccdash.editor', 'wrap'),
-	'composer.clipboard': () => part('ccdash.editor', 'clipboard'),
-	'composer.paste': () => part('ccdash.editor', 'paste'),
-	'composer.hop': () => part('ccdash.editor', 'hop'),
-	'composer.hop_keys': () => part('ccdash.editor', 'hopKeys'),
-	'composer.quick_replies': () => stored('ccdash.quick'),
-	'composer.templates': () => stored('ccdash.templates'),
-	'attachments.resize': () => part('ccdash.attachprefs', 'resize'),
-	'attachments.edge': () => part('ccdash.attachprefs', 'edge')
+	'composer.vimrc': { from: 'ccdash.vimrc', read: () => text('ccdash.vimrc') },
+	'composer.numbers': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'numbers') },
+	'composer.markdown': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'markdown') },
+	'composer.wrap': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'wrap') },
+	'composer.clipboard': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'clipboard') },
+	'composer.paste': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'paste') },
+	'composer.hop': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'hop') },
+	'composer.hop_keys': { from: 'ccdash.editor', read: () => part('ccdash.editor', 'hopKeys') },
+	'composer.quick_replies': { from: 'ccdash.quick', read: () => stored('ccdash.quick') },
+	'composer.templates': { from: 'ccdash.templates', read: () => stored('ccdash.templates') },
+	'attachments.resize': {
+		from: 'ccdash.attachprefs',
+		read: () => part('ccdash.attachprefs', 'resize')
+	},
+	'attachments.edge': {
+		from: 'ccdash.attachprefs',
+		read: () => part('ccdash.attachprefs', 'edge')
+	},
+	'appearance.grid': {
+		from: 'ccdash.grid',
+		read: () => {
+			const grid = text('ccdash.grid');
+			return grid === undefined ? undefined : grid === 'on';
+		}
+	},
+	'graph.view': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'view') },
+	'graph.colour': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'colour') },
+	'graph.size': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'size') },
+	'graph.layout': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'layout') },
+	'graph.physics': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'physics') }
 };
+/** The settings the first version of the take-over knew. */
+const FIRST = Object.keys(OWN).filter(
+	(key) => key.startsWith('composer.') || key.startsWith('attachments.')
+);
+
+/** The settings whose old value on this device was looked at already. */
+function taken(): Set<string> {
+	const raw = browser ? localStorage.getItem(TAKEN_KEY) : null;
+	if (raw === null) return new Set();
+	if (raw === '1') return new Set(FIRST);
+	try {
+		return new Set(JSON.parse(raw) as string[]);
+	} catch {
+		return new Set(FIRST);
+	}
+}
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -91,6 +130,12 @@ class Shared {
 	differing = $state<Record<string, unknown>>(stored(DIFFERING_KEY) ?? {});
 	#reading = false;
 	#again = false;
+	/** Changes waiting to be sent (`setSoon`), by key: the timer, and the
+	 * value before the first of them. */
+	#soon = new Map<
+		string,
+		{ timer: ReturnType<typeof setTimeout>; before: SettingHeld | undefined }
+	>();
 
 	/**
 	 * A setting's value: the hub's, and before a device ever heard from
@@ -99,7 +144,7 @@ class Shared {
 	get<T>(key: string): T {
 		const held = this.#held[key];
 		if (held) return held.value as T;
-		const own = OWN[key]?.();
+		const own = OWN[key]?.read();
 		return (own === undefined ? definitionOf(key).default : own) as T;
 	}
 
@@ -147,6 +192,30 @@ class Shared {
 		}
 	}
 
+	/**
+	 * Sets a setting that changes many times in a moment (a slider): it
+	 * shows at once, and the hub is told once it has been still for `ms`.
+	 */
+	setSoon(key: string, value: unknown, ms = 400) {
+		const waiting = this.#soon.get(key);
+		clearTimeout(waiting?.timer);
+		const before = waiting ? waiting.before : this.#held[key];
+		this.#held[key] = { value, from: 'everywhere', updated_at: Date.now(), updated_by: null };
+		delete this.errors[key];
+		const timer = setTimeout(async () => {
+			this.#soon.delete(key);
+			try {
+				this.#held[key] = await putSetting(key, value);
+				this.#keep();
+			} catch (e) {
+				if (before) this.#held[key] = before;
+				else delete this.#held[key];
+				this.#failed(key, e);
+			}
+		}, ms);
+		this.#soon.set(key, { timer, before });
+	}
+
 	/** Puts a setting back to its default, for every device. */
 	async reset(key: string): Promise<boolean> {
 		delete this.errors[key];
@@ -168,7 +237,10 @@ class Shared {
 		}
 		this.#reading = true;
 		try {
-			this.#held = (await fetchSettings()).values;
+			const values = (await fetchSettings()).values;
+			// NOTE: what waits to be sent is newer than what the hub answers
+			for (const key of this.#soon.keys()) if (this.#held[key]) values[key] = this.#held[key];
+			this.#held = values;
 			this.#keep();
 			const first = !this.loaded;
 			this.loaded = true;
@@ -185,19 +257,22 @@ class Shared {
 		}
 	}
 
-	/** Once per device: gives its own values where the hub has none, and
-	 * keeps aside the ones that differ from what the hub has. */
+	/** Once per device and setting: gives its own value where the hub has
+	 * none, and keeps aside the one that differs from what the hub has. */
 	#takeOver() {
-		if (!browser || localStorage.getItem(TAKEN_KEY)) return;
-		const differing: Record<string, unknown> = {};
-		for (const [key, read] of Object.entries(OWN)) {
-			const own = read();
+		if (!browser) return;
+		const done = taken();
+		const differing = { ...this.differing };
+		for (const [key, own] of Object.entries(OWN)) {
+			if (done.has(key)) continue;
+			done.add(key);
+			const mine = own.read();
 			const held = this.#held[key];
-			if (own === undefined || !held || same(own, held.value)) continue;
-			if (held.from === null) void this.set(key, own);
-			else differing[key] = own;
+			if (mine === undefined || !held || same(mine, held.value)) continue;
+			if (held.from === null) void this.set(key, mine);
+			else differing[key] = mine;
 		}
-		localStorage.setItem(TAKEN_KEY, '1');
+		localStorage.setItem(TAKEN_KEY, JSON.stringify([...done]));
 		this.#settle(differing);
 	}
 
@@ -207,6 +282,10 @@ class Shared {
 		if (Object.keys(differing).length)
 			localStorage.setItem(DIFFERING_KEY, JSON.stringify(differing));
 		else localStorage.removeItem(DIFFERING_KEY);
+		// The device's old copies go, but for the ones its owner has yet to pick about.
+		const waiting = new Set(Object.keys(differing).map((key) => OWN[key]?.from));
+		for (const { from } of Object.values(OWN))
+			if (!waiting.has(from)) localStorage.removeItem(from);
 	}
 
 	/** This device's own values become the shared ones. */

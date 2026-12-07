@@ -116,6 +116,33 @@ fn hop_keys(value: Value) -> Result<Value, String> {
     Ok(Value::String(keys))
 }
 
+/// How hard the graph's notes push and pull: each within what its slider
+/// on the graph goes to.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Physics {
+    repulsion: f64,
+    distance: f64,
+    gravity: f64,
+}
+
+fn physics(value: Value) -> Result<Value, String> {
+    // NOTE: serde would read a list of three numbers as the three fields
+    let read = value
+        .is_object()
+        .then(|| serde_json::from_value::<Physics>(value.clone()).ok());
+    let Some(Some(p)) = read else {
+        return Err("The graph's physics are a repulsion, a distance and a gravity.".into());
+    };
+    let within = (5.0..=200.0).contains(&p.repulsion)
+        && (5.0..=120.0).contains(&p.distance)
+        && (0.0..=0.3).contains(&p.gravity);
+    if !within {
+        return Err("Repulsion is 5 to 200, the link length 5 to 120, gravity 0 to 0.3.".into());
+    }
+    Ok(value)
+}
+
 /// Every setting, in the order the panel lists a section's.
 pub fn all() -> Vec<Definition> {
     vec![
@@ -248,6 +275,68 @@ pub fn all() -> Vec<Definition> {
             ]),
         )
         .with_default(json!(2576)),
+        // --- Appearance: what looks the same wherever it is looked at.
+        setting(
+            "appearance.grid",
+            "A light grid behind the project pages",
+            "",
+            Kind::Switch,
+        )
+        .with_default(json!(false)),
+        // --- The knowledge graph: how it is drawn, not what it is filtered to.
+        setting(
+            "graph.view",
+            "The graph is drawn in",
+            "",
+            choice(&[(json!("2d"), "2D"), (json!("3d"), "3D")]),
+        )
+        .with_default(json!("2d")),
+        setting(
+            "graph.colour",
+            "A note's colour says its",
+            "",
+            choice(&[
+                (json!("kind"), "Kind"),
+                (json!("project"), "Project"),
+                (json!("age"), "Age"),
+                (json!("links"), "Links"),
+                (json!("recalls"), "Recalls"),
+            ]),
+        )
+        .with_default(json!("kind")),
+        setting(
+            "graph.size",
+            "A note's size says its",
+            "",
+            choice(&[
+                (json!("recalls"), "Recalls"),
+                (json!("links"), "Links"),
+                (json!("same"), "Nothing: all the same"),
+            ]),
+        )
+        .with_default(json!("recalls")),
+        setting(
+            "graph.layout",
+            "The graph is laid out",
+            "",
+            choice(&[
+                (json!("force"), "Free"),
+                (json!("clusters"), "By project"),
+                (json!("timeline"), "On a timeline"),
+            ]),
+        )
+        .with_default(json!("force")),
+        setting(
+            "graph.physics",
+            "The graph's physics",
+            "How hard notes push apart, how long a link is and how strongly all are drawn to the \
+            middle: set with the sliders on the graph.",
+            Kind::Custom {
+                editor: "graph_physics".into(),
+            },
+        )
+        .with_default(json!({ "repulsion": 40, "distance": 30, "gravity": 0.05 }))
+        .with_check(physics),
     ]
 }
 
@@ -277,6 +366,22 @@ mod tests {
             .map(|i| json!({"name": i.to_string(), "text": "t"}))
             .collect();
         assert!(take(Value::Array(many)).unwrap_err().contains("most 50"));
+    }
+
+    #[test]
+    fn the_graph_s_physics_stay_within_their_sliders() {
+        let take = |value: Value| definition("graph.physics").unwrap().take(value);
+        let fine = json!({"repulsion": 200, "distance": 5.5, "gravity": 0.3});
+        assert_eq!(take(fine.clone()), Ok(fine));
+        for bad in [
+            json!({"repulsion": 201, "distance": 30, "gravity": 0.05}),
+            json!({"repulsion": 40, "distance": 30, "gravity": -0.1}),
+            json!({"repulsion": 40, "distance": 30}),
+            json!({"repulsion": "40", "distance": 30, "gravity": 0.05}),
+            json!([40, 30, 0.05]),
+        ] {
+            assert!(take(bad).is_err());
+        }
     }
 
     #[test]

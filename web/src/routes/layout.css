@@ -9,6 +9,10 @@
 @custom-variant data-unchecked (&[data-state='unchecked']);
 @custom-variant data-horizontal (&[data-orientation='horizontal']);
 @custom-variant data-vertical (&[data-orientation='vertical']);
+/* NOTE: a tooltip's open state is `delayed-open` or `instant-open`. These two let what opens */
+/* (menus, dialogs, sheets, popovers, tooltips) fade in and out as it was written to: 100 ms. */
+@custom-variant data-open (&[data-state$='open']);
+@custom-variant data-closed (&[data-state='closed']);
 
 :root {
 	--radius: 0.625rem;
@@ -473,4 +477,11 @@ pointer goes through to the line beneath. */
 ::highlight(past-match) {
 	background-color: color-mix(in oklch, var(--warning) 35%, transparent);
 	color: inherit;
+}
+
+/* Who asked the system for less motion gets what opens and closes at once. */
+@media (prefers-reduced-motion: reduce) {
+	[data-slot][data-state] {
+		animation: none !important;
+	}
 }

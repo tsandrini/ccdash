@@ -45,13 +45,7 @@
 	import { KIND_COLOR, KIND_LABEL, KINDS } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
-	import {
-		DEFAULT_GRAPH,
-		prefs,
-		type GraphColour,
-		type GraphLayout,
-		type GraphSize
-	} from '#lib/prefs.svelte.js';
+	import { prefs, type GraphColour, type GraphLayout, type GraphSize } from '#lib/prefs.svelte.js';
 	import GraphInspector from './GraphInspector.svelte';
 	import NoteGraph from './NoteGraph.svelte';
 	import NoteGraph3D from './NoteGraph3D.svelte';
@@ -600,11 +594,8 @@
 					{@render slider('Gravity', look.physics.gravity, 0, 0.3, 0.01, (gravity) =>
 						setPhysics({ gravity })
 					)}
-					<Button
-						variant="ghost"
-						size="xs"
-						class="self-start"
-						onclick={() => prefs.setGraph({ ...DEFAULT_GRAPH, view: look.view })}>Reset</Button
+					<Button variant="ghost" size="xs" class="self-start" onclick={() => prefs.resetGraph()}
+						>Reset</Button
 					>
 				</Popover.Content>
 			</Popover.Root>

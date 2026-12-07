@@ -235,6 +235,149 @@
 				"everywhere"
 			],
 			"section": "attachments"
+		},
+		{
+			"default": false,
+			"help": "",
+			"key": "appearance.grid",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "A light grid behind the project pages",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "appearance"
+		},
+		{
+			"default": "2d",
+			"help": "",
+			"key": "graph.view",
+			"kind": {
+				"options": [
+					{
+						"label": "2D",
+						"value": "2d"
+					},
+					{
+						"label": "3D",
+						"value": "3d"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "The graph is drawn in",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "graph"
+		},
+		{
+			"default": "kind",
+			"help": "",
+			"key": "graph.colour",
+			"kind": {
+				"options": [
+					{
+						"label": "Kind",
+						"value": "kind"
+					},
+					{
+						"label": "Project",
+						"value": "project"
+					},
+					{
+						"label": "Age",
+						"value": "age"
+					},
+					{
+						"label": "Links",
+						"value": "links"
+					},
+					{
+						"label": "Recalls",
+						"value": "recalls"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "A note's colour says its",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "graph"
+		},
+		{
+			"default": "recalls",
+			"help": "",
+			"key": "graph.size",
+			"kind": {
+				"options": [
+					{
+						"label": "Recalls",
+						"value": "recalls"
+					},
+					{
+						"label": "Links",
+						"value": "links"
+					},
+					{
+						"label": "Nothing: all the same",
+						"value": "same"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "A note's size says its",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "graph"
+		},
+		{
+			"default": "force",
+			"help": "",
+			"key": "graph.layout",
+			"kind": {
+				"options": [
+					{
+						"label": "Free",
+						"value": "force"
+					},
+					{
+						"label": "By project",
+						"value": "clusters"
+					},
+					{
+						"label": "On a timeline",
+						"value": "timeline"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "The graph is laid out",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "graph"
+		},
+		{
+			"default": {
+				"distance": 30,
+				"gravity": 0.05,
+				"repulsion": 40
+			},
+			"help": "How hard notes push apart, how long a link is and how strongly all are drawn to the middle: set with the sliders on the graph.",
+			"key": "graph.physics",
+			"kind": {
+				"editor": "graph_physics",
+				"type": "custom"
+			},
+			"label": "The graph's physics",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "graph"
 		}
 	]
 }

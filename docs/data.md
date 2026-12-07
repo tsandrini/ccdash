@@ -45,7 +45,7 @@ unless you set one**:
 The texts are most of the database; the numbers are about a tenth of
 them. With `text_days` an old session still counts in History and
 Analytics, but its page has no conversation left (Sessions › Past still
-has it while the state sync holds its transcript). Settings › History in
+has it while the state sync holds its transcript). Settings › Deployment in
 the panel shows what is kept since when and how large each part is. A
 first clean-up after setting an age goes in passes of 50 000 rows, a few
 seconds apart.

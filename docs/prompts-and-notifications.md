@@ -35,7 +35,7 @@ prompts only.
 ## 2. Notifications (Web Push)
 
 Served over HTTPS, the panel installs as an app and takes Web Push:
-Settings → "Turn on push notifications", then "Send a test".
+Settings › Notifications → **Turn on**, then **Send a test**.
 
 - A notification shows the prompt with as many buttons as the platform
   allows (two on Android); tapping it opens the session. A watch mirroring
@@ -52,7 +52,7 @@ Settings → "Turn on push notifications", then "Send a test".
   notification. The phone has to reach the hub (LAN or VPN).
 - Every notification has a kind: permission prompts, questions, plans,
   finished turns, and the workspace sync's held snapshots, conflicts, new
-  directories over the threshold and failing units. Settings › This device
+  directories over the threshold and failing units. Settings › Notifications
   lists them as checkboxes under the push switch; a kind unticked there is
   not sent to that device (the others keep their own choice), and a kind
   the hub's configuration turns off (`notify.turns = false`) never notifies.

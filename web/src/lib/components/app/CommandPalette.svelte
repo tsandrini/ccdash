@@ -7,12 +7,14 @@
 	// handed back instead, and only notes are offered.
 	import { goto } from '$app/navigation';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import type { Hit } from '#lib/api/index.js';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
 	import { live } from '#lib/live/store.svelte.js';
 	import { offered } from '#lib/nav.js';
+	import { findSettings, sectionLabel } from '#lib/settings-index.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
 	import { reportHref } from '#lib/notes.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
@@ -53,10 +55,13 @@
 			? [{ href: PAST, label: 'Past sessions', icon: ArchiveRestoreIcon }]
 			: [])
 	]);
+	/** Settings whose name or help has the words: each opens its row. */
+	const settings = $derived(findSettings(palette.query).slice(0, 8));
 	const pastQuery = $derived(palette.query.trim());
 	const notes = $derived(search.shown ?? []);
 	const empty = $derived(
-		!notes.length && (palette.notesOnly || (!sessions.length && !pages.length && !pastQuery))
+		!notes.length &&
+			(palette.notesOnly || (!sessions.length && !pages.length && !settings.length && !pastQuery))
 	);
 
 	function pickNote(hit: Hit) {
@@ -116,6 +121,19 @@
 					<Command.Item value="session {s.id}" onSelect={() => go(`/sessions/${s.id}`)}>
 						<span class="truncate">{label(s)}</span>
 						<span class="ml-auto text-xs text-muted-foreground">{ACTIVITY[shown(s)].label}</span>
+					</Command.Item>
+				{/each}
+			</Command.Group>
+		{/if}
+		{#if !palette.notesOnly && settings.length}
+			<Command.Group heading="Settings">
+				{#each settings as setting (setting.id)}
+					<Command.Item value="setting {setting.id}" onSelect={() => go(setting.href)}>
+						<SettingsIcon class="size-4 opacity-70" />
+						{setting.label}
+						<span class="ml-auto text-xs text-muted-foreground"
+							>{sectionLabel(setting.section)}</span
+						>
 					</Command.Item>
 				{/each}
 			</Command.Group>

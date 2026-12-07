@@ -75,7 +75,7 @@ warning dialog at every start.
 ## 5. No notifications
 
 - Web Push needs the panel over HTTPS (or `localhost`), and push turned on
-  for the device in Settings › Devices; **Send a test** there checks it.
+  for the device in Settings › Notifications; **Send a test** there checks it.
 - A notification waits 15 s, so a prompt answered in the meantime sends
   none.
 - What notifies is set on the hub (`notify.*` in the

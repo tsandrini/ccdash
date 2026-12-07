@@ -350,7 +350,7 @@ nothing uncommitted and nothing its repository lacked is **landed**; one
 that still held either is **dropped**; one that never held either was
 **never used**.
 
-**Settings › History** says since when the hub keeps its history, how
+**Settings › Deployment** says since when the hub keeps its history, how
 large the database is and, after **Measure**, where the space goes: the
 texts (prompts, replies, tool output) apart from the numbers History and
 Analytics sum up ([data](data.md#2-what-the-database-keeps)).
@@ -432,8 +432,8 @@ size under a web page's, and at Normal the panel's bars take the room the
 chat needs. A zoom set in the browser, or in an installed app's site
 settings, applies on top; set it back to 100 % before judging the sizes.
 
-The theme menu in the top bar and Settings › Colours pick the mode (system,
-light, dark) and the colour scheme, per device: Neutral, ccdash, Catppuccin,
+The theme menu in the top bar and Settings › Appearance pick the mode
+(system, light, dark) and the colour scheme, per device: Neutral, ccdash, Catppuccin,
 Gruvbox, Nord, Tokyo Night, Rosé Pine, Everforest, Kanagawa, Solarized,
 Dracula (dark only), or **Wallpaper**.
 
@@ -452,9 +452,9 @@ DankMaterialShell's has both modes and Material's colour roles; pywal's has
 one mode, which then decides light or dark. The newer file wins, so running
 `wal` on a machine that used to run DankMaterialShell takes effect. pywalfox
 needs nothing here: it shows the same `wal/colors.json` in Firefox, and a page
-cannot read an extension. With several machines reporting, Settings › Colours
-picks which one to follow; a machine that stops reporting leaves its last
-colours in place.
+cannot read an extension. With several machines reporting, Settings ›
+Appearance picks which one to follow; a machine that stops reporting leaves
+its last colours in place.
 
 A palette names colours, not meanings: pywal fills its slots in any order. So
 the panel takes each state's hue from the nearest colour the wallpaper has,
@@ -480,41 +480,53 @@ without a token, so pair the desktop browser once ([security](security.md)).
 
 ## 8. Settings
 
-What you set in the panel is one of two kinds, and a group's heading says
-which:
+Every setting says where it lives, beside its group's heading:
 
-- **Every device**: a shared setting, kept on the hub. Changing it on the
-  phone changes it at the desk at once, without a reload.
-- **This device**: kept in this browser only (theme, text size, the
-  machine this device sits at). Another device has its own.
+| Mark              | Lives                                             | Changed                           |
+| ----------------- | ------------------------------------------------- | --------------------------------- |
+| **Every device**  | on the hub: the same on the phone and at the desk | here; the others follow at once   |
+| **This device**   | with this browser (theme, size, its token, push)  | here; other devices keep theirs   |
+| **Set in a file** | in the hub's or a machine's configuration file    | there, with a rebuild; shown here |
 
-Where a thing runs and what it can do is neither: that is in the hub's
-and the collectors' files ([configuration](configuration.md)).
+The sections:
 
-Shared today, all under Settings › Composer:
+- **Composer**: how the field behaves, shared. Vim keys (off by default;
+  Auto is on with a mouse and off on touch), line numbers, markdown,
+  wrapping, the clipboard and what a bare `p` pastes, hop and its label
+  keys, the vimrc, quick replies (up to 20, in an order), templates (up
+  to 50), and whether photos are made smaller before upload. This
+  device's own: which machine puts dictation into words and which opens
+  the editor.
+- **Appearance**: this screen's theme, colours, size and whether code
+  wraps. Shared: the grid behind the project pages and how the knowledge
+  graph is drawn (the same choices as under Display on the graph itself).
+- **Notifications**: push on this device, the kinds it is notified about,
+  a test, and every device the hub sends to with how the last one went.
+- **Devices**: this device's token and the panel as an app, a link that
+  pairs one more device, and every paired device, renamed and revoked.
+- **Deployment**: read-only. What the hub does and keeps (history and the
+  texts, the database's size and, after **Measure**, where the space
+  goes) and what each machine's collector does, each with the key in the
+  file that sets it ([configuration](configuration.md)).
 
-| Setting                                                              | Default                          |
-| -------------------------------------------------------------------- | -------------------------------- |
-| Vim keys (Auto, On, Off)                                             | Off                              |
-| Line numbers                                                         | Auto: relative with vim keys     |
-| Markdown set apart as you type                                       | on                               |
-| Wrap long lines                                                      | on                               |
-| The system clipboard as the unnamed register, what a bare `p` pastes | on, the clipboard                |
-| Hop and its label keys                                               | on, `asdfghjkl`                  |
-| The vimrc                                                            | `jk` and `kj` leave insert mode… |
-| Quick replies (up to 20)                                             | Continue, Yes, No, …             |
-| Templates (up to 50)                                                 | none                             |
-| Photos made smaller before upload, and to what side                  | on, 2576 px                      |
+**Find a setting**, beside the sections, searches all of them by name and
+by what a setting does, in any order of words; a result opens its section
+with the row marked. The palette (`Ctrl K`) finds settings the same way.
 
 A setting that is not at its default has **Reset** beside its name. What
 is written in several strokes (the vimrc, the quick replies, the
-templates) is given on **Save**; a switch or a choice at once. When the
-hub cannot be reached a change is not taken, and the row says so.
+templates) is given on **Save**; a switch or a choice at once, a slider
+once it rests. When the hub cannot be reached a change is not taken, and
+the row says so.
 
-Before these were shared each device kept its own. The first device that
-opens the panel after the upgrade gives the hub what it had; a device
-whose own differ is told once, under Settings › Composer and in a line
-at the top of the other pages, and picks: **Use this device's
-everywhere**, or **Keep the shared ones**.
+Before a setting was shared each device kept its own. The first device
+that opens the panel after the upgrade gives the hub what it had; a
+device whose own differ is told once, on top of Settings and in a line on
+the other pages, and picks: **Use this device's everywhere**, or **Keep
+the shared ones**.
+
+What opens over the page (a menu, a dialog, a sheet, a tooltip) fades in
+and out in a tenth of a second; a system set to reduce motion gets it at
+once.
 
 [dms-plugin]: https://github.com/tsandrini/ccdash/tree/main/dms-plugin

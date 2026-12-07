@@ -4,6 +4,7 @@
 	// wide (a text, a list), and on a narrow screen unless it is small (a
 	// switch). A changed setting offers its default back.
 	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
 	import { cn } from '#lib/utils.js';
 	import Where from './Where.svelte';
 
@@ -23,7 +24,7 @@
 		label: string;
 		help?: string;
 		/** Said on the row only where it differs from its group's. */
-		where?: 'shared' | 'device';
+		where?: 'shared' | 'device' | 'file';
 		/** The control goes under the words, at the row's full width. */
 		wide?: boolean;
 		/** The control is small: it stays beside the words on a narrow screen too. */
@@ -33,18 +34,28 @@
 		onreset?: () => void;
 		/** Why the last change was not taken. */
 		error?: string;
-		/** Names the row for tests and links. */
+		/** Names the row for tests and for a link to it (`#<id>`). */
 		id?: string;
 		/** More words under the help: what a sentence cannot hold. */
 		note?: Snippet;
 		/** The control. */
 		children: Snippet;
 	} = $props();
+
+	/** The address points at this row: it is brought into view and marked. */
+	const aimed = $derived(Boolean(id) && page.url.hash === `#${id}`);
+	let row = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (aimed) row?.scrollIntoView({ block: 'center' });
+	});
 </script>
 
 <div
+	bind:this={row}
+	{id}
 	class={cn(
-		'flex gap-x-6 gap-y-2 py-3',
+		'-mx-3 flex gap-x-6 gap-y-2 px-3 py-3 transition-colors duration-700',
+		aimed && 'bg-warning/15',
 		wide ? 'flex-col' : small ? 'items-start' : 'flex-col sm:flex-row sm:items-start'
 	)}
 	data-testid="setting-row"

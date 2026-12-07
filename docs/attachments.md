@@ -166,7 +166,7 @@ arguments for `whisper-cli`; without the module, set the command
 yourself: it gets the recording's path as `{file}` and prints the words.
 
 The panel asks the session's own machine when it can, else any connected
-one that can; Settings › Composer › Dictation names one for good. The
+one that can; Settings › Composer names one for good, for this device. The
 microphone needs the panel opened over https (or on localhost), and the
 browser asks once for it.
 

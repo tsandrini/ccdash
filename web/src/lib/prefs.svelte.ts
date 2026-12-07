@@ -18,12 +18,10 @@ const SCHEME_KEY = 'ccdash.scheme';
 const WALL_HOST_KEY = 'ccdash.wallhost';
 const PALETTE_KEY = 'ccdash.palette';
 const SIDEBAR_KEY = 'ccdash.sidebar';
-const GRID_KEY = 'ccdash.grid';
 const CODE_WRAP_KEY = 'ccdash.codewrap';
 const DRAFT_KEY = 'ccdash.draft.';
 const EDIT_HOST_KEY = 'ccdash.edithost';
 const START_KEY = 'ccdash.start';
-const GRAPH_KEY = 'ccdash.graph';
 const REPORT_SIZE_KEY = 'ccdash.reportsize';
 const TEXT_SIZE_KEY = 'ccdash.textsize';
 const FORMAT_BAR_KEY = 'ccdash.formatbar';
@@ -116,14 +114,6 @@ export type GraphLook = {
 	physics: GraphPhysics;
 };
 
-export const DEFAULT_GRAPH: GraphLook = {
-	view: '2d',
-	colour: 'kind',
-	size: 'recalls',
-	layout: 'force',
-	physics: { repulsion: 40, distance: 30, gravity: 0.05 }
-};
-
 /** The wallpaper colours in use: kept, so the theme is there before the
  * hub answers and when no machine reports. */
 export type Followed = { host: string; palette: Palette };
@@ -158,8 +148,6 @@ class Prefs {
 	/** The full sidebar on wide screens; off, a rail of icons (a narrow
 	 * vertical monitor). */
 	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
-	/** A light grid behind the project pages. */
-	grid = $state<boolean>(browser && localStorage.getItem(GRID_KEY) === 'on');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
 	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');
 	/** The machine whose editor "Edit in the editor" opens; empty picks the
@@ -172,7 +160,6 @@ class Prefs {
 		effort: '',
 		...load<Partial<StartChoice>>(START_KEY, {})
 	});
-	graph = $state<GraphLook>({ ...DEFAULT_GRAPH, ...load<Partial<GraphLook>>(GRAPH_KEY, {}) });
 	/** Reports in the panel's frame have no storage of their own (an opaque
 	 * origin), so the pick made in one report is kept here for all. */
 	reportSize = $state<ReportSize>(
@@ -279,11 +266,6 @@ class Prefs {
 		localStorage.setItem(SIDEBAR_KEY, on ? 'on' : 'off');
 	}
 
-	setGrid(on: boolean) {
-		this.grid = on;
-		localStorage.setItem(GRID_KEY, on ? 'on' : 'off');
-	}
-
 	setCodeWrap(on: boolean) {
 		this.codeWrap = on;
 		localStorage.setItem(CODE_WRAP_KEY, on ? 'on' : 'off');
@@ -376,9 +358,37 @@ class Prefs {
 		return browser && !matchMedia('(pointer: coarse)').matches;
 	}
 
+	/** A light grid behind the project pages. */
+	get grid(): boolean {
+		return shared.get<boolean>('appearance.grid');
+	}
+
+	setGrid(on: boolean) {
+		void shared.set('appearance.grid', on);
+	}
+
+	/** How the note graph is drawn. */
+	get graph(): GraphLook {
+		return {
+			view: shared.get<GraphLook['view']>('graph.view'),
+			colour: shared.get<GraphColour>('graph.colour'),
+			size: shared.get<GraphSize>('graph.size'),
+			layout: shared.get<GraphLayout>('graph.layout'),
+			physics: shared.get<GraphPhysics>('graph.physics')
+		};
+	}
+
+	/** The graph's display back to its defaults, in the view it is in. */
+	resetGraph() {
+		for (const key of ['graph.colour', 'graph.size', 'graph.layout', 'graph.physics'])
+			void shared.reset(key);
+	}
+
 	setGraph(changes: Partial<GraphLook>) {
-		this.graph = { ...this.graph, ...changes };
-		localStorage.setItem(GRAPH_KEY, JSON.stringify(this.graph));
+		const { physics, ...rest } = changes;
+		for (const [field, value] of Object.entries(rest)) void shared.set(`graph.${field}`, value);
+		// NOTE: the sliders change it many times in a second
+		if (physics) shared.setSoon('graph.physics', physics);
 	}
 
 	setStart(choice: StartChoice) {

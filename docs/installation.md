@@ -164,7 +164,7 @@ sudo -u ccdash ccdash url --hub --config /etc/ccdash/hub.toml --qr
 ```
 
 Scan the code: the link pairs the phone with a token of its own (good for
-an hour). Then Settings › Devices turns push on. More:
+an hour). Then Settings › Notifications turns push on. More:
 [prompts and notifications](prompts-and-notifications.md).
 
 ## 7. Optional features

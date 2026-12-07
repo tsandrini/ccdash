@@ -77,10 +77,21 @@ What is decided once and then the same everywhere:
   (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
   draws it. The panel reads it with `shared.get(key)`.
 - **Settings are drawn with the kit** (`components/settings/kit/`): a
-  `SettingsGroup` of `SettingRow`s, the control from the setting's kind
-  (`SettingControl`: a switch, a few choices, a text, a list), a row's
-  own editor for what is richer. A group says where its values live
-  (every device, or this one). No hand-made label and checkbox.
+  `SettingsGroup` of rows, saying where its values live (every device,
+  this device, or set in a file). A shared setting is a `SharedSetting`
+  (its control from its kind: a switch, a few choices, a text, a list; a
+  row's own editor for what is richer); a device's is a `DeviceRow`,
+  whose words are in `DEVICE_SETTINGS` (`lib/settings.ts`); what a file
+  says is a plain `SettingRow`. No hand-made label and checkbox. A row
+  with an `id` can be linked to (`/settings/<section>#<id>`), and a
+  setting listed in `lib/settings-index.ts` is found by the Settings
+  search and the palette: a new row goes in there too.
+- **What opens over the page animates as the primitives say**: 100 ms of
+  fade, 200 for a sheet, nothing with reduced motion. bits-ui marks state
+  with `data-state` and `data-orientation`; the primitives are written
+  for `data-open`, `data-checked`, `data-horizontal` and the like, which
+  `routes/layout.css` maps (`@custom-variant`). A new primitive styled on
+  another such attribute needs its line there, or its state never shows.
 - **A session's side pane** takes a new kind of tab as an entry in
   `PANE_TABS` (`lib/pane.svelte.ts`) and a component; the chat opens it
   with `pane.show`. Each tab keeps a target of its own.

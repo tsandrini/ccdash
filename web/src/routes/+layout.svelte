@@ -71,7 +71,7 @@
 			pwa.syncSubscription();
 		}
 		if (link.session) goto(`/sessions/${link.session}`);
-		else if (link.pair) goto('/settings');
+		else if (link.pair) goto('/settings/devices');
 	}
 
 	// NOTE: before the pages mount: their first fetch must carry a pairing link's token
@@ -196,7 +196,7 @@
 						data-testid="settings-differing-hint"
 					>
 						Some settings are shared between your devices now, and this device had its own.
-						<a class="underline" href="/settings/composer">Pick which to keep</a>
+						<a class="underline" href="/settings">Pick which to keep</a>
 					</p>
 				{/if}
 				{@render children()}
