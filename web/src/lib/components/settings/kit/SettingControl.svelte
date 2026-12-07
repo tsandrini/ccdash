@@ -1,6 +1,7 @@
 <script lang="ts">
-	// The control of a setting, drawn from its kind: a switch, a few
-	// choices as buttons, one line of text, a longer text or a list. A
+	// The control of a setting, drawn from its kind: a switch, a number
+	// with its unit, a few choices as buttons, one line of text, a longer
+	// text or a list. A
 	// change is given at once, but for what is written in several strokes
 	// (a text, a list), which is given on Save.
 	import type { SettingKind } from '#lib/api/types.js';
@@ -45,6 +46,27 @@
 			>
 		{/each}
 	</div>
+{:else if kind.type === 'number'}
+	<span class="flex items-center gap-2 sm:justify-end">
+		<Input
+			type="number"
+			value={String(value ?? '')}
+			{disabled}
+			min={kind.min}
+			max={kind.max}
+			step="1"
+			inputmode="numeric"
+			aria-label="{label}, in {kind.unit}"
+			class="h-8 w-24 text-right tabular-nums"
+			onchange={(e) => {
+				const n = Number(e.currentTarget.value);
+				// NOTE: a field left empty or with letters goes back to what the setting is
+				if (e.currentTarget.value.trim() && Number.isFinite(n)) onchange(Math.round(n));
+				else e.currentTarget.value = String(value ?? '');
+			}}
+		/>
+		<span class="text-sm text-muted-foreground">{kind.unit}</span>
+	</span>
 {:else if kind.type === 'text' && !kind.multiline}
 	<Input
 		value={String(value ?? '')}

@@ -89,8 +89,8 @@ an outage catches up at its first prompt after the link returns.
 ## 5. Lifecycle
 
 A daily pass marks memories stale when they were not verified for 90 days
-or not recalled for 60 (`knowledge.stale_unverified_days`,
-`knowledge.stale_unrecalled_days`; `knowledge.reflect = false` turns it
+or not recalled for 60 (Settings › Knowledge sets both;
+`knowledge.reflect = false` in the hub's file turns it
 off). Stale notes stay searchable but are no longer injected; the Projects
 page lists them to verify, rewrite or archive. A note that `supersedes`
 another retires it.

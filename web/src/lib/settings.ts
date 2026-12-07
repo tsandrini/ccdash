@@ -6,6 +6,7 @@ export const SECTIONS = [
 	['composer', 'Composer'],
 	['appearance', 'Appearance'],
 	['notifications', 'Notifications'],
+	['knowledge', 'Knowledge'],
 	['devices', 'Devices'],
 	['deployment', 'Deployment']
 ] as const;

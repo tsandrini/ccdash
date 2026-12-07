@@ -52,15 +52,10 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 | `store.retention_days`, `.text_days`                                         | `0`, `0`                                    | days the history, and its texts alone, are kept; `0` is for good ([data](data.md#2-what-the-database-keeps))      |
 | `store.tool_output_bytes`                                                    | `8192`                                      | Bash output kept per call (0 keeps none)                                                                          |
 | `workspaces.dirs`                                                            | `[]`                                        | the workspaces: a path, `~/…` under each machine's home, or a relative path under each machine's `workspace.root` |
-| `notify.delay_secs`, `.focused_delay_secs`                                   | `15`, `120`                                 | how long a prompt waits before it notifies                                                                        |
-| `notify.permissions`, `.questions`, `.plans`, `.turns`                       | `true`                                      | what notifies                                                                                                     |
-| `notify.workspaces`                                                          | `[]` (all)                                  | only these workspaces notify                                                                                      |
 | `notify.web_url`                                                             | `http.public_url`                           | where notification taps lead                                                                                      |
 | `push.enabled`                                                               | `true`                                      | Web Push                                                                                                          |
 | `push.subject`, `.ttl_secs`, `.key_file`                                     | public URL, `3600`, state dir               | VAPID contact, message lifetime, key pair                                                                         |
 | `knowledge.reflect`                                                          | `true`                                      | the daily staleness pass                                                                                          |
-| `knowledge.stale_unverified_days`, `.stale_unrecalled_days`                  | `90`, `60`                                  | when memories turn stale                                                                                          |
-| `knowledge.worktrees`                                                        | `false`                                     | starting sessions are told to change repositories in worktrees ([worktrees](worktrees.md#1-making-one))           |
 | `sync.dir`                                                                   | `claude/` next to the database              | the synced files                                                                                                  |
 | `workspace.enable`                                                           | `false`                                     | the workspace sync (repositories under `sync.dir/workspace`)                                                      |
 | `worktrees.sync`                                                             | `false`                                     | worktrees travel between the machines ([worktrees](worktrees.md#8-between-machines))                              |
@@ -70,6 +65,15 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 | `attachments.max_image_mb`, `.max_audio_mb`, `.max_video_mb`, `.max_file_mb` | `25`, `50`, `300`, `50`                     | the largest file taken, by kind                                                                                   |
 | `attachments.quota_mb`, `.retention_days`                                    | `5120`, `30`                                | all attachments together; days until an unkept one is dropped (`0`: no bound)                                     |
 | `wake.via.<host>`                                                            | —                                           | where magic packets go for a machine on another network ([machines](machines.md#4-wake))                          |
+
+**Moved to the panel**: what notifies and after how long (`notify.permissions`,
+`.questions`, `.plans`, `.turns`, `.delay_secs`, `.focused_delay_secs`,
+`.workspaces`), when a memory turns stale (`knowledge.stale_unverified_days`,
+`.stale_unrecalled_days`) and `knowledge.worktrees` are shared settings now,
+under Settings › Notifications and Settings › Knowledge
+([panel](panel.md#8-settings)). A hub that finds one of them in its file
+takes the value over once, at its first start, says so in its log, and
+does not read the key again: take it out of the file then.
 
 ## 4. Collector keys
 

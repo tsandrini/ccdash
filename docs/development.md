@@ -79,13 +79,21 @@ What is decided once and then the same everywhere:
 - **Settings are drawn with the kit** (`components/settings/kit/`): a
   `SettingsGroup` of rows, saying where its values live (every device,
   this device, or set in a file). A shared setting is a `SharedSetting`
-  (its control from its kind: a switch, a few choices, a text, a list; a
-  row's own editor for what is richer); a device's is a `DeviceRow`,
-  whose words are in `DEVICE_SETTINGS` (`lib/settings.ts`); what a file
-  says is a plain `SettingRow`. No hand-made label and checkbox. A row
+  (its control from its kind: a switch, a number, a few choices, a text,
+  a list; a row's own editor for what is richer); a device's is a
+  `DeviceRow`, whose words are in `DEVICE_SETTINGS` (`lib/settings.ts`);
+  what a file says is a plain `SettingRow`. No hand-made label and
+  checkbox. A row shows its setting's identifier beside the name (`name`:
+  the key, or for what a file says the key in the file). A row
   with an `id` can be linked to (`/settings/<section>#<id>`), and a
   setting listed in `lib/settings-index.ts` is found by the Settings
   search and the palette: a new row goes in there too.
+- **A setting the hub itself acts on** is read in `Core::apply_settings`
+  (at the start and on every change), never from the database per event.
+  A key that moves out of a daemon's file into the shared settings is
+  added to `settings::seed_from_file`, so the value the file had is
+  taken over once; the new hub must be rolled out before the key leaves
+  the file.
 - **What opens over the page animates as the primitives say**: 100 ms of
   fade, 200 for a sheet, nothing with reduced motion. bits-ui marks state
   with `data-state` and `data-orientation`; the primitives are written

@@ -246,7 +246,7 @@ into `settings`:
 ```nix
 services.ccdash-hub.settings = {
   store.retention_days = 90;          # history kept
-  notify.turns = false;               # no "Finished" notifications
+  attachments.quota_mb = 2048;        # what the hub keeps of attachments
 };
 services.ccdash.settings = {
   procs.enable = false;               # no CPU and memory sampling

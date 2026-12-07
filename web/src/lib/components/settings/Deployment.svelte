@@ -70,29 +70,29 @@
 	</SettingRow>
 	<SettingRow
 		id="deployment.workspace"
+		name="workspace.enable"
 		label="Workspace sync"
 		help="The workspace root travels between the machines through the hub. What travels is set under Workspace › Configuration."
 		small
 	>
-		{#snippet note()}<code class="font-mono">workspace.enable</code>{/snippet}
 		{@render onOff(features?.workspace)}
 	</SettingRow>
 	<SettingRow
 		id="deployment.worktree_sync"
+		name="worktrees.sync"
 		label="Worktrees travel"
 		help="The worktrees of sessions travel with the workspace."
 		small
 	>
-		{#snippet note()}<code class="font-mono">worktrees.sync</code>{/snippet}
 		{@render onOff(features?.worktree_sync)}
 	</SettingRow>
 	<SettingRow
 		id="deployment.attachments"
+		name="attachments.enable"
 		label="Attachments"
 		help="Photos and files go with a prompt."
 		small
 	>
-		{#snippet note()}<code class="font-mono">attachments.enable</code>{/snippet}
 		{@render onOff(features?.attachments)}
 	</SettingRow>
 </SettingsGroup>
@@ -110,20 +110,20 @@
 			<div class="divide-y">
 				<SettingRow
 					id="deployment.retention"
+					name="store.retention_days"
 					label="History is kept"
 					help="Everything a session leaves: its events, numbers and texts."
 					small
 				>
-					{#snippet note()}<code class="font-mono">store.retention_days</code>{/snippet}
 					<span class="text-sm">{age(k.retention_days)}</span>
 				</SettingRow>
 				<SettingRow
 					id="deployment.text_days"
+					name="store.text_days"
 					label="The texts are kept"
 					help="Prompts, replies and tool output. Past this age a session keeps its numbers for History and Analytics."
 					small
 				>
-					{#snippet note()}<code class="font-mono">store.text_days</code>{/snippet}
 					<span class="text-sm">
 						{k.text_days && (!k.retention_days || k.text_days < k.retention_days)
 							? `${k.text_days} days`
@@ -215,16 +215,16 @@
 			</div>
 			<ul class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
 				{#each DOES as [feature, name, key] (feature)}
-					<li
-						class="flex items-center gap-1.5 {h.features[feature] ? '' : 'text-muted-foreground'}"
-						title={key}
-					>
+					<li class="flex items-start gap-1.5 {h.features[feature] ? '' : 'text-muted-foreground'}">
 						{#if h.features[feature]}
-							<CheckIcon class="size-3.5 shrink-0 text-your-turn" aria-label="on" />
+							<CheckIcon class="mt-0.5 size-3.5 shrink-0 text-your-turn" aria-label="on" />
 						{:else}
-							<MinusIcon class="size-3.5 shrink-0" aria-label="off" />
+							<MinusIcon class="mt-0.5 size-3.5 shrink-0" aria-label="off" />
 						{/if}
-						{name}
+						<span class="min-w-0">
+							{name}
+							<span class="font-mono text-[0.7rem] text-muted-foreground">{key}</span>
+						</span>
 					</li>
 				{/each}
 			</ul>

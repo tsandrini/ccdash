@@ -12,6 +12,7 @@
 	import Composer from '#lib/components/settings/Composer.svelte';
 	import Deployment from '#lib/components/settings/Deployment.svelte';
 	import Devices from '#lib/components/settings/Devices.svelte';
+	import Knowledge from '#lib/components/settings/Knowledge.svelte';
 	import Notifications from '#lib/components/settings/Notifications.svelte';
 	import Where from '#lib/components/settings/kit/Where.svelte';
 	import { searchWords } from '#lib/match.js';
@@ -23,6 +24,7 @@
 		composer: Composer,
 		appearance: Appearance,
 		notifications: Notifications,
+		knowledge: Knowledge,
 		devices: Devices,
 		deployment: Deployment
 	};

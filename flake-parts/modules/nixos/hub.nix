@@ -166,7 +166,7 @@ in
         {
           workspaces.dirs = [ "~/code/work" ];
           store.text_days = 365;
-          notify.workspaces = [ "work" ];
+          reports.max_mb = 32;
         }
       '';
       description = ''

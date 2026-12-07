@@ -1907,7 +1907,11 @@ updated_by: string | null, };
  * What kind of value a setting holds: how it is checked here and which
  * control the panel draws for it.
  */
-export type SettingKind = { "type": "switch" } | { "type": "choice", options: Array<SettingChoice>, } | { "type": "text", max: number, multiline: boolean, code: boolean, } | { "type": "list", max_items: number, max: number, } | { "type": "custom", editor: string, };
+export type SettingKind = { "type": "switch" } | { "type": "number", min: number, max: number, 
+/**
+ * What it counts, for the panel ("seconds").
+ */
+unit: string, } | { "type": "choice", options: Array<SettingChoice>, } | { "type": "text", max: number, multiline: boolean, code: boolean, } | { "type": "list", max_items: number, max: number, } | { "type": "custom", editor: string, };
 
 /**
  * What a setting is set at, the most general first.

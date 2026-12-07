@@ -654,6 +654,8 @@ struct Link {
 /// Notification candidates for the notifier task.
 pub struct Notes {
     pub composer: Composer,
+    /// How long a note waits; shared with the task that publishes them.
+    pub delays: crate::notify::Delays,
     pub tx: watch::Sender<Vec<Note>>,
 }
 
@@ -800,6 +802,7 @@ impl Hub {
         for name in names {
             core.refresh_wake(&name);
         }
+        core.apply_settings();
         tokio::spawn(run(core, rx));
         Self { tx, updates }
     }
@@ -1441,6 +1444,7 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::Queued { host, call, at } => core.knowledge_call(&host, None, call, at),
             Cmd::NotesChanged { notes } => core.notes_changed(notes),
             Cmd::SettingsChanged => {
+                core.apply_settings();
                 let _ = core.updates.send(Update::Settings);
             }
             Cmd::NotesResync { workspace } => core.notes_resync(workspace),
@@ -2667,6 +2671,47 @@ impl Core {
         for workspace in names {
             let _ = self.updates.send(Update::Notes { workspace });
         }
+    }
+
+    /// Takes the shared settings the hub itself acts on (what notifies and
+    /// after how long, when a memory turns stale, whether sessions are told
+    /// about worktrees) from the database: at the start, and whenever one
+    /// was changed in the panel.
+    fn apply_settings(&mut self) {
+        use crate::settings::get;
+        let Some(conn) = &self.reader else {
+            return;
+        };
+        let read = || -> Result<_> {
+            Ok((
+                [
+                    get::<bool>(conn, "notify.permissions")?,
+                    get::<bool>(conn, "notify.questions")?,
+                    get::<bool>(conn, "notify.plans")?,
+                    get::<bool>(conn, "notify.turns")?,
+                ],
+                get::<Vec<String>>(conn, "notify.workspaces")?,
+                get::<u64>(conn, "notify.delay_secs")?,
+                get::<u64>(conn, "notify.focused_delay_secs")?,
+                get::<u32>(conn, "knowledge.stale_unverified_days")?,
+                get::<u32>(conn, "knowledge.stale_unrecalled_days")?,
+                get::<bool>(conn, "knowledge.worktrees")?,
+            ))
+        };
+        let (kinds, workspaces, delay, focused, unverified, unrecalled, worktrees) = match read() {
+            Ok(read) => read,
+            Err(e) => {
+                warn!("the shared settings could not be read: {e:#}");
+                return;
+            }
+        };
+        if let Some(notes) = &mut self.notes {
+            notes.composer.prefer(kinds, workspaces);
+            notes.delays.set(delay, focused);
+        }
+        self.knowledge.stale_unverified_days = unverified;
+        self.knowledge.stale_unrecalled_days = unrecalled;
+        self.knowledge.worktrees = worktrees;
     }
 
     /// Runs the lifecycle pass and resends the caches it changed.
@@ -5671,6 +5716,69 @@ mod tests {
         let offline = hub.reply(sleeper, "hello").await.unwrap().unwrap_err();
         assert!(offline.contains("not connected"), "{offline}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_setting_changed_in_the_panel_is_acted_on_without_a_restart() {
+        use crate::settings::{self, Scope};
+
+        /// Whether a starting session is told to work in worktrees.
+        async fn told(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, want: u64) -> bool {
+            hub.send(Cmd::Call {
+                host: "navi".into(),
+                id: want,
+                call: Call::Inject {
+                    who: Who {
+                        session: Some(SESSION.to_owned()),
+                        pid: None,
+                        cwd: Some("/w".to_owned()),
+                    },
+                    what: Injection::SessionStart,
+                },
+            })
+            .await
+            .unwrap();
+            match next(
+                rx,
+                |m| matches!(m, ToCollector::Result { id, .. } if *id == want),
+            )
+            .await
+            {
+                ToCollector::Result {
+                    result: Ok(Reply::Context(text)),
+                    ..
+                } => text.is_some_and(|text| text.contains("### Worktrees (ccdash)")),
+                other => panic!("{other:?}"),
+            }
+        }
+        const SESSION: &str = "eeee1111-0000-4000-8000-000000000000";
+
+        let (hub, mut rx, dir) = hub_on_navi("settings-live").await;
+        let mut env = envelope(
+            Source::Hook,
+            None,
+            json!({"session_id": SESSION, "cwd": "/w", "hook_event_name": "SessionStart",
+                "source": "startup"}),
+        );
+        env.project = Some("p".to_owned());
+        hub.send(Cmd::Input("navi".into(), Input::Envelope(env)))
+            .await
+            .unwrap();
+        assert!(!told(&hub, &mut rx, 1).await, "off by default");
+
+        // what the API does on a write: the row, then the word to the core
+        let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+        let (key, everywhere) = ("knowledge.worktrees", Scope::everywhere());
+        settings::set(&conn, key, &everywhere, json!(true), None, 1)
+            .unwrap()
+            .unwrap();
+        hub.settings_changed().await.unwrap();
+        assert!(told(&hub, &mut rx, 2).await);
+
+        settings::unset(&conn, key, &everywhere).unwrap().unwrap();
+        hub.settings_changed().await.unwrap();
+        assert!(!told(&hub, &mut rx, 3).await, "reset in the panel");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

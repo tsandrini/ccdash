@@ -500,8 +500,15 @@ The sections:
 - **Appearance**: this screen's theme, colours, size and whether code
   wraps. Shared: the grid behind the project pages and how the knowledge
   graph is drawn (the same choices as under Display on the graph itself).
-- **Notifications**: push on this device, the kinds it is notified about,
-  a test, and every device the hub sends to with how the last one went.
+- **Notifications**: what notifies at all and after how long, shared
+  (permission prompts, questions, plans, finished turns; the wait before
+  a notification, and the longer one while the session's window has
+  focus; which workspaces notify). Then this device: push, the kinds it
+  wants of those, a test; and every device the hub sends to with how the
+  last one went.
+- **Knowledge**: whether every starting session is told to work in
+  worktrees, and after how many days a memory nobody verified or
+  recalled turns stale.
 - **Devices**: this device's token and the panel as an app, a link that
   pairs one more device, and every paired device, renamed and revoked.
 - **Deployment**: read-only. What the hub does and keeps (history and the
@@ -512,6 +519,11 @@ The sections:
 **Find a setting**, beside the sections, searches all of them by name and
 by what a setting does, in any order of words; a result opens its section
 with the row marked. The palette (`Ctrl K`) finds settings the same way.
+
+Beside a setting's name stands its **identifier** (`composer.vim`,
+`notify.turns`; for what a file sets, the key in the file:
+`store.retention_days`). A click copies it, and the search finds a
+setting by it.
 
 A setting that is not at its default has **Reset** beside its name. What
 is written in several strokes (the vimrc, the quick replies, the

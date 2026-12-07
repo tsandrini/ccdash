@@ -8,6 +8,10 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -139,6 +143,16 @@ impl Composer {
             web_url: web_url.trim_end_matches('/').to_owned(),
             started_at,
         }
+    }
+
+    /// What notifies, as the shared settings say now.
+    pub fn prefer(&mut self, kinds: [bool; 4], workspaces: Vec<String>) {
+        let [permissions, questions, plans, turns] = kinds;
+        self.cfg.permissions = permissions;
+        self.cfg.questions = questions;
+        self.cfg.plans = plans;
+        self.cfg.turns = turns;
+        self.cfg.workspaces = workspaces;
     }
 
     /// Candidates for every open ask and finished turn; `keys` maps ask ids
@@ -340,19 +354,31 @@ pub trait Sink: Send + 'static {
     fn delete(&self, seq: &str) -> impl Future<Output = Result<()>> + Send;
 }
 
-/// How long a note waits before it shows, in seconds.
-#[derive(Debug, Clone, Copy)]
+/// How long a note waits before it shows, in seconds: shared with whoever
+/// changes it while the notes are being published.
+#[derive(Debug, Clone)]
 pub struct Delays {
-    pub normal: u64,
-    pub focused: u64,
+    normal: Arc<AtomicU64>,
+    focused: Arc<AtomicU64>,
 }
 
-impl From<&Notify> for Delays {
-    fn from(cfg: &Notify) -> Self {
+impl Delays {
+    pub fn new(normal: u64, focused: u64) -> Self {
         Self {
-            normal: cfg.delay_secs,
-            focused: cfg.focused_delay_secs,
+            normal: Arc::new(AtomicU64::new(normal)),
+            focused: Arc::new(AtomicU64::new(focused)),
         }
+    }
+
+    /// The waits from now on; a note already waiting is measured anew.
+    pub fn set(&self, normal: u64, focused: u64) {
+        self.normal.store(normal, Ordering::Relaxed);
+        self.focused.store(focused, Ordering::Relaxed);
+    }
+
+    fn of(&self, focused: bool) -> u64 {
+        let wait = if focused { &self.focused } else { &self.normal };
+        wait.load(Ordering::Relaxed)
     }
 }
 
@@ -379,11 +405,7 @@ pub async fn run<S: Sink>(delays: Delays, mut rx: watch::Receiver<Vec<Note>>, si
             if shown.contains(&note.seq) {
                 continue;
             }
-            let wait = if note.focused {
-                delays.focused
-            } else {
-                delays.normal
-            };
+            let wait = delays.of(note.focused);
             let due = note.opened_at + 1000 * i64::try_from(wait).unwrap_or(i64::MAX / 2000);
             if due <= now {
                 shown.insert(note.seq.clone());
@@ -421,6 +443,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_waits_can_change_while_notes_are_published() {
+        let delays = Delays::new(15, 120);
+        let held = delays.clone();
+        assert_eq!((held.of(false), held.of(true)), (15, 120));
+        delays.set(0, 30);
+        assert_eq!((held.of(false), held.of(true)), (0, 30));
+    }
     use crate::{
         model::{Choice, Question},
         state::Effects,
@@ -535,6 +566,13 @@ mod tests {
             0,
         );
         assert!(quiet.notes(&st, &keys, 3_000).is_empty());
+
+        // Turned off in the panel while the hub runs, and on again.
+        let mut live = composer();
+        live.prefer([false, true, true, true], Vec::new());
+        assert!(live.notes(&st, &keys, 3_000).is_empty());
+        live.prefer([true; 4], Vec::new());
+        assert_eq!(live.notes(&st, &keys, 3_000).len(), 1);
     }
 
     #[test]
@@ -615,6 +653,15 @@ mod tests {
             0,
         );
         assert!(elsewhere.notes(&st, &HashMap::new(), 5_000).is_empty());
+
+        // The same, set in the panel while the hub runs.
+        let mut live = composer();
+        live.prefer([true, true, true, false], Vec::new());
+        assert!(live.notes(&st, &HashMap::new(), 5_000).is_empty());
+        live.prefer([true; 4], vec!["work".into()]);
+        assert!(live.notes(&st, &HashMap::new(), 5_000).is_empty());
+        live.prefer([true; 4], Vec::new());
+        assert_eq!(live.notes(&st, &HashMap::new(), 5_000).len(), 1);
     }
 
     #[test]

@@ -62,6 +62,19 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         );
     }
     let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
+    // What moved out of the file into the shared settings is taken over once.
+    let (notify_file, knowledge_file) = (cfg.notify.clone(), cfg.knowledge.clone());
+    let taken = store
+        .exec(move |conn| {
+            crate::settings::seed_from_file(conn, &notify_file, &knowledge_file, now_ms())
+        })
+        .await??;
+    for key in taken {
+        info!(
+            "{key}: its value in the configuration file is a shared setting now, changed in \
+            the panel; the file's key is no longer read"
+        );
+    }
     let token = Arc::new(http::load_token(&cfg)?);
     let public_url = cfg.public_url();
     let push = cfg
@@ -80,11 +93,14 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
             .clone()
             .unwrap_or_else(|| public_url.clone());
         let (tx, rx) = watch::channel(Vec::new());
-        let delays = Delays::from(&cfg.notify);
+        // NOTE: what notifies and after how long are shared settings: the core sets both
+        // from them at its start and whenever one changes
+        let delays = Delays::new(cfg.notify.delay_secs, cfg.notify.focused_delay_secs);
         info!("web push on, linking to {web_url}");
-        tokio::spawn(notify::run(delays, rx, push.clone()));
+        tokio::spawn(notify::run(delays.clone(), rx, push.clone()));
         Notes {
             composer: Composer::new(cfg.notify.clone(), web_url, now_ms()),
+            delays,
             tx,
         }
     });

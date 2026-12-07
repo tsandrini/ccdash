@@ -1,7 +1,8 @@
 <script lang="ts">
-	// Settings › Notifications: push on this device, what it is notified
-	// about, and every device the hub sends to with how the last one went.
-	// Whether a kind notifies at all is the hub's configuration.
+	// Settings › Notifications: what notifies at all and after how long
+	// (shared: the hub decides it once for every device), push on this
+	// device and the kinds it wants of those, and every device the hub
+	// sends to with how the last one went.
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchPush,
@@ -21,6 +22,7 @@
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingRow from './kit/SettingRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
+	import SharedSetting from './kit/SharedSetting.svelte';
 
 	let devices = $state<Devices | null>(null);
 	let push = $state<PushInfo | null>(null);
@@ -125,6 +127,19 @@
 		devices?.tokens.find((t) => t.id === tokenId)?.label ?? null;
 </script>
 
+<SettingsGroup title="What notifies" where="shared">
+	{#snippet description()}
+		What the hub sends at all, to any device. Each device then picks its kinds below.
+	{/snippet}
+	<SharedSetting key="notify.permissions" />
+	<SharedSetting key="notify.questions" />
+	<SharedSetting key="notify.plans" />
+	<SharedSetting key="notify.turns" />
+	<SharedSetting key="notify.delay_secs" />
+	<SharedSetting key="notify.focused_delay_secs" />
+	<SharedSetting key="notify.workspaces" />
+</SettingsGroup>
+
 <SettingsGroup title="This device" where="device">
 	<DeviceRow key="device.push">
 		{#snippet note()}
@@ -152,7 +167,7 @@
 	{#if sub && mine}
 		<DeviceRow key="device.push_kinds" wide>
 			{#snippet note()}
-				A kind the hub's configuration turns off never notifies.
+				A kind turned off under What notifies reaches no device.
 			{/snippet}
 			<div class="grid gap-x-6 gap-y-3 sm:grid-cols-2">
 				{#each ['sessions', 'workspace'] as const as group (group)}

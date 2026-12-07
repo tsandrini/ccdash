@@ -34,6 +34,7 @@
 
 <SettingRow
 	id={key}
+	name={key}
 	label={def.label}
 	help={def.help}
 	wide={under}

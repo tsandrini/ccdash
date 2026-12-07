@@ -275,6 +275,87 @@ pub fn all() -> Vec<Definition> {
             ]),
         )
         .with_default(json!(2576)),
+        // --- Notifications: what reaches a device at all. Each device then picks its kinds.
+        setting(
+            "notify.permissions",
+            "Permission prompts notify",
+            "",
+            Kind::Switch,
+        )
+        .with_default(json!(true)),
+        setting("notify.questions", "Questions notify", "", Kind::Switch)
+            .with_default(json!(true)),
+        setting("notify.plans", "Plans to approve notify", "", Kind::Switch)
+            .with_default(json!(true)),
+        setting(
+            "notify.turns",
+            "Finished turns notify",
+            "Of interactive sessions and of sessions started from the panel.",
+            Kind::Switch,
+        )
+        .with_default(json!(true)),
+        setting(
+            "notify.delay_secs",
+            "Wait before notifying",
+            "So a prompt answered at the desk in the meantime never notifies.",
+            Kind::Number {
+                min: 0,
+                max: 3600,
+                unit: "seconds".into(),
+            },
+        )
+        .with_default(json!(15)),
+        setting(
+            "notify.focused_delay_secs",
+            "Wait while the session's window has focus",
+            "",
+            Kind::Number {
+                min: 0,
+                max: 3600,
+                unit: "seconds".into(),
+            },
+        )
+        .with_default(json!(120)),
+        setting(
+            "notify.workspaces",
+            "Only these workspaces notify",
+            "By name; with none listed, every session notifies.",
+            Kind::List {
+                max_items: 50,
+                max: 100,
+            },
+        )
+        .with_default(json!([])),
+        // --- Knowledge: the memories, issues and documents of the workspaces.
+        setting(
+            "knowledge.worktrees",
+            "Tell every starting session to work in worktrees",
+            "A session is told at its start to change a repository in a worktree of its own.",
+            Kind::Switch,
+        )
+        .with_default(json!(false)),
+        setting(
+            "knowledge.stale_unverified_days",
+            "A memory nobody verified turns stale after",
+            "",
+            Kind::Number {
+                min: 1,
+                max: 3650,
+                unit: "days".into(),
+            },
+        )
+        .with_default(json!(90)),
+        setting(
+            "knowledge.stale_unrecalled_days",
+            "A memory nobody recalled turns stale after",
+            "",
+            Kind::Number {
+                min: 1,
+                max: 3650,
+                unit: "days".into(),
+            },
+        )
+        .with_default(json!(60)),
         // --- Appearance: what looks the same wherever it is looked at.
         setting(
             "appearance.grid",

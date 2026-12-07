@@ -23,7 +23,9 @@ const SHARED_IN: Record<string, Section> = {
 	composer: 'composer',
 	attachments: 'composer',
 	appearance: 'appearance',
-	graph: 'appearance'
+	graph: 'appearance',
+	notify: 'notifications',
+	knowledge: 'knowledge'
 };
 /** Shared settings set where they are used, with no row in Settings. */
 const ELSEWHERE = new Set(['graph.physics']);

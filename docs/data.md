@@ -65,7 +65,9 @@ seconds apart.
 Claims end with their session or their deadline; revoked device tokens go
 after a while. Not pruned: `notes`, `links`, `notes_fts` (knowledge),
 `settings` (the shared settings: a row per setting that is not at its
-default, with when and from which device it was set), live device tokens
+default, with when and from which device it was set; and a `seeded` row
+per key that moved out of the hub's file, so its value there is taken
+over once only), live device tokens
 and their push subscriptions, `sync_files`,
 `sync_history`, `sync_conflicts`, `sync_growth` (state sync),
 `workspace_units`, `workspace_refs`, `workspace_conflicts`,

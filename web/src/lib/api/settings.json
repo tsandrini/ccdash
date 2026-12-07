@@ -237,6 +237,150 @@
 			"section": "attachments"
 		},
 		{
+			"default": true,
+			"help": "",
+			"key": "notify.permissions",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Permission prompts notify",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": true,
+			"help": "",
+			"key": "notify.questions",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Questions notify",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": true,
+			"help": "",
+			"key": "notify.plans",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Plans to approve notify",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": true,
+			"help": "Of interactive sessions and of sessions started from the panel.",
+			"key": "notify.turns",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Finished turns notify",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": 15,
+			"help": "So a prompt answered at the desk in the meantime never notifies.",
+			"key": "notify.delay_secs",
+			"kind": {
+				"max": 3600,
+				"min": 0,
+				"type": "number",
+				"unit": "seconds"
+			},
+			"label": "Wait before notifying",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": 120,
+			"help": "",
+			"key": "notify.focused_delay_secs",
+			"kind": {
+				"max": 3600,
+				"min": 0,
+				"type": "number",
+				"unit": "seconds"
+			},
+			"label": "Wait while the session's window has focus",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": [],
+			"help": "By name; with none listed, every session notifies.",
+			"key": "notify.workspaces",
+			"kind": {
+				"max": 100,
+				"max_items": 50,
+				"type": "list"
+			},
+			"label": "Only these workspaces notify",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify"
+		},
+		{
+			"default": false,
+			"help": "A session is told at its start to change a repository in a worktree of its own.",
+			"key": "knowledge.worktrees",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Tell every starting session to work in worktrees",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "knowledge"
+		},
+		{
+			"default": 90,
+			"help": "",
+			"key": "knowledge.stale_unverified_days",
+			"kind": {
+				"max": 3650,
+				"min": 1,
+				"type": "number",
+				"unit": "days"
+			},
+			"label": "A memory nobody verified turns stale after",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "knowledge"
+		},
+		{
+			"default": 60,
+			"help": "",
+			"key": "knowledge.stale_unrecalled_days",
+			"kind": {
+				"max": 3650,
+				"min": 1,
+				"type": "number",
+				"unit": "days"
+			},
+			"label": "A memory nobody recalled turns stale after",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "knowledge"
+		},
+		{
 			"default": false,
 			"help": "",
 			"key": "appearance.grid",

@@ -53,8 +53,8 @@ worktree as in a fresh clone.
 Add `.claude/worktrees/` to your global git ignore so the base checkout
 does not list the worktrees as untracked.
 
-To have every starting session told to work this way, set
-`knowledge.worktrees = true` on the hub.
+To have every starting session told to work this way, turn it on under
+Settings › Knowledge.
 
 ## 2. Removing one
 
@@ -270,13 +270,12 @@ the same files. ccdash treats them as the same place:
 
 ## 7. Configuration
 
-| Key                                   | Default | Meaning                                          |
-| ------------------------------------- | ------- | ------------------------------------------------ |
-| `worktrees.enable` (collector)        | `true`  | report this machine's worktrees                  |
-| `worktrees.interval_secs` (collector) | `30`    | how often the repositories are asked             |
-| `worktrees.sync` (collector)          | `false` | this machine's worktrees travel, see section 8   |
-| `worktrees.sync` (hub)                | `false` | worktrees travel between the machines            |
-| `knowledge.worktrees` (hub)           | `false` | tell every starting session to work in worktrees |
+| Key                                   | Default | Meaning                                        |
+| ------------------------------------- | ------- | ---------------------------------------------- |
+| `worktrees.enable` (collector)        | `true`  | report this machine's worktrees                |
+| `worktrees.interval_secs` (collector) | `30`    | how often the repositories are asked           |
+| `worktrees.sync` (collector)          | `false` | this machine's worktrees travel, see section 8 |
+| `worktrees.sync` (hub)                | `false` | worktrees travel between the machines          |
 
 A repository that has no worktree costs one directory read per round; git
 runs only where worktrees exist. Sizes are measured at most every ten

@@ -5,7 +5,7 @@
 	// switch). A changed setting offers its default back.
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { cn } from '#lib/utils.js';
+	import { cn, copyText } from '#lib/utils.js';
 	import Where from './Where.svelte';
 
 	let {
@@ -18,6 +18,7 @@
 		onreset,
 		error = '',
 		id,
+		name,
 		note,
 		children
 	}: {
@@ -36,11 +37,21 @@
 		error?: string;
 		/** Names the row for tests and for a link to it (`#<id>`). */
 		id?: string;
+		/** The setting's identifier, shown beside its name: its key in the
+		 * settings, or the key in a daemon's file. A click copies it. */
+		name?: string;
 		/** More words under the help: what a sentence cannot hold. */
 		note?: Snippet;
 		/** The control. */
 		children: Snippet;
 	} = $props();
+
+	let copied = $state(false);
+	async function copyName() {
+		if (!name) return;
+		copied = (await copyText(name)) === true;
+		setTimeout(() => (copied = false), 1200);
+	}
 
 	/** The address points at this row: it is brought into view and marked. */
 	const aimed = $derived(Boolean(id) && page.url.hash === `#${id}`);
@@ -64,6 +75,15 @@
 	<div class="min-w-0 flex-1">
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
 			<span class="text-sm font-medium">{label}</span>
+			{#if name}
+				<button
+					type="button"
+					class="max-w-full rounded font-mono text-[0.7rem] break-all text-muted-foreground hover:text-foreground"
+					title="Its identifier: click to copy"
+					data-testid="setting-name"
+					onclick={copyName}>{copied ? 'copied' : name}</button
+				>
+			{/if}
 			{#if where}<Where {where} />{/if}
 			{#if changed && onreset}
 				<button

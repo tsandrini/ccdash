@@ -30,6 +30,7 @@
 
 <SettingRow
 	id={key}
+	name={key}
 	label={setting.label}
 	help={setting.help}
 	{wide}

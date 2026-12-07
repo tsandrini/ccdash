@@ -21,7 +21,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -139,6 +139,15 @@ pub struct Choice {
 pub enum Kind {
     /// On or off.
     Switch,
+    /// A whole number from `min` to `max`.
+    Number {
+        #[ts(type = "number")]
+        min: i64,
+        #[ts(type = "number")]
+        max: i64,
+        /// What it counts, for the panel ("seconds").
+        unit: String,
+    },
     /// One of a few values.
     Choice { options: Vec<Choice> },
     /// A text of at most `max` characters; `code` is set in a fixed-width
@@ -190,6 +199,10 @@ impl Definition {
         let value = match (&self.kind, value) {
             (Kind::Switch, value @ Value::Bool(_)) => value,
             (Kind::Switch, _) => return Err(format!("{key} is on or off.")),
+            (Kind::Number { min, max, .. }, value) => match value.as_i64() {
+                Some(n) if (*min..=*max).contains(&n) => value,
+                _ => return Err(format!("{key} is a whole number from {min} to {max}.")),
+            },
             (Kind::Choice { options }, value) => {
                 if !options.iter().any(|option| option.value == value) {
                     let known: Vec<String> = options
@@ -342,6 +355,92 @@ pub fn all(conn: &Connection, scope: &Scope) -> Result<Settings> {
         values.insert(def.key.to_owned(), held(conn, def, scope)?);
     }
     Ok(Settings { values })
+}
+
+/// The value of `key` in effect everywhere, as the hub's own code reads a
+/// setting: the definition's default when what is stored does not read as
+/// a `T`.
+///
+/// # Panics
+///
+/// When `key` is no setting or its default is no `T`: mistakes in the
+/// code, which the tests of the readers catch.
+pub fn get<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<T> {
+    let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
+    let value = held(conn, def, &Scope::everywhere())?.value;
+    Ok(serde_json::from_value(value).unwrap_or_else(|_| {
+        serde_json::from_value(def.default.clone())
+            .unwrap_or_else(|e| panic!("the default of {key} is not what is read: {e}"))
+    }))
+}
+
+/// Takes the value a daemon's file had for `key` over, once: a setting
+/// that moved out of the file keeps what the owner had set there. Only
+/// the first call for a key looks at the value at all, so a later change
+/// in the panel, or a reset there, is never undone by the file.
+///
+/// Returns whether the value was written.
+pub fn seed(conn: &Connection, key: &str, value: Value, now: i64) -> Result<bool> {
+    let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
+    let first = conn.execute(
+        "INSERT OR IGNORE INTO settings (scope, scope_id, key, value, updated_at)
+            VALUES ('seeded', '', ?1, 'true', ?2)",
+        params![key, now],
+    )? == 1;
+    let everywhere = Scope::everywhere();
+    if !first || value == def.default || stored(conn, def, &everywhere)?.is_some() {
+        return Ok(false);
+    }
+    let Ok(value) = def.take(value) else {
+        return Ok(false);
+    };
+    conn.execute(
+        "INSERT INTO settings (scope, scope_id, key, value, updated_at) VALUES ('everywhere', '', ?1, ?2, ?3)",
+        params![key, value.to_string(), now],
+    )?;
+    Ok(true)
+}
+
+/// The preferences that were keys of the hub's file (`[notify]`,
+/// `[knowledge]`) and are shared settings now: what the file says is taken
+/// over once (`seed`).
+///
+/// Returns the keys whose value was taken over.
+pub fn seed_from_file(
+    conn: &Connection,
+    notify: &crate::config::Notify,
+    knowledge: &crate::config::Knowledge,
+    now: i64,
+) -> Result<Vec<&'static str>> {
+    use serde_json::json;
+    let from_file: [(&'static str, Value); 10] = [
+        ("notify.permissions", json!(notify.permissions)),
+        ("notify.questions", json!(notify.questions)),
+        ("notify.plans", json!(notify.plans)),
+        ("notify.turns", json!(notify.turns)),
+        ("notify.delay_secs", json!(notify.delay_secs)),
+        (
+            "notify.focused_delay_secs",
+            json!(notify.focused_delay_secs),
+        ),
+        ("notify.workspaces", json!(notify.workspaces)),
+        (
+            "knowledge.stale_unverified_days",
+            json!(knowledge.stale_unverified_days),
+        ),
+        (
+            "knowledge.stale_unrecalled_days",
+            json!(knowledge.stale_unrecalled_days),
+        ),
+        ("knowledge.worktrees", json!(knowledge.worktrees)),
+    ];
+    let mut taken = Vec::new();
+    for (key, value) in from_file {
+        if seed(conn, key, value, now)? {
+            taken.push(key);
+        }
+    }
+    Ok(taken)
 }
 
 /// Why a write is refused, for the API's status.
@@ -595,6 +694,87 @@ mod tests {
         assert_eq!(Scope::of(None, None), Ok(everywhere));
         assert_eq!(Scope::of(Some("w"), Some("app")), Ok(project));
         assert!(Scope::of(None, Some("app")).is_err() && Scope::of(Some(""), None).is_err());
+    }
+
+    #[test]
+    fn a_number_stays_within_its_bounds() {
+        let kind = Kind::Number {
+            min: 0,
+            max: 3600,
+            unit: "seconds".into(),
+        };
+        let number = def(kind, json!(15), ALL_SCOPES);
+        assert_eq!(number.take(json!(3600)), Ok(json!(3600)));
+        for bad in [json!(-1), json!(3601), json!(2.5), json!("3")] {
+            assert!(number.take(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn a_file_s_value_is_taken_over_once_and_the_hub_reads_what_is_in_effect() {
+        let conn = db();
+        let key = "notify.delay_secs";
+        assert_eq!(get::<u64>(&conn, key).unwrap(), 15, "the default");
+        // the file had the default: nothing to take, and the key counts as looked at
+        assert!(!seed(&conn, key, json!(15), 1).unwrap());
+        assert!(
+            !seed(&conn, key, json!(40), 2).unwrap(),
+            "only the first look counts"
+        );
+        assert_eq!(get::<u64>(&conn, key).unwrap(), 15);
+
+        // the file had a value of its own: taken, once
+        let turns = "notify.turns";
+        assert!(seed(&conn, turns, json!(false), 3).unwrap());
+        assert!(!get::<bool>(&conn, turns).unwrap());
+        // changed in the panel, then put back to the default there: the file never returns
+        let everywhere = Scope::everywhere();
+        set(&conn, turns, &everywhere, json!(true), None, 4)
+            .unwrap()
+            .unwrap();
+        unset(&conn, turns, &everywhere).unwrap().unwrap();
+        assert!(!seed(&conn, turns, json!(false), 5).unwrap());
+        assert!(get::<bool>(&conn, turns).unwrap());
+        // what was set in the panel before the first look stays
+        let plans = "notify.plans";
+        set(&conn, plans, &everywhere, json!(true), None, 6)
+            .unwrap()
+            .unwrap();
+        assert!(!seed(&conn, plans, json!(false), 7).unwrap());
+        assert!(get::<bool>(&conn, plans).unwrap());
+        // a value the setting does not take is left
+        assert!(!seed(&conn, "notify.focused_delay_secs", json!(99_999), 8).unwrap());
+
+        // the whole of the file at once
+        let conn = db();
+        let notify = crate::config::Notify {
+            turns: false,
+            workspaces: vec!["work".into()],
+            ..Default::default()
+        };
+        let knowledge = crate::config::Knowledge {
+            worktrees: true,
+            ..Default::default()
+        };
+        let taken = seed_from_file(&conn, &notify, &knowledge, 9).unwrap();
+        assert_eq!(
+            taken,
+            ["notify.turns", "notify.workspaces", "knowledge.worktrees"]
+        );
+        assert!(
+            seed_from_file(&conn, &notify, &knowledge, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            get::<Vec<String>>(&conn, "notify.workspaces").unwrap(),
+            ["work"]
+        );
+        // the markers are no settings: they show nowhere
+        assert_eq!(
+            all(&conn, &everywhere).unwrap().values.len(),
+            definitions().count()
+        );
     }
 
     #[test]

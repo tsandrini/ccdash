@@ -55,7 +55,7 @@ Settings › Notifications → **Turn on**, then **Send a test**.
   directories over the threshold and failing units. Settings › Notifications
   lists them as checkboxes under the push switch; a kind unticked there is
   not sent to that device (the others keep their own choice), and a kind
-  the hub's configuration turns off (`notify.turns = false`) never notifies.
+  Settings › Notifications turns off for every device never notifies.
   A device muted at the moment a notification is due does not get it later.
 - A push endpoint must be `https`; a loopback `http` endpoint (a push
   service on the hub's own machine, for testing) is the one exception.
