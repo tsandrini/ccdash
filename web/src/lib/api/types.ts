@@ -1914,6 +1914,16 @@ export type SettingKind = { "type": "switch" } | { "type": "number", min: number
 unit: string, } | { "type": "choice", options: Array<SettingChoice>, } | { "type": "text", max: number, multiline: boolean, code: boolean, } | { "type": "list", max_items: number, max: number, } | { "type": "custom", editor: string, };
 
 /**
+ * A value a setting is given at a narrower place than the one asked
+ * about: a workspace's own, or a project's.
+ */
+export type SettingLower = { workspace: string, 
+/**
+ * None for the workspace's own value.
+ */
+project: string | null, value: unknown, };
+
+/**
  * What a setting is set at, the most general first.
  */
 export type SettingScope = "everywhere" | "workspace" | "project";
@@ -1921,7 +1931,12 @@ export type SettingScope = "everywhere" | "workspace" | "project";
 /**
  * Every setting's value in effect at one scope.
  */
-export type Settings = { values: { [key in string]: SettingHeld }, };
+export type Settings = { values: { [key in string]: SettingHeld }, 
+/**
+ * By key: where inside this scope the setting is given a value of its
+ * own, a workspace before its projects. Only keys that have any.
+ */
+lower: { [key in string]: Array<SettingLower> }, };
 
 export type Share = { 
 /**

@@ -72,7 +72,7 @@ export const deleteJson = async <T>(path: string, body: unknown): Promise<T> =>
 export const del = async <T>(path: string): Promise<T> =>
 	(await api(path, { method: 'DELETE' })).json();
 
-/** `a=1&b=2` from defined values only. */
+/** `?a=1&b=2` from defined values only; nothing when there is none. */
 export function query(params: Record<string, string | number | undefined | null>): string {
 	const q = new URLSearchParams();
 	for (const [k, v] of Object.entries(params)) {

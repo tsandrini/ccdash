@@ -99,7 +99,7 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         info!("web push on, linking to {web_url}");
         tokio::spawn(notify::run(delays.clone(), rx, push.clone()));
         Notes {
-            composer: Composer::new(cfg.notify.clone(), web_url, now_ms()),
+            composer: Composer::new(web_url, now_ms()),
             delays,
             tx,
         }
@@ -125,7 +125,6 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         workspaces.clone(),
         store.clone(),
         notes,
-        cfg.knowledge.clone(),
         cfg.store.tool_output_bytes,
         repos.clone(),
         cfg.wake.via.clone(),

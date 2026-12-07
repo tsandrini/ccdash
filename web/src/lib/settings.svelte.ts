@@ -17,7 +17,7 @@ import { browser } from '$app/env';
 import generated from './api/settings.json' with { type: 'json' };
 import { Unauthorized } from './api/client';
 import { fetchSettings, putSetting, resetSetting } from './api/index';
-import type { SettingDefinition, SettingHeld } from './api/types';
+import type { SettingDefinition, SettingHeld, SettingLower, SettingScope } from './api/types';
 
 /** Every shared setting's definition, in the hub's order. */
 export const DEFINITIONS = (generated as unknown as { definitions: SettingDefinition[] })
@@ -116,7 +116,42 @@ function taken(): Set<string> {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-class Shared {
+/**
+ * A place shared settings are read and set at: everywhere (`shared`), or a
+ * workspace or a project of one (`SettingsOfPlace`). A setting's value at
+ * a place is the place's own when it has one, else the one of the place
+ * above, else the default.
+ */
+export interface SettingsPlace {
+	readonly scope: SettingScope;
+	/** Why the last write of a setting was refused, by key. */
+	readonly errors: Record<string, string>;
+	/** The value in effect at this place. */
+	get<T>(key: string): T;
+	/** Whether this place has a value of its own for the setting. */
+	isSet(key: string): boolean;
+	/** Where the value in effect here is set; null when it is the default. */
+	from(key: string): SettingScope | null;
+	/** The narrower places inside this one that have a value of their own. */
+	lower(key: string): SettingLower[];
+	/** Sets the setting at this place. Resolves to whether the hub took it. */
+	set(key: string, value: unknown): Promise<boolean>;
+	/** Takes this place's own value away. */
+	reset(key: string): Promise<boolean>;
+}
+
+/** Why a write did not go through, in words for the row; null when the token was refused. */
+function whyNot(e: unknown): string | null {
+	if (e instanceof Unauthorized) return null;
+	// NOTE: fetch rejects with a TypeError when the hub cannot be reached at all
+	if (e instanceof TypeError) return 'The hub did not answer: nothing changed.';
+	return e instanceof Error ? e.message : String(e);
+}
+
+class Shared implements SettingsPlace {
+	readonly scope = 'everywhere' as const;
+	/** Where a workspace or a project has its own value, by key. */
+	#lower = $state<Record<string, SettingLower[]>>({});
 	/** What the hub holds, by key: until its first answer, what it answered
 	 * last on this device. */
 	#held = $state<Record<string, SettingHeld>>(stored(CACHE_KEY) ?? {});
@@ -153,6 +188,14 @@ class Shared {
 		return Boolean(this.#held[key]?.from);
 	}
 
+	from(key: string): SettingScope | null {
+		return this.#held[key]?.from ?? null;
+	}
+
+	lower(key: string): SettingLower[] {
+		return this.#lower[key] ?? [];
+	}
+
 	/** Who set it and when, for a tooltip; nothing for a default. */
 	setBy(key: string): { at: number; by: string | null } | null {
 		const held = this.#held[key];
@@ -164,10 +207,9 @@ class Shared {
 	}
 
 	#failed(key: string, e: unknown) {
-		if (e instanceof Unauthorized) this.unauthorized = true;
-		// NOTE: fetch rejects with a TypeError when the hub cannot be reached at all
-		else if (e instanceof TypeError) this.errors[key] = 'The hub did not answer: nothing changed.';
-		else this.errors[key] = e instanceof Error ? e.message : String(e);
+		const why = whyNot(e);
+		if (why === null) this.unauthorized = true;
+		else this.errors[key] = why;
 	}
 
 	/**
@@ -237,10 +279,11 @@ class Shared {
 		}
 		this.#reading = true;
 		try {
-			const values = (await fetchSettings()).values;
+			const { values, lower } = await fetchSettings();
 			// NOTE: what waits to be sent is newer than what the hub answers
 			for (const key of this.#soon.keys()) if (this.#held[key]) values[key] = this.#held[key];
 			this.#held = values;
+			this.#lower = lower ?? {};
 			this.#keep();
 			const first = !this.loaded;
 			this.loaded = true;
@@ -303,3 +346,99 @@ class Shared {
 }
 
 export const shared = new Shared();
+
+/**
+ * The shared settings as a workspace, or a project of one, has them: what
+ * is about the sessions working there. Read when its page opens and when
+ * the hub says a setting changed; until the hub answers, what everywhere
+ * has is shown.
+ */
+export class SettingsOfPlace implements SettingsPlace {
+	readonly scope: SettingScope;
+	readonly workspace: string;
+	readonly project: string | null;
+	#held = $state<Record<string, SettingHeld>>({});
+	#lower = $state<Record<string, SettingLower[]>>({});
+	/** The hub answered for this place. */
+	loaded = $state(false);
+	/** Why the place's settings could not be read; what is shown then is not the place's. */
+	unread = $state('');
+	errors = $state<Record<string, string>>({});
+
+	constructor(workspace: string, project: string | null) {
+		this.workspace = workspace;
+		this.project = project;
+		this.scope = project === null ? 'workspace' : 'project';
+	}
+
+	get #at() {
+		return { workspace: this.workspace, project: this.project ?? undefined };
+	}
+
+	get<T>(key: string): T {
+		const held = this.#held[key];
+		return held ? (held.value as T) : shared.get<T>(key);
+	}
+
+	isSet(key: string): boolean {
+		return this.#held[key]?.from === this.scope;
+	}
+
+	from(key: string): SettingScope | null {
+		return this.#held[key] ? this.#held[key].from : shared.from(key);
+	}
+
+	lower(key: string): SettingLower[] {
+		return this.#lower[key] ?? [];
+	}
+
+	/** Sets the setting for this place. It shows at once and goes back when the hub refuses it. */
+	async set(key: string, value: unknown): Promise<boolean> {
+		const before = this.#held[key];
+		this.#held[key] = { value, from: this.scope, updated_at: Date.now(), updated_by: null };
+		delete this.errors[key];
+		try {
+			this.#held[key] = await putSetting(key, value, this.#at);
+			return true;
+		} catch (e) {
+			if (before) this.#held[key] = before;
+			else delete this.#held[key];
+			this.#failed(key, e);
+			return false;
+		}
+	}
+
+	/** Takes this place's own value away: the place above decides again. */
+	async reset(key: string): Promise<boolean> {
+		delete this.errors[key];
+		try {
+			this.#held[key] = await resetSetting(key, this.#at);
+			return true;
+		} catch (e) {
+			this.#failed(key, e);
+			return false;
+		}
+	}
+
+	#failed(key: string, e: unknown) {
+		const why = whyNot(e);
+		if (why === null) shared.unauthorized = true;
+		else this.errors[key] = why;
+	}
+
+	/** Reads this place's settings from the hub; what is shown stays when it is away. */
+	async load(): Promise<void> {
+		try {
+			const { values, lower } = await fetchSettings(this.#at);
+			this.#held = values;
+			this.#lower = lower ?? {};
+			this.loaded = true;
+			this.unread = '';
+		} catch (e) {
+			const why = whyNot(e);
+			if (why === null) shared.unauthorized = true;
+			// NOTE: once read, what is shown stays the place's while the hub is away
+			else if (!this.loaded) this.unread = why;
+		}
+	}
+}

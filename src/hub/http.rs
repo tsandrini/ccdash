@@ -1539,9 +1539,19 @@ struct SettingsAt {
 }
 
 impl SettingsAt {
-    fn scope(&self) -> Result<settings::Scope, ApiError> {
-        settings::Scope::of(self.workspace.as_deref(), self.project.as_deref())
-            .map_err(|why| ApiError(StatusCode::BAD_REQUEST, why))
+    /// The scope the request names: 400 for names that are none, 404 for
+    /// a workspace the hub does not have. A project is a directory's name
+    /// in the workspace; whether a machine has it now is not asked.
+    fn scope(&self, app: &App) -> Result<settings::Scope, ApiError> {
+        let scope = settings::Scope::of(self.workspace.as_deref(), self.project.as_deref())
+            .map_err(|why| ApiError(StatusCode::BAD_REQUEST, why))?;
+        match &self.workspace {
+            Some(name) if !app.workspaces.names().contains(name) => Err(ApiError(
+                StatusCode::NOT_FOUND,
+                format!("unknown workspace {name:?}"),
+            )),
+            _ => Ok(scope),
+        }
     }
 }
 
@@ -1575,7 +1585,7 @@ async fn settings_all(
     State(app): State<App>,
     Query(at): Query<SettingsAt>,
 ) -> Result<Json<settings::Settings>, ApiError> {
-    let scope = at.scope()?;
+    let scope = at.scope(&app)?;
     Ok(Json(
         app.store
             .exec(move |conn| settings::all(conn, &scope))
@@ -1595,7 +1605,7 @@ async fn setting_put(
         workspace: body.workspace,
         project: body.project,
     }
-    .scope()?;
+    .scope(&app)?;
     let now = now_ms();
     let held = app
         .store
@@ -1613,7 +1623,7 @@ async fn setting_reset(
     Path(key): Path<String>,
     Query(at): Query<SettingsAt>,
 ) -> Result<Json<settings::Held>, ApiError> {
-    let scope = at.scope()?;
+    let scope = at.scope(&app)?;
     let held = app
         .store
         .exec(move |conn| settings::unset(conn, &key, &scope))

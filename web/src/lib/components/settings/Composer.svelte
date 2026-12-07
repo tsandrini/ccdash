@@ -1,7 +1,8 @@
 <script lang="ts">
-	// Settings › Composer: how the field behaves (vim keys, line numbers,
-	// markdown, wrapping), the vimrc, the quick replies, the templates and
-	// how photos are attached. These are shared: the same on every device.
+	// Settings › Composer: how the field behaves (line numbers, markdown,
+	// wrapping), vim mode with what goes with it, the quick replies, the
+	// templates and how photos are attached. These are shared: the same on
+	// every device.
 	// Which machine puts a recording into words and which one opens the
 	// editor are this device's.
 	import { editHostFor } from '#lib/drafts.js';
@@ -38,18 +39,23 @@
 	}
 </script>
 
-<SettingsGroup title="The field" where="shared">
+<SettingsGroup id="composer-field" title="Text field" where="shared">
 	{#snippet description()}
 		Enter is a new line; Ctrl Enter sends. The field keeps its draft on the hub, so a prompt begun
 		on the phone is on the desktop.
 	{/snippet}
-	<SharedSetting key="composer.vim" />
 	<SharedSetting key="composer.numbers" />
 	<SharedSetting key="composer.markdown" />
 	<SharedSetting key="composer.wrap" />
 </SettingsGroup>
 
-<SettingsGroup title="With vim keys" where="shared">
+<SettingsGroup
+	id="composer-vim"
+	title="Vim mode"
+	where="shared"
+	master="composer.vim"
+	on={prefs.vimOn}
+>
 	<SharedSetting key="composer.clipboard" />
 	<SharedSetting key="composer.paste">
 		{#snippet note()}
@@ -94,7 +100,7 @@
 	</SharedSetting>
 </SettingsGroup>
 
-<SettingsGroup title="Quick replies and templates" where="shared">
+<SettingsGroup id="composer-replies" title="Quick replies and templates" where="shared">
 	<SharedSetting key="composer.quick_replies" />
 	<SharedSetting key="composer.templates">
 		<TemplatesControl
@@ -104,7 +110,7 @@
 	</SharedSetting>
 </SettingsGroup>
 
-<SettingsGroup title="Attachments" where="shared">
+<SettingsGroup id="composer-attachments" title="Attachments" where="shared">
 	{#if live.hub?.features.attachments}
 		<SharedSetting key="attachments.resize">
 			{#snippet note()}
@@ -122,7 +128,10 @@
 	{/if}
 </SettingsGroup>
 
-<SettingsGroup title="This device's machines" where="device">
+<SettingsGroup id="composer-machines" title="Dictation and external editor" where="device">
+	{#snippet description()}
+		Which machine does each for this device.
+	{/snippet}
 	<DeviceRow key="device.dictation_host">
 		{#if transcribers.length}
 			<select

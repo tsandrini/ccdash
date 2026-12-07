@@ -13,6 +13,12 @@ use super::{Choice, Definition, Kind, ScopeKind};
 
 /// Set once for all of the owner's devices; nothing narrower.
 const EVERYWHERE: &[ScopeKind] = &[ScopeKind::Everywhere];
+/// A workspace and a project can each have their own.
+const ANYWHERE: &[ScopeKind] = &[
+    ScopeKind::Everywhere,
+    ScopeKind::Workspace,
+    ScopeKind::Project,
+];
 
 /// What the composer's vim starts with: the habits of a Neovim user, as
 /// far as the panel's emulation follows.
@@ -58,6 +64,13 @@ impl Definition {
 
     fn with_check(mut self, check: fn(Value) -> Result<Value, String>) -> Self {
         self.check = Some(check);
+        self
+    }
+
+    /// A workspace and a project can set their own: for what is about the
+    /// sessions working there, never for how the panel looks or behaves.
+    fn per_project(mut self) -> Self {
+        self.scopes = ANYWHERE;
         self
     }
 }
@@ -282,18 +295,22 @@ pub fn all() -> Vec<Definition> {
             "",
             Kind::Switch,
         )
-        .with_default(json!(true)),
+        .with_default(json!(true))
+        .per_project(),
         setting("notify.questions", "Questions notify", "", Kind::Switch)
-            .with_default(json!(true)),
+            .with_default(json!(true))
+        .per_project(),
         setting("notify.plans", "Plans to approve notify", "", Kind::Switch)
-            .with_default(json!(true)),
+            .with_default(json!(true))
+        .per_project(),
         setting(
             "notify.turns",
             "Finished turns notify",
             "Of interactive sessions and of sessions started from the panel.",
             Kind::Switch,
         )
-        .with_default(json!(true)),
+        .with_default(json!(true))
+        .per_project(),
         setting(
             "notify.delay_secs",
             "Wait before notifying",
@@ -333,13 +350,22 @@ pub fn all() -> Vec<Definition> {
             "A session is told at its start to change a repository in a worktree of its own.",
             Kind::Switch,
         )
-        .with_default(json!(false)),
+        .with_default(json!(false))
+        .per_project(),
+        setting(
+            "knowledge.reflect",
+            "Mark memories stale",
+            "Once a day, a memory nobody verified or recalled for a while is marked: it stays \
+            searchable and is left out of what a session is given.",
+            Kind::Switch,
+        )
+        .with_default(json!(true)),
         setting(
             "knowledge.stale_unverified_days",
             "A memory nobody verified turns stale after",
-            "",
+            "0: never.",
             Kind::Number {
-                min: 1,
+                min: 0,
                 max: 3650,
                 unit: "days".into(),
             },
@@ -348,9 +374,9 @@ pub fn all() -> Vec<Definition> {
         setting(
             "knowledge.stale_unrecalled_days",
             "A memory nobody recalled turns stale after",
-            "",
+            "0: never.",
             Kind::Number {
-                min: 1,
+                min: 0,
                 max: 3650,
                 unit: "days".into(),
             },

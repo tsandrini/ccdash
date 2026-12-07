@@ -22,8 +22,8 @@ use tracing::warn;
 use ts_rs::TS;
 
 use crate::{
-    config::Notify,
     model::{Activity, Ask, AskKind, Session},
+    settings::{Effective, Scope},
     state::State,
     util::{now_ms, truncate},
 };
@@ -130,44 +130,45 @@ pub struct Button {
 
 /// Turns the live state into notification candidates.
 pub struct Composer {
-    cfg: Notify,
+    /// What notifies, and where: the shared settings as last read.
+    settings: Arc<Effective>,
     web_url: String,
     /// Things that started before the daemon did never notify.
     started_at: i64,
 }
 
 impl Composer {
-    pub fn new(cfg: Notify, web_url: String, started_at: i64) -> Self {
+    /// One that notifies as the settings' defaults say, until `prefer`.
+    pub fn new(web_url: String, started_at: i64) -> Self {
         Self {
-            cfg,
+            settings: Arc::default(),
             web_url: web_url.trim_end_matches('/').to_owned(),
             started_at,
         }
     }
 
-    /// What notifies, as the shared settings say now.
-    pub fn prefer(&mut self, kinds: [bool; 4], workspaces: Vec<String>) {
-        let [permissions, questions, plans, turns] = kinds;
-        self.cfg.permissions = permissions;
-        self.cfg.questions = questions;
-        self.cfg.plans = plans;
-        self.cfg.turns = turns;
-        self.cfg.workspaces = workspaces;
+    /// What notifies from now on: the shared settings as they are. A kind
+    /// (`notify.permissions`, `.questions`, `.plans`, `.turns`) is asked at
+    /// the session's project, then its workspace, then everywhere.
+    pub fn prefer(&mut self, settings: Arc<Effective>) {
+        self.settings = settings;
     }
 
     /// Candidates for every open ask and finished turn; `keys` maps ask ids
     /// to their button keys.
     pub fn notes(&self, state: &State, keys: &HashMap<&str, &str>, now: i64) -> Vec<Note> {
         let mut out = Vec::new();
+        let only: Vec<String> = self.settings.get("notify.workspaces", &Scope::everywhere());
         for s in state.sessions() {
-            if s.activity == Activity::Gone || !self.covers(s) {
+            let covered = only.is_empty() || s.workspace.as_ref().is_some_and(|w| only.contains(w));
+            if s.activity == Activity::Gone || !covered {
                 continue;
             }
             let focused = state
                 .focused()
                 .is_some_and(|f| s.window.as_ref().is_some_and(|w| w.id == f));
             for ask in &s.asks {
-                if ask.at < self.started_at || !self.wanted(&ask.kind) {
+                if ask.at < self.started_at || !self.wanted(&ask.kind, s) {
                     continue;
                 }
                 let key = keys.get(ask.id.as_str()).copied();
@@ -179,13 +180,13 @@ impl Composer {
                 });
             }
             // NOTE: hooked only: unhooked turns come from the agents poll, which flaps
-            if self.cfg.turns
-                && s.hooked
+            if s.hooked
                 && !s.is_agent()
                 && s.activity == Activity::YourTurn
                 && s.asks.is_empty()
                 && s.activity_since >= self.started_at
                 && s.activity_since <= now
+                && self.wants("notify.turns", s)
             {
                 out.push(Note {
                     seq: format!("turn-{}-{}", s.id, s.activity_since),
@@ -199,19 +200,19 @@ impl Composer {
         out
     }
 
-    fn covers(&self, s: &Session) -> bool {
-        self.cfg.workspaces.is_empty()
-            || s.workspace
-                .as_ref()
-                .is_some_and(|w| self.cfg.workspaces.contains(w))
+    /// Whether the kind `key` names notifies for this session.
+    fn wants(&self, key: &str, s: &Session) -> bool {
+        let scope = Scope::of_session(s.workspace.as_deref(), s.project.as_deref());
+        self.settings.get(key, &scope)
     }
 
-    fn wanted(&self, kind: &AskKind) -> bool {
-        match kind {
-            AskKind::Tool { .. } => self.cfg.permissions,
-            AskKind::Question { .. } => self.cfg.questions,
-            AskKind::Plan { .. } => self.cfg.plans,
-        }
+    fn wanted(&self, kind: &AskKind, s: &Session) -> bool {
+        let key = match kind {
+            AskKind::Tool { .. } => "notify.permissions",
+            AskKind::Question { .. } => "notify.questions",
+            AskKind::Plan { .. } => "notify.plans",
+        };
+        self.wants(key, s)
     }
 
     fn click(&self, s: &Session) -> String {
@@ -511,7 +512,18 @@ mod tests {
     const WEB: &str = "http://10.0.0.2:7837/";
 
     fn composer() -> Composer {
-        Composer::new(Notify::default(), WEB.into(), 1_000)
+        Composer::new(WEB.into(), 1_000)
+    }
+
+    /// A composer under the given settings, each set everywhere.
+    fn preferring(values: &[(&str, serde_json::Value)], started_at: i64) -> Composer {
+        let values: Vec<_> = values
+            .iter()
+            .map(|(key, value)| (*key, Scope::everywhere(), value.clone()))
+            .collect();
+        let mut composer = Composer::new("http://x".into(), started_at);
+        composer.prefer(Arc::new(Effective::of(&values)));
+        composer
     }
 
     fn payload_category(c: &Content) -> String {
@@ -555,23 +567,17 @@ mod tests {
         assert!(notes[0].content.buttons.is_empty() && notes[0].content.key.is_none());
 
         // Nothing from before the daemon started; nothing for turned-off kinds.
-        let late = Composer::new(Notify::default(), "http://x".into(), 5_000);
+        let late = Composer::new("http://x".into(), 5_000);
         assert!(late.notes(&st, &keys, 6_000).is_empty());
-        let quiet = Composer::new(
-            Notify {
-                permissions: false,
-                ..Notify::default()
-            },
-            "http://x".into(),
-            0,
-        );
+        let quiet = preferring(&[("notify.permissions", json!(false))], 0);
         assert!(quiet.notes(&st, &keys, 3_000).is_empty());
 
         // Turned off in the panel while the hub runs, and on again.
         let mut live = composer();
-        live.prefer([false, true, true, true], Vec::new());
+        let off = [("notify.permissions", Scope::everywhere(), json!(false))];
+        live.prefer(Arc::new(Effective::of(&off)));
         assert!(live.notes(&st, &keys, 3_000).is_empty());
-        live.prefer([true; 4], Vec::new());
+        live.prefer(Arc::default());
         assert_eq!(live.notes(&st, &keys, 3_000).len(), 1);
     }
 
@@ -644,24 +650,67 @@ mod tests {
         );
         assert!(!notes[0].content.urgent && notes[0].content.buttons.is_empty());
 
-        let elsewhere = Composer::new(
-            Notify {
-                workspaces: vec!["work".into()],
-                ..Notify::default()
-            },
-            "http://x".into(),
-            0,
-        );
+        let elsewhere = preferring(&[("notify.workspaces", json!(["work"]))], 0);
         assert!(elsewhere.notes(&st, &HashMap::new(), 5_000).is_empty());
+        let no_turns = preferring(&[("notify.turns", json!(false))], 0);
+        assert!(no_turns.notes(&st, &HashMap::new(), 5_000).is_empty());
+    }
 
-        // The same, set in the panel while the hub runs.
-        let mut live = composer();
-        live.prefer([true, true, true, false], Vec::new());
-        assert!(live.notes(&st, &HashMap::new(), 5_000).is_empty());
-        live.prefer([true; 4], vec!["work".into()]);
-        assert!(live.notes(&st, &HashMap::new(), 5_000).is_empty());
-        live.prefer([true; 4], Vec::new());
-        assert_eq!(live.notes(&st, &HashMap::new(), 5_000).len(), 1);
+    #[test]
+    fn a_workspace_and_a_project_notify_as_they_set_it() {
+        // a session in the project `repo` of the workspace `w`, waiting on a permission
+        let mut st = State::new(
+            "h".into(),
+            Vec::new(),
+            Workspaces::new(&["/w".into()], "/home"),
+        );
+        let mut fx = Effects::default();
+        for event in ["UserPromptSubmit", "PermissionRequest"] {
+            let env = Envelope {
+                v: 1,
+                source: Source::Hook,
+                ts: 2_000,
+                pid: None,
+                remote_id: None,
+                applied_title: None,
+                launch: None,
+                project: None,
+                branch: None,
+                payload: json!({"session_id": SID, "cwd": "/w/repo", "hook_event_name": event,
+                    "prompt": "go", "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+            };
+            st.apply(&env, &mut fx);
+        }
+        assert!(st.add_ask(SID, tool_ask(2_000), &mut Effects::default()));
+        let session = st.session(SID).unwrap();
+        assert_eq!(
+            (session.workspace.as_deref(), session.project.as_deref()),
+            (Some("w"), Some("repo"))
+        );
+        let notes = |values: &[(&str, Scope, serde_json::Value)]| {
+            let mut composer = Composer::new("http://x".into(), 0);
+            composer.prefer(Arc::new(Effective::of(values)));
+            composer.notes(&st, &HashMap::new(), 3_000).len()
+        };
+        let key = "notify.permissions";
+        assert_eq!(notes(&[]), 1, "the default");
+        // off everywhere, on for the workspace, off again for the project
+        assert_eq!(notes(&[(key, Scope::everywhere(), json!(false))]), 0);
+        let workspace = [
+            (key, Scope::everywhere(), json!(false)),
+            (key, Scope::workspace("w"), json!(true)),
+        ];
+        assert_eq!(notes(&workspace), 1);
+        let project = [
+            (key, Scope::workspace("w"), json!(true)),
+            (key, Scope::project("w", "repo"), json!(false)),
+        ];
+        assert_eq!(notes(&project), 0);
+        // another project's setting is nothing to this session
+        assert_eq!(
+            notes(&[(key, Scope::project("w", "other"), json!(false))]),
+            1
+        );
     }
 
     #[test]

@@ -178,6 +178,26 @@ in
         solo.succeed(f"{call} -f -X DELETE {url}/composer.quick_replies")
         assert quick()["from"] is None, quick()
 
+    with subtest("a project has its own value of a setting about its sessions"):
+        at = lambda q: json.loads(solo.succeed(f"{call} '{url}{q}'"))
+        told = lambda q: at(q)["values"]["knowledge.worktrees"]
+        here = {"workspace": "code", "project": "proj"}
+        own = json.loads(solo.succeed(
+            f"{call} -X PUT -d '{json.dumps({'value': True, **here})}' {url}/knowledge.worktrees"
+        ))
+        assert (own["value"], own["from"]) == (True, "project"), own
+        assert told("?workspace=code&project=proj")["from"] == "project"
+        assert told("?workspace=code")["from"] is None and not told("")["value"]
+        assert at("")["lower"] == {"knowledge.worktrees": [{**here, "value": True}]}, at("")
+        code = lambda body, key: solo.succeed(
+            f"{call} -o /dev/null -w '%{{http_code}}' -X PUT -d '{json.dumps(body)}' {url}/{key}"
+        )
+        # NOTE: a workspace the hub does not have; a setting about the panel itself
+        assert code({"value": True, "workspace": "nowhere"}, "knowledge.worktrees") == "404"
+        assert code({"value": False, "workspace": "code"}, "composer.wrap") == "400"
+        solo.succeed(f"{call} -f -X DELETE '{url}/knowledge.worktrees?workspace=code&project=proj'")
+        assert at("")["lower"] == {}, at("")
+
     with subtest("the panel is served, and the API wants a token"):
         # NOTE: no pipe into grep -q: curl dies of the early close under pipefail
         solo.succeed("curl -sf -o /tmp/index.html http://127.0.0.1:7837/ && grep -qi '<html' /tmp/index.html")

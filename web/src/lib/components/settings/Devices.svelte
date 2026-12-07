@@ -149,7 +149,7 @@
 	const pushOn = (t: Token) => push?.subscriptions.some((s) => s.token_id === t.id) ?? false;
 </script>
 
-<SettingsGroup title="This device" where="device">
+<SettingsGroup id="devices-this" title="This device" where="device">
 	<DeviceRow key="device.token">
 		{#snippet note()}
 			{#if devices?.bootstrap}
@@ -179,7 +179,7 @@
 	</DeviceRow>
 </SettingsGroup>
 
-<SettingsGroup title="Connect a device">
+<SettingsGroup id="devices-connect" title="Connect a device">
 	{#snippet description()}
 		Every link pairs one device with a token of its own and works for an hour until it is opened.
 		Scan it with the phone's camera while it is on the same network or VPN.
@@ -231,7 +231,7 @@
 	</SettingRow>
 </SettingsGroup>
 
-<SettingsGroup title="Every device">
+<SettingsGroup id="devices-all" title="Connected devices">
 	{#snippet description()}
 		Each device paired with a link of its own. Revoking signs a device out at its next request and
 		ends its push notifications.

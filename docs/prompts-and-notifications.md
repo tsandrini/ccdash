@@ -56,6 +56,9 @@ Settings › Notifications → **Turn on**, then **Send a test**.
   lists them as checkboxes under the push switch; a kind unticked there is
   not sent to that device (the others keep their own choice), and a kind
   Settings › Notifications turns off for every device never notifies.
+  The four kinds of a session can be turned on or off for one workspace
+  or one project too, on its page's Settings tab: quiet everywhere but
+  one project, or the other way round.
   A device muted at the moment a notification is due does not get it later.
 - A push endpoint must be `https`; a loopback `http` endpoint (a push
   service on the hub's own machine, for testing) is the one exception.

@@ -4,8 +4,12 @@
 	// wide (a text, a list), and on a narrow screen unless it is small (a
 	// switch). A changed setting offers its default back.
 	import type { Snippet } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { cn, copyText } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
+	import { groupOfRow } from './group.js';
+	import ResetLink from './ResetLink.svelte';
+	import SettingName from './SettingName.svelte';
 	import Where from './Where.svelte';
 
 	let {
@@ -16,6 +20,8 @@
 		small = false,
 		changed = false,
 		onreset,
+		resetTitle,
+		origin,
 		error = '',
 		id,
 		name,
@@ -33,6 +39,11 @@
 		/** The value is not the default: Reset is offered. */
 		changed?: boolean;
 		onreset?: () => void;
+		/** What Reset goes back to, when that is not the default. */
+		resetTitle?: string;
+		/** At a workspace or a project: where the value comes from. Everywhere:
+		 * that a narrower place can have its own. */
+		origin?: { text: string; own: boolean; title: string };
 		/** Why the last change was not taken. */
 		error?: string;
 		/** Names the row for tests and for a link to it (`#<id>`). */
@@ -46,18 +57,15 @@
 		children: Snippet;
 	} = $props();
 
-	let copied = $state(false);
-	async function copyName() {
-		if (!name) return;
-		copied = (await copyText(name)) === true;
-		setTimeout(() => (copied = false), 1200);
-	}
-
-	/** The address points at this row: it is brought into view and marked. */
+	/** The address points at this row: its group unfolds, it is brought into view and marked. */
 	const aimed = $derived(Boolean(id) && page.url.hash === `#${id}`);
+	const group = groupOfRow();
 	let row = $state<HTMLElement | null>(null);
 	$effect(() => {
-		if (aimed) row?.scrollIntoView({ block: 'center' });
+		if (!aimed) return;
+		// NOTE: untracked, or folding the group again would unfold it at once
+		untrack(() => group?.reveal());
+		void tick().then(() => untrack(() => row)?.scrollIntoView({ block: 'center' }));
 	});
 </script>
 
@@ -75,25 +83,20 @@
 	<div class="min-w-0 flex-1">
 		<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
 			<span class="text-sm font-medium">{label}</span>
-			{#if name}
-				<button
-					type="button"
-					class="max-w-full rounded font-mono text-[0.7rem] break-all text-muted-foreground hover:text-foreground"
-					title="Its identifier: click to copy"
-					data-testid="setting-name"
-					onclick={copyName}>{copied ? 'copied' : name}</button
-				>
-			{/if}
+			{#if name}<SettingName {name} />{/if}
 			{#if where}<Where {where} />{/if}
-			{#if changed && onreset}
-				<button
-					type="button"
-					class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-					title="Back to its default"
-					data-testid="setting-reset"
-					onclick={onreset}>Reset</button
+			{#if origin}
+				<span
+					class={cn(
+						'shrink-0 rounded-full border px-1.5 py-px text-[0.7rem]',
+						origin.own ? 'border-primary/40 bg-primary/10' : 'text-muted-foreground'
+					)}
+					title={origin.title}
+					data-testid="setting-origin"
+					data-own={origin.own}>{origin.text}</span
 				>
 			{/if}
+			{#if changed && onreset}<ResetLink {onreset} title={resetTitle} />{/if}
 		</div>
 		{#if help}<p class="mt-0.5 text-sm text-muted-foreground">{help}</p>{/if}
 		{#if note}<div class="mt-1 text-xs text-muted-foreground">{@render note()}</div>{/if}

@@ -24,6 +24,7 @@
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
+	import SettingsTab from './SettingsTab.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
 
 	const TABS = [
@@ -34,7 +35,8 @@
 		'docs',
 		'reports',
 		'memories',
-		'graph'
+		'graph',
+		'settings'
 	] as const;
 
 	let { ws, project }: { ws: string; project: string | null } = $props();
@@ -191,6 +193,7 @@
 					<Tabs.Trigger value="reports">Reports</Tabs.Trigger>
 					<Tabs.Trigger value="memories">Memories</Tabs.Trigger>
 					<Tabs.Trigger value="graph">Graph</Tabs.Trigger>
+					<Tabs.Trigger value="settings">Settings</Tabs.Trigger>
 				</Tabs.List>
 			</div>
 			{#if !data && !projects.error}
@@ -233,6 +236,9 @@
 				</Tabs.Content>
 				<Tabs.Content value="graph"
 					>{#if tab === 'graph'}<GraphTab {ws} {project} />{/if}</Tabs.Content
+				>
+				<Tabs.Content value="settings"
+					>{#if tab === 'settings'}<SettingsTab {ws} {project} />{/if}</Tabs.Content
 				>
 			{/if}
 		</Tabs.Root>

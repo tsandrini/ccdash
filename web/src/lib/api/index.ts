@@ -165,16 +165,28 @@ export const tryWorktree = (host: string, path: string) =>
 export const putBackWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/back', { host, path });
 
-/** Every shared setting's value in effect everywhere, with where each is set. */
-export const fetchSettings = () => getJson<Settings>('settings');
+/** A workspace, or a project of one, whose own settings are meant; neither is everywhere. */
+export interface SettingsOf {
+	workspace?: string;
+	project?: string;
+}
 
-/** Sets one shared setting. Refused (400) with the reason for a value it does not take. */
-export const putSetting = (key: string, value: unknown) =>
-	putJson<SettingHeld>(`settings/${encodeURIComponent(key)}`, { value });
+/** Every shared setting's value in effect at a place, with where each is
+ * set and which narrower places inside it have their own. */
+export const fetchSettings = (at: SettingsOf = {}) =>
+	getJson<Settings>(`settings${query({ workspace: at.workspace, project: at.project })}`);
 
-/** Puts one shared setting back to its default. */
-export const resetSetting = (key: string) =>
-	del<SettingHeld>(`settings/${encodeURIComponent(key)}`);
+/** Sets one shared setting at a place. Refused (400) with the reason for a
+ * value it does not take, or a place it is not set at. */
+export const putSetting = (key: string, value: unknown, at: SettingsOf = {}) =>
+	putJson<SettingHeld>(`settings/${encodeURIComponent(key)}`, { value, ...at });
+
+/** Takes a setting's value at a place away: what the place above has, or
+ * the default, is in effect there again. */
+export const resetSetting = (key: string, at: SettingsOf = {}) =>
+	del<SettingHeld>(
+		`settings/${encodeURIComponent(key)}${query({ workspace: at.workspace, project: at.project })}`
+	);
 
 /** The shells tmux keeps on every machine, as last reported. */
 export const fetchTerminals = () => getJson<{ hosts: HostShells[] }>('terminals');

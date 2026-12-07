@@ -27,9 +27,7 @@ use tracing::{info, warn};
 
 use crate::{
     ask::{self, Answer},
-    claims,
-    config::Knowledge as KnowledgeCfg,
-    drafts,
+    claims, drafts,
     knowledge::{self, Query},
     machine::{self, MachineReport, Power, PowerAction, Wake},
     messages,
@@ -40,6 +38,7 @@ use crate::{
     notify::{self, Category, Composer, Note},
     paths,
     protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, Who},
+    settings::{Effective, Scope},
     state::{AgentEntry, Effects, NiriEvent, PREVIEW_LEN, ProcPoll, RanOn, State, StoreMsg},
     store::{self, Store},
     sync::{SyncHost, SyncStatus},
@@ -673,7 +672,6 @@ impl Hub {
         workspaces: Workspaces,
         store: Store,
         notes: Option<Notes>,
-        knowledge: KnowledgeCfg,
         tool_output_bytes: usize,
         repos: Option<Arc<Repos>>,
         wake_via: BTreeMap<String, String>,
@@ -777,7 +775,7 @@ impl Hub {
             acks: HashSet::new(),
             updates: updates.clone(),
             notes,
-            knowledge,
+            settings: Arc::default(),
             tool_output_bytes,
             cmds: tx.clone(),
             launches: HashMap::new(),
@@ -1186,7 +1184,9 @@ struct Core {
     acks: HashSet<String>,
     updates: broadcast::Sender<Update>,
     notes: Option<Notes>,
-    knowledge: KnowledgeCfg,
+    /// The shared settings as last read (`apply_settings`): what the core
+    /// itself acts on is asked here, at the scope it is about.
+    settings: Arc<Effective>,
     /// `store.tool_output_bytes`, handed to every host's reducer.
     tool_output_bytes: usize,
     /// For tasks that finish a knowledge call and report back.
@@ -2673,55 +2673,45 @@ impl Core {
         }
     }
 
-    /// Takes the shared settings the hub itself acts on (what notifies and
-    /// after how long, when a memory turns stale, whether sessions are told
-    /// about worktrees) from the database: at the start, and whenever one
+    /// Reads the shared settings anew, for what the hub itself acts on:
+    /// what notifies and after how long, when a memory turns stale, whether
+    /// a session is told about worktrees. At the start, and whenever one
     /// was changed in the panel.
     fn apply_settings(&mut self) {
-        use crate::settings::get;
         let Some(conn) = &self.reader else {
             return;
         };
-        let read = || -> Result<_> {
-            Ok((
-                [
-                    get::<bool>(conn, "notify.permissions")?,
-                    get::<bool>(conn, "notify.questions")?,
-                    get::<bool>(conn, "notify.plans")?,
-                    get::<bool>(conn, "notify.turns")?,
-                ],
-                get::<Vec<String>>(conn, "notify.workspaces")?,
-                get::<u64>(conn, "notify.delay_secs")?,
-                get::<u64>(conn, "notify.focused_delay_secs")?,
-                get::<u32>(conn, "knowledge.stale_unverified_days")?,
-                get::<u32>(conn, "knowledge.stale_unrecalled_days")?,
-                get::<bool>(conn, "knowledge.worktrees")?,
-            ))
-        };
-        let (kinds, workspaces, delay, focused, unverified, unrecalled, worktrees) = match read() {
-            Ok(read) => read,
+        let settings = match Effective::load(conn) {
+            Ok(settings) => Arc::new(settings),
             Err(e) => {
                 warn!("the shared settings could not be read: {e:#}");
                 return;
             }
         };
         if let Some(notes) = &mut self.notes {
-            notes.composer.prefer(kinds, workspaces);
-            notes.delays.set(delay, focused);
+            let everywhere = Scope::everywhere();
+            notes.delays.set(
+                settings.get("notify.delay_secs", &everywhere),
+                settings.get("notify.focused_delay_secs", &everywhere),
+            );
+            notes.composer.prefer(settings.clone());
         }
-        self.knowledge.stale_unverified_days = unverified;
-        self.knowledge.stale_unrecalled_days = unrecalled;
-        self.knowledge.worktrees = worktrees;
+        self.settings = settings;
+        // NOTE: a kind turned off takes its waiting notes with it
+        self.refresh_notes();
     }
 
     /// Runs the lifecycle pass and resends the caches it changed.
     fn reflect(&self) {
-        if !self.knowledge.reflect {
+        let everywhere = Scope::everywhere();
+        if !self.settings.get::<bool>("knowledge.reflect", &everywhere) {
             return;
         }
-        let (unverified, unrecalled) = (
-            self.knowledge.stale_unverified_days,
-            self.knowledge.stale_unrecalled_days,
+        let (unverified, unrecalled): (u32, u32) = (
+            self.settings
+                .get("knowledge.stale_unverified_days", &everywhere),
+            self.settings
+                .get("knowledge.stale_unrecalled_days", &everywhere),
         );
         let (store, cmds) = (self.store.clone(), self.cmds.clone());
         tokio::spawn(async move {
@@ -2959,7 +2949,10 @@ impl Core {
                         ..Around::default()
                     },
                     Injection::SessionStart => Around {
-                        worktrees: self.knowledge.worktrees,
+                        worktrees: self.settings.get(
+                            "knowledge.worktrees",
+                            &Scope::of_session(Some(&c.workspace), c.project.as_deref()),
+                        ),
                         shells: self.hosts.get(&c.host).is_some_and(|h| h.features.terminal),
                         ..Around::default()
                     },
@@ -5270,7 +5263,6 @@ mod tests {
                 workspaces.clone(),
                 Store::open(&dir.join("t.db"), Default::default()).unwrap(),
                 None,
-                KnowledgeCfg::default(),
                 0,
                 None,
                 BTreeMap::new(),
@@ -5380,7 +5372,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -5499,7 +5490,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -5778,6 +5768,19 @@ mod tests {
         settings::unset(&conn, key, &everywhere).unwrap().unwrap();
         hub.settings_changed().await.unwrap();
         assert!(!told(&hub, &mut rx, 3).await, "reset in the panel");
+
+        // the session's project has its own, and another project's is nothing to it
+        let (here, there) = (Scope::project("w", "p"), Scope::project("w", "q"));
+        settings::set(&conn, key, &there, json!(true), None, 2)
+            .unwrap()
+            .unwrap();
+        hub.settings_changed().await.unwrap();
+        assert!(!told(&hub, &mut rx, 4).await);
+        settings::set(&conn, key, &here, json!(true), None, 3)
+            .unwrap()
+            .unwrap();
+        hub.settings_changed().await.unwrap();
+        assert!(told(&hub, &mut rx, 5).await);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -5889,7 +5892,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -5957,7 +5959,6 @@ mod tests {
             Workspaces::configured(&["w".into()]),
             Store::open(&dir.join("t.db"), Default::default()).unwrap(),
             None,
-            KnowledgeCfg::default(),
             0,
             Some(repos.clone()),
             BTreeMap::new(),
@@ -6132,7 +6133,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -6505,7 +6505,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -6593,7 +6592,6 @@ mod tests {
             Workspaces::new(&["/w".into()], "/home"),
             store,
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -6708,7 +6706,6 @@ mod tests {
             Workspaces::configured(&["~/w".into()]),
             Store::open(&dir.join("t.db"), Default::default()).unwrap(),
             None,
-            KnowledgeCfg::default(),
             0,
             None,
             BTreeMap::new(),
@@ -6897,7 +6894,6 @@ mod tests {
                 Workspaces::new(&["/w".into()], "/home"),
                 store,
                 None,
-                KnowledgeCfg::default(),
                 0,
                 None,
                 via.clone(),

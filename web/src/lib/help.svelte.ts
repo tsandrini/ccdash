@@ -65,8 +65,8 @@ export const KEY_GROUPS: KeyGroup[] = [
 		]
 	},
 	{
-		title: 'With vim keys',
-		note: 'Off until Settings › Composer turns them on; the vimrc there adds maps.',
+		title: 'Vim mode',
+		note: 'Off until Settings › Composer turns it on; the vimrc there adds maps.',
 		keys: [
 			['Esc', 'Normal mode'],
 			[':w', 'Keep the draft now'],

@@ -282,7 +282,8 @@ link.
   slider goes back in time and plays the growth.
 - **Display** sets the colour (kind, project, age, links, recalls), the size,
   the layout (free, by project, along a timeline), which kinds of link count
-  and the physics. It is remembered on the device.
+  and the physics. It is the same on every device (Settings › Appearance
+  has the same choices).
 - **2D or 3D** (`d`). 3D uses WebGL and is fetched the first time it is
   asked for; drag rotates, the wheel zooms, right drag pans. Layouts are 2D's.
 - **Full screen** (`f`). Notes and the start sheet open on top of it.
@@ -295,6 +296,16 @@ link.
 start sheet with its workspace and project picked and a prompt written, to
 edit. The session claims the issue as soon as it reports, so the card moves
 to In progress with the session on it.
+
+**Settings**, the last tab of a workspace's and of a project's page, has
+what the sessions working there go by: whether a starting session is told
+to work in worktrees, and which of their events notify (permission
+prompts, questions, plans, finished turns). Each row says where its value
+comes from: **As everywhere**, **As its workspace**, **Default**, or
+**Set for this project**. A change sets it for this project (or
+workspace) only; **Reset** gives it back to the place above. The same rows
+under [Settings](#8-settings) name the workspaces and projects that have
+their own value, each a link to this tab.
 
 **Progress** is a timeline, newest day first (with its entries, issues and
 sessions counted): each entry with its time, title and first lines, the
@@ -480,7 +491,8 @@ without a token, so pair the desktop browser once ([security](security.md)).
 
 ## 8. Settings
 
-Every setting says where it lives, beside its group's heading:
+Settings come in groups, each a card under a heading that names its
+subject and says where its values live:
 
 | Mark              | Lives                                             | Changed                           |
 | ----------------- | ------------------------------------------------- | --------------------------------- |
@@ -488,16 +500,23 @@ Every setting says where it lives, beside its group's heading:
 | **This device**   | with this browser (theme, size, its token, push)  | here; other devices keep theirs   |
 | **Set in a file** | in the hub's or a machine's configuration file    | there, with a rebuild; shown here |
 
+A click on a group's heading folds it away, and the device remembers
+which ones it keeps folded. A group whose subject one setting switches
+on has that setting in its heading and stays folded while it is off:
+**Vim mode** (Auto, On, Off) with the clipboard, hop and the vimrc under
+it, **Stale memories** with its two thresholds. Turning the setting on
+unfolds the group; so does a search result that leads into it.
+
 The sections:
 
-- **Composer**: how the field behaves, shared. Vim keys (off by default;
-  Auto is on with a mouse and off on touch), line numbers, markdown,
-  wrapping, the clipboard and what a bare `p` pastes, hop and its label
-  keys, the vimrc, quick replies (up to 20, in an order), templates (up
-  to 50), and whether photos are made smaller before upload. This
-  device's own: which machine puts dictation into words and which opens
-  the editor.
-- **Appearance**: this screen's theme, colours, size and whether code
+- **Composer**: how the field behaves, shared. The text field (line
+  numbers, markdown, wrapping), vim mode (off by default; Auto is on with
+  a mouse and off on touch) with the clipboard, what a bare `p` pastes,
+  hop and its label keys and the vimrc, quick replies (up to 20, in an
+  order), templates (up to 50), and whether photos are made smaller
+  before upload. This device's own: which machine puts dictation into
+  words and which opens the external editor.
+- **Appearance**: this device's theme, colours, size and whether code
   wraps. Shared: the grid behind the project pages and how the knowledge
   graph is drawn (the same choices as under Display on the graph itself).
 - **Notifications**: what notifies at all and after how long, shared
@@ -507,8 +526,8 @@ The sections:
   wants of those, a test; and every device the hub sends to with how the
   last one went.
 - **Knowledge**: whether every starting session is told to work in
-  worktrees, and after how many days a memory nobody verified or
-  recalled turns stale.
+  worktrees; whether memories nobody looked at are marked stale, and
+  after how many days without being verified or recalled.
 - **Devices**: this device's token and the panel as an app, a link that
   pairs one more device, and every paired device, renamed and revoked.
 - **Deployment**: read-only. What the hub does and keeps (history and the
@@ -519,6 +538,11 @@ The sections:
 **Find a setting**, beside the sections, searches all of them by name and
 by what a setting does, in any order of words; a result opens its section
 with the row marked. The palette (`Ctrl K`) finds settings the same way.
+
+A setting marked **Per workspace or project** can be given its own value
+on a workspace's or a project's [Settings tab](#3-projects); the row here
+then names the places that have one. What is set here holds everywhere
+else.
 
 Beside a setting's name stands its **identifier** (`composer.vim`,
 `notify.turns`; for what a file sets, the key in the file:

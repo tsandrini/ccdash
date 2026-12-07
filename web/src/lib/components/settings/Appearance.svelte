@@ -45,7 +45,7 @@
 	</button>
 {/snippet}
 
-<SettingsGroup title="This screen" where="device">
+<SettingsGroup id="appearance-theme" title="Theme and text" where="device">
 	<DeviceRow key="device.theme">
 		<div class="flex flex-wrap gap-1.5 sm:justify-end" role="group" aria-label="Theme">
 			{#each THEMES as [theme, name] (theme)}
@@ -124,11 +124,11 @@
 	</DeviceRow>
 </SettingsGroup>
 
-<SettingsGroup title="The project pages" where="shared">
+<SettingsGroup id="appearance-pages" title="Project pages" where="shared">
 	<SharedSetting key="appearance.grid" />
 </SettingsGroup>
 
-<SettingsGroup title="The knowledge graph" where="shared">
+<SettingsGroup id="appearance-graph" title="Knowledge graph" where="shared">
 	{#snippet description()}
 		How a project's graph is drawn. The same choices are on the graph itself, under Display, with
 		its physics.

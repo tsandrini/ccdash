@@ -12,6 +12,12 @@ This page is the first. The other two are in the panel: [shared and device
 settings](panel.md#8-settings). Nothing has two homes: what the panel
 changes has no key in a file.
 
+A shared setting that is about the sessions working somewhere (which of
+their events notify, whether they are told to work in worktrees) can also
+be set for one workspace or one project, on its page's Settings tab. The
+most specific value counts: the project's, else its workspace's, else the
+one set everywhere, else the default.
+
 Both daemons read TOML (`--config`, else `$XDG_CONFIG_HOME/ccdash/config.toml`;
 on Windows `%APPDATA%\ccdash\config.toml`) and reject unknown keys. The Nix
 modules write the files, and on Windows [`ccdash win setup`](windows.md) the
@@ -55,7 +61,6 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 | `notify.web_url`                                                             | `http.public_url`                           | where notification taps lead                                                                                      |
 | `push.enabled`                                                               | `true`                                      | Web Push                                                                                                          |
 | `push.subject`, `.ttl_secs`, `.key_file`                                     | public URL, `3600`, state dir               | VAPID contact, message lifetime, key pair                                                                         |
-| `knowledge.reflect`                                                          | `true`                                      | the daily staleness pass                                                                                          |
 | `sync.dir`                                                                   | `claude/` next to the database              | the synced files                                                                                                  |
 | `workspace.enable`                                                           | `false`                                     | the workspace sync (repositories under `sync.dir/workspace`)                                                      |
 | `worktrees.sync`                                                             | `false`                                     | worktrees travel between the machines ([worktrees](worktrees.md#8-between-machines))                              |
@@ -68,7 +73,8 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 
 **Moved to the panel**: what notifies and after how long (`notify.permissions`,
 `.questions`, `.plans`, `.turns`, `.delay_secs`, `.focused_delay_secs`,
-`.workspaces`), when a memory turns stale (`knowledge.stale_unverified_days`,
+`.workspaces`), the daily pass that marks memories stale and its two
+thresholds (`knowledge.reflect`, `.stale_unverified_days`,
 `.stale_unrecalled_days`) and `knowledge.worktrees` are shared settings now,
 under Settings › Notifications and Settings › Knowledge
 ([panel](panel.md#8-settings)). A hub that finds one of them in its file

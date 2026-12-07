@@ -2,6 +2,8 @@
 // the settings a device keeps for itself, defined once as the shared ones
 // are on the hub: so a row's words, the search and the palette agree.
 
+import type { SettingScope } from './api/types';
+
 export const SECTIONS = [
 	['composer', 'Composer'],
 	['appearance', 'Appearance'],
@@ -100,3 +102,49 @@ export const deviceName = (userAgent: string | null) =>
 	(userAgent || '')
 		.match(/(Firefox|Chrome|Safari)\/[\d.]+|Android|iPhone|Linux|Windows|Mac/g)
 		?.join(' ') || 'unknown device';
+
+const HERE: Record<SettingScope, string> = {
+	everywhere: 'everywhere',
+	workspace: 'this workspace',
+	project: 'this project'
+};
+
+/**
+ * Says where a value shown at a workspace or a project comes from.
+ *
+ * @param from - where the value in effect is set; null for the default
+ * @param at - the place the row is shown at
+ * @returns the words, and whether the place has its own value
+ */
+export function originOf(
+	from: SettingScope | null,
+	at: SettingScope
+): { text: string; own: boolean; title: string } {
+	if (from === at) {
+		return {
+			text: `Set for ${HERE[at]}`,
+			own: true,
+			title: `${HERE[at][0].toUpperCase()}${HERE[at].slice(1)} has its own value: Reset gives it back to what is above`
+		};
+	}
+	const above =
+		from === 'workspace' ? 'its workspace' : from === 'everywhere' ? 'everywhere' : null;
+	return {
+		text: above ? `As ${above}` : 'Default',
+		own: false,
+		title: above
+			? `Not set for ${HERE[at]}: the value ${above === 'everywhere' ? 'set everywhere' : 'of its workspace'} is in effect. Changing it here sets it for ${HERE[at]} only`
+			: `Not set anywhere: the default is in effect. Changing it here sets it for ${HERE[at]} only`
+	};
+}
+
+/** What a value reads as in a sentence: on or off, a choice's name, else as it is written. */
+export function sayValue(
+	kind: { type: string; options?: { value: unknown; label: string }[] },
+	value: unknown
+): string {
+	if (typeof value === 'boolean') return value ? 'on' : 'off';
+	const option = kind.options?.find((o) => o.value === value);
+	if (option) return option.label;
+	return typeof value === 'string' ? value : JSON.stringify(value);
+}

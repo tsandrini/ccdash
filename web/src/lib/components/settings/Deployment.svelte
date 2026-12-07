@@ -64,7 +64,7 @@
 	What you change in the panel is in the other sections.
 </p>
 
-<SettingsGroup title="The hub" where="file">
+<SettingsGroup id="deployment-hub" title="Hub" where="file">
 	<SettingRow id="deployment.hub" label="Name" small>
 		<span class="text-sm">{live.host || '…'}</span>
 	</SettingRow>
@@ -97,7 +97,7 @@
 	</SettingRow>
 </SettingsGroup>
 
-<SettingsGroup title="What the hub keeps" where="file">
+<SettingsGroup id="deployment-keeps" title="History and storage" where="file">
 	{#snippet description()}
 		Nothing is deleted by age unless the configuration sets one.
 	{/snippet}
@@ -192,7 +192,7 @@
 	</div>
 </SettingsGroup>
 
-<SettingsGroup title="The machines" where="file">
+<SettingsGroup id="deployment-machines" title="Machines" where="file">
 	{#snippet description()}
 		What each machine's collector does. Uptime, load, power and wake are on the
 		<a href="/machines" class="underline underline-offset-2">Machines</a> page; each machine's copy

@@ -127,7 +127,7 @@
 		devices?.tokens.find((t) => t.id === tokenId)?.label ?? null;
 </script>
 
-<SettingsGroup title="What notifies" where="shared">
+<SettingsGroup id="notify-what" title="What notifies" where="shared">
 	{#snippet description()}
 		What the hub sends at all, to any device. Each device then picks its kinds below.
 	{/snippet}
@@ -140,7 +140,7 @@
 	<SharedSetting key="notify.workspaces" />
 </SettingsGroup>
 
-<SettingsGroup title="This device" where="device">
+<SettingsGroup id="notify-device" title="Push on this device" where="device">
 	<DeviceRow key="device.push">
 		{#snippet note()}
 			{#if unable}{unable}{/if}
@@ -193,7 +193,7 @@
 </SettingsGroup>
 
 {#if push?.subscriptions.length}
-	<SettingsGroup title="Where notifications go">
+	<SettingsGroup id="notify-devices" title="Devices that are notified">
 		{#snippet description()}
 			Every device with push on, and how the last notification to it went.
 		{/snippet}

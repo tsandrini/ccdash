@@ -54,7 +54,8 @@ Add `.claude/worktrees/` to your global git ignore so the base checkout
 does not list the worktrees as untracked.
 
 To have every starting session told to work this way, turn it on under
-Settings › Knowledge.
+Settings › Knowledge; for one workspace or one project only, on the
+Settings tab of its page.
 
 ## 2. Removing one
 

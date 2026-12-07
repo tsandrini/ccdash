@@ -77,19 +77,34 @@ What is decided once and then the same everywhere:
   (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
   draws it. The panel reads it with `shared.get(key)`.
 - **Settings are drawn with the kit** (`components/settings/kit/`): a
-  `SettingsGroup` of rows, saying where its values live (every device,
-  this device, or set in a file). A shared setting is a `SharedSetting`
-  (its control from its kind: a switch, a number, a few choices, a text,
-  a list; a row's own editor for what is richer); a device's is a
-  `DeviceRow`, whose words are in `DEVICE_SETTINGS` (`lib/settings.ts`);
-  what a file says is a plain `SettingRow`. No hand-made label and
-  checkbox. A row shows its setting's identifier beside the name (`name`:
-  the key, or for what a file says the key in the file). A row
-  with an `id` can be linked to (`/settings/<section>#<id>`), and a
-  setting listed in `lib/settings-index.ts` is found by the Settings
-  search and the palette: a new row goes in there too.
-- **A setting the hub itself acts on** is read in `Core::apply_settings`
-  (at the start and on every change), never from the database per event.
+  `SettingsGroup` of rows, a card whose heading names its subject (a
+  short noun phrase: "Vim mode", not "With vim keys") and says where its
+  values live (every device, this device, or set in a file). Its `id`
+  names it for what a device keeps folded. A group whose rows only
+  matter while one setting is on takes that setting as its `master`: it
+  sits in the heading and the group is folded while it is off. A shared
+  setting is a `SharedSetting` (its control from its kind: a switch, a
+  number, a few choices, a text, a list; a row's own editor for what is
+  richer); a device's is a `DeviceRow`, whose words are in
+  `DEVICE_SETTINGS` (`lib/settings.ts`); what a file says is a plain
+  `SettingRow`. No hand-made label and checkbox. A row shows its
+  setting's identifier beside the name (`name`: the key, or for what a
+  file says the key in the file). A row with an `id` can be linked to
+  (`/settings/<section>#<id>`), and a setting listed in
+  `lib/settings-index.ts` is found by the Settings search and the
+  palette: a new row goes in there too.
+- **A setting about the sessions working somewhere** (not about how the
+  panel looks or behaves) can be set at a workspace and a project:
+  `.per_project()` on its definition. Its row then goes on the Settings
+  tab of the project pages too (`components/projects/SettingsTab.svelte`),
+  which gives its rows the place they are about (`providePlace`); the
+  same `SharedSetting` says where its value comes from there and sets it
+  for that place. Whoever reads such a setting asks at the session's
+  scope (`Scope::of_session`).
+- **A setting the hub itself acts on** is asked of `Core::settings`, the
+  settings in effect as last read (`settings::Effective`, loaded in
+  `Core::apply_settings` at the start and on every change), never of the
+  database per event.
   A key that moves out of a daemon's file into the shared settings is
   added to `settings::seed_from_file`, so the value the file had is
   taken over once; the new hub must be rolled out before the key leaves

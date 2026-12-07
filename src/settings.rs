@@ -17,7 +17,10 @@
 //! (`web/src/lib/api/settings.json`, written by `cargo test api` like the
 //! types), so it has the defaults before the hub answers.
 
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::LazyLock,
+};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,6 +60,12 @@ impl ScopeKind {
             Self::Project => "project",
         }
     }
+
+    fn named(name: &str) -> Option<Self> {
+        [Self::Everywhere, Self::Workspace, Self::Project]
+            .into_iter()
+            .find(|kind| kind.name() == name)
+    }
 }
 
 /// One place a setting is set at: everywhere, a workspace, or a project
@@ -95,14 +104,53 @@ impl Scope {
     ///
     /// # Errors
     ///
-    /// A project without its workspace, or an empty name.
+    /// A project without its workspace, an empty name, or one with a `/`
+    /// (a workspace and a project are each one directory's name).
     pub fn of(workspace: Option<&str>, project: Option<&str>) -> Result<Self, String> {
+        if [workspace, project]
+            .iter()
+            .flatten()
+            .any(|n| n.contains('/'))
+        {
+            return Err("a workspace or project is named without a /".into());
+        }
         match (workspace, project) {
             (None, None) => Ok(Self::everywhere()),
             (Some(""), _) | (_, Some("")) => Err("a workspace or project has a name".into()),
             (Some(ws), None) => Ok(Self::workspace(ws)),
             (Some(ws), Some(project)) => Ok(Self::project(ws, project)),
             (None, Some(_)) => Err("a project is named with its workspace".into()),
+        }
+    }
+
+    /// Where a session's settings are looked for: its project when it has
+    /// one, else its workspace, else everywhere.
+    pub fn of_session(workspace: Option<&str>, project: Option<&str>) -> Self {
+        match (workspace, project) {
+            (Some(workspace), Some(project)) => Self::project(workspace, project),
+            (Some(workspace), None) => Self::workspace(workspace),
+            (None, _) => Self::everywhere(),
+        }
+    }
+
+    /// The workspace and the project this scope names.
+    fn names(&self) -> (Option<&str>, Option<&str>) {
+        match self.kind {
+            ScopeKind::Everywhere => (None, None),
+            ScopeKind::Workspace => (Some(&self.id), None),
+            ScopeKind::Project => match self.id.split_once('/') {
+                Some((workspace, project)) => (Some(workspace), Some(project)),
+                None => (Some(&self.id), None),
+            },
+        }
+    }
+
+    /// Whether `other` is narrower than this one and inside it.
+    fn holds(&self, other: &Scope) -> bool {
+        match (self.kind, other.kind) {
+            (ScopeKind::Everywhere, kind) => kind != ScopeKind::Everywhere,
+            (ScopeKind::Workspace, ScopeKind::Project) => other.names().0 == Some(self.id.as_str()),
+            _ => false,
         }
     }
 
@@ -290,11 +338,49 @@ pub struct Held {
     pub updated_by: Option<String>,
 }
 
+/// A value a setting is given at a narrower place than the one asked
+/// about: a workspace's own, or a project's.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export_to = "types.ts", rename = "SettingLower")]
+pub struct Lower {
+    pub workspace: String,
+    /// None for the workspace's own value.
+    pub project: Option<String>,
+    #[ts(type = "unknown")]
+    pub value: Value,
+}
+
 /// Every setting's value in effect at one scope.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Settings {
     pub values: BTreeMap<String, Held>,
+    /// By key: where inside this scope the setting is given a value of its
+    /// own, a workspace before its projects. Only keys that have any.
+    pub lower: BTreeMap<String, Vec<Lower>>,
+}
+
+/// Every stored row a definition still takes, at the scope it is set at.
+fn rows(conn: &Connection) -> Result<Vec<(Scope, &'static Definition, Value)>> {
+    let mut found = Vec::new();
+    let mut query =
+        conn.prepare_cached("SELECT scope, scope_id, key, value FROM settings ORDER BY scope_id")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let (scope, id, key, text): (String, String, String, String) =
+            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+        // NOTE: other rows are markers (`seeded`) or from a version that knew more
+        let (Some(kind), Some(def)) = (ScopeKind::named(&scope), definition(&key)) else {
+            continue;
+        };
+        let value = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|value| def.take(value).ok());
+        if let (true, Some(value)) = (def.scopes.contains(&kind), value) {
+            found.push((Scope { kind, id }, def, value));
+        }
+    }
+    Ok(found)
 }
 
 /// What is stored for `key` at exactly `scope`, when its definition still
@@ -348,30 +434,79 @@ pub fn held(conn: &Connection, def: &Definition, scope: &Scope) -> Result<Held> 
     })
 }
 
-/// Every setting in effect at `scope`.
+/// Every setting in effect at `scope`, and where inside it a setting is
+/// given a value of its own.
 pub fn all(conn: &Connection, scope: &Scope) -> Result<Settings> {
     let mut values = BTreeMap::new();
     for def in definitions() {
         values.insert(def.key.to_owned(), held(conn, def, scope)?);
     }
-    Ok(Settings { values })
+    let mut lower: BTreeMap<String, Vec<Lower>> = BTreeMap::new();
+    for (at, def, value) in rows(conn)? {
+        if let (true, (Some(workspace), project)) = (scope.holds(&at), at.names()) {
+            lower.entry(def.key.to_owned()).or_default().push(Lower {
+                workspace: workspace.to_owned(),
+                project: project.map(str::to_owned),
+                value,
+            });
+        }
+    }
+    for list in lower.values_mut() {
+        list.sort_by(|a, b| (&a.workspace, &a.project).cmp(&(&b.workspace, &b.project)));
+    }
+    Ok(Settings { values, lower })
 }
 
-/// The value of `key` in effect everywhere, as the hub's own code reads a
-/// setting: the definition's default when what is stored does not read as
-/// a `T`.
-///
-/// # Panics
-///
-/// When `key` is no setting or its default is no `T`: mistakes in the
-/// code, which the tests of the readers catch.
-pub fn get<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<T> {
-    let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
-    let value = held(conn, def, &Scope::everywhere())?.value;
-    Ok(serde_json::from_value(value).unwrap_or_else(|_| {
-        serde_json::from_value(def.default.clone())
-            .unwrap_or_else(|e| panic!("the default of {key} is not what is read: {e}"))
-    }))
+/// The settings in effect, read once: every value that is set, for what
+/// the hub's own code asks while it works, without a query per session.
+/// The hub's core loads one at its start and whenever a setting changed.
+#[derive(Debug, Default)]
+pub struct Effective {
+    set: HashMap<(ScopeKind, String, &'static str), Value>,
+}
+
+impl Effective {
+    pub fn load(conn: &Connection) -> Result<Self> {
+        let set = rows(conn)?
+            .into_iter()
+            .map(|(scope, def, value)| ((scope.kind, scope.id, def.key), value))
+            .collect();
+        Ok(Self { set })
+    }
+
+    /// The value of `key` in effect at `scope`: the most specific one set
+    /// that reads as a `T`, else the default.
+    ///
+    /// # Panics
+    ///
+    /// When `key` is no setting or its default is no `T`: mistakes in the
+    /// code, which the tests of the readers catch.
+    pub fn get<T: DeserializeOwned>(&self, key: &str, scope: &Scope) -> T {
+        let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
+        scope
+            .chain()
+            .into_iter()
+            .filter(|at| def.scopes.contains(&at.kind))
+            .find_map(|at| self.set.get(&(at.kind, at.id, def.key)))
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_else(|| {
+                serde_json::from_value(def.default.clone())
+                    .unwrap_or_else(|e| panic!("the default of {key} is not what is read: {e}"))
+            })
+    }
+
+    /// The given values and nothing else, for tests of what reads one.
+    #[cfg(test)]
+    pub fn of(values: &[(&str, Scope, Value)]) -> Self {
+        let set = values
+            .iter()
+            .map(|(key, scope, value)| {
+                let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
+                ((scope.kind, scope.id.clone(), def.key), value.clone())
+            })
+            .collect();
+        Self { set }
+    }
 }
 
 /// Takes the value a daemon's file had for `key` over, once: a setting
@@ -413,7 +548,7 @@ pub fn seed_from_file(
     now: i64,
 ) -> Result<Vec<&'static str>> {
     use serde_json::json;
-    let from_file: [(&'static str, Value); 10] = [
+    let from_file: [(&'static str, Value); 11] = [
         ("notify.permissions", json!(notify.permissions)),
         ("notify.questions", json!(notify.questions)),
         ("notify.plans", json!(notify.plans)),
@@ -433,6 +568,7 @@ pub fn seed_from_file(
             json!(knowledge.stale_unrecalled_days),
         ),
         ("knowledge.worktrees", json!(knowledge.worktrees)),
+        ("knowledge.reflect", json!(knowledge.reflect)),
     ];
     let mut taken = Vec::new();
     for (key, value) in from_file {
@@ -694,6 +830,79 @@ mod tests {
         assert_eq!(Scope::of(None, None), Ok(everywhere));
         assert_eq!(Scope::of(Some("w"), Some("app")), Ok(project));
         assert!(Scope::of(None, Some("app")).is_err() && Scope::of(Some(""), None).is_err());
+        assert!(
+            Scope::of(Some("w/x"), None).is_err() && Scope::of(Some("w"), Some("a/b")).is_err()
+        );
+    }
+
+    #[test]
+    fn what_a_workspace_and_a_project_set_is_listed_and_read_by_the_hub() {
+        let conn = db();
+        let key = "knowledge.worktrees";
+        let (everywhere, w, app, other) = (
+            Scope::everywhere(),
+            Scope::workspace("w"),
+            Scope::project("w", "app"),
+            Scope::project("v", "app"),
+        );
+        // a setting about the panel itself is set everywhere only
+        let refused = set(&conn, "composer.wrap", &w, json!(false), None, 1).unwrap();
+        assert!(matches!(refused, Err(Refused::Invalid(_))));
+
+        set(&conn, key, &app, json!(true), None, 1)
+            .unwrap()
+            .unwrap();
+        set(&conn, key, &other, json!(true), None, 2)
+            .unwrap()
+            .unwrap();
+        set(&conn, key, &w, json!(false), None, 3).unwrap().unwrap();
+        let lower = |scope: &Scope| -> Vec<(String, Option<String>, Value)> {
+            let all = all(&conn, scope).unwrap();
+            assert!(all.lower.keys().all(|k| k == key));
+            all.lower
+                .get(key)
+                .map(|list| {
+                    list.iter()
+                        .map(|l| (l.workspace.clone(), l.project.clone(), l.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        // everywhere sees all of them, a workspace before its projects
+        assert_eq!(
+            lower(&everywhere),
+            [
+                ("v".to_owned(), Some("app".to_owned()), json!(true)),
+                ("w".to_owned(), None, json!(false)),
+                ("w".to_owned(), Some("app".to_owned()), json!(true)),
+            ]
+        );
+        assert_eq!(
+            lower(&w),
+            [("w".to_owned(), Some("app".to_owned()), json!(true))]
+        );
+        assert!(lower(&app).is_empty());
+
+        // the hub reads the same: a project's own, else its workspace's, else everywhere
+        let read = Effective::load(&conn).unwrap();
+        let at = |workspace: Option<&str>, project: Option<&str>| -> bool {
+            read.get(key, &Scope::of_session(workspace, project))
+        };
+        assert!(at(Some("w"), Some("app")));
+        assert!(!at(Some("w"), Some("lib")), "the workspace's own");
+        assert!(!at(Some("w"), None));
+        assert!(at(Some("v"), Some("app")));
+        assert!(!at(Some("v"), None) && !at(None, None), "the default");
+        // a project named without a workspace is no scope of its own
+        assert!(!at(None, Some("app")));
+        // what the definition no longer takes is not read; nor a marker
+        conn.execute(
+            "UPDATE settings SET value = '7' WHERE scope_id = 'w/app'",
+            [],
+        )
+        .unwrap();
+        seed(&conn, key, json!(true), 4).unwrap();
+        assert!(!Effective::load(&conn).unwrap().get::<bool>(key, &app));
     }
 
     #[test]
@@ -712,21 +921,27 @@ mod tests {
 
     #[test]
     fn a_file_s_value_is_taken_over_once_and_the_hub_reads_what_is_in_effect() {
+        /// What the hub reads for `key`, everywhere.
+        fn get<T: DeserializeOwned>(conn: &Connection, key: &str) -> T {
+            Effective::load(conn)
+                .unwrap()
+                .get(key, &Scope::everywhere())
+        }
         let conn = db();
         let key = "notify.delay_secs";
-        assert_eq!(get::<u64>(&conn, key).unwrap(), 15, "the default");
+        assert_eq!(get::<u64>(&conn, key), 15, "the default");
         // the file had the default: nothing to take, and the key counts as looked at
         assert!(!seed(&conn, key, json!(15), 1).unwrap());
         assert!(
             !seed(&conn, key, json!(40), 2).unwrap(),
             "only the first look counts"
         );
-        assert_eq!(get::<u64>(&conn, key).unwrap(), 15);
+        assert_eq!(get::<u64>(&conn, key), 15);
 
         // the file had a value of its own: taken, once
         let turns = "notify.turns";
         assert!(seed(&conn, turns, json!(false), 3).unwrap());
-        assert!(!get::<bool>(&conn, turns).unwrap());
+        assert!(!get::<bool>(&conn, turns));
         // changed in the panel, then put back to the default there: the file never returns
         let everywhere = Scope::everywhere();
         set(&conn, turns, &everywhere, json!(true), None, 4)
@@ -734,14 +949,14 @@ mod tests {
             .unwrap();
         unset(&conn, turns, &everywhere).unwrap().unwrap();
         assert!(!seed(&conn, turns, json!(false), 5).unwrap());
-        assert!(get::<bool>(&conn, turns).unwrap());
+        assert!(get::<bool>(&conn, turns));
         // what was set in the panel before the first look stays
         let plans = "notify.plans";
         set(&conn, plans, &everywhere, json!(true), None, 6)
             .unwrap()
             .unwrap();
         assert!(!seed(&conn, plans, json!(false), 7).unwrap());
-        assert!(get::<bool>(&conn, plans).unwrap());
+        assert!(get::<bool>(&conn, plans));
         // a value the setting does not take is left
         assert!(!seed(&conn, "notify.focused_delay_secs", json!(99_999), 8).unwrap());
 
@@ -766,10 +981,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(
-            get::<Vec<String>>(&conn, "notify.workspaces").unwrap(),
-            ["work"]
-        );
+        assert_eq!(get::<Vec<String>>(&conn, "notify.workspaces"), ["work"]);
         // the markers are no settings: they show nowhere
         assert_eq!(
             all(&conn, &everywhere).unwrap().values.len(),
