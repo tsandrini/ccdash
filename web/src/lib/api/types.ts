@@ -1853,6 +1853,72 @@ opened_at: number, last_event_at: number, };
  */
 export type SetProject = { project: string | null, };
 
+/**
+ * A shared setting's new value, and where it is set (everywhere, when
+ * neither a workspace nor a project is named).
+ */
+export type SettingBody = { value: unknown, workspace: string | null, project: string | null, };
+
+/**
+ * One of a choice's values, with what the panel calls it.
+ */
+export type SettingChoice = { 
+/**
+ * A text or a number.
+ */
+value: string | number, label: string, };
+
+/**
+ * A setting, defined once: [`defs`] lists them all.
+ */
+export type SettingDefinition = { 
+/**
+ * Dotted, the group first: `composer.vim`.
+ */
+key: string, 
+/**
+ * The group the panel shows it in.
+ */
+section: string, label: string, 
+/**
+ * A sentence under the label; may be empty.
+ */
+help: string, kind: SettingKind, default: unknown, 
+/**
+ * Where it can be set.
+ */
+scopes: Array<SettingScope>, };
+
+/**
+ * A setting's value in effect at a scope, for the panel.
+ */
+export type SettingHeld = { value: unknown, 
+/**
+ * Where it is set; none when it is the default.
+ */
+from: SettingScope | null, updated_at: number | null, 
+/**
+ * The device that set it, by its label; none for the default, for the
+ * hub's own token and for a device that is gone.
+ */
+updated_by: string | null, };
+
+/**
+ * What kind of value a setting holds: how it is checked here and which
+ * control the panel draws for it.
+ */
+export type SettingKind = { "type": "switch" } | { "type": "choice", options: Array<SettingChoice>, } | { "type": "text", max: number, multiline: boolean, code: boolean, } | { "type": "list", max_items: number, max: number, } | { "type": "custom", editor: string, };
+
+/**
+ * What a setting is set at, the most general first.
+ */
+export type SettingScope = "everywhere" | "workspace" | "project";
+
+/**
+ * Every setting's value in effect at one scope.
+ */
+export type Settings = { values: { [key in string]: SettingHeld }, };
+
 export type Share = { 
 /**
  * None for sessions outside every workspace, or for `other`.
@@ -2386,7 +2452,7 @@ refs: { [key in string]: string }, paused: boolean, };
 
 export type Unsubscribe = { endpoint: string, };
 
-export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, };
+export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, } | { "type": "settings" };
 
 /**
  * A full write of one note, as the importer and the tools produce it;

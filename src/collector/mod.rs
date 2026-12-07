@@ -1752,6 +1752,7 @@ impl Actor {
                     | Update::Draft { .. }
                     | Update::Worktrees { .. }
                     | Update::Terminals { .. }
+                    | Update::Settings
                     | Update::Launch { .. } => {
                         return;
                     }

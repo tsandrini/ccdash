@@ -61,6 +61,8 @@ class Live {
 	worktrees = $state<{ host: string; n: number }>({ host: '', n: 0 });
 	/** Bumped when a machine's shells changed. */
 	terminals = $state<{ host: string; n: number }>({ host: '', n: 0 });
+	/** Counts the hub's word that a shared setting changed: read them again. */
+	settings = $state(0);
 	/** Ticks every second, hub time. */
 	now = $state(Date.now());
 	/** The snapshot arrived at least once. */
@@ -258,6 +260,9 @@ class Live {
 				break;
 			case 'terminals':
 				this.terminals = { host: update.host, n: this.terminals.n + 1 };
+				break;
+			case 'settings':
+				this.settings += 1;
 				break;
 		}
 	}

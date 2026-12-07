@@ -6,7 +6,7 @@
 	// the worker start here. `#token=`, `#session=` and `#pair` links from
 	// pairing and old notifications are honoured.
 	import './layout.css';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { browser } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -28,6 +28,7 @@
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import { setToken } from '#lib/api/client.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { shared } from '#lib/settings.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
@@ -80,6 +81,17 @@
 	}
 
 	$effect(() => prefs.takePalettes(live.hosts));
+
+	// The shared settings: read once the hub answers, again whenever it
+	// says one changed (on another device, or here), and after the link to
+	// it was away.
+	$effect(() => {
+		void live.settings;
+		if (live.ready && live.conn.kind === 'live') untrack(() => void shared.load());
+	});
+	$effect(() => {
+		if (shared.unauthorized) live.needToken = true;
+	});
 
 	onMount(() => {
 		prefs.applyTheme();
@@ -177,6 +189,16 @@
 			</div>
 			<!-- NOTE: the page scrolls here, not the window: the sidebar and the bar stay put -->
 			<main class="min-h-0 flex-1 overflow-y-auto" bind:this={mainEl}>
+				{#if Object.keys(shared.differing).length && !page.url.pathname.startsWith('/settings')}
+					<p
+						class="border-b bg-warning/10 px-3 py-1.5 text-sm"
+						role="status"
+						data-testid="settings-differing-hint"
+					>
+						Some settings are shared between your devices now, and this device had its own.
+						<a class="underline" href="/settings/composer">Pick which to keep</a>
+					</p>
+				{/if}
 				{@render children()}
 			</main>
 		</div>

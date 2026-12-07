@@ -42,6 +42,8 @@ import type {
 	PastPage,
 	PastSort,
 	Session,
+	SettingHeld,
+	Settings,
 	Stats,
 	Subscription,
 	Keep,
@@ -162,6 +164,17 @@ export const tryWorktree = (host: string, path: string) =>
 /** "Put it back": takes a tried worktree's changes out of the base checkout. */
 export const putBackWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/back', { host, path });
+
+/** Every shared setting's value in effect everywhere, with where each is set. */
+export const fetchSettings = () => getJson<Settings>('settings');
+
+/** Sets one shared setting. Refused (400) with the reason for a value it does not take. */
+export const putSetting = (key: string, value: unknown) =>
+	putJson<SettingHeld>(`settings/${encodeURIComponent(key)}`, { value });
+
+/** Puts one shared setting back to its default. */
+export const resetSetting = (key: string) =>
+	del<SettingHeld>(`settings/${encodeURIComponent(key)}`);
 
 /** The shells tmux keeps on every machine, as last reported. */
 export const fetchTerminals = () => getJson<{ hosts: HostShells[] }>('terminals');

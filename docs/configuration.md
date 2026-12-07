@@ -1,5 +1,17 @@
 # Configuration
 
+A setting of ccdash has one of three homes:
+
+| Home                | Holds                                                                         | Changed                                  |
+| ------------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
+| **Deployment**      | what runs where: addresses, paths, tokens, commands, which features are on    | in the files below, with a restart       |
+| **Shared settings** | what is the same from every device: how the composer behaves, the vimrc, …    | in the panel; kept in the hub's database |
+| **Device settings** | what makes no sense on another device: theme, text size, the machine it is at | in the panel; kept in that browser       |
+
+This page is the first. The other two are in the panel: [shared and device
+settings](panel.md#8-settings). Nothing has two homes: what the panel
+changes has no key in a file.
+
 Both daemons read TOML (`--config`, else `$XDG_CONFIG_HOME/ccdash/config.toml`;
 on Windows `%APPDATA%\ccdash\config.toml`) and reject unknown keys. The Nix
 modules write the files, and on Windows [`ccdash win setup`](windows.md) the

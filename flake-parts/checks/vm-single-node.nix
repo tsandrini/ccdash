@@ -161,6 +161,23 @@ in
         assert (kept["retention_days"], kept["text_days"]) == (0, 0), kept
         assert kept["bytes"] > 0 and kept["tables"] is None, kept
 
+    with subtest("a shared setting is set for every device, checked, and put back"):
+        call = f"curl -s -H 'Authorization: Bearer {token}' -H 'content-type: application/json'"
+        url = "http://127.0.0.1:7837/api/v1/settings"
+        quick = lambda: json.loads(solo.succeed(f"{call} {url}"))["values"]["composer.quick_replies"]
+        assert quick()["from"] is None and quick()["value"][0] == "Continue", quick()
+        put = json.loads(solo.succeed(
+            f"{call} -X PUT -d '{json.dumps({'value': ['Go on', ' ']})}' {url}/composer.quick_replies"
+        ))
+        assert (put["value"], put["from"]) == (["Go on"], "everywhere"), put
+        assert quick() == put, quick()
+        refused = solo.succeed(
+            f"{call} -o /dev/null -w '%{{http_code}}' -X PUT -d '{json.dumps({'value': 'x'})}' {url}/composer.vim"
+        )
+        assert refused == "400", refused
+        solo.succeed(f"{call} -f -X DELETE {url}/composer.quick_replies")
+        assert quick()["from"] is None, quick()
+
     with subtest("the panel is served, and the API wants a token"):
         # NOTE: no pipe into grep -q: curl dies of the early close under pipefail
         solo.succeed("curl -sf -o /tmp/index.html http://127.0.0.1:7837/ && grep -qi '<html' /tmp/index.html")

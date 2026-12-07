@@ -61,6 +61,7 @@ use crate::{
     model::{Activity, Kind, LaunchTarget, Session, Snapshot, TargetWorkspace},
     paths,
     push::{self, Push},
+    settings,
     store::{self, Store},
     sync::{self, SyncView},
     tokens,
@@ -224,6 +225,8 @@ pub async fn serve(
         .route("/push/prefs", put(push_prefs))
         .route("/tokens", get(devices).post(mint))
         .route("/tokens/{id}", patch(relabel).delete(revoke))
+        .route("/settings", get(settings_all))
+        .route("/settings/{key}", put(setting_put).delete(setting_reset))
         .route("/sync", get(sync_view))
         .route("/sync/{host}/resync", post(sync_resync))
         .route("/sync/conflicts/{id}", delete(sync_dismiss))
@@ -1526,6 +1529,98 @@ async fn mint(State(app): State<App>, Json(body): Json<Label>) -> Result<Json<Va
     let url = util::web_url(&app.public_url, &secret);
     let svg = util::qr_svg(&url)?;
     Ok(Json(json!({ "token": token, "url": url, "svg": svg })))
+}
+
+/// The scope a settings request is about: neither name is everywhere.
+#[derive(Deserialize)]
+struct SettingsAt {
+    workspace: Option<String>,
+    project: Option<String>,
+}
+
+impl SettingsAt {
+    fn scope(&self) -> Result<settings::Scope, ApiError> {
+        settings::Scope::of(self.workspace.as_deref(), self.project.as_deref())
+            .map_err(|why| ApiError(StatusCode::BAD_REQUEST, why))
+    }
+}
+
+/// A shared setting's new value, and where it is set (everywhere, when
+/// neither a workspace nor a project is named).
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettingBody {
+    #[ts(type = "unknown")]
+    value: Value,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// What a refused write answers: 404 for a setting that is none, 400 with
+/// what the value should have been.
+fn setting_refused(refused: settings::Refused) -> ApiError {
+    match refused {
+        settings::Refused::Unknown(why) => ApiError(StatusCode::NOT_FOUND, why),
+        settings::Refused::Invalid(why) => ApiError(StatusCode::BAD_REQUEST, why),
+    }
+}
+
+/// Every shared setting's value in effect at a scope, with where each is
+/// set. The definitions themselves are the panel's own
+/// (`web/src/lib/api/settings.json`).
+async fn settings_all(
+    State(app): State<App>,
+    Query(at): Query<SettingsAt>,
+) -> Result<Json<settings::Settings>, ApiError> {
+    let scope = at.scope()?;
+    Ok(Json(
+        app.store
+            .exec(move |conn| settings::all(conn, &scope))
+            .await??,
+    ))
+}
+
+/// Sets one shared setting; every open panel is told. 400 with the reason
+/// for a value the setting does not take.
+async fn setting_put(
+    State(app): State<App>,
+    Extension(who): Extension<Auth>,
+    Path(key): Path<String>,
+    Json(body): Json<SettingBody>,
+) -> Result<Json<settings::Held>, ApiError> {
+    let scope = SettingsAt {
+        workspace: body.workspace,
+        project: body.project,
+    }
+    .scope()?;
+    let now = now_ms();
+    let held = app
+        .store
+        .exec(move |conn| settings::set(conn, &key, &scope, body.value, who.device(), now))
+        .await??
+        .map_err(setting_refused)?;
+    app.hub.settings_changed().await?;
+    Ok(Json(held))
+}
+
+/// Takes a shared setting's value at a scope away: the next one up, or
+/// the default, is in effect again and is what is answered.
+async fn setting_reset(
+    State(app): State<App>,
+    Path(key): Path<String>,
+    Query(at): Query<SettingsAt>,
+) -> Result<Json<settings::Held>, ApiError> {
+    let scope = at.scope()?;
+    let held = app
+        .store
+        .exec(move |conn| settings::unset(conn, &key, &scope))
+        .await??
+        .map_err(setting_refused)?;
+    app.hub.settings_changed().await?;
+    Ok(Json(held))
 }
 
 async fn relabel(

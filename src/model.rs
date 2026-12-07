@@ -714,6 +714,8 @@ pub enum Update {
     Terminals {
         host: String,
     },
+    /// A shared setting changed; the panel reads them again.
+    Settings,
 }
 
 /// Where a session can start: a connected host and, per workspace whose

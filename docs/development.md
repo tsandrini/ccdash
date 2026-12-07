@@ -68,6 +68,19 @@ What is decided once and then the same everywhere:
   bar's scope; what is a taste of the device (theme, text size, code
   wrapping) is in `prefs`.
 - **Code is a `CodeBlock`**: colours, line numbers, copy, wrap.
+- **A setting has one home** ([configuration](configuration.md)): what
+  runs where is a key in a daemon's file; anything else is a **shared
+  setting** unless it makes no sense on another device (then it is in
+  `prefs`, in the browser). A shared setting is one entry in
+  `src/settings/defs.rs` (key, kind, default, the words for it);
+  `CCDASH_UPDATE_TYPES=1 cargo test api` hands it to the panel
+  (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
+  draws it. The panel reads it with `shared.get(key)`.
+- **Settings are drawn with the kit** (`components/settings/kit/`): a
+  `SettingsGroup` of `SettingRow`s, the control from the setting's kind
+  (`SettingControl`: a switch, a few choices, a text, a list), a row's
+  own editor for what is richer. A group says where its values live
+  (every device, or this one). No hand-made label and checkbox.
 - **A session's side pane** takes a new kind of tab as an entry in
   `PANE_TABS` (`lib/pane.svelte.ts`) and a component; the chat opens it
   with `pane.show`. Each tab keeps a target of its own.

@@ -199,6 +199,8 @@ pub enum Cmd {
     NotesChanged {
         notes: Vec<knowledge::Note>,
     },
+    /// A shared setting was written: announced to the panel.
+    SettingsChanged,
     /// Resends the whole cache of one workspace (or all) to collectors.
     NotesResync {
         workspace: Option<String>,
@@ -813,6 +815,11 @@ impl Hub {
     /// Tells collectors and the panel that `notes` changed.
     pub async fn notes_changed(&self, notes: Vec<knowledge::Note>) -> Result<()> {
         self.send(Cmd::NotesChanged { notes }).await
+    }
+
+    /// Tells every open panel that a shared setting changed.
+    pub async fn settings_changed(&self) -> Result<()> {
+        self.send(Cmd::SettingsChanged).await
     }
 
     pub fn sender(&self) -> mpsc::Sender<Cmd> {
@@ -1433,6 +1440,9 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Queued { host, call, at } => core.knowledge_call(&host, None, call, at),
             Cmd::NotesChanged { notes } => core.notes_changed(notes),
+            Cmd::SettingsChanged => {
+                let _ = core.updates.send(Update::Settings);
+            }
             Cmd::NotesResync { workspace } => core.notes_resync(workspace),
             Cmd::Reflect => core.reflect(),
             Cmd::Launch { req, reply } => {

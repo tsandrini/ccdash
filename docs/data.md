@@ -63,8 +63,10 @@ seconds apart.
 | `worktree_log`     | a row for every life of a worktree on a machine: when it was made or first reported, when it was gone, the most files and commits it held, the sessions seen in it. Written when something about one changes                                                                              |
 
 Claims end with their session or their deadline; revoked device tokens go
-after a while. Not pruned: `notes`, `links`, `notes_fts` (knowledge), live
-device tokens and their push subscriptions, `sync_files`,
+after a while. Not pruned: `notes`, `links`, `notes_fts` (knowledge),
+`settings` (the shared settings: a row per setting that is not at its
+default, with when and from which device it was set), live device tokens
+and their push subscriptions, `sync_files`,
 `sync_history`, `sync_conflicts`, `sync_growth` (state sync),
 `workspace_units`, `workspace_refs`, `workspace_conflicts`,
 `workspace_config`, `workspace_seen` (workspace sync; `workspace_events`

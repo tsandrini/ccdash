@@ -1,10 +1,14 @@
-// Preferences that stay on the device: theme, colour scheme and the machine
-// whose wallpaper it follows, the text size, the sidebar, the board grid, composer drafts,
-// quick replies and templates, the last host, model and permission mode a
-// session was started with.
+// Preferences. Those that stay on the device: theme, colour scheme and the
+// machine whose wallpaper it follows, the text size, the sidebar, the board
+// grid, composer drafts, the last host, model and permission mode a session
+// was started with. Those every device shares (the composer's keys and
+// look, the vimrc, quick replies, templates, the photo size) are read from
+// and written to the shared settings (`settings.svelte.ts`) under the names
+// they always had here.
 
 import { browser } from '$app/env';
 import type { HostStatus, Palette } from './api/types';
+import { shared } from './settings.svelte';
 import { WALLPAPER, isScheme, resolveScheme } from './theme';
 
 export type Theme = 'auto' | 'light' | 'dark';
@@ -16,22 +20,16 @@ const PALETTE_KEY = 'ccdash.palette';
 const SIDEBAR_KEY = 'ccdash.sidebar';
 const GRID_KEY = 'ccdash.grid';
 const CODE_WRAP_KEY = 'ccdash.codewrap';
-const QUICK_KEY = 'ccdash.quick';
-const TEMPLATES_KEY = 'ccdash.templates';
 const DRAFT_KEY = 'ccdash.draft.';
-const VIM_KEY = 'ccdash.vim';
-const VIMRC_KEY = 'ccdash.vimrc';
-const EDITOR_KEY = 'ccdash.editor';
 const EDIT_HOST_KEY = 'ccdash.edithost';
 const START_KEY = 'ccdash.start';
 const GRAPH_KEY = 'ccdash.graph';
 const REPORT_SIZE_KEY = 'ccdash.reportsize';
 const TEXT_SIZE_KEY = 'ccdash.textsize';
 const FORMAT_BAR_KEY = 'ccdash.formatbar';
-const ATTACH_KEY = 'ccdash.attachprefs';
 const DICTATION_HOST_KEY = 'ccdash.dictationhost';
 
-/** How photos are attached from this device. */
+/** How photos are attached. */
 export type AttachPrefs = {
 	/** Photos are made smaller before the upload. */
 	resize: boolean;
@@ -40,7 +38,6 @@ export type AttachPrefs = {
 };
 /** NOTE: Claude 4.7 and later see up to 2576 px on the long side, earlier models 1568. */
 export const ATTACH_EDGES = [1568, 2576] as const;
-export const DEFAULT_ATTACH: AttachPrefs = { resize: true, edge: 2576 };
 
 /** The panel's size on this device, in percent of the browser's own text
  * size: text, buttons and spacing follow it together, as a browser zoom
@@ -59,14 +56,6 @@ export const PHONE_TEXT_SIZE = 87.5;
 const PHONE_SHORT_SIDE = 600;
 const isTextSize = (x: unknown): x is number =>
 	typeof x === 'number' && TEXT_SIZES.some((s) => s.value === x);
-
-export const DEFAULT_QUICK = [
-	'Continue',
-	'Yes',
-	'No',
-	'Explain what you did',
-	'Run the tests and report'
-];
 
 export type Template = { name: string; text: string };
 
@@ -93,28 +82,17 @@ export type EditorLook = {
 	 * register (the browser's own paste keys read the clipboard without asking). */
 	paste: 'clipboard' | 'register';
 };
-export const DEFAULT_EDITOR: EditorLook = {
-	numbers: 'auto',
-	markdown: true,
-	wrap: true,
-	hop: true,
-	hopKeys: 'asdfghjkl',
-	clipboard: true,
-	paste: 'clipboard'
-};
 export const isVimMode = (x: unknown): x is VimMode => x === 'auto' || x === 'on' || x === 'off';
-
-/** What the composer's vim starts with: the owner's Neovim habits, as far
- * as the emulation follows (`:help map` syntax, one command per line,
- * `"` comments). Settings edits it. */
-export const DEFAULT_VIMRC = `" The panel's vim, set up like your Neovim: one ex command per line.
-imap jk <Esc>
-imap kj <Esc>
-vmap jk <Esc>
-vmap kj <Esc>
-nmap <Space>w :w<CR>
-nmap <Space>q :q<CR>
-nmap <Space>r :noh<CR>`;
+/** The shared setting behind each part of the composer's look. */
+const EDITOR_SETTING: Record<keyof EditorLook, string> = {
+	numbers: 'composer.numbers',
+	markdown: 'composer.markdown',
+	wrap: 'composer.wrap',
+	hop: 'composer.hop',
+	hopKeys: 'composer.hop_keys',
+	clipboard: 'composer.clipboard',
+	paste: 'composer.paste'
+};
 
 /** What the start sheet picked last; empty strings are the host's defaults. */
 export type StartChoice = { host: string; model: string; mode: string; effort: string };
@@ -172,10 +150,6 @@ class Prefs {
 	textSize = $state<TextSize>(
 		((stored) => (isTextSize(stored) ? stored : 'auto'))(load<unknown>(TEXT_SIZE_KEY, 'auto'))
 	);
-	attach = $state<AttachPrefs>({
-		...DEFAULT_ATTACH,
-		...load<Partial<AttachPrefs>>(ATTACH_KEY, {})
-	});
 	/** The machine that puts dictation into words; empty picks the session's
 	 * host, else the first connected one that can. */
 	dictationHost = $state<string>(browser ? (localStorage.getItem(DICTATION_HOST_KEY) ?? '') : '');
@@ -188,18 +162,6 @@ class Prefs {
 	grid = $state<boolean>(browser && localStorage.getItem(GRID_KEY) === 'on');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
 	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');
-	quick = $state<string[]>(load(QUICK_KEY, DEFAULT_QUICK));
-	templates = $state<Template[]>(load(TEMPLATES_KEY, []));
-	/** Vim keys in the composer. */
-	vim = $state<VimMode>(
-		browser && isVimMode(localStorage.getItem(VIM_KEY))
-			? (localStorage.getItem(VIM_KEY) as VimMode)
-			: 'off'
-	);
-	vimrc = $state<string>(
-		browser ? (localStorage.getItem(VIMRC_KEY) ?? DEFAULT_VIMRC) : DEFAULT_VIMRC
-	);
-	editor = $state<EditorLook>({ ...DEFAULT_EDITOR, ...load<Partial<EditorLook>>(EDITOR_KEY, {}) });
 	/** The machine whose editor "Edit in the editor" opens; empty picks the
 	 * session's host, else the first connected one that can. */
 	editHost = $state<string>(browser ? (localStorage.getItem(EDIT_HOST_KEY) ?? '') : '');
@@ -269,11 +231,6 @@ class Prefs {
 		document.documentElement.style.fontSize = scale === 100 ? '' : `${scale}%`;
 	}
 
-	setAttach(changes: Partial<AttachPrefs>) {
-		this.attach = { ...this.attach, ...changes };
-		localStorage.setItem(ATTACH_KEY, JSON.stringify(this.attach));
-	}
-
 	setDictationHost(host: string) {
 		this.dictationHost = host;
 		if (host) localStorage.setItem(DICTATION_HOST_KEY, host);
@@ -332,29 +289,73 @@ class Prefs {
 		localStorage.setItem(CODE_WRAP_KEY, on ? 'on' : 'off');
 	}
 
+	// What follows is shared between the devices (`settings.svelte.ts`):
+	// read from there, written there.
+
+	/** How photos are attached. */
+	get attach(): AttachPrefs {
+		return {
+			resize: shared.get<boolean>('attachments.resize'),
+			edge: shared.get<number>('attachments.edge')
+		};
+	}
+
+	setAttach(changes: Partial<AttachPrefs>) {
+		if (changes.resize !== undefined) void shared.set('attachments.resize', changes.resize);
+		if (changes.edge !== undefined) void shared.set('attachments.edge', changes.edge);
+	}
+
+	get quick(): string[] {
+		return shared.get<string[]>('composer.quick_replies');
+	}
+
 	setQuick(list: string[]) {
-		this.quick = list.map((s) => s.trim()).filter(Boolean);
-		localStorage.setItem(QUICK_KEY, JSON.stringify(this.quick));
+		void shared.set('composer.quick_replies', list.map((s) => s.trim()).filter(Boolean));
+	}
+
+	get templates(): Template[] {
+		return shared.get<Template[]>('composer.templates');
 	}
 
 	setTemplates(list: Template[]) {
-		this.templates = list.filter((t) => t.name.trim() && t.text.trim());
-		localStorage.setItem(TEMPLATES_KEY, JSON.stringify(this.templates));
+		void shared.set(
+			'composer.templates',
+			list.filter((t) => t.name.trim() && t.text.trim())
+		);
+	}
+
+	/** Vim keys in the composer. */
+	get vim(): VimMode {
+		return shared.get<VimMode>('composer.vim');
 	}
 
 	setVim(mode: VimMode) {
-		this.vim = mode;
-		localStorage.setItem(VIM_KEY, mode);
+		void shared.set('composer.vim', mode);
+	}
+
+	get vimrc(): string {
+		return shared.get<string>('composer.vimrc');
 	}
 
 	setVimrc(text: string) {
-		this.vimrc = text;
-		localStorage.setItem(VIMRC_KEY, text);
+		void shared.set('composer.vimrc', text);
+	}
+
+	get editor(): EditorLook {
+		return {
+			numbers: shared.get<Numbers>('composer.numbers'),
+			markdown: shared.get<boolean>('composer.markdown'),
+			wrap: shared.get<boolean>('composer.wrap'),
+			hop: shared.get<boolean>('composer.hop'),
+			hopKeys: shared.get<string>('composer.hop_keys'),
+			clipboard: shared.get<boolean>('composer.clipboard'),
+			paste: shared.get<EditorLook['paste']>('composer.paste')
+		};
 	}
 
 	setEditor(changes: Partial<EditorLook>) {
-		this.editor = { ...this.editor, ...changes };
-		localStorage.setItem(EDITOR_KEY, JSON.stringify(this.editor));
+		for (const [field, value] of Object.entries(changes))
+			void shared.set(EDITOR_SETTING[field as keyof EditorLook], value);
 	}
 
 	/** The line numbers the composer shows on this device. */

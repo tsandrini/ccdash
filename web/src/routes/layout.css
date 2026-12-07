@@ -2,6 +2,13 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+/* NOTE: the UI primitives style states by attributes bits-ui does not set (`data-checked`, */
+/* `data-horizontal`): it says them with `data-state` and `data-orientation`. Without these a */
+/* switch has no track and never moves, a ticked box is not filled, a separator has no size. */
+@custom-variant data-checked (&[data-state='checked']);
+@custom-variant data-unchecked (&[data-state='unchecked']);
+@custom-variant data-horizontal (&[data-orientation='horizontal']);
+@custom-variant data-vertical (&[data-orientation='vertical']);
 
 :root {
 	--radius: 0.625rem;

@@ -482,6 +482,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(knowledge::SCHEMA)?;
     conn.execute_batch(push::SCHEMA)?;
     conn.execute_batch(tokens::SCHEMA)?;
+    conn.execute_batch(crate::settings::SCHEMA)?;
     conn.execute_batch(messages::SCHEMA)?;
     conn.execute_batch(claims::SCHEMA)?;
     conn.execute_batch(crate::drafts::SCHEMA)?;

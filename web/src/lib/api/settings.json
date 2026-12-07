@@ -1,0 +1,240 @@
+{
+	"definitions": [
+		{
+			"default": "off",
+			"help": "Auto is on with a mouse or trackpad and off on a touch screen.",
+			"key": "composer.vim",
+			"kind": {
+				"options": [
+					{
+						"label": "Auto",
+						"value": "auto"
+					},
+					{
+						"label": "On",
+						"value": "on"
+					},
+					{
+						"label": "Off",
+						"value": "off"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Vim keys",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": "auto",
+			"help": "Auto shows relative numbers with vim keys, and none without.",
+			"key": "composer.numbers",
+			"kind": {
+				"options": [
+					{
+						"label": "Auto",
+						"value": "auto"
+					},
+					{
+						"label": "None",
+						"value": "off"
+					},
+					{
+						"label": "Absolute",
+						"value": "absolute"
+					},
+					{
+						"label": "Relative",
+						"value": "relative"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Line numbers",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": true,
+			"help": "Headings, emphasis, code and links.",
+			"key": "composer.markdown",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Markdown set apart as you type",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": true,
+			"help": "Off, they scroll sideways.",
+			"key": "composer.wrap",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Wrap long lines",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": true,
+			"help": "Yanks and deletes go to it, and the browser's paste keys paste as p does.",
+			"key": "composer.clipboard",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "The system clipboard is the unnamed register",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": "clipboard",
+			"help": "Reading the clipboard is a permission the browser may ask for; the register never asks.",
+			"key": "composer.paste",
+			"kind": {
+				"options": [
+					{
+						"label": "The system clipboard",
+						"value": "clipboard"
+					},
+					{
+						"label": "The register",
+						"value": "register"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "A bare p pastes",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": true,
+			"help": "A comma and two characters label every match in view; a label jumps there.",
+			"key": "composer.hop",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Hop",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": "asdfghjkl",
+			"help": "The nearest match gets the first key.",
+			"key": "composer.hop_keys",
+			"kind": {
+				"code": true,
+				"max": 40,
+				"multiline": false,
+				"type": "text"
+			},
+			"label": "Hop's label keys",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": "\" The panel's vim, set up like your Neovim: one ex command per line.\nimap jk <Esc>\nimap kj <Esc>\nvmap jk <Esc>\nvmap kj <Esc>\nnmap <Space>w :w<CR>\nnmap <Space>q :q<CR>\nnmap <Space>r :noh<CR>",
+			"help": "Ex commands the field's vim starts with, one per line, as far as it follows Neovim.",
+			"key": "composer.vimrc",
+			"kind": {
+				"code": true,
+				"max": 20000,
+				"multiline": true,
+				"type": "text"
+			},
+			"label": "Vimrc",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": [
+				"Continue",
+				"Yes",
+				"No",
+				"Explain what you did",
+				"Run the tests and report"
+			],
+			"help": "Ctrl Shift 1 to 9 sends the first nine.",
+			"key": "composer.quick_replies",
+			"kind": {
+				"max": 200,
+				"max_items": 20,
+				"type": "list"
+			},
+			"label": "Quick replies",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": [],
+			"help": "Texts kept under a name, put into the field from its menu.",
+			"key": "composer.templates",
+			"kind": {
+				"editor": "templates",
+				"type": "custom"
+			},
+			"label": "Templates",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer"
+		},
+		{
+			"default": true,
+			"help": "Nothing Claude would have seen is lost, and the upload is a fraction of the size.",
+			"key": "attachments.resize",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Make photos smaller before they are uploaded",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "attachments"
+		},
+		{
+			"default": 2576,
+			"help": "Newer Claude models see up to 2576 pixels, older ones 1568.",
+			"key": "attachments.edge",
+			"kind": {
+				"options": [
+					{
+						"label": "2576 px",
+						"value": 2576
+					},
+					{
+						"label": "1568 px, a third of the upload",
+						"value": 1568
+					}
+				],
+				"type": "choice"
+			},
+			"label": "A photo's longest side",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "attachments"
+		}
+	]
+}

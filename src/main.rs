@@ -35,6 +35,7 @@ mod procs;
 mod protocol;
 mod push;
 mod report;
+mod settings;
 mod state;
 mod store;
 mod sync;

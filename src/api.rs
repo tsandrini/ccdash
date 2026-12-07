@@ -1,7 +1,8 @@
 //! The API's TypeScript types for the panel, generated from the Rust
-//! models with ts-rs into `web/src/lib/api/types.ts`. The test fails
-//! while the committed file is stale; `CCDASH_UPDATE_TYPES=1 cargo test
-//! api` rewrites it.
+//! models with ts-rs into `web/src/lib/api/types.ts`, and the shared
+//! settings' definitions beside them (`settings.json`). The tests fail
+//! while a committed file is stale; `CCDASH_UPDATE_TYPES=1 cargo test
+//! api` rewrites both.
 
 #[cfg(test)]
 mod tests {
@@ -70,6 +71,28 @@ mod tests {
         crate::catalog::PastDetail::export_all(&cfg).unwrap();
         crate::catalog::Conversation::export_all(&cfg).unwrap();
         crate::catalog::Sort::export_all(&cfg).unwrap();
+        crate::settings::Definition::export_all(&cfg).unwrap();
+        crate::settings::Settings::export_all(&cfg).unwrap();
+        crate::hub::http::SettingBody::export_all(&cfg).unwrap();
+    }
+
+    /// The shared settings' definitions, as the panel is built with them.
+    const SETTINGS: &str = "web/src/lib/api/settings.json";
+
+    #[test]
+    fn settings_json_is_current() {
+        let generated = crate::settings::definitions_json();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SETTINGS);
+        if std::env::var_os("CCDASH_UPDATE_TYPES").is_some() {
+            std::fs::write(&path, &generated).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(
+            committed == generated,
+            "{SETTINGS} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ links can be shared and the back button works.
 5. [Machines, Claude state and Workspace](#5-machines-claude-state-and-workspace)
 6. [Themes](#6-themes)
 7. [Desktop (DankMaterialShell)](#7-desktop-dankmaterialshell)
+8. [Settings](#8-settings)
 
 ## 1. Now and Sessions
 
@@ -126,7 +127,8 @@ long prompts: Enter is always a new line and only `Ctrl Enter` sends, on
 every device; it wraps, highlights markdown lightly, keeps an undo history
 that survives what the toolbar inserts, and **Expand** (`Ctrl Shift F`)
 gives it most of the screen. Vim keys are off until Settings › Composer
-turns them on (On, or Auto: on with a mouse, off on touch); it also holds
+turns them on (On, or Auto: on with a mouse, off on touch), for every
+device at once ([settings](#8-settings)); it also holds
 a vimrc of maps they start with (`jk` leaves insert mode, `Space w` is
 `:w`); `:w` keeps the draft now,
 `:x` is done editing. Line numbers (none, absolute, or relative to the
@@ -475,5 +477,44 @@ Mod+Shift+C { spawn "dms" "ipc" "call" "ccdash" "focusWaiting"; }
 
 Clicking a session focuses its terminal window. The plugin opens the panel
 without a token, so pair the desktop browser once ([security](security.md)).
+
+## 8. Settings
+
+What you set in the panel is one of two kinds, and a group's heading says
+which:
+
+- **Every device**: a shared setting, kept on the hub. Changing it on the
+  phone changes it at the desk at once, without a reload.
+- **This device**: kept in this browser only (theme, text size, the
+  machine this device sits at). Another device has its own.
+
+Where a thing runs and what it can do is neither: that is in the hub's
+and the collectors' files ([configuration](configuration.md)).
+
+Shared today, all under Settings › Composer:
+
+| Setting                                                              | Default                          |
+| -------------------------------------------------------------------- | -------------------------------- |
+| Vim keys (Auto, On, Off)                                             | Off                              |
+| Line numbers                                                         | Auto: relative with vim keys     |
+| Markdown set apart as you type                                       | on                               |
+| Wrap long lines                                                      | on                               |
+| The system clipboard as the unnamed register, what a bare `p` pastes | on, the clipboard                |
+| Hop and its label keys                                               | on, `asdfghjkl`                  |
+| The vimrc                                                            | `jk` and `kj` leave insert mode… |
+| Quick replies (up to 20)                                             | Continue, Yes, No, …             |
+| Templates (up to 50)                                                 | none                             |
+| Photos made smaller before upload, and to what side                  | on, 2576 px                      |
+
+A setting that is not at its default has **Reset** beside its name. What
+is written in several strokes (the vimrc, the quick replies, the
+templates) is given on **Save**; a switch or a choice at once. When the
+hub cannot be reached a change is not taken, and the row says so.
+
+Before these were shared each device kept its own. The first device that
+opens the panel after the upgrade gives the hub what it had; a device
+whose own differ is told once, under Settings › Composer and in a line
+at the top of the other pages, and picks: **Use this device's
+everywhere**, or **Keep the shared ones**.
 
 [dms-plugin]: https://github.com/tsandrini/ccdash/tree/main/dms-plugin
