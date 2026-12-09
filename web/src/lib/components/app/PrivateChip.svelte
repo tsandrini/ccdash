@@ -13,8 +13,9 @@
 		if (event.key !== 'P' || !event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
 			return;
 		}
-		const target = event.target as HTMLElement;
-		if (target.closest('input, textarea, select, [contenteditable], [role=dialog], .xterm')) return;
+		const target = event.target;
+		const field = 'input, textarea, select, [contenteditable], [role=dialog], .xterm';
+		if (target instanceof Element && target.closest(field)) return;
 		event.preventDefault();
 		// NOTE: a press before the first answer waits for it
 		const ready = privacy.view ? Promise.resolve() : privacy.load();

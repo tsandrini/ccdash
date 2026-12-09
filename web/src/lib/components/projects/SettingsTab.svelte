@@ -3,15 +3,41 @@
 	// working there. Each is as the place above has it until it is set
 	// here; the rows and groups are the Settings pages' own kit.
 	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { providePlace } from '#lib/components/settings/kit/place.js';
 	import SettingsGroup from '#lib/components/settings/kit/SettingsGroup.svelte';
 	import SharedSetting from '#lib/components/settings/kit/SharedSetting.svelte';
 	import { live } from '#lib/live/store.svelte.js';
+	import { privacy } from '#lib/private.svelte.js';
 	import { SettingsOfPlace } from '#lib/settings.svelte.js';
 
 	let { ws, project }: { ws: string; project: string | null } = $props();
 
 	const place = $derived(new SettingsOfPlace(ws, project));
+	/** Asking before a project goes out of this device's sight. */
+	let confirming = $state(false);
+	let making = $state(false);
+
+	/** The private switch: a device that does not show private projects
+	 * loses the project with it, so it asks first and goes to the overview. */
+	function setPrivate(on: boolean) {
+		if (on && !privacy.shown) confirming = true;
+		else void place.set('private.project', on);
+	}
+
+	async function makePrivate() {
+		making = true;
+		const done = await place.set('private.project', true);
+		making = false;
+		confirming = false;
+		if (done) {
+			await privacy.load();
+			await goto('/projects');
+		}
+	}
 	providePlace(() => place);
 	$effect(() => {
 		// NOTE: read again whenever the hub says a setting changed, here or on another device
@@ -49,7 +75,12 @@
 				>), or for a few minutes after Shift P. This keeps ccdash's own channels closed; every
 				session still runs as you and can read the files.
 			{/snippet}
-			<SharedSetting key="private.project" />
+			<SharedSetting key="private.project">
+				<Switch
+					bind:checked={() => place.get<boolean>('private.project') === true, setPrivate}
+					aria-label="Private project"
+				/>
+			</SharedSetting>
 		</SettingsGroup>
 	{/if}
 
@@ -70,3 +101,21 @@
 		<SharedSetting key="notify.turns" />
 	</SettingsGroup>
 </div>
+
+<Dialog.Root bind:open={confirming}>
+	<Dialog.Content class="sm:max-w-md" data-testid="private-confirm">
+		<Dialog.Header>
+			<Dialog.Title>Make {project} private?</Dialog.Title>
+			<Dialog.Description>
+				This device does not show private projects, so {project} leaves this page and the Projects list
+				once it is private; you go back to the overview. To see it again, press
+				<kbd class="rounded border px-1 font-mono text-xs">Shift P</kbd> (it shows private projects for
+				10 minutes), or turn them on for this device under Settings › Devices.
+			</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (confirming = false)}>Cancel</Button>
+			<Button disabled={making} onclick={makePrivate}>Make it private</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

@@ -84,13 +84,21 @@ class Privacy {
 		this.busy = true;
 		try {
 			await send();
-			// NOTE: every page's data was read for the old view: read it all again
-			location.reload();
+			this.reread();
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
 			else this.error = (e as Error).message;
 			this.busy = false;
 		}
+	}
+
+	/** Reads every page again for what the device sees now; a private
+	 * project's own page, about to go out of sight, leaves for the overview. */
+	private reread() {
+		const path = decodeURIComponent(location.pathname);
+		const own = this.view?.projects.some((p) => path === `/projects/${p.workspace}/${p.project}`);
+		if (own) location.assign('/projects');
+		else location.reload();
 	}
 
 	/** Counts a reveal down, and reloads once it ran out. */
@@ -103,7 +111,7 @@ class Privacy {
 			if (!this.revealing) {
 				clearInterval(this.#timer!);
 				this.#timer = null;
-				location.reload();
+				this.reread();
 			}
 		}, 5_000);
 	}
