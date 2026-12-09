@@ -516,6 +516,92 @@ impl NoteOp {
     }
 }
 
+/// What happens to a project's notes when the project is removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ProjectNotes {
+    /// They stay under the project's name, retired: searchable, never
+    /// injected, off the board.
+    Archive,
+    /// They move to another project, or (`to` none) become workspace-wide.
+    Move {
+        #[serde(default)]
+        to: Option<String>,
+    },
+    /// They are deleted.
+    Delete,
+}
+
+/// The project's notes by kind and status, for the removal dialog.
+pub fn project_counts(
+    conn: &Connection,
+    workspace: &str,
+    project: &str,
+) -> Result<BTreeMap<String, u32>> {
+    let mut out = BTreeMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT kind, count(*) FROM notes WHERE workspace = ?1 AND project = ?2 GROUP BY kind",
+    )?;
+    for row in stmt.query_map(params![workspace, project], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?))
+    })? {
+        let (kind, n) = row?;
+        out.insert(kind, n);
+    }
+    Ok(out)
+}
+
+/// Does `action` to every note of `project`; how many it touched, and the
+/// slugs of the reports deleted (their files go too).
+pub fn retire_project(
+    conn: &Connection,
+    workspace: &str,
+    project: &str,
+    action: &ProjectNotes,
+    by: &str,
+    now: i64,
+) -> Result<(usize, Vec<String>)> {
+    let tx = conn.unchecked_transaction()?;
+    let reports: Vec<String> = tx
+        .prepare(
+            "SELECT slug FROM notes WHERE workspace = ?1 AND project = ?2 AND kind = 'report'",
+        )?
+        .query_map(params![workspace, project], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let n = match action {
+        ProjectNotes::Archive => tx.execute(
+            "UPDATE notes SET status = 'archived', updated_at = ?3, updated_by = ?4,
+                version = version + 1
+                WHERE workspace = ?1 AND project = ?2 AND status IN ('active', 'stale')",
+            params![workspace, project, now, by],
+        )?,
+        ProjectNotes::Move { to } => {
+            let to = to.as_deref().filter(|t| !t.is_empty());
+            if to == Some(project) {
+                bail!("the notes are in {project} already");
+            }
+            tx.execute(
+                "UPDATE notes SET project = ?3, updated_at = ?4, updated_by = ?5,
+                    version = version + 1
+                    WHERE workspace = ?1 AND project = ?2",
+                params![workspace, project, to, now, by],
+            )?
+        }
+        ProjectNotes::Delete => tx.execute(
+            "DELETE FROM notes WHERE workspace = ?1 AND project = ?2",
+            params![workspace, project],
+        )?,
+    };
+    tx.commit()?;
+    let deleted = if matches!(action, ProjectNotes::Delete) {
+        reports
+    } else {
+        Vec::new()
+    };
+    Ok((n, deleted))
+}
+
 /// Whether the workspace already has notes under `project`.
 pub fn has_project(conn: &Connection, workspace: &str, project: &str) -> Result<bool> {
     Ok(conn.query_row(
@@ -2065,6 +2151,58 @@ mod tests {
                 .project
                 .as_deref(),
             Some("secret")
+        );
+    }
+
+    #[test]
+    fn a_removed_projects_notes_are_archived_moved_or_deleted() {
+        let conn = db();
+        let now = 1_792_000_000_000;
+        for (title, project) in [("One", "gone"), ("Two", "gone"), ("Kept", "other")] {
+            apply(
+                &conn,
+                "ws",
+                Some(project),
+                Some("s"),
+                &remember(title, "x [[two]]"),
+                now,
+            )
+            .unwrap();
+        }
+        assert_eq!(project_counts(&conn, "ws", "gone").unwrap()["memory"], 2);
+        let (n, _) =
+            retire_project(&conn, "ws", "gone", &ProjectNotes::Archive, "panel", now).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(
+            get(&conn, "ws", "one").unwrap().unwrap().status,
+            Status::Archived
+        );
+        let to_root = ProjectNotes::Move { to: None };
+        assert_eq!(
+            retire_project(&conn, "ws", "gone", &to_root, "panel", now)
+                .unwrap()
+                .0,
+            2
+        );
+        assert_eq!(get(&conn, "ws", "one").unwrap().unwrap().project, None);
+        let onto_itself = ProjectNotes::Move {
+            to: Some("other".into()),
+        };
+        assert!(retire_project(&conn, "ws", "other", &onto_itself, "panel", now).is_err());
+        assert_eq!(
+            retire_project(&conn, "ws", "other", &ProjectNotes::Delete, "panel", now)
+                .unwrap()
+                .0,
+            1
+        );
+        assert!(get(&conn, "ws", "kept").unwrap().is_none());
+        let words = Query {
+            text: Some("kept".into()),
+            ..Query::default()
+        };
+        assert!(
+            search(&conn, "ws", &words).unwrap().is_empty(),
+            "out of the index too"
         );
     }
 

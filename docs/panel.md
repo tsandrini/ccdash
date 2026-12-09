@@ -257,6 +257,29 @@ for every note ([knowledge](knowledge.md)). The worktrees of every
 repository and machine have a page of their own, **Worktrees**
 ([worktrees](worktrees.md#5-where-it-shows)).
 
+**Making and removing a project.** **New project** (on Projects, or a
+workspace's **New** menu) makes the directory on the machine you pick
+and runs `git init` in it (no commit); with the workspace sync on, it
+reaches the other machines by itself. It can be private from the start
+([private projects](private.md)). A project's **Settings › Danger zone ›
+Remove…** shows first what goes, then asks you to type the project's
+name:
+
+- **Notes**: archived (the default: retired, still searchable), moved to
+  another project, made workspace-wide, or deleted with their reports.
+- **Directory**: kept, deleted on one machine, or deleted everywhere.
+  Everywhere means every machine of the workspace (an offline one when it
+  comes back, listed until then). It also takes the workspace sync's copy
+  on the hub once no machine is left.
+- **What each machine would lose**: uncommitted files, commits on no
+  remote, stashes, worktrees outside the directory. A machine holding any
+  of it refuses until you tick "Delete it anyway".
+- **While a session works in the project**, nothing happens.
+- **Archives first**: the notes as a `.zip`, and the hub's copy of the
+  repository as a git bundle (with the workspace sync).
+
+The project's settings go with it, and its sessions' history stays.
+
 **Search** is one thing everywhere: the box on Projects and `Ctrl K`, from any
 page. It looks through every note's title, summary and body by word prefix,
 ranked across workspaces (those in the scope), with the matching text shown.

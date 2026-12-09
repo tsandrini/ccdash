@@ -52,6 +52,11 @@ mod tests {
         crate::hub::http::LaunchBody::export_all(&cfg).unwrap();
         crate::hub::http::ExportBody::export_all(&cfg).unwrap();
         crate::hub::http::PrivateView::export_all(&cfg).unwrap();
+        crate::hub::manage::NewProject::export_all(&cfg).unwrap();
+        crate::hub::manage::RemovalView::export_all(&cfg).unwrap();
+        crate::hub::manage::RemoveProject::export_all(&cfg).unwrap();
+        crate::hub::manage::Removed::export_all(&cfg).unwrap();
+        crate::projects::ProjectOp::export_all(&cfg).unwrap();
         crate::hub::http::PrivateShow::export_all(&cfg).unwrap();
         crate::hub::http::Reveal::export_all(&cfg).unwrap();
         crate::model::LaunchTarget::export_all(&cfg).unwrap();

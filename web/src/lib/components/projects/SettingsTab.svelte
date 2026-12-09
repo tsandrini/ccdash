@@ -10,6 +10,8 @@
 	import { providePlace } from '#lib/components/settings/kit/place.js';
 	import SettingsGroup from '#lib/components/settings/kit/SettingsGroup.svelte';
 	import SharedSetting from '#lib/components/settings/kit/SharedSetting.svelte';
+	import SettingRow from '#lib/components/settings/kit/SettingRow.svelte';
+	import RemoveProjectDialog from './RemoveProjectDialog.svelte';
 	import { live } from '#lib/live/store.svelte.js';
 	import { privacy } from '#lib/private.svelte.js';
 	import { SettingsOfPlace } from '#lib/settings.svelte.js';
@@ -19,6 +21,7 @@
 	const place = $derived(new SettingsOfPlace(ws, project));
 	/** Asking before a project goes out of this device's sight. */
 	let confirming = $state(false);
+	let removing = $state(false);
 	let making = $state(false);
 
 	/** The private switch: a device that does not show private projects
@@ -100,6 +103,19 @@
 		<SharedSetting key="notify.plans" />
 		<SharedSetting key="notify.turns" />
 	</SettingsGroup>
+
+	{#if project}
+		<SettingsGroup id="place-danger" title="Danger zone">
+			<SettingRow
+				id="project.remove"
+				label="Remove this project"
+				help="Its notes archived, moved or deleted; its directory kept, deleted on one machine or everywhere. Each step is shown before anything happens."
+			>
+				<Button variant="destructive" size="sm" onclick={() => (removing = true)}>Remove…</Button>
+			</SettingRow>
+		</SettingsGroup>
+		<RemoveProjectDialog bind:open={removing} {ws} {project} />
+	{/if}
 </div>
 
 <Dialog.Root bind:open={confirming}>

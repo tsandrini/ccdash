@@ -25,7 +25,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{info, warn};
 
-use super::chats;
+use super::{chats, removals};
 use crate::{
     ask::{self, Answer},
     claims, drafts,
@@ -38,6 +38,7 @@ use crate::{
     },
     notify::{self, Category, Composer, Note},
     paths,
+    projects::{self, ProjectFacts, ProjectOp, ProjectReply},
     protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, Who},
     settings::{Effective, Scope},
     state::{AgentEntry, Effects, NiriEvent, PREVIEW_LEN, ProcPoll, RanOn, State, StoreMsg},
@@ -355,6 +356,34 @@ pub enum Cmd {
         changes: Option<Box<Changes>>,
         done: Option<String>,
         error: Option<String>,
+    },
+    /// Make, look at or delete a project's directory on `host`.
+    ProjectAsk {
+        host: String,
+        workspace: String,
+        name: String,
+        op: ProjectOp,
+        reply: oneshot::Sender<Result<ProjectReply, String>>,
+    },
+    /// What `host` answers to project ask `id`.
+    ProjectAnswer {
+        host: String,
+        id: String,
+        facts: Option<ProjectFacts>,
+        done: Option<String>,
+        error: Option<String>,
+    },
+    /// A removed project's directories are gone from every machine that
+    /// had to delete one: the workspace sync forgets its unit.
+    ProjectGone {
+        workspace: String,
+        name: String,
+    },
+    /// Where a project lives: its unit and the machines of its workspace.
+    ProjectPlaces {
+        workspace: String,
+        name: String,
+        reply: oneshot::Sender<ProjectPlaces>,
     },
     /// The connected hosts with their directories.
     HostDirs(oneshot::Sender<Vec<(String, Dirs)>>),
@@ -810,6 +839,8 @@ impl Hub {
             worktrees: HashMap::new(),
             worktree_waits: HashMap::new(),
             next_worktree_ask: 0,
+            project_waits: HashMap::new(),
+            next_project_ask: 0,
             terminals: HashMap::new(),
             terminal_waits: HashMap::new(),
             next_terminal_ask: 0,
@@ -997,6 +1028,41 @@ impl Hub {
     pub async fn launch(&self, req: LaunchReq) -> Result<Result<Launch, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Launch { req, reply }).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Asks `host` to make, look at or delete the directory of the project
+    /// `name` of `workspace`. The inner error is the machine's refusal, or
+    /// why it could not be asked.
+    pub async fn project_ask(
+        &self,
+        host: &str,
+        workspace: &str,
+        name: &str,
+        op: ProjectOp,
+    ) -> Result<Result<ProjectReply, String>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::ProjectAsk {
+            host: host.to_owned(),
+            workspace: workspace.to_owned(),
+            name: name.to_owned(),
+            op,
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Where the project `name` of `workspace` lives: its unit in the
+    /// workspace sync, and every machine that serves the workspace.
+    pub async fn project_places(&self, workspace: &str, name: &str) -> Result<ProjectPlaces> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::ProjectPlaces {
+            workspace: workspace.to_owned(),
+            name: name.to_owned(),
+            reply,
+        })
+        .await?;
         rx.await.context("hub stopped")
     }
 
@@ -1295,6 +1361,9 @@ struct Core {
     /// by ask id: the machine asked and where the answer goes.
     worktree_waits: HashMap<String, (String, oneshot::Sender<Result<WorktreeReply, String>>)>,
     next_worktree_ask: u64,
+    /// Project asks waiting for their machine's answer, by id.
+    project_waits: HashMap<String, (String, oneshot::Sender<Result<ProjectReply, String>>)>,
+    next_project_ask: u64,
     /// The shells each machine last reported; kept while it is offline
     /// (they run on), gone with a hub restart until it reports again.
     terminals: HashMap<String, Vec<Shell>>,
@@ -1316,6 +1385,25 @@ struct Core {
     /// Transcriptions asked of a machine, by id: the machine, and who waits.
     transcribe_waits: HashMap<String, (String, oneshot::Sender<Result<String, String>>)>,
     next_transcribe: u64,
+}
+
+/// Where a project lives (`Hub::project_places`).
+#[derive(Debug, Clone, Default)]
+pub struct ProjectPlaces {
+    /// Its unit in the workspace sync, when the sync is on.
+    pub unit: Option<String>,
+    /// Every machine that serves its workspace.
+    pub hosts: Vec<PlaceHost>,
+}
+
+/// A machine of a project's workspace.
+#[derive(Debug, Clone)]
+pub struct PlaceHost {
+    pub host: String,
+    pub connected: bool,
+    /// Whether its last report had the directory; None without a report
+    /// since the hub started.
+    pub has_dir: Option<bool>,
 }
 
 /// The session behind a knowledge call, placed in its workspace.
@@ -1669,6 +1757,60 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 what,
                 reply,
             } => core.worktree_ask(&host, path, what, reply),
+            Cmd::ProjectAsk {
+                host,
+                workspace,
+                name,
+                op,
+                reply,
+            } => core.project_ask(&host, workspace, name, op, reply),
+            Cmd::ProjectAnswer {
+                host,
+                id,
+                facts,
+                done,
+                error,
+            } => {
+                // NOTE: an answer from another machine than the one asked is not one
+                if let Some((asked, reply)) = core.project_waits.remove(&id) {
+                    if asked == host {
+                        let _ = reply.send(match (facts, done, error) {
+                            (Some(facts), _, None) => Ok(ProjectReply::Facts(facts)),
+                            (None, Some(done), None) => Ok(ProjectReply::Done(done)),
+                            (_, _, error) => {
+                                Err(error.unwrap_or_else(|| "no answer came back".into()))
+                            }
+                        });
+                    } else {
+                        core.project_waits.insert(id, (asked, reply));
+                    }
+                }
+            }
+            Cmd::ProjectGone { workspace, name } => core.forget_project_unit(&workspace, &name),
+            Cmd::ProjectPlaces {
+                workspace,
+                name,
+                reply,
+            } => {
+                let mut hosts: Vec<PlaceHost> = core
+                    .hosts
+                    .keys()
+                    .filter(|h| core.serves(h, &workspace))
+                    .map(|h| PlaceHost {
+                        host: h.clone(),
+                        connected: core.links.contains_key(h),
+                        has_dir: core
+                            .dirs
+                            .get(h)
+                            .map(|d| d.get(&workspace).is_some_and(|ps| ps.contains(&name))),
+                    })
+                    .collect();
+                hosts.sort_by(|a, b| a.host.cmp(&b.host));
+                let _ = reply.send(ProjectPlaces {
+                    unit: core.project_unit(&workspace, &name),
+                    hosts,
+                });
+            }
             Cmd::WorktreeAnswer {
                 host,
                 id,
@@ -2206,6 +2348,7 @@ impl Core {
             );
         }
         self.push_notes(vec![(host.clone(), tx)], None);
+        self.run_removals(&host);
         self.hosts_changed();
     }
 
@@ -3424,6 +3567,134 @@ impl Core {
 
     /// Asks `host` about its worktree at `path`; refused for a machine
     /// that is offline, and for a path it did not report.
+    fn project_ask(
+        &mut self,
+        host: &str,
+        workspace: String,
+        name: String,
+        op: ProjectOp,
+        reply: oneshot::Sender<Result<ProjectReply, String>>,
+    ) {
+        let refusal = match self.hosts.get(host) {
+            None => Some(format!("no machine called {host}")),
+            Some(s) if !s.connected || !self.links.contains_key(host) => {
+                Some(format!("{host} is not connected"))
+            }
+            Some(_) if !projects::valid_name(&name) => Some(format!("{name:?} is no project name")),
+            Some(_) => None,
+        };
+        if let Some(why) = refusal {
+            let _ = reply.send(Err(why));
+            return;
+        }
+        self.next_project_ask += 1;
+        let id = format!("project-{}", self.next_project_ask);
+        match op {
+            ProjectOp::Create => info!("{id}: making {workspace}/{name} on {host}"),
+            ProjectOp::Delete { force } => {
+                info!("{id}: deleting {workspace}/{name} on {host} (force: {force})");
+            }
+            ProjectOp::Inspect => {}
+        }
+        self.project_waits
+            .insert(id.clone(), (host.to_owned(), reply));
+        self.tell(
+            host,
+            ToCollector::ProjectAsk {
+                id,
+                workspace,
+                name,
+                op,
+            },
+        );
+    }
+
+    /// The workspace sync's unit of the project `name` of `workspace`: its
+    /// directory below the root on a machine that has the workspace.
+    fn project_unit(&self, workspace: &str, name: &str) -> Option<String> {
+        let ws = self.workspace.as_ref()?;
+        if !ws.repos.travels.units {
+            return None;
+        }
+        self.hosts.keys().find_map(|host| {
+            let dir = self.workspaces.known_dir(host, workspace)?;
+            self.workspaces
+                .below_root(host, &crate::workspace::join(&dir, name))
+        })
+    }
+
+    /// Carries out the removals of project directories that waited for
+    /// `host` to come back (`project_removals`).
+    fn run_removals(&self, host: &str) {
+        let (store, cmds, host) = (self.store.clone(), self.cmds.clone(), host.to_owned());
+        tokio::spawn(async move {
+            let at = host.clone();
+            let pending = match store.exec(move |conn| removals::of_host(conn, &at)).await {
+                Ok(Ok(pending)) => pending,
+                Ok(Err(e)) => return warn!("project removals of {host}: {e:#}"),
+                Err(_) => return,
+            };
+            for removal in pending {
+                let (reply, rx) = oneshot::channel();
+                let ask = Cmd::ProjectAsk {
+                    host: host.clone(),
+                    workspace: removal.workspace.clone(),
+                    name: removal.project.clone(),
+                    op: ProjectOp::Delete {
+                        force: removal.force,
+                    },
+                    reply,
+                };
+                if cmds.send(ask).await.is_err() {
+                    return;
+                }
+                let result = rx.await.unwrap_or_else(|_| Err("the hub stopped".into()));
+                let (h, r) = (host.clone(), removal.clone());
+                let settled = store
+                    .exec(move |conn| removals::answered(conn, &r, &h, result.err(), now_ms()))
+                    .await;
+                if let Ok(Ok(true)) = settled {
+                    let _ = cmds
+                        .send(Cmd::ProjectGone {
+                            workspace: removal.workspace,
+                            name: removal.project,
+                        })
+                        .await;
+                }
+            }
+        });
+    }
+
+    /// Forgets a removed project's unit in the workspace sync: its rows and
+    /// the hub's repositories (its worktrees' too), once no machine has to
+    /// delete a copy any more.
+    fn forget_project_unit(&mut self, workspace: &str, name: &str) {
+        let Some(unit) = self.project_unit(workspace, name) else {
+            return;
+        };
+        let Some(ws) = self.workspace.as_ref() else {
+            return;
+        };
+        let repos = ws.repos.clone();
+        let (store, cmds) = (self.store.clone(), self.cmds.clone());
+        tokio::spawn(async move {
+            let gone = unit.clone();
+            match store
+                .exec(move |conn| wshub::forget_unit(conn, &gone, now_ms()))
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => return warn!("forgetting {unit}: {e:#}"),
+                Err(_) => return,
+            }
+            if let Err(e) = repos.forget(&unit) {
+                warn!("forgetting {unit}'s repositories: {e:#}");
+            }
+            info!("workspace: {unit} forgotten, its project removed everywhere");
+            let _ = cmds.send(Cmd::WorkspaceSetupChanged).await;
+        });
+    }
+
     fn worktree_ask(
         &mut self,
         host: &str,
@@ -6177,6 +6448,77 @@ mod tests {
             matches!(&claimed, ToCollector::Result { result: Err(_), .. }),
             "{claimed:?}"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_removal_waits_for_its_machine_and_settles_when_it_comes_back() {
+        let dir = std::env::temp_dir().join(format!("ccdash-removal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+        store
+            .exec(|conn| removals::add(conn, "w", "gone", "navi", true, 1))
+            .await
+            .unwrap()
+            .unwrap();
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            Workspaces::new(&["/w".into()], "/home"),
+            store.clone(),
+            None,
+            0,
+            None,
+            BTreeMap::new(),
+            false,
+        );
+        let (tx, mut rx) = mpsc::channel(64);
+        hub.send(Cmd::CollectorOpen {
+            host: "navi".into(),
+            conn: 1,
+            terminals: Vec::new(),
+            features: HostFeatures::default(),
+            place: Place::default(),
+            addr: None,
+            tx,
+        })
+        .await
+        .unwrap();
+        let ask = next(&mut rx, |m| matches!(m, ToCollector::ProjectAsk { .. })).await;
+        let ToCollector::ProjectAsk {
+            id,
+            workspace,
+            name,
+            op,
+        } = ask
+        else {
+            unreachable!()
+        };
+        assert_eq!((workspace.as_str(), name.as_str()), ("w", "gone"));
+        assert_eq!(op, ProjectOp::Delete { force: true });
+        hub.send(Cmd::ProjectAnswer {
+            host: "navi".into(),
+            id,
+            facts: None,
+            done: Some("deleted".into()),
+            error: None,
+        })
+        .await
+        .unwrap();
+        let mut left = 1;
+        for _ in 0..50 {
+            left = store
+                .exec(|conn| removals::of_project(conn, "w", "gone"))
+                .await
+                .unwrap()
+                .unwrap()
+                .len();
+            if left == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(left, 0, "the machine deleted it: nothing waits any more");
         let _ = std::fs::remove_dir_all(dir);
     }
 

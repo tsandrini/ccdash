@@ -10,6 +10,7 @@
 	import { exportNotes, type Hit } from '#lib/api/index.js';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
+	import NewProjectDialog from '#lib/components/projects/NewProjectDialog.svelte';
 	import ProjectCard from '#lib/components/projects/ProjectCard.svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -74,17 +75,32 @@
 	});
 
 	const workspaces = $derived((projects.data?.workspaces ?? []).filter((w) => w.total > 0));
+
+	/** The New project dialog, with the workspace it was opened for. */
+	let creating = $state(false);
+	let createIn = $state('');
+	function newProject(ws = '') {
+		createIn = ws;
+		creating = true;
+	}
 </script>
+
+<NewProjectDialog bind:open={creating} workspace={createIn} />
 
 <div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<div class="flex flex-col gap-2">
-		<Input
-			type="search"
-			bind:value={query}
-			placeholder="Search notes…"
-			aria-label="Search notes"
-			class="max-w-md"
-		/>
+		<div class="flex items-center gap-2">
+			<Input
+				type="search"
+				bind:value={query}
+				placeholder="Search notes…"
+				aria-label="Search notes"
+				class="max-w-md"
+			/>
+			<Button variant="outline" size="sm" class="ml-auto" onclick={() => newProject()}>
+				<PlusIcon /> New project
+			</Button>
+		</div>
 		<SearchFilters {search} />
 	</div>
 	{#if search.shown}
@@ -162,6 +178,8 @@
 							{/snippet}
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end">
+							<DropdownMenu.Item onSelect={() => newProject(w.name)}>Project</DropdownMenu.Item>
+							<DropdownMenu.Separator />
 							<DropdownMenu.Item>
 								{#snippet child({ props })}
 									<a href={newNoteHref(w.name, 'issue')} {...props}>Issue</a>

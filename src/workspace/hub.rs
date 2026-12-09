@@ -487,6 +487,34 @@ impl Repos {
     /// # Errors
     ///
     /// `unit` is no worktree's id, or a file or ref cannot be removed.
+    /// Deletes a project's unit repository and its worktrees' (kept under
+    /// `<unit>/`): the project was removed everywhere.
+    ///
+    /// # Errors
+    ///
+    /// `unit` is a worktree or no unit, or the directories cannot go.
+    pub fn forget(&self, unit: &str) -> Result<()> {
+        if !valid_unit(unit) || worktree_of(unit).is_some() {
+            bail!("{unit} is no project's unit");
+        }
+        for path in [self.path(unit), self.root.join(unit)] {
+            if path.exists() && path.starts_with(&self.root) && path != self.root {
+                fs::remove_dir_all(&path)
+                    .with_context(|| format!("removing {}", path.display()))?;
+                info!("workspace: removed {}", path.display());
+            }
+        }
+        let mut above = self.path(unit).parent().map(Path::to_owned);
+        while let Some(dir) = above.filter(|dir| *dir != self.root && dir.starts_with(&self.root)) {
+            // NOTE: refuses a directory that still holds something
+            if fs::remove_dir(&dir).is_err() {
+                break;
+            }
+            above = dir.parent().map(Path::to_owned);
+        }
+        Ok(())
+    }
+
     pub fn discard(&self, unit: &str) -> Result<()> {
         let Some((base, name)) = worktree_of(unit).filter(|_| valid_unit(unit)) else {
             bail!("{unit} is no worktree");
@@ -1273,6 +1301,40 @@ pub fn left(
     out.purged = forget_unheld(&tx, now)?;
     tx.commit()?;
     Ok(out)
+}
+
+/// Forgets the unit of a project removed everywhere, its worktrees' units
+/// with it: their rows, refs, reports and open conflicts. The unit's
+/// override (excluded) stays, so a copy left on a machine never travels.
+///
+/// # Errors
+///
+/// The database refuses.
+pub fn forget_unit(conn: &Connection, unit: &str, now: i64) -> Result<()> {
+    if !valid_unit(unit) || worktree_of(unit).is_some() {
+        bail!("{unit} is no project's unit");
+    }
+    let tx = conn.unchecked_transaction()?;
+    let under = format!("{unit}/.claude/worktrees/%");
+    for table in [
+        "workspace_units",
+        "workspace_refs",
+        "workspace_seen",
+        "workspace_removed",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE unit = ?1 OR unit LIKE ?2"),
+            params![unit, under],
+        )?;
+    }
+    tx.execute(
+        "UPDATE workspace_conflicts SET resolved_at = ?3, pending = NULL,
+            how = COALESCE(how, 'the project was removed')
+        WHERE (unit = ?1 OR unit LIKE ?2) AND resolved_at IS NULL",
+        params![unit, under, now],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Forgets the removed worktrees no machine holds a copy of: their rows,

@@ -41,6 +41,7 @@ use crate::{
         Update,
     },
     niri, otlp, palette, paths, procs,
+    projects::{self, ProjectOp},
     protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, ToHub, Who, WorkspaceDir},
     state::{AgentEntry, NiriEvent, ProcPoll, StoreMsg, Window},
     sync::collector::{self as sync, Cmd as SyncCmd, Handle as SyncHandle},
@@ -115,6 +116,8 @@ pub enum LocalCmd {
     FromHub(Box<ToCollector>),
     /// A private chat's files are gone from this machine.
     Purged(String),
+    /// A project's directory was made or deleted: report the directories.
+    DirsChanged,
     /// Purge the private chats a former run left (the machine went down
     /// mid-chat): those no process runs.
     PurgeLeftovers,
@@ -1214,6 +1217,57 @@ impl Actor {
     /// Answers the hub about a worktree: what it holds, or its removal.
     /// Only a worktree of the last report is looked at or touched, so the
     /// hub cannot point this machine at a path of its choosing.
+    /// Makes, looks at or deletes a project's directory for the hub, off
+    /// the loop; the directories are reported again after a change.
+    fn project_ask(&mut self, id: String, workspace: &str, name: String, op: ProjectOp) {
+        let root = self.workspaces.dir(workspace).map(PathBuf::from);
+        let live: Vec<String> = self
+            .sessions
+            .values()
+            .filter(|s| s.host == self.host && s.activity != crate::model::Activity::Gone)
+            .map(|s| s.cwd.clone())
+            .collect();
+        let (hub, me, workspace) = (self.hub.clone(), self.me.clone(), workspace.to_owned());
+        tokio::spawn(async move {
+            let answer = |facts, done, error| ToHub::ProjectAnswer {
+                id: id.clone(),
+                facts,
+                done,
+                error,
+            };
+            let Some(root) = root else {
+                let why = format!("this machine has no directory of {workspace}");
+                let _ = hub.send(answer(None, None, Some(why)));
+                return;
+            };
+            let changes = !matches!(op, ProjectOp::Inspect);
+            let result = tokio::task::spawn_blocking(move || match op {
+                ProjectOp::Create => projects::create(&root, &name).map(|d| (None, Some(d))),
+                ProjectOp::Inspect => {
+                    projects::inspect(&root, &name, &live).map(|f| (Some(f), None))
+                }
+                ProjectOp::Delete { force } => {
+                    projects::delete(&root, &name, &live, force).map(|d| (None, Some(d)))
+                }
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the machine's task failed: {e}")));
+            let msg = match result {
+                Ok((facts, done)) => {
+                    if let Some(done) = &done {
+                        info!("project: {done}");
+                    }
+                    answer(facts, done, None)
+                }
+                Err(e) => answer(None, None, Some(e)),
+            };
+            let _ = hub.send(msg);
+            if changes && let Some(me) = me {
+                let _ = me.send(LocalCmd::DirsChanged).await;
+            }
+        });
+    }
+
     fn worktree_ask(&mut self, id: String, path: &str, what: WorktreeAsk) {
         let known = self
             .worktrees
@@ -1890,6 +1944,12 @@ impl Actor {
                 self.save_cache();
             }
             ToCollector::Purge { session } => self.purge_chat(&session),
+            ToCollector::ProjectAsk {
+                id,
+                workspace,
+                name,
+                op,
+            } => self.project_ask(id, &workspace, name, op),
             ToCollector::Private { projects, hidden } => {
                 self.private = Private::from_pairs(projects);
                 self.desktop_hides = hidden;
@@ -2373,6 +2433,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                 }
             }
             LocalCmd::PurgeLeftovers => a.purge_leftovers(),
+            LocalCmd::DirsChanged => a.report_dirs(true),
         }
     }
 }

@@ -498,6 +498,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::sync::hub::SCHEMA)?;
     conn.execute_batch(crate::workspace::hub::SCHEMA)?;
     conn.execute_batch(crate::worktrees::log::SCHEMA)?;
+    conn.execute_batch(crate::hub::removals::SCHEMA)?;
     migrate(conn)?;
     rewrite(conn)
 }

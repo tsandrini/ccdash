@@ -2,6 +2,10 @@
 
 import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } from './client';
 import type {
+	NewProject,
+	RemovalView,
+	RemoveProject,
+	Removed,
 	Attachment,
 	Analytics,
 	Answer,
@@ -465,3 +469,32 @@ export const testPush = () => postJson<{ results: PushTestResult[] }>('push/test
 /** Which kinds of notification a subscribed device gets (null: every kind). */
 export const setPushPrefs = (endpoint: string, categories: string[] | null) =>
 	putJson<{ ok: boolean }>('push/prefs', { endpoint, categories });
+
+/** Makes a project: its directory with an empty git repository on `host`. */
+export const createProject = (body: NewProject) =>
+	postJson<{ done: string; workspace: string; name: string }>('manage/projects', body);
+
+/** What removing a project would touch, asked of every machine now. */
+export const fetchRemoval = (workspace: string, name: string) =>
+	getJson<RemovalView>(
+		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}`
+	);
+
+export const removeProject = (workspace: string, name: string, body: RemoveProject) =>
+	postJson<Removed>(
+		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/remove`,
+		body
+	);
+
+/** A download of the project's notes (`notes`) or the hub's copy of its
+ * repository (`bundle`), with the device's token. */
+export async function projectArchive(
+	workspace: string,
+	name: string,
+	what: 'notes' | 'bundle'
+): Promise<Blob> {
+	const res = await api(
+		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/${what}`
+	);
+	return res.blob();
+}

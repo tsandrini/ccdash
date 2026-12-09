@@ -32,7 +32,9 @@ use crate::{
 /// and `::Back` down, `tried` on a `Worktree`), and its changed files
 /// without the diff (`WorktreeAsk::Summary`).
 /// 26: private projects (`Private` down) and private chats (`private` on
-/// envelopes and launches; `PrivateEnded` up, `Purge` down).
+/// envelopes and launches; `Purge` down).
+/// 27: a project's directory made, looked at and deleted for the panel
+/// (`ProjectAsk` down, `ProjectAnswer` up).
 /// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
 /// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
@@ -69,7 +71,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -262,6 +264,17 @@ pub enum ToHub {
         id: String,
         #[serde(default)]
         text: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// What came of `ProjectAsk` `id`: what the directory holds, or what
+    /// was done to it, or why not.
+    ProjectAnswer {
+        id: String,
+        #[serde(default)]
+        facts: Option<crate::projects::ProjectFacts>,
+        #[serde(default)]
+        done: Option<String>,
         #[serde(default)]
         error: Option<String>,
     },
@@ -464,6 +477,14 @@ pub enum ToCollector {
         /// This machine's directories of the workspaces: its own, and the
         /// paths every machine may have.
         workspaces: Vec<WorkspaceDir>,
+    },
+    /// Make, look at or delete the directory of the project `name` of
+    /// `workspace` on this machine. Answered with `ProjectAnswer`.
+    ProjectAsk {
+        id: String,
+        workspace: String,
+        name: String,
+        op: crate::projects::ProjectOp,
     },
     /// A private chat ended: the machine deletes what Claude Code and the
     /// collector keep of it.

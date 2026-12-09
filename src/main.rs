@@ -32,6 +32,7 @@ mod otlp;
 mod palette;
 mod paths;
 mod procs;
+mod projects;
 mod protocol;
 mod push;
 mod report;

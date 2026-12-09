@@ -489,6 +489,11 @@ export type Decision = { "kind": "selected", rule: string | null, } | { "kind": 
 export type DecisionUse = { source: string, decision: string, count: number, };
 
 /**
+ * Where the directory goes.
+ */
+export type DirectoryAction = { "where": "keep" } | { "where": "here", host: string, } | { "where": "everywhere" };
+
+/**
  * One file system, in bytes.
  */
 export type Disk = { 
@@ -1112,6 +1117,24 @@ export type LinkRef = { slug: string, kind: LinkKind,
 title: string | null, note_kind: NoteKind | null, status: Status | null, };
 
 /**
+ * A live session working in the project.
+ */
+export type LiveSession = { id: string, host: string, title: string | null, };
+
+/**
+ * One machine of a project's workspace, as the removal dialog shows it.
+ */
+export type MachineDir = { host: string, connected: boolean, 
+/**
+ * What its directory holds; None when it could not be asked.
+ */
+facts: ProjectFacts | null, 
+/**
+ * What would be lost with it, in words.
+ */
+at_stake: Array<string>, error: string | null, };
+
+/**
  * How a machine is doing, as it last said.
  */
 export type MachineReport = { 
@@ -1211,6 +1234,17 @@ state: string, at: number,
  * Why it does not travel, when `unsyncable` or `removed`.
  */
 reason: string | null, };
+
+export type NewProject = { workspace: string, name: string, 
+/**
+ * The machine that makes the directory; with the workspace sync on,
+ * it travels to the others.
+ */
+host: string, 
+/**
+ * Private from the start: marked before the directory exists.
+ */
+private?: boolean, };
 
 export type Nic = { name: string, mac: string, 
 /**
@@ -1601,6 +1635,42 @@ export type ProjectCount = {
  */
 key: string, workspace: string | null, project: string | null, count: number, };
 
+/**
+ * A project's directory on one machine, as `Inspect` finds it.
+ */
+export type ProjectFacts = { exists: boolean, 
+/**
+ * It is a git repository.
+ */
+git: boolean, bytes: number, files: number, 
+/**
+ * Changed and untracked files.
+ */
+dirty: number, 
+/**
+ * Commits no remote has (every commit, without a remote).
+ */
+unpushed: number, stashes: number, remotes: number, branch: string | null, 
+/**
+ * Worktrees of the repository that live outside its directory: they
+ * break with it.
+ */
+outside_worktrees: Array<string>, 
+/**
+ * Live sessions working in it.
+ */
+sessions: number, };
+
+/**
+ * What happens to a project's notes when the project is removed.
+ */
+export type ProjectNotes = { "action": "archive" } | { "action": "move", to: string | null, } | { "action": "delete" };
+
+/**
+ * What the hub asks a machine to do with a project's directory.
+ */
+export type ProjectOp = { "op": "create" } | { "op": "inspect" } | { "op": "delete", force: boolean, };
+
 export type ProjectUse = { cwd: string, sessions: number, working_ms: number, permission_ms: number, 
 /**
  * Waits on you; parked time is apart.
@@ -1673,6 +1743,52 @@ by: string, at: number,
  * it is offline or about to remove its copy).
  */
 holders: { [key in string]: string | null }, };
+
+/**
+ * What removing a project would touch (`GET /manage/projects/{ws}/{p}`).
+ */
+export type RemovalView = { workspace: string, name: string, 
+/**
+ * Its notes by kind.
+ */
+notes: { [key in string]: number }, sessions: Array<LiveSession>, machines: Array<MachineDir>, 
+/**
+ * Its unit in the workspace sync; the hub's copy can be taken as a
+ * git bundle.
+ */
+unit: string | null, 
+/**
+ * Machines a former removal still waits for, with why it failed.
+ */
+pending: Array<[string, string | null]>, 
+/**
+ * The other projects its notes can move to.
+ */
+projects: Array<string>, };
+
+export type RemoveProject = { 
+/**
+ * The project's name, typed by hand.
+ */
+confirm: string, notes: ProjectNotes, directory: DirectoryAction, 
+/**
+ * Delete also what would be lost (uncommitted files, commits on no
+ * remote, stashes, worktrees outside it), as the dialog showed it.
+ */
+force: boolean, };
+
+/**
+ * What a removal did.
+ */
+export type Removed = { 
+/**
+ * Per machine, what it did with its directory.
+ */
+directories: Array<[string, string]>, 
+/**
+ * Machines that still have to delete theirs.
+ */
+pending: Array<string>, notes: number, };
 
 export type Rename = { title: string, };
 

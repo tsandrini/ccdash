@@ -182,6 +182,7 @@ pub async fn serve(
         .route("/worktrees/try", post(worktree_try))
         .route("/worktrees/back", post(worktree_back))
         .merge(crate::terminal::hub::api())
+        .merge(super::manage::api())
         .route("/here", get(here))
         .route("/drafts/{key}", put(put_draft).delete(delete_draft))
         .route("/drafts/{key}/edit", post(edit_draft))
@@ -3039,7 +3040,7 @@ async fn sync_dismiss(
 // ---- the workspace sync ----
 
 impl App {
-    fn git(&self) -> Result<&GitState, ApiError> {
+    pub(crate) fn git(&self) -> Result<&GitState, ApiError> {
         self.git.as_ref().ok_or_else(|| {
             ApiError(
                 StatusCode::NOT_FOUND,
