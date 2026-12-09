@@ -3,6 +3,7 @@
 	// session it continues as a copy (or was continued as), what it is
 	// doing, claim, inbox, a resolved mark, meta, the last hour; its Actions
 	// menu beside the link.
+	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import { resolvedNote } from '#lib/actions.js';
 	import type { Lane, Session } from '#lib/api/types.js';
 	import { fmtBytes, fmtDuration, fmtUsd, known, plain, plural, toolTitle } from '#lib/format.js';
@@ -77,6 +78,13 @@
 			<Clock since={s.activity_since} class="ml-auto text-xs" />
 		</span>
 		<span class="truncate font-medium">{label(s)}</span>
+		{#if s.private_chat}
+			<EyeOffIcon
+				class="size-3.5 shrink-0 text-muted-foreground"
+				aria-label="Private chat"
+				data-testid="private-chat-mark"
+			/>
+		{/if}
 		<Where session={s} />
 		{#if isAgent(s)}
 			<span class="text-xs text-muted-foreground"

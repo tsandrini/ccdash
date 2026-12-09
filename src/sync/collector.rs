@@ -111,6 +111,8 @@ pub struct Handle {
     tx: mpsc::Sender<Cmd>,
     /// Sessions whose transcript here is behind the hub's.
     behind: Arc<Mutex<HashSet<String>>>,
+    /// Private chats: nothing of them travels, either way.
+    private: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Handle {
@@ -123,6 +125,14 @@ impl Handle {
         let (tx, rx) = oneshot::channel();
         self.send(Cmd::Flush(tx));
         matches!(tokio::time::timeout(limit, rx).await, Ok(Ok(())))
+    }
+
+    /// Keeps the private chat `session` out of the sync from now on: its
+    /// files and its prompt history lines.
+    pub fn keep_home(&self, session: &str) {
+        if let Ok(mut set) = self.private.lock() {
+            set.insert(session.to_owned());
+        }
     }
 
     /// Whether another machine wrote to `session` since this one last
@@ -177,13 +187,18 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
             false
         }
     };
-    let mut syncer = Syncer::new(settings, index, hub, behind.clone())?;
+    let private = Arc::new(Mutex::new(HashSet::new()));
+    let mut syncer = Syncer::new(settings, index, hub, behind.clone(), private.clone())?;
     syncer.status.watching = watching;
     let to_self = tx.clone();
     std::thread::Builder::new()
         .name("sync".into())
         .spawn(move || run(syncer, &rx, &to_self))?;
-    Ok(Handle { tx, behind })
+    Ok(Handle {
+        tx,
+        behind,
+        private,
+    })
 }
 
 /// What the next pass has to cover.
@@ -458,6 +473,26 @@ impl Filter {
     pub fn history(&self) -> bool {
         self.include.iter().any(|p| glob(p, HISTORY))
     }
+
+    /// Whether a line of the prompt history travels: not one of a session
+    /// whose transcripts stay home (its directory is excluded, as scratch
+    /// sessions' are). A line that does not read as one travels.
+    pub fn line_travels(&self, line: &str) -> bool {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            return true;
+        };
+        let Some(cwd) = entry["project"].as_str() else {
+            return true;
+        };
+        let dir = format!("projects/{}", crate::sync::hub::dir_name(cwd));
+        !self.exclude.iter().any(|p| glob(p, &dir))
+    }
+}
+
+/// The session a line of the prompt history belongs to.
+fn line_session(line: &str) -> Option<String> {
+    let entry: serde_json::Value = serde_json::from_str(line).ok()?;
+    entry["sessionId"].as_str().map(str::to_owned)
 }
 
 /// What this machine last had in step with the hub.
@@ -581,6 +616,8 @@ struct Syncer {
     history_cursor: i64,
     hub: UnboundedSender<ToHub>,
     behind: Arc<Mutex<HashSet<String>>>,
+    /// Private chats: nothing of them travels.
+    private: Arc<Mutex<HashSet<String>>>,
     status: SyncStatus,
     reported: Option<(SyncStatus, Instant)>,
     /// What travels here, as the last scan and the watcher's reports since
@@ -600,6 +637,7 @@ impl Syncer {
         index: Index,
         hub: UnboundedSender<ToHub>,
         behind: Arc<Mutex<HashSet<String>>>,
+        private: Arc<Mutex<HashSet<String>>>,
     ) -> Result<Self> {
         let (files, remote) = index.load()?;
         let cursor = index.meta("cursor")?.unwrap_or(0);
@@ -624,6 +662,7 @@ impl Syncer {
             history_cursor,
             hub,
             behind,
+            private,
             status: SyncStatus::default(),
             reported: None,
             local: HashMap::new(),
@@ -789,7 +828,16 @@ impl Syncer {
         }
     }
 
+    /// Whether `session` is a private chat.
+    fn is_private(&self, session: &str) -> bool {
+        self.private.lock().is_ok_and(|set| set.contains(session))
+    }
+
     fn decide(&self, path: &str, verdict: Option<Verdict>, live: &Live) -> Action {
+        // NOTE: a private chat's files neither go up nor come down
+        if session_of(path).is_some_and(|s| self.is_private(s)) {
+            return Action::Nothing;
+        }
         decide(
             self.local.get(path).copied(),
             self.files.get(path),
@@ -1270,10 +1318,15 @@ impl Syncer {
                 .take(len - self.history_offset)
                 .read_to_end(&mut buf)?;
             let end = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            // NOTE: a line of a session that stays home is read past, never sent
             let lines: Vec<&str> = std::str::from_utf8(&buf[..end])
                 .unwrap_or_default()
                 .split('\n')
-                .filter(|l| !l.trim().is_empty())
+                .filter(|l| {
+                    !l.trim().is_empty()
+                        && self.filter.line_travels(l)
+                        && line_session(l).is_none_or(|s| !self.is_private(&s))
+                })
                 .collect();
             self.index.add_lines(&lines, true)?;
             self.history_offset += end as u64;
@@ -1978,6 +2031,23 @@ pub fn default_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_history_lines_of_scratch_sessions_stay_home() {
+        let filter = Filter {
+            include: DEFAULT_INCLUDE.iter().map(|p| (*p).to_owned()).collect(),
+            exclude: DEFAULT_EXCLUDE.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        let line = |project: &str| {
+            serde_json::json!({ "display": "hi", "project": project, "sessionId": "x" }).to_string()
+        };
+        assert!(filter.line_travels(&line("/home/me/work/repo")));
+        assert!(!filter.line_travels(&line("/tmp/scratch")));
+        assert!(
+            filter.line_travels("not json"),
+            "an odd line travels as before"
+        );
+    }
 
     fn stat(size: u64, mtime: i64) -> Option<Stat> {
         Some(Stat { size, mtime })

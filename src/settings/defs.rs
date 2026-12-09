@@ -19,6 +19,8 @@ const ANYWHERE: &[ScopeKind] = &[
     ScopeKind::Workspace,
     ScopeKind::Project,
 ];
+/// Only a project has it.
+const PROJECT: &[ScopeKind] = &[ScopeKind::Project];
 
 /// What the composer's vim starts with: the habits of a Neovim user, as
 /// far as the panel's emulation follows.
@@ -71,6 +73,12 @@ impl Definition {
     /// sessions working there, never for how the panel looks or behaves.
     fn per_project(mut self) -> Self {
         self.scopes = ANYWHERE;
+        self
+    }
+
+    /// Only a project can set it: a fact about that one project.
+    fn of_project(mut self) -> Self {
+        self.scopes = PROJECT;
         self
     }
 }
@@ -382,6 +390,27 @@ pub fn all() -> Vec<Definition> {
             },
         )
         .with_default(json!(60)),
+        // --- Private projects: kept from other projects' sessions and, unless shown, from screens.
+        setting(
+            "private.project",
+            "Private project",
+            "Other projects' sessions never see its notes or sessions, and a device shows it \
+            only when it shows private projects. Its own sessions still read the workspace; \
+            what they write stays in the project.",
+            Kind::Switch,
+        )
+        .with_default(json!(false))
+        .of_project(),
+        setting(
+            "private.desktops",
+            "Machines whose desktop leaves private projects out",
+            "By name: their bar, tray and ccdash status show no session of a private project, even when a device shows them.",
+            Kind::List {
+                max_items: 50,
+                max: 100,
+            },
+        )
+        .with_default(json!([])),
         // --- Appearance: what looks the same wherever it is looked at.
         setting(
             "appearance.grid",

@@ -44,7 +44,8 @@ refused, and the Now page says so while the list is empty. Bring in
 what you had before with `ccdash import` ([below](#6-import-and-export)).
 
 - Every call is scoped to the calling session's workspace; a session never
-  sees another workspace's notes.
+  sees another workspace's notes, nor a private project's unless it works
+  in it ([private projects](private.md)).
 - A note belongs to a **project** or to the whole workspace. The project
   is a label from a closed set: a directory directly under the workspace
   on some host, or one that already has notes; anything else is refused.

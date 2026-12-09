@@ -52,6 +52,9 @@ workspace; more are in the [panel](docs/panel.md) guide.
 - **Remember:** memories, issues, progress and documents shared by every
   session of a workspace, through tools like `recall` and `remember`.
   ([knowledge](docs/knowledge.md))
+- **Keep some things private:** a project other projects' sessions never
+  see and a screen shows only when you ask it to, or a chat that leaves
+  nothing behind. ([private projects and chats](docs/private.md))
 - **Keep the reports** sessions make: one self-contained HTML file in a
   shared design, published to the hub, read in the panel, searched like a
   note, downloaded to send on. ([reports](docs/reports.md))

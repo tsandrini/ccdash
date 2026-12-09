@@ -15,6 +15,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use super::{Note, NoteKind, frontmatter, get, wiki_links};
+use crate::visibility::Sight;
 
 /// Notes in the order `INDEX.md` lists them, with their headings.
 const SECTIONS: [(NoteKind, &str); 5] = [
@@ -39,11 +40,16 @@ pub struct NoteRef {
 pub fn archive(
     conn: &Connection,
     refs: &[NoteRef],
+    sight: &Sight,
     reports: Option<&Path>,
 ) -> Result<Option<Vec<u8>>> {
+    // NOTE: a note out of sight is missing, and so is its title behind a link
+    let seen = |ws: &str, slug: &str| -> Result<Option<Note>> {
+        Ok(get(conn, ws, slug)?.filter(|n| sight.sees(ws, n.project.as_deref())))
+    };
     let mut notes = Vec::new();
     for r in refs {
-        match get(conn, &r.workspace, &r.slug)? {
+        match seen(&r.workspace, &r.slug)? {
             Some(note) => notes.push(note),
             None => return Ok(None),
         }
@@ -67,12 +73,7 @@ pub fn archive(
         let body = spell_links(
             &note.body,
             |slug| kept.contains(&(note.workspace.as_str(), slug)),
-            |slug| {
-                get(conn, &note.workspace, slug)
-                    .ok()
-                    .flatten()
-                    .map(|n| n.title)
-            },
+            |slug| seen(&note.workspace, slug).ok().flatten().map(|n| n.title),
         );
         // NOTE: `extra` is the hub's bookkeeping: who closed it, which session
         let shared = Note {

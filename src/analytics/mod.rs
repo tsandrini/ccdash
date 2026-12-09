@@ -95,6 +95,37 @@ pub struct Analytics {
     pub worktrees: WorktreeStats,
 }
 
+impl Analytics {
+    /// Leaves out the details of the sessions in `hidden` and of the
+    /// private projects out of `sight`: who, where and what was said. The
+    /// totals (buckets, the heatmap, costs, models, machines) keep counting
+    /// them.
+    pub fn hide(
+        &mut self,
+        hidden: &std::collections::HashSet<String>,
+        sight: &crate::visibility::Sight,
+        workspaces: &Workspaces,
+    ) {
+        let seen_cwd = |cwd: &str| match workspaces.locate(cwd) {
+            Some((ws, project)) => sight.sees(&ws, project.as_deref()),
+            None => true,
+        };
+        self.projects.retain(|p| seen_cwd(&p.cwd));
+        self.context.sessions.retain(|s| !hidden.contains(&s.id));
+        self.anatomy
+            .slowest
+            .retain(|c| !hidden.contains(&c.session));
+        self.waiting.late.retain(|w| !hidden.contains(&w.session));
+        let seen = |ws: &str, project: Option<&str>| sight.sees(ws, project);
+        self.worktrees
+            .repos
+            .retain(|r| seen(&r.workspace, r.project.as_deref()));
+        self.worktrees
+            .oldest
+            .retain(|w| seen(&w.workspace, w.project.as_deref()));
+    }
+}
+
 #[derive(Debug, Default, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Bucket {

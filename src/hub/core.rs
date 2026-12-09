@@ -25,6 +25,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{info, warn};
 
+use super::chats;
 use crate::{
     ask::{self, Answer},
     claims, drafts,
@@ -44,6 +45,7 @@ use crate::{
     sync::{SyncHost, SyncStatus},
     terminal::{Shell, TerminalAsk, hub::HostShells},
     util::{self, now_ms},
+    visibility::{self, Private, Sight, Viewer},
     wire::Envelope,
     workspace::{
         Cost, HeldAction, NewDir, Place, Removal, SeenUnit, Transfer, UnitKind, UnitState,
@@ -200,6 +202,11 @@ pub enum Cmd {
     },
     /// A shared setting was written: announced to the panel.
     SettingsChanged,
+    /// The memory of a private chat, while it runs.
+    Chat {
+        session: String,
+        reply: oneshot::Sender<Option<chats::ChatStore>>,
+    },
     /// Resends the whole cache of one workspace (or all) to collectors.
     NotesResync {
         workspace: Option<String>,
@@ -609,6 +616,8 @@ pub struct LaunchReq {
     pub effort: Option<String>,
     pub resume: Option<String>,
     pub issue: Option<LaunchIssue>,
+    /// A private chat (`CCDASH_PRIVATE` in its environment).
+    pub private: bool,
 }
 
 /// The open issue a session is started for.
@@ -662,6 +671,13 @@ pub struct Notes {
 pub struct Hub {
     tx: mpsc::Sender<Cmd>,
     updates: broadcast::Sender<Update>,
+    /// The private projects, as the settings last said.
+    private: watch::Receiver<Private>,
+    /// Every private chat seen since the start, by session id: their files
+    /// never land in the sync's tree.
+    chats: watch::Receiver<HashSet<String>>,
+    /// Private chats that ended, for the purge of their synced files.
+    chat_ended: broadcast::Sender<String>,
 }
 
 impl Hub {
@@ -679,6 +695,9 @@ impl Hub {
     ) -> Self {
         let (tx, rx) = mpsc::channel(1024);
         let (updates, _) = broadcast::channel(256);
+        let (private_tx, private) = watch::channel(Private::default());
+        let (chats_tx, chats) = watch::channel(HashSet::new());
+        let (chat_ended, _) = broadcast::channel(64);
         let reader = store
             .reader()
             .inspect_err(|e| warn!("store reader: {e:#}"))
@@ -776,6 +795,12 @@ impl Hub {
             updates: updates.clone(),
             notes,
             settings: Arc::default(),
+            private: private_tx,
+            desktops: Vec::new(),
+            chats: chats::Chats::default(),
+            chat_ids: chats_tx,
+            chats_ended: HashSet::new(),
+            chat_ended: chat_ended.clone(),
             tool_output_bytes,
             cmds: tx.clone(),
             launches: HashMap::new(),
@@ -801,8 +826,60 @@ impl Hub {
             core.refresh_wake(&name);
         }
         core.apply_settings();
+        let (placing, known) = (core.store.clone(), core.workspaces.clone());
+        tokio::spawn(async move {
+            match placing
+                .exec(move |conn| store::place_sessions(conn, &known))
+                .await
+            {
+                Ok(Ok(0)) | Err(_) => {}
+                Ok(Ok(n)) => info!("placed {n} stored sessions in their workspace and project"),
+                Ok(Err(e)) => warn!("placing the stored sessions: {e:#}"),
+            }
+        });
         tokio::spawn(run(core, rx));
-        Self { tx, updates }
+        Self {
+            tx,
+            updates,
+            private,
+            chats,
+            chat_ended,
+        }
+    }
+
+    /// Whether `session` is a private chat (seen since the hub started).
+    pub fn is_private_chat(&self, session: &str) -> bool {
+        self.chats.borrow().contains(session)
+    }
+
+    /// Wakes with each private chat that ended.
+    pub fn chats_ended(&self) -> broadcast::Receiver<String> {
+        self.chat_ended.subscribe()
+    }
+
+    /// The memory of the private chat `session`, while it runs.
+    pub async fn chat(&self, session: &str) -> Result<Option<chats::ChatStore>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Cmd::Chat {
+                session: session.to_owned(),
+                reply,
+            })
+            .await
+            .context("hub gone")?;
+        rx.await.context("hub gone")
+    }
+
+    /// The private projects, as the settings last said.
+    pub fn private(&self) -> Private {
+        self.private.borrow().clone()
+    }
+
+    /// Wakes when the private projects change.
+    pub fn private_changes(&self) -> watch::Receiver<Private> {
+        let mut rx = self.private.clone();
+        rx.mark_unchanged();
+        rx
     }
 
     /// The live part of the Workspace page; None when the workspace sync
@@ -1187,6 +1264,17 @@ struct Core {
     /// The shared settings as last read (`apply_settings`): what the core
     /// itself acts on is asked here, at the scope it is about.
     settings: Arc<Effective>,
+    /// The private projects the settings mark, shared with the API.
+    private: watch::Sender<Private>,
+    /// The machines whose desktop leaves private projects out.
+    desktops: Vec<String>,
+    /// The private chats running, in memory (see `chats`).
+    chats: chats::Chats,
+    /// Every private chat seen since the start, shared with the sync.
+    chat_ids: watch::Sender<HashSet<String>>,
+    /// Private chats already ended and purged.
+    chats_ended: HashSet<String>,
+    chat_ended: broadcast::Sender<String>,
     /// `store.tool_output_bytes`, handed to every host's reducer.
     tool_output_bytes: usize,
     /// For tasks that finish a knowledge call and report back.
@@ -1271,6 +1359,8 @@ struct Around {
     /// Whether a starting session is told how to hand commands over: its
     /// machine keeps shells, so the panel has Run.
     shells: bool,
+    /// What the session does not see (edits: who else edited the file).
+    sight: Sight,
 }
 
 async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
@@ -1443,6 +1533,9 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Queued { host, call, at } => core.knowledge_call(&host, None, call, at),
             Cmd::NotesChanged { notes } => core.notes_changed(notes),
+            Cmd::Chat { session, reply } => {
+                let _ = reply.send(core.chats.get(&session));
+            }
             Cmd::SettingsChanged => {
                 core.apply_settings();
                 let _ = core.updates.send(Update::Settings);
@@ -2101,6 +2194,7 @@ impl Core {
             rate_limits: self.rate_limits(),
         };
         self.tell(&host, welcome);
+        self.tell(&host, self.private_down(&host));
         self.tell(&host, snapshot);
         if let Some(ws) = &self.workspace {
             let setup = ws.setup.clone();
@@ -2111,7 +2205,7 @@ impl Core {
                 },
             );
         }
-        self.push_notes(vec![tx], None);
+        self.push_notes(vec![(host.clone(), tx)], None);
         self.hosts_changed();
     }
 
@@ -2496,12 +2590,17 @@ impl Core {
             return Vec::new();
         };
         let page = format!("{}/workspace/unit", self.public_url);
+        let private = self.private.borrow().clone();
         let note =
             |seq: String, at: i64, title: String, body: String, unit: &str, category: Category| {
                 Note {
                     seq,
                     opened_at: at,
                     focused: false,
+                    // NOTE: a unit is `<workspace>/<repository>`, the repository a project
+                    private: unit
+                        .split_once('/')
+                        .is_some_and(|(ws, repo)| private.holds(ws, Some(repo))),
                     content: crate::notify::Content {
                         title,
                         body,
@@ -2607,16 +2706,43 @@ impl Core {
         });
     }
 
+    /// Whether `host` keeps the notes of `workspace`: it serves it.
+    fn serves(&self, host: &str, workspace: &str) -> bool {
+        self.workspaces
+            .of_host(host)
+            .iter()
+            .any(|d| d.name == workspace)
+    }
+
     /// Sends the live notes of `workspace` (or every workspace) to the
-    /// given collector links.
-    fn push_notes(&self, links: Vec<mpsc::Sender<ToCollector>>, workspace: Option<String>) {
+    /// given collector links, each only the workspaces its machine serves
+    /// and never a private project's notes: what a collector caches is on
+    /// its disk, where every session can read it.
+    fn push_notes(
+        &self,
+        links: Vec<(String, mpsc::Sender<ToCollector>)>,
+        workspace: Option<String>,
+    ) {
         let names = match workspace {
             Some(ws) => vec![ws],
             None => self.workspaces.names(),
         };
+        let targets: Vec<(String, Vec<mpsc::Sender<ToCollector>>)> = names
+            .into_iter()
+            .map(|ws| {
+                let txs = links
+                    .iter()
+                    .filter(|(host, _)| self.serves(host, &ws))
+                    .map(|(_, tx)| tx.clone())
+                    .collect();
+                (ws, txs)
+            })
+            .filter(|(_, txs): &(String, Vec<_>)| !txs.is_empty())
+            .collect();
+        let private = self.private.borrow().clone();
         let store = self.store.clone();
         tokio::spawn(async move {
-            for ws in names {
+            for (ws, txs) in targets {
                 let name = ws.clone();
                 let notes = match store.exec(move |conn| knowledge::active(conn, &name)).await {
                     Ok(Ok(notes)) => notes,
@@ -2626,7 +2752,11 @@ impl Core {
                     }
                     Err(_) => return,
                 };
-                for tx in &links {
+                let notes: Vec<knowledge::Note> = notes
+                    .into_iter()
+                    .filter(|n| !private.holds(&ws, n.project.as_deref()))
+                    .collect();
+                for tx in &txs {
                     let _ = tx
                         .send(ToCollector::Notes {
                             workspace: ws.clone(),
@@ -2640,11 +2770,28 @@ impl Core {
 
     fn notes_changed(&mut self, notes: Vec<knowledge::Note>) {
         let mut workspaces: Vec<String> = Vec::new();
+        let mut resync: Vec<String> = Vec::new();
         for note in notes {
             if !workspaces.contains(&note.workspace) {
                 workspaces.push(note.workspace.clone());
             }
-            let hosts: Vec<String> = self.links.keys().cloned().collect();
+            if self
+                .private
+                .borrow()
+                .holds(&note.workspace, note.project.as_deref())
+            {
+                // NOTE: it may have been moved in: the caches are sent anew, without it
+                if !resync.contains(&note.workspace) {
+                    resync.push(note.workspace.clone());
+                }
+                continue;
+            }
+            let hosts: Vec<String> = self
+                .links
+                .keys()
+                .filter(|h| self.serves(h, &note.workspace))
+                .cloned()
+                .collect();
             for host in hosts {
                 self.tell(
                     &host,
@@ -2654,13 +2801,25 @@ impl Core {
                 );
             }
         }
+        for workspace in resync {
+            let links: Vec<_> = self
+                .links
+                .iter()
+                .map(|(h, l)| (h.clone(), l.tx.clone()))
+                .collect();
+            self.push_notes(links, Some(workspace));
+        }
         for workspace in workspaces {
             let _ = self.updates.send(Update::Notes { workspace });
         }
     }
 
     fn notes_resync(&self, workspace: Option<String>) {
-        let links: Vec<_> = self.links.values().map(|l| l.tx.clone()).collect();
+        let links: Vec<_> = self
+            .links
+            .iter()
+            .map(|(h, l)| (h.clone(), l.tx.clone()))
+            .collect();
         let names = match &workspace {
             Some(ws) => vec![ws.clone()],
             None => self.workspaces.names(),
@@ -2696,9 +2855,80 @@ impl Core {
             );
             notes.composer.prefer(settings.clone());
         }
+        let private = Private::of(&settings);
+        let desktops: Vec<String> = settings.get(visibility::DESKTOPS, &Scope::everywhere());
         self.settings = settings;
         // NOTE: a kind turned off takes its waiting notes with it
         self.refresh_notes();
+        let moved = *self.private.borrow() != private;
+        if moved {
+            self.private.send_replace(private);
+            // NOTE: the collectors' caches never hold a private project's notes
+            self.notes_resync(None);
+        }
+        if moved || self.desktops != desktops {
+            self.desktops = desktops;
+            let hosts: Vec<String> = self.links.keys().cloned().collect();
+            for host in hosts {
+                self.tell(&host, self.private_down(&host));
+            }
+        }
+    }
+
+    /// Stores `msg` unless it is a private chat's: then only its numbers.
+    fn keep_store(&self, host: &str, msg: StoreMsg) {
+        let private = chats::session_of(&msg).is_some_and(|id| self.chat_ids.borrow().contains(id));
+        if !private {
+            self.store.send(host, msg);
+        } else if let Some(numbers) = chats::on_disk(&msg) {
+            self.store.send(host, numbers);
+        }
+    }
+
+    /// Whether `c` is a private chat.
+    fn is_chat(&self, c: &Caller) -> bool {
+        c.session
+            .as_ref()
+            .is_some_and(|s| self.chat_ids.borrow().contains(s))
+    }
+
+    /// A private chat ended: its memory goes, and so does whatever of it
+    /// reached the disk beyond its numbers: here, in the synced files and
+    /// the catalog (the purge task), and on every machine.
+    fn end_chat(&mut self, id: &str) {
+        self.chats_ended.insert(id.to_owned());
+        self.chats.end(id);
+        let (store, gone) = (self.store.clone(), id.to_owned());
+        tokio::spawn(async move {
+            if let Ok(Err(e)) = store.exec(move |conn| chats::purge_rows(conn, &gone)).await {
+                warn!("purging a private chat: {e:#}");
+            }
+        });
+        let _ = self.chat_ended.send(id.to_owned());
+        let hosts: Vec<String> = self.links.keys().cloned().collect();
+        for host in hosts {
+            self.tell(
+                &host,
+                ToCollector::Purge {
+                    session: id.to_owned(),
+                },
+            );
+        }
+        info!("private chat {} ended: purged", &id[..id.len().min(8)]);
+    }
+
+    /// What `host`'s collector is told of private projects: which they
+    /// are, and whether its desktop leaves them out.
+    fn private_down(&self, host: &str) -> ToCollector {
+        ToCollector::Private {
+            projects: self.private.borrow().pairs(),
+            hidden: self.desktops.iter().any(|d| d == host),
+        }
+    }
+
+    /// What `c` does not see.
+    fn sight_of(&self, c: &Caller) -> Sight {
+        Viewer::session(&c.workspace, c.project.as_deref()).sight(&self.private.borrow())
     }
 
     /// Runs the lifecycle pass and resends the caches it changed.
@@ -2872,6 +3102,20 @@ impl Core {
             },
             None => None,
         };
+        // NOTE: a private chat keeps nothing, so it leaves nothing either
+        if let Some(c) = &caller
+            && self.is_chat(c)
+            && matches!(
+                call,
+                Call::Note { .. } | Call::Claim { .. } | Call::Tell { .. }
+            )
+        {
+            return answer(Err(
+                "this is a private chat: nothing of it is kept, so it writes no notes, claims \
+                    nothing and sends no messages; recall still works"
+                    .into(),
+            ));
+        }
         let store = self.store.clone();
         let cmds = self.cmds.clone();
         match call {
@@ -2879,12 +3123,15 @@ impl Core {
                 let c = caller.expect("located above");
                 let by = c.session.clone();
                 let known = self.known_projects(&c.workspace);
+                let sight = self.sight_of(&c);
                 tokio::spawn(async move {
                     let result = store
                         .exec(move |conn| {
+                            // NOTE: a private project out of sight is no project at all
                             if let Some(p) = op.project()
-                                && !known.contains(p)
-                                && !knowledge::has_project(conn, &c.workspace, p)?
+                                && (!sight.sees(&c.workspace, Some(p))
+                                    || !known.contains(p)
+                                        && !knowledge::has_project(conn, &c.workspace, p)?)
                             {
                                 bail!(
                                     "{p:?} is not a project of {}: no such directory under the \
@@ -2898,6 +3145,7 @@ impl Core {
                                 c.project.as_deref(),
                                 by.as_deref(),
                                 &op,
+                                &sight,
                                 at,
                             )?;
                             let mut slugs = vec![w.slug.clone()];
@@ -2929,9 +3177,10 @@ impl Core {
             }
             Call::Recall { query, .. } => {
                 let c = caller.expect("located above");
+                let sight = self.sight_of(&c);
                 tokio::spawn(async move {
                     let result = store
-                        .exec(move |conn| recall(conn, &c.workspace, &query, at))
+                        .exec(move |conn| recall(conn, &c.workspace, &query, &sight, at))
                         .await;
                     answer(flatten(result));
                 });
@@ -2946,6 +3195,7 @@ impl Core {
                     Injection::Edit { path } => Around {
                         // NOTE: a claim holds for the file in every worktree of its repository
                         claimed: self.claimed_by_others(&c, &worktrees::base_path(path), at),
+                        sight: self.sight_of(&c),
                         ..Around::default()
                     },
                     Injection::SessionStart => Around {
@@ -2990,7 +3240,10 @@ impl Core {
             } => {
                 let mut c = caller.expect("located above");
                 if let Some(p) = project {
-                    if !self.known_projects(&c.workspace).contains(&p) {
+                    // NOTE: only the owner places a session in a private project
+                    if !self.known_projects(&c.workspace).contains(&p)
+                        || !self.sight_of(&c).sees(&c.workspace, Some(&p))
+                    {
                         return answer(Err(format!(
                             "{p:?} is not a project of {}: no such directory under the workspace \
                                 on any host",
@@ -3078,8 +3331,10 @@ impl Core {
         let mut lines = Vec::new();
         for (host, state) in &self.states {
             for s in state.sessions() {
+                // NOTE: a private chat is invisible to the other sessions
                 if Some(&s.id) == c.session.as_ref()
                     || s.activity == Activity::Gone
+                    || s.private_chat
                     || (s.activity == Activity::Parked && s.claim.is_none())
                     || s.workspace.as_deref() != Some(c.workspace.as_str())
                 {
@@ -3318,12 +3573,14 @@ impl Core {
     /// `path`, one line each.
     fn claimed_by_others(&self, c: &Caller, path: &str, now: i64) -> Vec<String> {
         let mut lines = Vec::new();
+        let sight = self.sight_of(c);
         for (host, state) in &self.states {
             for s in state.sessions() {
                 let Some(claim) = &s.claim else { continue };
                 if Some(&s.id) == c.session.as_ref()
                     || s.activity == Activity::Gone
                     || s.workspace.as_deref() != Some(c.workspace.as_str())
+                    || !sight.sees(&c.workspace, s.project.as_deref())
                     || !self.claim_covers(claim, path)
                 {
                     continue;
@@ -3353,18 +3610,29 @@ impl Core {
         at: i64,
         answer: impl FnOnce(Result<Reply, String>) + Send + 'static,
     ) {
+        let sight = self.sight_of(c);
+        // NOTE: a message never crosses into or out of a private project
+        let reachable = move |workspace: &str, project: Option<&str>| {
+            sight.sees(workspace, project) && sight.confined().is_none_or(|p| project == Some(p))
+        };
         let live = self.resolve(to).map(|(host, s)| {
             (
                 s.id.clone(),
                 host.to_owned(),
                 s.workspace.clone(),
+                s.project.clone(),
                 s.activity == Activity::Gone,
             )
         });
         let target = match live {
-            Some((id, host, workspace, gone)) => {
+            Some((id, host, workspace, project, gone)) => {
                 if workspace.as_deref() != Some(c.workspace.as_str()) {
                     return answer(Err("that session works in another workspace".into()));
+                }
+                if !reachable(&c.workspace, project.as_deref())
+                    || self.chat_ids.borrow().contains(&id)
+                {
+                    return answer(Err(format!("no session matches {to:?}")));
                 }
                 if Some(&id) == c.session.as_ref() {
                     return answer(Err("that is this session".into()));
@@ -3389,20 +3657,28 @@ impl Core {
             (to.to_owned(), self.workspaces.clone(), c.workspace.clone());
         let find = move |conn: &Connection| -> Result<(String, String)> {
             let mut stmt = conn.prepare(
-                "SELECT id, host, cwd, ended_at FROM sessions
+                "SELECT id, host, cwd, ended_at, project FROM sessions
                     WHERE id = ?1 OR id LIKE ?1 || '%' LIMIT 2",
             )?;
-            type Row = (String, String, String, Option<i64>);
+            type Row = (String, String, String, Option<i64>, Option<String>);
             let rows: Vec<Row> = stmt
-                .query_map([&to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .query_map([&to], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
-            let (id, host, cwd, ended) = match rows.as_slice() {
+            let (id, host, cwd, ended, pinned) = match rows.as_slice() {
                 [one] => one.clone(),
                 [] => bail!("no session matches {to:?}"),
                 _ => bail!("{to:?} matches more than one session"),
             };
-            if workspaces.of(&cwd).as_deref() != Some(workspace.as_str()) {
+            let Some((at, derived)) = workspaces.locate(&cwd) else {
                 bail!("that session works in another workspace");
+            };
+            if at != workspace {
+                bail!("that session works in another workspace");
+            }
+            if !reachable(&workspace, pinned.or(derived).as_deref()) {
+                bail!("no session matches {to:?}");
             }
             if ended.is_some() && !replayed {
                 bail!("that session has ended");
@@ -3630,6 +3906,7 @@ impl Core {
                 permission_mode: req.permission_mode,
                 effort: req.effort,
                 resume: req.resume,
+                private: req.private,
             },
         );
         self.launches.insert(
@@ -3862,6 +4139,7 @@ impl Core {
             effort: None,
             resume: Some(id.clone()),
             issue: None,
+            private: false,
         })?;
         if let Some(slot) = self.launches.get_mut(&launch.id) {
             slot.wakes = Some(id.clone());
@@ -4156,7 +4434,7 @@ impl Core {
         let now = now_ms();
         let draft = if text.trim().is_empty() {
             self.drafts.remove(key);
-            self.store.send(
+            self.keep_store(
                 &self.host,
                 StoreMsg::DraftRemove {
                     key: key.to_owned(),
@@ -4170,7 +4448,7 @@ impl Core {
                 notice: None,
             }
         } else {
-            self.store.send(
+            self.keep_store(
                 &self.host,
                 StoreMsg::Draft {
                     key: key.to_owned(),
@@ -4210,7 +4488,7 @@ impl Core {
         }
         let id = util::random_hex(8).map_err(|e| format!("{e:#}"))?;
         let now = now_ms();
-        self.store.send(
+        self.keep_store(
             &self.host,
             StoreMsg::Draft {
                 key: key.to_owned(),
@@ -4317,14 +4595,14 @@ impl Core {
         let draft = draft.clone();
         if draft.text.trim().is_empty() {
             self.drafts.remove(key);
-            self.store.send(
+            self.keep_store(
                 &self.host,
                 StoreMsg::DraftRemove {
                     key: key.to_owned(),
                 },
             );
         } else {
-            self.store.send(
+            self.keep_store(
                 &self.host,
                 StoreMsg::Draft {
                     key: key.to_owned(),
@@ -4878,8 +5156,44 @@ impl Core {
                 }
             }
         }
+        // NOTE: a private chat's words stay in memory; the disk gets its numbers
+        let private: HashSet<String> = state
+            .sessions()
+            .filter(|s| s.private_chat)
+            .map(|s| s.id.clone())
+            .collect();
+        let marked: Vec<String> = private
+            .iter()
+            .filter(|id| !self.chat_ids.borrow().contains(*id))
+            .cloned()
+            .collect();
+        for id in marked {
+            self.chat_ids.send_modify(|set| {
+                set.insert(id.clone());
+            });
+            // NOTE: what was stored before the mark arrived (the agents poll) goes
+            let store = self.store.clone();
+            tokio::spawn(async move {
+                if let Ok(Err(e)) = store.exec(move |conn| chats::purge_rows(conn, &id)).await {
+                    warn!("purging a private chat: {e:#}");
+                }
+            });
+        }
+        let mut kept: HashMap<String, Vec<StoreMsg>> = HashMap::new();
         for msg in fx.store {
-            self.store.send(host, msg);
+            match chats::session_of(&msg).filter(|id| private.contains(*id)) {
+                Some(id) => {
+                    let id = id.to_owned();
+                    if let Some(numbers) = chats::on_disk(&msg) {
+                        self.store.send(host, numbers);
+                    }
+                    kept.entry(id).or_default().push(msg);
+                }
+                None => self.store.send(host, msg),
+            }
+        }
+        for (id, msgs) in kept {
+            self.chats.write(&id, host, msgs);
         }
         let mut down: Vec<ToCollector> = Vec::new();
         let mut changed = Vec::new();
@@ -4910,6 +5224,20 @@ impl Core {
         }
         for id in &changed {
             self.show(id, host);
+        }
+        let ended: Vec<String> = changed
+            .iter()
+            .filter(|id| !self.chats_ended.contains(*id))
+            .filter(|id| {
+                self.states
+                    .get(host)
+                    .is_none_or(|st| st.session(id).is_none_or(|s| s.activity == Activity::Gone))
+            })
+            .filter(|id| self.chat_ids.borrow().contains(*id))
+            .cloned()
+            .collect();
+        for id in ended {
+            self.end_chat(&id);
         }
         let limits_changed = fx.rate_limits;
         let closed: Vec<(String, String)> = self
@@ -4986,14 +5314,20 @@ fn flatten(result: Result<Result<Reply>>) -> Result<Reply, String> {
 }
 
 /// A read by slug (the full note) or a search; both count as recalls.
-fn recall(conn: &Connection, workspace: &str, query: &Query, now: i64) -> Result<Reply> {
+fn recall(
+    conn: &Connection,
+    workspace: &str,
+    query: &Query,
+    sight: &Sight,
+    now: i64,
+) -> Result<Reply> {
     if let Some(slug) = &query.slug {
-        let view = knowledge::view(conn, workspace, slug)?
+        let view = knowledge::view(conn, workspace, slug, sight)?
             .with_context(|| format!("no note {slug:?} in this workspace"))?;
         knowledge::recalled(conn, workspace, std::slice::from_ref(slug), now)?;
         return Ok(Reply::Note(Box::new(view)));
     }
-    let hits = knowledge::search(conn, workspace, query)?;
+    let hits = knowledge::search(conn, workspace, query, sight)?;
     let slugs: Vec<String> = hits.iter().map(|h| h.card.slug.clone()).collect();
     knowledge::recalled(conn, workspace, &slugs, now)?;
     Ok(Reply::Hits(hits))
@@ -5093,7 +5427,8 @@ fn inject(
                     around.claimed.join("; ")
                 ));
             }
-            let edits = knowledge::recent_edits(conn, session, path, now)?;
+            let edits =
+                knowledge::recent_edits(conn, session, path, &c.workspace, &around.sight, now)?;
             let who = |elsewhere: bool| -> Vec<String> {
                 edits
                     .iter()
@@ -5158,6 +5493,7 @@ mod tests {
             launch: launch.map(str::to_owned),
             project: None,
             branch: Some("main".into()),
+            private: false,
             payload,
         }
     }
@@ -5569,6 +5905,7 @@ mod tests {
             permission_mode,
             effort,
             resume,
+            ..
         } = sent
         else {
             unreachable!()
@@ -5706,6 +6043,231 @@ mod tests {
         let offline = hub.reply(sleeper, "hello").await.unwrap().unwrap_err();
         assert!(offline.contains("not connected"), "{offline}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_private_project_is_out_of_other_sessions_and_machines_reach() {
+        use crate::settings::{self, Scope};
+        const INSIDE: &str = "aaaa3333-0000-4000-8000-000000000000";
+        const BESIDE: &str = "bbbb3333-0000-4000-8000-000000000000";
+        let (hub, mut rx, dir) = hub_on_navi("private-project").await;
+        hub.send(Cmd::Dirs {
+            host: "navi".into(),
+            dirs: Dirs::from([("w".to_owned(), vec!["p".to_owned(), "q".to_owned()])]),
+        })
+        .await
+        .unwrap();
+        for (id, project) in [(INSIDE, "p"), (BESIDE, "q")] {
+            let mut env = envelope(
+                Source::Hook,
+                None,
+                json!({"session_id": id, "cwd": "/w", "hook_event_name": "SessionStart",
+                    "source": "startup"}),
+            );
+            env.project = Some(project.to_owned());
+            hub.send(Cmd::Input("navi".into(), Input::Envelope(env)))
+                .await
+                .unwrap();
+        }
+        let who = |id: &str| Who {
+            session: Some(id.to_owned()),
+            pid: None,
+            cwd: Some("/w".to_owned()),
+        };
+        let call = |id: u64, call: Call| Cmd::Call {
+            host: "navi".into(),
+            id,
+            call,
+        };
+        hub.send(call(
+            1,
+            Call::Note {
+                who: who(INSIDE),
+                op: knowledge::NoteOp::Remember {
+                    title: "Salary talks".into(),
+                    body: "the offer".into(),
+                    slug: Some("salary".into()),
+                    project: None,
+                    summary: None,
+                    supersedes: None,
+                    status: None,
+                },
+            },
+        ))
+        .await
+        .unwrap();
+        next(&mut rx, |m| matches!(m, ToCollector::Result { id: 1, .. })).await;
+
+        let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+        settings::set(
+            &conn,
+            visibility::SETTING,
+            &Scope::project("w", "p"),
+            json!(true),
+            None,
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        hub.settings_changed().await.unwrap();
+        // NOTE: a round trip: the core has read the settings once it answers
+        hub.snapshot().await.unwrap();
+        assert!(hub.private().holds("w", Some("p")));
+        // NOTE: the machine's cache is sent anew, without the private note
+        let cache = next(&mut rx, |m| matches!(m, ToCollector::Notes { .. })).await;
+        assert!(
+            matches!(&cache, ToCollector::Notes { notes, .. } if notes.iter().all(|n| n.slug != "salary")),
+            "{cache:?}"
+        );
+        let found = |id: u64, session: &str| {
+            call(
+                id,
+                Call::Recall {
+                    who: who(session),
+                    query: Query {
+                        text: Some("salary offer".into()),
+                        ..Query::default()
+                    },
+                },
+            )
+        };
+        hub.send(found(2, BESIDE)).await.unwrap();
+        let beside = next(&mut rx, |m| matches!(m, ToCollector::Result { id: 2, .. })).await;
+        assert!(
+            matches!(&beside, ToCollector::Result { result: Ok(Reply::Hits(h)), .. } if h.is_empty()),
+            "{beside:?}"
+        );
+        hub.send(found(3, INSIDE)).await.unwrap();
+        let inside = next(&mut rx, |m| matches!(m, ToCollector::Result { id: 3, .. })).await;
+        assert!(
+            matches!(&inside, ToCollector::Result { result: Ok(Reply::Hits(h)), .. } if h.len() == 1),
+            "{inside:?}"
+        );
+        // no message across, and no claim into it from outside
+        hub.send(call(
+            4,
+            Call::Tell {
+                who: who(BESIDE),
+                to: INSIDE.into(),
+                text: "hi".into(),
+            },
+        ))
+        .await
+        .unwrap();
+        let told = next(&mut rx, |m| matches!(m, ToCollector::Result { id: 4, .. })).await;
+        assert!(
+            matches!(&told, ToCollector::Result { result: Err(e), .. } if e.contains("no session matches")),
+            "{told:?}"
+        );
+        hub.send(call(
+            5,
+            Call::Claim {
+                who: who(BESIDE),
+                what: "sneak in".into(),
+                paths: Vec::new(),
+                until: None,
+                issue: None,
+                project: Some("p".into()),
+            },
+        ))
+        .await
+        .unwrap();
+        let claimed = next(&mut rx, |m| matches!(m, ToCollector::Result { id: 5, .. })).await;
+        assert!(
+            matches!(&claimed, ToCollector::Result { result: Err(_), .. }),
+            "{claimed:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_lives_in_memory_and_leaves_its_numbers() {
+        const CHAT: &str = "cccc2222-0000-4000-8000-000000000000";
+        let (hub, mut rx, dir) = hub_on_navi("private-chat").await;
+        let hook = |event: &str, extra: Value| {
+            let mut payload = json!({"session_id": CHAT, "cwd": "/w", "hook_event_name": event});
+            if let (Value::Object(p), Value::Object(e)) = (&mut payload, extra) {
+                p.extend(e);
+            }
+            let mut env = envelope(Source::Hook, None, payload);
+            env.private = true;
+            Cmd::Input("navi".into(), Input::Envelope(env))
+        };
+        hub.send(hook("SessionStart", json!({"source": "startup"})))
+            .await
+            .unwrap();
+        hub.send(hook(
+            "UserPromptSubmit",
+            json!({"prompt": "what do I ask for?"}),
+        ))
+        .await
+        .unwrap();
+        let session = hub.resolve(CHAT).await.unwrap().unwrap();
+        assert!(session.private_chat);
+        assert!(hub.is_private_chat(CHAT));
+        let memory = hub
+            .chat(CHAT)
+            .await
+            .unwrap()
+            .expect("in memory while it runs");
+        let said: i64 = memory
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'prompt'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(said, 1);
+
+        // NOTE: the store writes on its own thread: give it a moment
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let disk = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+        let on_disk = |sql: &str| -> i64 { disk.query_row(sql, [CHAT], |r| r.get(0)).unwrap() };
+        assert_eq!(on_disk("SELECT count(*) FROM events WHERE session = ?1"), 0);
+        assert_eq!(
+            on_disk("SELECT count(*) FROM sessions WHERE id = ?1"),
+            1,
+            "its numbers' row"
+        );
+
+        // it writes nothing and nobody reaches it
+        let who = Who {
+            session: Some(CHAT.to_owned()),
+            pid: None,
+            cwd: Some("/w".to_owned()),
+        };
+        hub.send(Cmd::Call {
+            host: "navi".into(),
+            id: 7,
+            call: Call::Note {
+                who: who.clone(),
+                op: knowledge::NoteOp::Progress {
+                    text: "leak".into(),
+                    issue: None,
+                    project: None,
+                },
+            },
+        })
+        .await
+        .unwrap();
+        let refused = next(&mut rx, |m| matches!(m, ToCollector::Result { id: 7, .. })).await;
+        assert!(
+            matches!(&refused, ToCollector::Result { result: Err(e), .. } if e.contains("private chat")),
+            "{refused:?}"
+        );
+
+        hub.send(hook("SessionEnd", json!({"reason": "exit"})))
+            .await
+            .unwrap();
+        let purge = next(&mut rx, |m| matches!(m, ToCollector::Purge { .. })).await;
+        assert!(matches!(purge, ToCollector::Purge { ref session } if session == CHAT));
+        assert!(
+            hub.chat(CHAT).await.unwrap().is_none(),
+            "its memory went with it"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -5916,6 +6478,7 @@ mod tests {
                 project: None,
                 cwd: "/w".into(),
                 prompt: "go".into(),
+                private: false,
                 model: None,
                 permission_mode: None,
                 effort: None,
@@ -6149,6 +6712,7 @@ mod tests {
             effort: None,
             resume: resume.map(str::to_owned),
             issue: None,
+            private: false,
         };
         assert!(
             hub.launch(req(None)).await.unwrap().is_err(),

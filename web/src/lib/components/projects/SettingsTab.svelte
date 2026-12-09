@@ -39,6 +39,20 @@
 		</p>
 	{/if}
 
+	{#if project}
+		<SettingsGroup id="place-private" title="Private" where="shared">
+			{#snippet description()}
+				A private project stays out of other projects' sessions: they never find its notes, hear of
+				its sessions or reach them with a message. A device shows it only when it shows private
+				projects (<a class="underline underline-offset-2" href="/settings/devices#device.private"
+					>Settings › Devices</a
+				>), or for a few minutes after Shift P. This keeps ccdash's own channels closed; every
+				session still runs as you and can read the files.
+			{/snippet}
+			<SharedSetting key="private.project" />
+		</SettingsGroup>
+	{/if}
+
 	<SettingsGroup id="place-sessions" title="Starting sessions" where="shared">
 		<SharedSetting key="knowledge.worktrees" />
 	</SettingsGroup>

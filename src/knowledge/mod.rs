@@ -16,7 +16,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
-use crate::{util::truncate, worktrees};
+use crate::{
+    util::truncate,
+    visibility::{SQL_NOTE_SEEN, Sight},
+    worktrees,
+};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS notes (
@@ -840,14 +844,40 @@ fn relink(
 }
 
 /// Applies a session's write; `by` names the session for `created_by`.
+/// A note out of the session's `sight` is as good as missing, and what it
+/// writes must stay where its sight allows ([`Sight::may_write`]).
 pub fn apply(
     conn: &Connection,
     workspace: &str,
     project: Option<&str>,
     by: Option<&str>,
     op: &NoteOp,
+    sight: &Sight,
     now: i64,
 ) -> Result<Written> {
+    let seen = |slug: &str| -> Result<Option<Note>> {
+        Ok(get(conn, workspace, slug)?.filter(|n| sight.sees(workspace, n.project.as_deref())))
+    };
+    // NOTE: slugs are unique per workspace, so a hidden note still holds its slug
+    let free = |slug: &str| -> Result<()> {
+        if get(conn, workspace, slug)?.is_some() && seen(slug)?.is_none() {
+            bail!("the slug {slug:?} is taken; pick another");
+        }
+        Ok(())
+    };
+    let stays = |up_project: Option<&str>, old: Option<&Note>| -> Result<()> {
+        let old_ok = old.is_none_or(|o| sight.may_write(workspace, o.project.as_deref()));
+        if old_ok && sight.may_write(workspace, up_project) {
+            return Ok(());
+        }
+        match sight.confined() {
+            Some(p) => bail!(
+                "this session works in the private project {p}: what it writes stays in {p} \
+                    (no workspace-wide note, no other project's)"
+            ),
+            None => bail!("no such project in this workspace"),
+        }
+    };
     match op {
         NoteOp::Remember {
             title,
@@ -862,7 +892,8 @@ pub fn apply(
                 Some(s) if !s.trim().is_empty() => s.trim().to_owned(),
                 _ => slugify(title),
             };
-            let old = get(conn, workspace, &slug)?;
+            free(&slug)?;
+            let old = seen(&slug)?;
             let mut up = Upsert {
                 slug,
                 kind: NoteKind::Memory,
@@ -895,11 +926,13 @@ pub fn apply(
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
             {
-                if get(conn, workspace, target)?.is_none() {
+                let Some(retired) = seen(target)? else {
                     bail!("no note {target:?} to supersede");
-                }
+                };
+                stays(retired.project.as_deref(), None)?;
                 up.links.push((target.to_owned(), LinkKind::Supersedes));
             }
+            stays(up.project.as_deref(), old.as_ref())?;
             let written = upsert(conn, workspace, &up, by, now)?;
             if let Some((target, _)) = up.links.first() {
                 conn.execute(
@@ -911,8 +944,8 @@ pub fn apply(
             Ok(written)
         }
         NoteOp::Verify { slug } => {
-            let note = get(conn, workspace, slug)?
-                .with_context(|| format!("no note {slug:?} in this workspace"))?;
+            let note =
+                seen(slug)?.with_context(|| format!("no note {slug:?} in this workspace"))?;
             let status = match note.status {
                 Status::Stale => Status::Active,
                 other => other,
@@ -945,6 +978,7 @@ pub fn apply(
                 Some(p) => format!("{}--{}", slugify(p), slugify(title)),
                 None => slugify(title),
             };
+            stays(project.as_deref(), None)?;
             let slug = free_slug(conn, workspace, &base)?;
             let up = Upsert {
                 slug,
@@ -974,8 +1008,8 @@ pub fn apply(
             comment,
             project: moved,
         } => {
-            let old = get(conn, workspace, slug)?
-                .with_context(|| format!("no issue {slug:?} in this workspace"))?;
+            let old =
+                seen(slug)?.with_context(|| format!("no issue {slug:?} in this workspace"))?;
             if old.kind != NoteKind::Issue {
                 bail!("{slug} is a {}, not an issue", old.kind);
             }
@@ -1023,6 +1057,7 @@ pub fn apply(
                 updated_at: None,
                 verified: false,
             };
+            stays(up.project.as_deref(), Some(&old))?;
             upsert(conn, workspace, &up, by, now)
         }
         NoteOp::Progress {
@@ -1045,13 +1080,14 @@ pub fn apply(
             let mut project = given.clone().or_else(|| project.map(str::to_owned));
             let mut links = Vec::new();
             if let Some(issue) = issue {
-                let target = get(conn, workspace, issue)?
+                let target = seen(issue)?
                     .with_context(|| format!("no note {issue:?} to log progress on"))?;
                 if given.is_none() && target.project.is_some() {
                     project = target.project.clone();
                 }
                 links.push((issue.to_owned(), LinkKind::Relates));
             }
+            stays(project.as_deref(), None)?;
             let slug = free_slug(conn, workspace, &format!("progress--{}", stamp(now)))?;
             let up = Upsert {
                 slug,
@@ -1075,7 +1111,8 @@ pub fn apply(
             body,
             base_version,
         } => {
-            let old = get(conn, workspace, slug)?;
+            free(slug)?;
+            let old = seen(slug)?;
             if let Some(old) = &old {
                 if old.kind != NoteKind::Doc {
                     bail!("{slug} is a {}, not a document", old.kind);
@@ -1114,6 +1151,7 @@ pub fn apply(
                 updated_at: None,
                 verified: false,
             };
+            stays(up.project.as_deref(), old.as_ref())?;
             upsert(conn, workspace, &up, by, now)
         }
     }
@@ -1152,27 +1190,44 @@ fn cut_slug(slug: &str, max: usize) -> &str {
         .trim_end_matches('-')
 }
 
-/// A note with its links and backlinks resolved.
-pub fn view(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<NoteView>> {
+/// A note with its links and backlinks resolved; none out of `sight`,
+/// and no link to or from a note out of it.
+pub fn view(
+    conn: &Connection,
+    workspace: &str,
+    slug: &str,
+    sight: &Sight,
+) -> Result<Option<NoteView>> {
     let Some(note) = get(conn, workspace, slug)? else {
         return Ok(None);
     };
+    if !sight.sees(workspace, note.project.as_deref()) {
+        return Ok(None);
+    }
+    let hidden = sight.hidden_json();
+    // NOTE: a link to a hidden note is left out, not shown as "no such note yet"
     let links = conn
         .prepare_cached(
             "SELECT l.dst, l.kind, n.title, n.kind, n.status
                 FROM links l JOIN notes s ON s.id = l.src
                 LEFT JOIN notes n ON n.workspace = s.workspace AND n.slug = l.dst
-                WHERE s.workspace = ?1 AND s.slug = ?2 ORDER BY l.pos, l.dst",
+                WHERE s.workspace = ?1 AND s.slug = ?2
+                AND (n.project IS NULL OR n.workspace || '/' || n.project
+                    NOT IN (SELECT value FROM json_each(?3)))
+                ORDER BY l.pos, l.dst",
         )?
-        .query_map(params![workspace, slug], link_ref)?
+        .query_map(params![workspace, slug, hidden], link_ref)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let backlinks = conn
         .prepare_cached(
             "SELECT s.slug, l.kind, s.title, s.kind, s.status
                 FROM links l JOIN notes s ON s.id = l.src
-                WHERE s.workspace = ?1 AND l.dst = ?2 ORDER BY s.updated_at DESC",
+                WHERE s.workspace = ?1 AND l.dst = ?2
+                AND (s.project IS NULL OR s.workspace || '/' || s.project
+                    NOT IN (SELECT value FROM json_each(?3)))
+                ORDER BY s.updated_at DESC",
         )?
-        .query_map(params![workspace, slug], link_ref)?
+        .query_map(params![workspace, slug, hidden], link_ref)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Some(NoteView {
         note,
@@ -1195,12 +1250,14 @@ fn link_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRef> {
 }
 
 /// Which notes a list covers.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Filter<'a> {
     pub kinds: &'a [NoteKind],
     pub statuses: &'a [Status],
     pub project: Option<&'a str>,
     pub limit: usize,
+    /// What the one asking does not see.
+    pub sight: &'a Sight,
 }
 
 pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<Vec<Card>> {
@@ -1213,6 +1270,7 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
             AND (:kinds = '[]' OR kind IN (SELECT value FROM json_each(:kinds)))
             AND (:statuses = '[]' OR status IN (SELECT value FROM json_each(:statuses)))
             AND (:project IS NULL OR project IS :project)
+            AND {SQL_NOTE_SEEN}
             ORDER BY updated_at DESC LIMIT :limit"
     ))?;
     let notes = stmt
@@ -1222,6 +1280,7 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
                 ":kinds": kinds,
                 ":statuses": statuses,
                 ":project": filter.project,
+                ":hidden": filter.sight.hidden_json(),
                 ":limit": if filter.limit == 0 { 10_000 } else { filter.limit as i64 },
             },
             row_note,
@@ -1255,7 +1314,12 @@ fn fts_query(text: &str) -> Option<String> {
 
 /// Full-text search in a workspace, best first; stale notes rank as they
 /// match but say so, retired ones are left out.
-pub fn search(conn: &Connection, workspace: &str, query: &Query) -> Result<Vec<Hit>> {
+pub fn search(
+    conn: &Connection,
+    workspace: &str,
+    query: &Query,
+    sight: &Sight,
+) -> Result<Vec<Hit>> {
     let limit = query.limit.unwrap_or(10).clamp(1, 50);
     if query.text.as_deref().and_then(fts_query).is_none() {
         let cards = list(
@@ -1266,6 +1330,7 @@ pub fn search(conn: &Connection, workspace: &str, query: &Query) -> Result<Vec<H
                 statuses: &[Status::Active, Status::Stale],
                 project: query.project.as_deref(),
                 limit,
+                sight,
             },
         )?;
         return Ok(cards
@@ -1285,6 +1350,7 @@ pub fn search(conn: &Connection, workspace: &str, query: &Query) -> Result<Vec<H
         &[workspace.to_owned()],
         &[Status::Active, Status::Stale],
         &query,
+        sight,
     )
 }
 
@@ -1295,6 +1361,7 @@ pub fn search_all(
     workspaces: &[String],
     statuses: &[Status],
     query: &Query,
+    sight: &Sight,
 ) -> Result<Vec<Hit>> {
     let Some(match_expr) = query.text.as_deref().and_then(fts_query) else {
         return Ok(Vec::new());
@@ -1310,9 +1377,11 @@ pub fn search_all(
             AND notes.status IN (SELECT value FROM json_each(:statuses))
             AND (:kinds = '[]' OR notes.kind IN (SELECT value FROM json_each(:kinds)))
             AND (:project IS NULL OR notes.project IS :project)
+            AND {seen}
             ORDER BY notes.status IN ('archived', 'superseded'), bm25(notes_fts, 5.0, 3.0, 1.0)
             LIMIT :limit",
-        cols = columns("notes")
+        cols = columns("notes"),
+        seen = SQL_NOTE_SEEN,
     );
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(
@@ -1322,6 +1391,7 @@ pub fn search_all(
             ":statuses": statuses,
             ":kinds": kinds,
             ":project": query.project,
+            ":hidden": sight.hidden_json(),
             ":limit": limit,
         },
         |r| Ok((row_note(r)?, r.get::<_, String>(19)?)),
@@ -1563,14 +1633,17 @@ pub struct RecentEdit {
     pub elsewhere: Option<String>,
 }
 
-/// Other sessions that edited `path` (absolute) in the last day, newest
-/// first and one entry per session, from the stored tool events. The same
-/// file in another checkout of its repository counts too (a worktree, or
-/// the base checkout of one), marked by `elsewhere`.
+/// Other sessions of `workspace` that edited `path` (absolute) in the
+/// last day, newest first and one entry per session, from the stored tool
+/// events; none out of `sight`. The same file in another checkout of its
+/// repository counts too (a worktree, or the base checkout of one),
+/// marked by `elsewhere`.
 pub fn recent_edits(
     conn: &Connection,
     session: &str,
     path: &str,
+    workspace: &str,
+    sight: &Sight,
     now: i64,
 ) -> Result<Vec<RecentEdit>> {
     /// How many sessions are named.
@@ -1583,22 +1656,29 @@ pub fn recent_edits(
                     ELSE s.cwd || '/' || (e.data ->> 'summary') END AS file
                 FROM events e JOIN sessions s ON s.id = e.session
                 WHERE e.kind = 'tool' AND e.ts > ?2 AND e.session != ?1
+                AND (s.workspace IS NULL OR s.workspace = ?5)
+                AND (s.place IS NULL OR s.workspace || '/' || s.place
+                    NOT IN (SELECT value FROM json_each(?6)))
                 AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             WHERE file = ?3 OR file = ?4 OR file LIKE '%/.claude/worktrees/%'
             ORDER BY ts DESC",
     )?;
-    let rows = stmt.query_map(params![session, now - DAY_MS, path, base], |r| {
-        Ok((
-            RecentEdit {
-                session: r.get(0)?,
-                host: r.get(1)?,
-                title: r.get(2)?,
-                at: r.get(3)?,
-                elsewhere: None,
-            },
-            r.get::<_, String>(4)?,
-        ))
-    })?;
+    let hidden = sight.hidden_json();
+    let rows = stmt.query_map(
+        params![session, now - DAY_MS, path, base, workspace, hidden],
+        |r| {
+            Ok((
+                RecentEdit {
+                    session: r.get(0)?,
+                    host: r.get(1)?,
+                    title: r.get(2)?,
+                    at: r.get(3)?,
+                    elsewhere: None,
+                },
+                r.get::<_, String>(4)?,
+            ))
+        },
+    )?;
     let mut edits: Vec<RecentEdit> = Vec::new();
     for row in rows {
         let (mut edit, file) = row?;
@@ -1793,6 +1873,35 @@ fn yaml_string(s: &str) -> String {
 mod tests {
     use super::*;
 
+    // NOTE: the tests below see everything unless they say otherwise
+    fn apply(
+        conn: &Connection,
+        workspace: &str,
+        project: Option<&str>,
+        by: Option<&str>,
+        op: &NoteOp,
+        now: i64,
+    ) -> Result<Written> {
+        super::apply(conn, workspace, project, by, op, &Sight::everything(), now)
+    }
+
+    fn view(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<NoteView>> {
+        super::view(conn, workspace, slug, &Sight::everything())
+    }
+
+    fn search(conn: &Connection, workspace: &str, query: &Query) -> Result<Vec<Hit>> {
+        super::search(conn, workspace, query, &Sight::everything())
+    }
+
+    fn search_all(
+        conn: &Connection,
+        workspaces: &[String],
+        statuses: &[Status],
+        query: &Query,
+    ) -> Result<Vec<Hit>> {
+        super::search_all(conn, workspaces, statuses, query, &Sight::everything())
+    }
+
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(crate::store::SCHEMA).unwrap();
@@ -1810,6 +1919,153 @@ mod tests {
             supersedes: None,
             status: None,
         }
+    }
+
+    /// A workspace `ws` whose project `secret` is private, a session's
+    /// sight from `project`.
+    fn sight_from(project: Option<&str>) -> Sight {
+        crate::visibility::Viewer::session("ws", project)
+            .sight(&crate::visibility::Private::listed(&[("ws", "secret")]))
+    }
+
+    #[test]
+    fn a_private_projects_notes_are_out_of_other_sessions_sight() {
+        let conn = db();
+        let now = 1_792_000_000_000;
+        let mut hidden = remember("Salary talks", "Offer of [[shared-note]]");
+        if let NoteOp::Remember { slug, .. } = &mut hidden {
+            *slug = Some("salary".into());
+        }
+        apply(&conn, "ws", Some("secret"), Some("s1"), &hidden, now).unwrap();
+        let mut shared = remember("Shared note", "Points at [[salary]]");
+        if let NoteOp::Remember { slug, .. } = &mut shared {
+            *slug = Some("shared-note".into());
+        }
+        apply(&conn, "ws", None, Some("s2"), &shared, now).unwrap();
+        let (blog, inside) = (sight_from(Some("blog")), sight_from(Some("secret")));
+        let words = Query {
+            text: Some("salary offer points".into()),
+            ..Query::default()
+        };
+        let slugs = |sight: &Sight| -> Vec<String> {
+            super::search(&conn, "ws", &words, sight)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.card.slug)
+                .collect()
+        };
+        assert_eq!(slugs(&blog), ["shared-note"]);
+        assert_eq!(
+            slugs(&inside).len(),
+            2,
+            "the workspace stays in sight from inside"
+        );
+        assert!(super::view(&conn, "ws", "salary", &blog).unwrap().is_none());
+        let from_blog = super::view(&conn, "ws", "shared-note", &blog)
+            .unwrap()
+            .unwrap();
+        assert!(
+            from_blog.links.is_empty(),
+            "no link into the private project"
+        );
+        let from_inside = super::view(&conn, "ws", "salary", &inside)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_inside.backlinks.len(), 1);
+        let listed = |sight: &Sight| {
+            super::search(&conn, "ws", &Query::default(), sight)
+                .unwrap()
+                .len()
+        };
+        assert_eq!((listed(&blog), listed(&inside)), (1, 2));
+    }
+
+    #[test]
+    fn writes_never_cross_into_or_out_of_a_private_project() {
+        let conn = db();
+        let now = 1_792_000_000_000;
+        let (blog, inside) = (sight_from(Some("blog")), sight_from(Some("secret")));
+        let write = |project: Option<&str>, op: &NoteOp, sight: &Sight| {
+            super::apply(&conn, "ws", project, Some("s"), op, sight, now)
+        };
+        let mut salary = remember("Salary", "x");
+        if let NoteOp::Remember { slug, .. } = &mut salary {
+            *slug = Some("salary".into());
+        }
+        write(Some("secret"), &salary, &inside).unwrap();
+        // NOTE: from outside, the note is missing and its slug only taken
+        let err = write(Some("blog"), &salary, &blog).unwrap_err();
+        assert!(format!("{err:#}").contains("is taken"), "{err:#}");
+        let verify = NoteOp::Verify {
+            slug: "salary".into(),
+        };
+        assert!(write(Some("blog"), &verify, &blog).is_err());
+        let update = NoteOp::IssueUpdate {
+            slug: "salary".into(),
+            status: None,
+            title: None,
+            body: None,
+            priority: None,
+            comment: Some("leak".into()),
+            project: None,
+        };
+        assert!(
+            format!("{:#}", write(Some("blog"), &update, &blog).unwrap_err()).contains("no issue")
+        );
+        let mut into = remember("Into it", "x");
+        if let NoteOp::Remember { project, .. } = &mut into {
+            *project = Some("secret".into());
+        }
+        assert!(write(Some("blog"), &into, &blog).is_err());
+        // from inside, nothing goes out: no workspace-wide note, no other project's
+        let mut out = remember("General", "x");
+        if let NoteOp::Remember { project, .. } = &mut out {
+            *project = Some(String::new());
+        }
+        let err = write(Some("secret"), &out, &inside).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("private project secret"),
+            "{err:#}"
+        );
+        let issue = NoteOp::IssueAdd {
+            title: "Elsewhere".into(),
+            body: None,
+            project: Some("blog".into()),
+            priority: None,
+        };
+        assert!(write(Some("secret"), &issue, &inside).is_err());
+        let mut shared = remember("Shared", "x");
+        if let NoteOp::Remember { slug, project, .. } = &mut shared {
+            *slug = Some("shared".into());
+            *project = Some(String::new());
+        }
+        write(None, &shared, &blog).unwrap();
+        assert!(
+            write(Some("secret"), &shared, &inside).is_err(),
+            "no edit to a shared note"
+        );
+        let verify_shared = NoteOp::Verify {
+            slug: "shared".into(),
+        };
+        assert!(
+            write(Some("secret"), &verify_shared, &inside).is_ok(),
+            "verify carries no text"
+        );
+        let own = NoteOp::IssueAdd {
+            title: "Mine".into(),
+            body: None,
+            project: None,
+            priority: None,
+        };
+        let w = write(Some("secret"), &own, &inside).unwrap();
+        assert_eq!(
+            get(&conn, "ws", &w.slug)
+                .unwrap()
+                .unwrap()
+                .project
+                .as_deref(),
+            Some("secret")
+        );
     }
 
     #[test]
@@ -2164,7 +2420,9 @@ mod tests {
             &Filter {
                 kinds: &[NoteKind::Issue],
                 statuses: &[Status::Active],
-                ..Default::default()
+                project: None,
+                limit: 0,
+                sight: &Sight::everything(),
             },
         )
         .unwrap();
@@ -2536,7 +2794,15 @@ mod tests {
                 params![ts, session, json!({"name": "Edit", "summary": summary, "ok": true}).to_string()],
             ).unwrap();
         }
-        let edits = recent_edits(&conn, "me", "/w/repo/src/a.rs", now).unwrap();
+        let edits = recent_edits(
+            &conn,
+            "me",
+            "/w/repo/src/a.rs",
+            "w",
+            &Sight::everything(),
+            now,
+        )
+        .unwrap();
         assert_eq!(edits.len(), 2);
         assert_eq!(
             (edits[0].session.as_str(), edits[0].title.as_deref()),
@@ -2544,9 +2810,16 @@ mod tests {
         );
         assert_eq!(edits[1].host, "flat");
         assert!(
-            recent_edits(&conn, "s1", "/w/repo/src/b.rs", now)
-                .unwrap()
-                .is_empty(),
+            recent_edits(
+                &conn,
+                "s1",
+                "/w/repo/src/b.rs",
+                "w",
+                &Sight::everything(),
+                now
+            )
+            .unwrap()
+            .is_empty(),
             "own edits don't count"
         );
         assert!(edits.iter().all(|e| e.elsewhere.is_none()));
@@ -2559,7 +2832,15 @@ mod tests {
             ],
         )
         .unwrap();
-        let from_base = recent_edits(&conn, "me", "/w/repo/src/b.rs", now).unwrap();
+        let from_base = recent_edits(
+            &conn,
+            "me",
+            "/w/repo/src/b.rs",
+            "w",
+            &Sight::everything(),
+            now,
+        )
+        .unwrap();
         assert_eq!(
             from_base
                 .iter()
@@ -2567,8 +2848,15 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("s2", Some("the worktree fix")), ("s1", None)]
         );
-        let from_other =
-            recent_edits(&conn, "me", "/w/repo/.claude/worktrees/new/src/b.rs", now).unwrap();
+        let from_other = recent_edits(
+            &conn,
+            "me",
+            "/w/repo/.claude/worktrees/new/src/b.rs",
+            "w",
+            &Sight::everything(),
+            now,
+        )
+        .unwrap();
         assert_eq!(
             from_other
                 .iter()

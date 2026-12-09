@@ -42,6 +42,10 @@ pub struct Envelope {
     /// for statusline readings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// A private chat (`CCDASH_PRIVATE`, which `claude --private` and a
+    /// private launch set): nothing of it is kept once it ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
     pub payload: Value,
 }
 
@@ -139,6 +143,7 @@ mod tests {
             launch: None,
             project: None,
             branch: None,
+            private: false,
             payload,
         }
     }

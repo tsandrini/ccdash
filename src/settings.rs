@@ -495,6 +495,24 @@ impl Effective {
             })
     }
 
+    /// The `(workspace, project)` of every project where the switch `key`
+    /// is set on: a setting only a project takes, read as a list.
+    pub fn projects_with(&self, key: &str) -> Vec<(String, String)> {
+        let mut list: Vec<(String, String)> = self
+            .set
+            .iter()
+            .filter(|((kind, _, k), value)| {
+                *kind == ScopeKind::Project && *k == key && value.as_bool() == Some(true)
+            })
+            .filter_map(|((_, id, _), _)| {
+                id.split_once('/')
+                    .map(|(ws, p)| (ws.to_owned(), p.to_owned()))
+            })
+            .collect();
+        list.sort();
+        list
+    }
+
     /// The given values and nothing else, for tests of what reads one.
     #[cfg(test)]
     pub fn of(values: &[(&str, Scope, Value)]) -> Self {

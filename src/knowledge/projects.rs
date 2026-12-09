@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{COLUMNS, Card, LinkKind, LinkRef, Note, NoteKind, Status, row_note};
-use crate::model::{Activity, Session};
+use crate::{
+    model::{Activity, Session},
+    visibility::{SQL_NOTE_SEEN, Sight},
+};
 
 const DAY_MS: i64 = 86_400_000;
 /// Closed issues stay on the board this long.
@@ -132,9 +135,9 @@ fn project_names(live: &[Note], closed: &[Note]) -> Vec<Option<String>> {
 
 /// The projects `GET /projects` lists for `workspace` (not the
 /// workspace-wide entry).
-pub fn names(conn: &Connection, workspace: &str, now: i64) -> Result<Vec<String>> {
-    let live = notes(conn, workspace, &[Status::Active, Status::Stale])?;
-    let closed: Vec<Note> = notes(conn, workspace, &[Status::Archived])?
+pub fn names(conn: &Connection, workspace: &str, sight: &Sight, now: i64) -> Result<Vec<String>> {
+    let live = notes(conn, workspace, &[Status::Active, Status::Stale], sight)?;
+    let closed: Vec<Note> = notes(conn, workspace, &[Status::Archived], sight)?
         .into_iter()
         .filter(|n| n.kind == NoteKind::Issue && closed_at(n) >= now - DONE_MS)
         .collect();
@@ -150,10 +153,11 @@ pub fn build(
     conn: &Connection,
     workspace: &str,
     sessions: &[Session],
+    sight: &Sight,
     now: i64,
 ) -> Result<WorkspaceProjects> {
-    let live = notes(conn, workspace, &[Status::Active, Status::Stale])?;
-    let archived = notes(conn, workspace, &[Status::Archived])?;
+    let live = notes(conn, workspace, &[Status::Active, Status::Stale], sight)?;
+    let archived = notes(conn, workspace, &[Status::Archived], sight)?;
     let closed: Vec<Note> = archived
         .iter()
         .filter(|n| n.kind == NoteKind::Issue && closed_at(n) >= now - DONE_MS)
@@ -395,14 +399,27 @@ fn closed_at(n: &Note) -> i64 {
         .unwrap_or(if imported_closed { 0 } else { n.updated_at })
 }
 
-fn notes(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<Vec<Note>> {
+fn notes(
+    conn: &Connection,
+    workspace: &str,
+    statuses: &[Status],
+    sight: &Sight,
+) -> Result<Vec<Note>> {
     let statuses = serde_json::to_string(&statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes WHERE workspace = ?1
-                AND status IN (SELECT value FROM json_each(?2)) ORDER BY updated_at DESC"
+            "SELECT {COLUMNS} FROM notes WHERE workspace = :ws
+                AND status IN (SELECT value FROM json_each(:statuses)) AND {SQL_NOTE_SEEN}
+                ORDER BY updated_at DESC"
         ))?
-        .query_map(params![workspace, statuses], row_note)?
+        .query_map(
+            rusqlite::named_params! {
+                ":ws": workspace,
+                ":statuses": statuses,
+                ":hidden": sight.hidden_json(),
+            },
+            row_note,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -441,7 +458,12 @@ pub struct GraphEdge {
 
 /// The graph over the notes in `statuses`; links to notes outside it or
 /// to slugs no note has are left out.
-pub fn graph(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<Graph> {
+pub fn graph(
+    conn: &Connection,
+    workspace: &str,
+    statuses: &[Status],
+    sight: &Sight,
+) -> Result<Graph> {
     let statuses = serde_json::to_string(&statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     let nodes: Vec<GraphNode> = conn
         .prepare_cached(
@@ -464,7 +486,10 @@ pub fn graph(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<
                 recalls: r.get::<_, i64>(8)? as u32,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<GraphNode>>>()?
+        .into_iter()
+        .filter(|n| sight.sees(workspace, n.project.as_deref()))
+        .collect();
     let ids: std::collections::HashSet<i64> = nodes.iter().map(|n| n.id).collect();
     let edges: Vec<GraphEdge> = conn
         .prepare_cached(
@@ -494,9 +519,34 @@ mod tests {
 
     use super::*;
     use crate::{
-        knowledge::{NoteOp, Priority, apply},
+        knowledge::{NoteOp, Priority, Written},
         model::Claim,
     };
+
+    // NOTE: the tests below see everything unless they say otherwise
+    fn apply(
+        conn: &Connection,
+        workspace: &str,
+        project: Option<&str>,
+        by: Option<&str>,
+        op: &NoteOp,
+        now: i64,
+    ) -> Result<Written> {
+        crate::knowledge::apply(conn, workspace, project, by, op, &Sight::everything(), now)
+    }
+
+    fn build(
+        conn: &Connection,
+        workspace: &str,
+        sessions: &[Session],
+        now: i64,
+    ) -> Result<WorkspaceProjects> {
+        super::build(conn, workspace, sessions, &Sight::everything(), now)
+    }
+
+    fn graph(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<Graph> {
+        super::graph(conn, workspace, statuses, &Sight::everything())
+    }
 
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();

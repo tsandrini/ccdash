@@ -41,7 +41,7 @@ use tracing::{info, warn};
 
 use super::{
     collect::Tokens,
-    http::{ApiError, App},
+    http::{ApiError, App, Seen},
 };
 use crate::{
     attachments::{self as rows, Attachment, ID_LEN, Kind},
@@ -149,6 +149,27 @@ impl Attachments {
         let (expires, id) = payload.split_once('\n')?;
         let expires: i64 = expires.parse().ok()?;
         (expires > now && rows::valid_id(id)).then(|| id.to_owned())
+    }
+
+    /// Deletes every attachment of `session`, rows and files; how many.
+    pub async fn forget_session(&self, store: &Store, session: &str) -> Result<usize> {
+        let id = session.to_owned();
+        let ids: Vec<String> = store
+            .exec(move |conn| -> Result<Vec<String>> {
+                let ids: Vec<String> = conn
+                    .prepare("SELECT id FROM attachments WHERE session = ?1")?
+                    .query_map([&id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for one in &ids {
+                    rows::remove(conn, one)?;
+                }
+                Ok(ids)
+            })
+            .await??;
+        for id in &ids {
+            self.remove_file(id);
+        }
+        Ok(ids.len())
     }
 
     fn remove_file(&self, id: &str) {
@@ -464,6 +485,7 @@ pub(crate) struct ListQuery {
 /// `GET /attachments[?session=]`: the rows, the bytes kept and the bounds.
 pub(crate) async fn list(
     State(app): State<App>,
+    seen: Seen,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
@@ -472,12 +494,14 @@ pub(crate) async fn list(
         None => None,
     };
     let store = app.store.clone();
+    let live = app.hub.snapshot().await?.sessions;
     let (all, total) = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
-        Ok((
-            rows::list(&conn, session.as_deref())?,
-            rows::total_bytes(&conn)?,
-        ))
+        // NOTE: what was attached in a private project stays out of sight with it
+        let hidden = seen.hidden_sessions(&conn, &live)?;
+        let mut all = rows::list(&conn, session.as_deref())?;
+        all.retain(|a| a.session.as_ref().is_none_or(|s| !hidden.contains(s)));
+        Ok((all, rows::total_bytes(&conn)?))
     })
     .await
     .map_err(anyhow::Error::from)??;

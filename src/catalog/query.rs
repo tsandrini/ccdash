@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{markdown, util::truncate, workspace::Workspaces};
+use crate::{markdown, util::truncate, visibility::Sight, workspace::Workspaces};
 
 /// Bytes of the first prompt, the last prompt and the last reply on a card.
 const CARD_TEXT: usize = 400;
@@ -410,9 +410,16 @@ pub fn list(
     workspaces: &Workspaces,
     open: &HashSet<String>,
     q: &Query,
+    sight: &Sight,
     now: i64,
 ) -> Result<Page> {
-    let all = lights(conn, workspaces)?;
+    let mut all = lights(conn, workspaces)?;
+    // NOTE: out of sight is out of every count and facet too
+    all.retain(|l| {
+        l.workspace
+            .as_deref()
+            .is_none_or(|ws| sight.sees(ws, l.project.as_deref()))
+    });
     let indexed = all.len();
     let terms = q.text.as_deref().map(terms).unwrap_or_default();
     let (scores, matched) = if terms.is_empty() {

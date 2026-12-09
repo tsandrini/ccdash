@@ -35,7 +35,7 @@ use tracing::info;
 
 use super::{
     collect::Tokens,
-    http::{ApiError, App},
+    http::{ApiError, App, Seen},
 };
 use crate::{
     fsx,
@@ -45,6 +45,7 @@ use crate::{
     state::StoreMsg,
     sync::hub::{Host, collector_auth},
     util::now_ms,
+    visibility::Viewer,
 };
 
 /// The conversation event a session's publish leaves (`conversation::Item::Report`).
@@ -272,11 +273,21 @@ pub(crate) async fn upload(
         .or_else(|| report::title_of(&body.html))
         .ok_or_else(|| refuse("give a title: the file has no <title>".into()))?;
     let located = app.hub.locate(&host, &body.who).await?.map_err(refuse)?;
+    if located
+        .session
+        .as_deref()
+        .is_some_and(|s| app.hub.is_private_chat(s))
+    {
+        return Err(refuse(
+            "this is a private chat: nothing of it is kept, reports neither".into(),
+        ));
+    }
     let workspace = located.workspace;
+    let sight = Viewer::session(&workspace, located.project.as_deref()).sight(&app.hub.private());
     let project = match body.project.as_deref().map(str::trim) {
         Some("") => None,
         Some(p) => {
-            if !known_project(&app, &workspace, p).await? {
+            if !sight.sees(&workspace, Some(p)) || !known_project(&app, &workspace, p).await? {
                 return Err(refuse(format!(
                     "{p:?} is not a project of {workspace}: no such directory under the \
                         workspace on any host, and no notes under it"
@@ -286,6 +297,14 @@ pub(crate) async fn upload(
         }
         None => located.project,
     };
+    if !sight.may_write(&workspace, project.as_deref()) {
+        return Err(refuse(match sight.confined() {
+            Some(p) => {
+                format!("this session works in the private project {p}: its reports stay in {p}")
+            }
+            None => "no such project in this workspace".into(),
+        }));
+    }
     let slug = match clean(body.slug) {
         Some(s) if !valid_slug(&s) => {
             return Err(refuse(format!(
@@ -335,6 +354,12 @@ pub(crate) async fn upload(
         .store
         .exec(
             move |conn| -> Result<(knowledge::Written, knowledge::Note)> {
+                // NOTE: a report out of sight, or one elsewhere a confined session may not change
+                if let Some(old) = knowledge::get(conn, &ws, &up.slug)?
+                    && !sight.may_write(&ws, old.project.as_deref())
+                {
+                    anyhow::bail!("the slug {:?} is taken; pick another", up.slug);
+                }
                 let written = knowledge::upsert(conn, &ws, &up, author.as_deref(), now)?;
                 let note = knowledge::get(conn, &ws, &up.slug)?.context("note vanished")?;
                 Ok((written, note))
@@ -401,12 +426,18 @@ async fn known_project(app: &App, workspace: &str, project: &str) -> Result<bool
         .map_err(anyhow::Error::from)?
 }
 
-async fn report_note(app: &App, workspace: &str, slug: &str) -> Result<knowledge::Note, ApiError> {
+async fn report_note(
+    app: &App,
+    seen: &Seen,
+    workspace: &str,
+    slug: &str,
+) -> Result<knowledge::Note, ApiError> {
     let store = app.store.clone();
     let (ws, s) = (workspace.to_owned(), slug.to_owned());
     let note = tokio::task::spawn_blocking(move || knowledge::get(&store.reader()?, &ws, &s))
         .await
         .map_err(anyhow::Error::from)??
+        .filter(|n| seen.sight.sees(workspace, n.project.as_deref()))
         .ok_or(ApiError(StatusCode::NOT_FOUND, "no such report".into()))?;
     if note.kind != NoteKind::Report {
         return Err(ApiError(
@@ -420,9 +451,10 @@ async fn report_note(app: &App, workspace: &str, slug: &str) -> Result<knowledge
 /// `POST /api/v1/reports/{ws}/{slug}/view`: a link the panel frames.
 pub(crate) async fn mint(
     State(app): State<App>,
+    seen: Seen,
     AxPath((workspace, slug)): AxPath<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    report_note(&app, &workspace, &slug).await?;
+    report_note(&app, &seen, &workspace, &slug).await?;
     let (key, expires_at) = app.reports.mint(&workspace, &slug, now_ms());
     Ok(Json(json!({
         "url": format!("/reports/-/view/{key}"),
@@ -481,9 +513,10 @@ pub(crate) async fn view(State(app): State<App>, AxPath(key): AxPath<String>) ->
 /// `GET /api/v1/reports/{ws}/{slug}/file`: the document to keep or send on.
 pub(crate) async fn file(
     State(app): State<App>,
+    seen: Seen,
     AxPath((workspace, slug)): AxPath<(String, String)>,
 ) -> Result<Response, ApiError> {
-    report_note(&app, &workspace, &slug).await?;
+    report_note(&app, &seen, &workspace, &slug).await?;
     let bytes = read(&app, workspace, slug.clone()).await?.ok_or(ApiError(
         StatusCode::NOT_FOUND,
         "the report's file is gone".into(),

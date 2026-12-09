@@ -7,6 +7,7 @@
 	// handed back instead, and only notes are offered.
 	import { goto } from '$app/navigation';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
+	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import type { Hit } from '#lib/api/index.js';
@@ -20,6 +21,7 @@
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
 	import { PAST, pastHref } from '#lib/past.js';
+	import { privacy, REVEAL_MINUTES } from '#lib/private.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { ACTIVITY, label, shown } from '#lib/session.js';
 
@@ -55,13 +57,22 @@
 			? [{ href: PAST, label: 'Past sessions', icon: ArchiveRestoreIcon }]
 			: [])
 	]);
+	/** Show or hide private projects: only asked for by name, never offered. */
+	const reveal = $derived(
+		words.length > 0 &&
+			privacy.any &&
+			!privacy.view?.show &&
+			!privacy.view?.shared_token &&
+			matches('private projects show hide reveal')
+	);
 	/** Settings whose name or help has the words: each opens its row. */
 	const settings = $derived(findSettings(palette.query).slice(0, 8));
 	const pastQuery = $derived(palette.query.trim());
 	const notes = $derived(search.shown ?? []);
 	const empty = $derived(
 		!notes.length &&
-			(palette.notesOnly || (!sessions.length && !pages.length && !settings.length && !pastQuery))
+			(palette.notesOnly ||
+				(!sessions.length && !pages.length && !settings.length && !pastQuery && !reveal))
 	);
 
 	function pickNote(hit: Hit) {
@@ -157,6 +168,23 @@
 						<NoteRow card={hit} kind workspace project snippet={hit.snippet} />
 					</Command.Item>
 				{/each}
+			</Command.Group>
+		{/if}
+		{#if !palette.notesOnly && reveal}
+			<Command.Group heading="Private projects">
+				<Command.Item
+					value="private"
+					onSelect={() => {
+						palette.close();
+						void privacy.toggle();
+					}}
+				>
+					<LockOpenIcon class="size-4 opacity-70" />
+					{privacy.revealing
+						? 'Hide private projects'
+						: `Show private projects for ${REVEAL_MINUTES} minutes`}
+					<span class="ml-auto text-xs text-muted-foreground">Shift P</span>
+				</Command.Item>
 			</Command.Group>
 		{/if}
 		{#if !palette.notesOnly && pages.length}

@@ -4,6 +4,7 @@
 
 pub mod attachments;
 pub mod backup;
+pub mod chats;
 pub mod collect;
 pub mod core;
 pub mod http;
@@ -170,6 +171,13 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         cfg.catalog_path().display()
     );
     info!("keeping reports in {}", cfg.reports_dir().display());
+    tokio::spawn(purge_chats(
+        hub.clone(),
+        store.clone(),
+        sync.clone(),
+        catalog.clone(),
+        attachments.clone(),
+    ));
     let terminals = crate::terminal::hub::Terminals::new().context("terminal tickets")?;
     let tokens = collect::Tokens::new(cfg.collect.tokens.clone());
     if cfg.collect.tokens.is_empty() {
@@ -253,5 +261,42 @@ async fn reflector(tx: mpsc::Sender<Cmd>) {
             return;
         }
         tokio::time::sleep(REFLECT_EVERY).await;
+    }
+}
+
+/// Deletes what reached the hub of every private chat that ends: synced
+/// files and prompt history lines (none, unless one slipped through before
+/// its machine knew), the catalog's rows, and its attachments.
+async fn purge_chats(
+    hub: Hub,
+    store: Store,
+    sync: crate::sync::hub::Mirror,
+    catalog: crate::catalog::Catalog,
+    attachments: Option<Arc<attachments::Attachments>>,
+) {
+    let mut ended = hub.chats_ended();
+    loop {
+        let id = match ended.recv().await {
+            Ok(id) => id,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                warn!("purging private chats: {n} ends missed");
+                continue;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        if let Err(e) = sync.forget_session(&id).await {
+            warn!("purging private chat {id} from the sync: {e:#}");
+        }
+        let (c, gone) = (catalog.clone(), id.clone());
+        match tokio::task::spawn_blocking(move || c.forget(&gone)).await {
+            Ok(Err(e)) => warn!("purging private chat {id} from the catalog: {e:#}"),
+            Err(e) => warn!("purging private chat {id} from the catalog: {e}"),
+            Ok(Ok(_)) => {}
+        }
+        if let Some(files) = &attachments
+            && let Err(e) = files.forget_session(&store, &id).await
+        {
+            warn!("purging private chat {id}'s attachments: {e:#}");
+        }
     }
 }

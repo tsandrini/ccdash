@@ -10,6 +10,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 		keys: [
 			['Ctrl K', 'Search everything: sessions, notes, pages'],
 			['?', 'This help'],
+			['Shift P', 'Show private projects for a few minutes, or hide them again'],
 			['Esc', 'Close a dialog, a menu or a sheet']
 		]
 	},

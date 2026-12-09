@@ -138,7 +138,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at INTEGER,
     branch TEXT,
     launched INTEGER,
-    cwd_key TEXT
+    cwd_key TEXT,
+    workspace TEXT,
+    place TEXT
 );
 ",
     "
@@ -193,12 +195,16 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("sessions", "continues", "TEXT"),
     ("sessions", "model", "TEXT"),
     ("sessions", "effort", "TEXT"),
+    ("sessions", "workspace", "TEXT"),
+    ("sessions", "place", "TEXT"),
+    ("ui_tokens", "show_private", "INTEGER"),
+    ("ui_tokens", "reveal_until", "INTEGER"),
 ];
 
 const UPSERT_SESSION: &str = "
 INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at, branch, launched,
-    project, continues, model, effort, cwd_key)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+    project, continues, model, effort, cwd_key, workspace, place)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
 ON CONFLICT (id) DO UPDATE SET
     cwd = excluded.cwd,
     cwd_key = excluded.cwd_key,
@@ -211,7 +217,9 @@ ON CONFLICT (id) DO UPDATE SET
     project = excluded.project,
     continues = COALESCE(excluded.continues, continues),
     model = COALESCE(excluded.model, model),
-    effort = COALESCE(excluded.effort, effort)
+    effort = COALESCE(excluded.effort, effort),
+    workspace = COALESCE(excluded.workspace, workspace),
+    place = excluded.place
 ";
 
 const UPSERT_HOST: &str = "
@@ -495,12 +503,17 @@ fn create(conn: &Connection) -> Result<()> {
 }
 
 /// An in-memory store with every table as an open one has it (the columns
-/// added since the first release too), for tests of the queries over it.
+/// added since the first release too): a private chat's, and tests' of the
+/// queries over it.
+pub(crate) fn memory_store() -> Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    create(&conn)?;
+    Ok(conn)
+}
+
 #[cfg(test)]
 pub(crate) fn memory() -> Connection {
-    let conn = Connection::open_in_memory().expect("an in-memory database");
-    create(&conn).expect("the store's tables");
-    conn
+    memory_store().expect("an in-memory store")
 }
 
 fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, keep: Keep) {
@@ -549,7 +562,7 @@ fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, keep: Keep) {
     }
 }
 
-fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Result<()> {
+pub(crate) fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
@@ -634,6 +647,8 @@ fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Result<()
                 branch,
                 launched,
                 project,
+                workspace,
+                place,
                 continues,
                 model,
                 effort,
@@ -655,7 +670,9 @@ fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Result<()
                         continues,
                         model,
                         effort,
-                        crate::workspace::path_key(cwd)
+                        crate::workspace::path_key(cwd),
+                        workspace,
+                        place
                     ],
                 )?;
             }
@@ -1143,6 +1160,33 @@ fn last_resolved(conn: &Connection, session: &str) -> Result<Option<Resolved>> {
         }
     }
     Ok(Some(Resolved { at, wrapping_up }))
+}
+
+/// Places the sessions stored before their workspace and project were
+/// (`workspace`, `place`): the pinned project, else the directory's. A
+/// session outside every workspace gets an empty workspace, so it is read
+/// once. Returns how many rows were placed.
+pub fn place_sessions(
+    conn: &Connection,
+    workspaces: &crate::workspace::Workspaces,
+) -> Result<usize> {
+    let rows: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT id, cwd, project FROM sessions WHERE workspace IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let tx = conn.unchecked_transaction()?;
+    for (id, cwd, pinned) in &rows {
+        let (workspace, place) = match workspaces.locate(cwd) {
+            Some((ws, dir)) => (ws, pinned.clone().or(dir)),
+            None => (String::new(), None),
+        };
+        tx.execute(
+            "UPDATE sessions SET workspace = ?2, place = ?3 WHERE id = ?1",
+            params![id, workspace, place],
+        )?;
+    }
+    tx.commit()?;
+    Ok(rows.len())
 }
 
 /// A session the live state no longer holds, rebuilt from its row (by id
@@ -1688,6 +1732,8 @@ mod tests {
                 branch: Some("main".into()),
                 launched: true,
                 project: Some("q".into()),
+                workspace: Some("w".into()),
+                place: Some("q".into()),
                 continues: Some("s0".into()),
                 model: Some("Opus 5.5".into()),
                 effort: None,
@@ -1706,6 +1752,8 @@ mod tests {
                 branch: None,
                 launched: false,
                 project: Some("q".into()),
+                workspace: Some("w".into()),
+                place: Some("q".into()),
                 continues: None,
                 model: None,
                 effort: Some("xhigh".into()),

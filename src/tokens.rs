@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS ui_tokens (
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER,
     expires_at INTEGER,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    show_private INTEGER,
+    reveal_until INTEGER
 );
 ";
 
@@ -50,9 +52,24 @@ pub struct Token {
     pub expires_at: Option<i64>,
     /// The token of the request that listed it.
     pub current: bool,
+    /// The device shows private projects (its own setting).
+    pub show_private: bool,
+    /// It shows them for now, until then: a reveal (ms).
+    pub reveal_until: Option<i64>,
 }
 
-const COLUMNS: &str = "id, label, user_agent, created_at, last_seen_at, expires_at";
+impl Token {
+    /// Whether the device sees private projects at `now`.
+    pub fn shows_private(&self, now: i64) -> bool {
+        self.show_private || self.reveal_until.is_some_and(|until| until > now)
+    }
+}
+
+/// The longest a reveal lasts.
+pub const REVEAL_MAX_MS: i64 = 60 * 60_000;
+
+const COLUMNS: &str =
+    "id, label, user_agent, created_at, last_seen_at, expires_at, show_private, reveal_until";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
     Ok(Token {
@@ -63,6 +80,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
         last_seen_at: r.get(4)?,
         expires_at: r.get(5)?,
         current: false,
+        show_private: r.get::<_, Option<bool>>(6)?.unwrap_or(false),
+        reveal_until: r.get(7)?,
     })
 }
 
@@ -116,6 +135,25 @@ pub fn lookup(conn: &Connection, secret: &str, now: i64) -> Result<Option<Token>
         ))?
         .query_row(params![hash(secret), now], row)
         .optional()?)
+}
+
+/// Sets whether the device shows private projects; a reveal ends with it.
+/// Returns whether the device exists.
+pub fn set_show_private(conn: &Connection, id: i64, show: bool) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE ui_tokens SET show_private = ?2, reveal_until = NULL
+            WHERE id = ?1 AND revoked_at IS NULL",
+        params![id, show],
+    )? > 0)
+}
+
+/// Shows private projects on the device until `until` (ms), or ends a
+/// reveal (`None`). Returns whether the device exists.
+pub fn reveal(conn: &Connection, id: i64, until: Option<i64>) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE ui_tokens SET reveal_until = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+        params![id, until],
+    )? > 0)
 }
 
 /// Records a use: the pairing expiry clears, the seen stamp and the user

@@ -42,6 +42,9 @@ pub struct Note {
     pub opened_at: i64,
     /// The session's window has keyboard focus.
     pub focused: bool,
+    /// About a private project: a device that does not show them gets
+    /// [`Content::private`] instead.
+    pub private: bool,
     pub content: Content,
 }
 
@@ -121,6 +124,29 @@ pub struct Content {
     pub category: Category,
 }
 
+impl Content {
+    /// What a device that does not show private projects gets instead:
+    /// no title, text, session or buttons; the link opens the panel.
+    pub fn private(&self, web_url: &str) -> Self {
+        let title = if self.urgent {
+            "A private session needs you"
+        } else {
+            "A private session is done"
+        };
+        Self {
+            title: title.into(),
+            body: String::new(),
+            session: String::new(),
+            url: web_url.to_owned(),
+            key: None,
+            buttons: Vec::new(),
+            more: false,
+            urgent: self.urgent,
+            category: self.category,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Button {
     pub label: String,
@@ -159,11 +185,16 @@ impl Composer {
     pub fn notes(&self, state: &State, keys: &HashMap<&str, &str>, now: i64) -> Vec<Note> {
         let mut out = Vec::new();
         let only: Vec<String> = self.settings.get("notify.workspaces", &Scope::everywhere());
+        let private = crate::visibility::Private::of(&self.settings);
         for s in state.sessions() {
             let covered = only.is_empty() || s.workspace.as_ref().is_some_and(|w| only.contains(w));
             if s.activity == Activity::Gone || !covered {
                 continue;
             }
+            let private = s
+                .workspace
+                .as_deref()
+                .is_some_and(|ws| private.holds(ws, s.project.as_deref()));
             let focused = state
                 .focused()
                 .is_some_and(|f| s.window.as_ref().is_some_and(|w| w.id == f));
@@ -176,6 +207,7 @@ impl Composer {
                     seq: format!("ask-{}", ask.id),
                     opened_at: ask.at,
                     focused,
+                    private,
                     content: self.ask_content(s, ask, key),
                 });
             }
@@ -192,6 +224,7 @@ impl Composer {
                     seq: format!("turn-{}-{}", s.id, s.activity_since),
                     opened_at: s.activity_since,
                     focused,
+                    private,
                     content: self.turn_content(s),
                 });
             }
@@ -488,6 +521,7 @@ mod tests {
                 launch: None,
                 project: None,
                 branch: None,
+                private: false,
                 payload,
             };
             st.apply(&env, &mut fx);
@@ -634,6 +668,7 @@ mod tests {
             launch: None,
             project: None,
             branch: None,
+            private: false,
             payload: json!({"session_id": SID, "hook_event_name": "Stop",
                 "last_assistant_message": "All done."}),
         };
@@ -676,6 +711,7 @@ mod tests {
                 launch: None,
                 project: None,
                 branch: None,
+                private: false,
                 payload: json!({"session_id": SID, "cwd": "/w/repo", "hook_event_name": event,
                     "prompt": "go", "tool_name": "Bash", "tool_input": {"command": "ls"}}),
             };
@@ -739,6 +775,7 @@ mod tests {
             launch: None,
             project: None,
             branch: None,
+            private: false,
             payload: json!({"session_id": SID, "hook_event_name": "Stop",
                 "last_assistant_message": "Done."}),
         };
@@ -757,6 +794,7 @@ mod tests {
         let mut fx = Effects::default();
         let parent = Envelope {
             ts: 2_100,
+            private: false,
             payload: json!({"session_id": "other", "hook_event_name": "PreToolUse",
                 "tool_name": "Bash", "tool_input": {"command": "claude --bg go"}}),
             ..stop.clone()
@@ -764,12 +802,14 @@ mod tests {
         agent.apply(&parent, &mut fx);
         let start = Envelope {
             ts: 2_200,
+            private: false,
             payload: json!({"session_id": "child", "hook_event_name": "SessionStart",
                 "source": "startup"}),
             ..stop.clone()
         };
         agent.apply(&start, &mut fx);
         let done = Envelope {
+            private: false,
             payload: json!({"session_id": "child", "hook_event_name": "Stop",
                 "last_assistant_message": "Done."}),
             ..stop

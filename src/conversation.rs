@@ -17,6 +17,7 @@ use crate::{
     model::Activity,
     store,
     task_notification::{self, TaskNotification},
+    visibility::{SQL_SESSION_SEEN, Sight},
     waits::{self, CLOSERS, Close, Edges},
     workspace::IN_SCOPE,
 };
@@ -616,6 +617,7 @@ pub fn prompts(
     session: Option<&str>,
     dirs: Option<&str>,
     query: Option<&str>,
+    sight: &Sight,
     limit: usize,
 ) -> Result<Vec<Prompt>> {
     let words = serde_json::to_string(&like_patterns(query.unwrap_or_default()))?;
@@ -635,11 +637,19 @@ pub fn prompts(
                 AND NOT EXISTS (SELECT 1 FROM json_each(:words) w
                     WHERE json_extract(e.data, '$.text') NOT LIKE w.value ESCAPE '\\')
                 AND {IN_SCOPE}
+                AND {SQL_SESSION_SEEN}
             ORDER BY e.ts DESC LIMIT :scan"
     ))?;
     let scan = i64::try_from(limit.saturating_mul(4).max(limit))?;
     let rows = stmt.query_map(
-        named_params! { ":sessions": sessions, ":words": words, ":dirs": dirs, ":host": Option::<String>::None, ":scan": scan },
+        named_params! {
+            ":sessions": sessions,
+            ":words": words,
+            ":dirs": dirs,
+            ":host": Option::<String>::None,
+            ":hidden": sight.hidden_json(),
+            ":scan": scan,
+        },
         |r| {
             Ok(Prompt {
                 at: r.get(0)?,
@@ -949,7 +959,7 @@ mod tests {
         assert!(!last.more);
 
         // the composer's history reaches back the same way
-        let texts: Vec<String> = prompts(&conn, Some("c"), None, None, 10)
+        let texts: Vec<String> = prompts(&conn, Some("c"), None, None, &Sight::everything(), 10)
             .unwrap()
             .into_iter()
             .map(|p| p.text)
@@ -1328,18 +1338,31 @@ mod tests {
             [],
         )
         .unwrap();
-        let all = prompts(&conn, None, None, None, 10).unwrap();
+        let all = prompts(&conn, None, None, None, &Sight::everything(), 10).unwrap();
         assert_eq!(all[0].title.as_deref(), Some("Elsewhere, named"));
         assert_eq!(all[1].title, None);
         assert_eq!(
             all.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
             ["elsewhere", "first ", "second"]
         );
-        let mine = prompts(&conn, Some("s"), None, None, 10).unwrap();
+        let mine = prompts(&conn, Some("s"), None, None, &Sight::everything(), 10).unwrap();
         assert_eq!(mine.len(), 2);
-        let scoped = prompts(&conn, None, Some(r#"["/work"]"#), None, 10).unwrap();
+        let scoped = prompts(
+            &conn,
+            None,
+            Some(r#"["/work"]"#),
+            None,
+            &Sight::everything(),
+            10,
+        )
+        .unwrap();
         assert_eq!(scoped.len(), 2);
-        assert_eq!(prompts(&conn, None, None, None, 1).unwrap().len(), 1);
+        assert_eq!(
+            prompts(&conn, None, None, None, &Sight::everything(), 1)
+                .unwrap()
+                .len(),
+            1
+        );
 
         // every word, in either case; `%` and `_` are plain characters
         event(
@@ -1349,7 +1372,7 @@ mod tests {
             json!({"text": "Run the 100% check_all step"}),
         );
         let found = |q: &str| -> Vec<String> {
-            prompts(&conn, None, None, Some(q), 10)
+            prompts(&conn, None, None, Some(q), &Sight::everything(), 10)
                 .unwrap()
                 .into_iter()
                 .map(|p| p.text)

@@ -25,10 +25,11 @@ const SHARED_IN: Record<string, Section> = {
 	appearance: 'appearance',
 	graph: 'appearance',
 	notify: 'notifications',
-	knowledge: 'knowledge'
+	knowledge: 'knowledge',
+	private: 'devices'
 };
 /** Shared settings set where they are used, with no row in Settings. */
-const ELSEWHERE = new Set(['graph.physics']);
+const ELSEWHERE = new Set(['graph.physics', 'private.project']);
 
 /** What the deployment's files say, as Settings › Deployment lists it. */
 const DEPLOYMENT: [string, string, string][] = [

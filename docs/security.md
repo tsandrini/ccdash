@@ -12,6 +12,10 @@ keep the hub on your LAN or VPN.
 2. [Pairing a device](#2-pairing-a-device)
 3. [What reaches the hub](#3-what-reaches-the-hub)
 
+A [private project](private.md) is left out of what the hub sends to a
+device that does not show it; that keeps it off a screen, it is no
+lock: any device can turn showing on for itself.
+
 ## 1. Tokens
 
 | Token            | Held by                         | Checked as                                                                                                |

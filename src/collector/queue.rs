@@ -119,6 +119,7 @@ mod tests {
                 launch: None,
                 project: None,
                 branch: None,
+                private: false,
                 payload: json!({ "n": n }),
             },
         }

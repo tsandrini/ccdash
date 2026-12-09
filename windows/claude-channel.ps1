@@ -30,10 +30,12 @@ function claude {
   if ($args.Count -gt 0 -and $subcommands -contains $args[0]) { & $real @args; return }
 
   $project = $null
+  $private = $false
   $rest = [System.Collections.Generic.List[object]]::new()
   for ($i = 0; $i -lt $args.Count; $i++) {
     $a = $args[$i]
     if ($a -eq '--') { for (; $i -lt $args.Count; $i++) { $rest.Add($args[$i]) }; break }
+    elseif ($a -eq '--private') { $private = $true }
     elseif ($a -is [string] -and $a.StartsWith('--project=')) { $project = $a.Substring(10) }
     elseif ($a -eq '--project') {
       if ($i + 1 -ge $args.Count) { Write-Error 'claude: --project needs a project name'; return }
@@ -43,18 +45,25 @@ function claude {
   }
   foreach ($a in $rest) {
     if ($a -eq '--') { break }
+    # NOTE: a private chat's end deletes its transcript: never one that was kept
+    if ($private -and $a -is [string] -and ($a -in '-r', '--resume', '-c', '--continue', '--fork-session' -or $a.StartsWith('--resume='))) {
+      Write-Error 'claude: a --private chat starts afresh: it cannot continue a session'; return
+    }
     if ($a -in '--bg', '--background') {
-      if ($project) { Write-Error 'claude: --project cannot reach a --bg session: start it from the panel'; return }
+      if ($project -or $private) { Write-Error 'claude: --project and --private cannot reach a --bg session: start it from the panel'; return }
       & $real @rest; return
     }
     if ($a -in '-p', '--print') { & $real @rest; return }
   }
 
   $saved = $env:CCDASH_PROJECT
+  $savedPrivate = $env:CCDASH_PRIVATE
   try {
     if ($project) { $env:CCDASH_PROJECT = $project }
+    if ($private) { $env:CCDASH_PRIVATE = '1' }
     & $real $flag 'plugin:ccdash@inline' --plugin-dir $plugin @rest
   } finally {
     $env:CCDASH_PROJECT = $saved
+    $env:CCDASH_PRIVATE = $savedPrivate
   }
 }

@@ -1033,7 +1033,12 @@ restart?: boolean,
  * An open issue of the workspace the session is started for: it
  * claims it as soon as it reports, so the board shows it working.
  */
-issue?: string, };
+issue?: string, 
+/**
+ * A private chat: kept in the hub's memory only, deleted from its
+ * machine when it ends. Never with `resume` or `issue`.
+ */
+private?: boolean, };
 
 /**
  * Where a session can start: a connected host and, per workspace whose
@@ -1532,6 +1537,31 @@ export type Preview = { units: Array<CoverageUnit>, globs: Array<GlobMatch>, };
 
 export type Priority = "low" | "normal" | "high";
 
+export type PrivateProject = { workspace: string, project: string, };
+
+export type PrivateShow = { show: boolean, };
+
+/**
+ * What this device sees of private projects.
+ */
+export type PrivateView = { 
+/**
+ * The device shows private projects (its setting).
+ */
+show: boolean, 
+/**
+ * It shows them until then (ms): a reveal.
+ */
+reveal_until: number | null, 
+/**
+ * How many projects are private; the names only while shown.
+ */
+count: number, projects: Array<PrivateProject>, 
+/**
+ * The bootstrap token: no device to set any of this for.
+ */
+shared_token: boolean, };
+
 export type ProcInfo = { pid: number, name: string, 
 /**
  * Command line, shortened and with obvious secrets masked.
@@ -1694,6 +1724,12 @@ mem_bytes: number, procs: number,
  */
 top: Array<ProcInfo>, };
 
+export type Reveal = { 
+/**
+ * For how long; at most an hour.
+ */
+minutes: number, };
+
 export type RuleStat = { 
 /**
  * An allow rule in settings.json syntax.
@@ -1778,6 +1814,11 @@ branch: string | null,
  * Started (or continued) from the panel: a finished turn notifies.
  */
 launched: boolean, 
+/**
+ * A private chat: the hub keeps it in memory only, and its machine
+ * deletes what Claude Code wrote of it once it ends.
+ */
+private_chat: boolean, 
 /**
  * A background session Claude Code retired while idle: no process runs
  * it, and a reply restarts it from its saved conversation.
@@ -2319,7 +2360,15 @@ expires_at: number | null,
 /**
  * The token of the request that listed it.
  */
-current: boolean, };
+current: boolean, 
+/**
+ * The device shows private projects (its own setting).
+ */
+show_private: boolean, 
+/**
+ * It shows them for now, until then: a reveal (ms).
+ */
+reveal_until: number | null, };
 
 export type ToolCount = { name: string, calls: number, failed: number, };
 

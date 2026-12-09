@@ -31,6 +31,8 @@ use crate::{
 /// 25: a worktree's changes tried in its base checkout (`WorktreeAsk::Try`
 /// and `::Back` down, `tried` on a `Worktree`), and its changed files
 /// without the diff (`WorktreeAsk::Summary`).
+/// 26: private projects (`Private` down) and private chats (`private` on
+/// envelopes and launches; `PrivateEnded` up, `Purge` down).
 /// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
 /// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
@@ -67,7 +69,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +294,12 @@ impl ToHub {
     /// Kept in the on-disk queue while the hub is unreachable; polls are
     /// not, the next one replaces them.
     pub fn durable(&self) -> bool {
+        // NOTE: a private chat's hooks never wait on disk: lost when the hub is away
+        if let Self::Envelope { envelope } = self
+            && envelope.private
+        {
+            return false;
+        }
         matches!(
             self,
             Self::Envelope { .. }
@@ -457,6 +465,17 @@ pub enum ToCollector {
         /// paths every machine may have.
         workspaces: Vec<WorkspaceDir>,
     },
+    /// A private chat ended: the machine deletes what Claude Code and the
+    /// collector keep of it.
+    Purge {
+        session: String,
+    },
+    /// The private projects `(workspace, project)`, and whether this
+    /// machine's desktop leaves them out (its bar, tray, `ccdash status`).
+    Private {
+        projects: Vec<(String, String)>,
+        hidden: bool,
+    },
     /// This host's sessions as the hub sees them; replaces the mirror.
     Snapshot {
         sessions: Vec<Session>,
@@ -514,6 +533,9 @@ pub enum ToCollector {
         effort: Option<String>,
         #[serde(default)]
         resume: Option<String>,
+        /// A private chat: its hooks are told (`CCDASH_PRIVATE`).
+        #[serde(default)]
+        private: bool,
     },
     /// Stops a running session: `claude stop` for a background one,
     /// SIGTERM to `pid` for an interactive one; answered by `Stopped`.
@@ -778,6 +800,7 @@ mod tests {
             permission_mode: Some("plan".into()),
             effort: None,
             resume: None,
+            private: false,
         };
         let text = serde_json::to_string(&launch).unwrap();
         assert!(text.starts_with(r#"{"type":"launch""#), "{text}");

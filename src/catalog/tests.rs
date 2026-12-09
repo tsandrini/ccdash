@@ -97,6 +97,7 @@ impl Fixture {
             &self.workspaces,
             &HashSet::new(),
             &q,
+            &crate::visibility::Sight::everything(),
             ms("2026-10-23T00:00:00Z"),
         )
         .unwrap()

@@ -3,6 +3,7 @@
 	// grouped steps, Claude's text, subagents, compactions), a card where a
 	// call made or removed a worktree, messages between sessions at their
 	// time, and the live block for what is happening now.
+	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import type { Item, Session } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { parse } from '#lib/attachments.svelte.js';
@@ -105,6 +106,24 @@
 </script>
 
 <div class="flex flex-col gap-3">
+	{#if s.private_chat}
+		<p
+			class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm"
+			data-testid="private-chat-note"
+		>
+			<EyeOffIcon class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+			{#if s.activity === 'gone'}
+				<span>This private chat ended: nothing of it was kept but its cost and tokens.</span>
+			{:else}
+				<span>
+					<strong class="font-medium">Private chat.</strong> The hub holds it in memory only; when
+					it ends, its conversation, prompts and files are deleted from the hub and from {s.host}.
+					Not deleted: the files it changes, Claude Code's counters in
+					<code class="font-mono">~/.claude.json</code>, and what Anthropic keeps.
+				</span>
+			{/if}
+		</p>
+	{/if}
 	{#if convo.more}
 		<div class="text-center">
 			<Button

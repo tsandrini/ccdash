@@ -405,6 +405,34 @@
 		},
 		{
 			"default": false,
+			"help": "Other projects' sessions never see its notes or sessions, and a device shows it only when it shows private projects. Its own sessions still read the workspace; what they write stays in the project.",
+			"key": "private.project",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Private project",
+			"scopes": [
+				"project"
+			],
+			"section": "private"
+		},
+		{
+			"default": [],
+			"help": "By name: their bar, tray and ccdash status show no session of a private project, even when a device shows them.",
+			"key": "private.desktops",
+			"kind": {
+				"max": 100,
+				"max_items": 50,
+				"type": "list"
+			},
+			"label": "Machines whose desktop leaves private projects out",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "private"
+		},
+		{
+			"default": false,
 			"help": "",
 			"key": "appearance.grid",
 			"kind": {

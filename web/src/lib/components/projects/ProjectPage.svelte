@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import Grid3x3Icon from '@lucide/svelte/icons/grid-3x3';
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import type { Card, Doc, Entry, Issue } from '#lib/api/types.js';
@@ -26,6 +27,7 @@
 	import ReportsTab from './ReportsTab.svelte';
 	import SettingsTab from './SettingsTab.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
+	import { privacy } from '#lib/private.svelte.js';
 
 	const TABS = [
 		'board',
@@ -124,6 +126,12 @@
 					<a class="text-muted-foreground hover:underline" href={projectHref(ws)}>{ws}</a>
 					<span class="text-muted-foreground">/</span>
 					<h2 class="truncate text-base font-semibold">{project}</h2>
+					{#if privacy.isPrivate(ws, project)}
+						<LockIcon
+							class="size-3.5 shrink-0 self-center text-muted-foreground"
+							aria-label="Private"
+						/>
+					{/if}
 				{:else}
 					<h2 class="truncate text-base font-semibold">{ws}</h2>
 				{/if}

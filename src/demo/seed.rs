@@ -104,6 +104,7 @@ pub async fn seed(
                     note.project,
                     note.by,
                     &op,
+                    &crate::visibility::Sight::everything(),
                     now - note.ago_min * MINUTE,
                 )?;
                 slugs.insert(written.title.clone(), (note.workspace, written.slug));
@@ -116,7 +117,15 @@ pub async fn seed(
                     "status": "closed",
                     "comment": "Fixed.",
                 }))?;
-                knowledge::apply(conn, ws, None, Some(by), &op, now - ago * MINUTE)?;
+                knowledge::apply(
+                    conn,
+                    ws,
+                    None,
+                    Some(by),
+                    &op,
+                    &crate::visibility::Sight::everything(),
+                    now - ago * MINUTE,
+                )?;
             }
             let up = Upsert {
                 slug: slug.to_owned(),

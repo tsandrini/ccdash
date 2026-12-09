@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A project in the overview: open issues by priority, in progress, the
 	// live sessions with their claims, the last progress, hot documents.
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import type { Project } from '#lib/api/types.js';
 	import Clock from '#lib/components/app/Clock.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
@@ -8,6 +9,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { noteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
+	import { privacy } from '#lib/private.svelte.js';
 	import { label, shown } from '#lib/session.js';
 
 	let { ws, project: p }: { ws: string; project: Project } = $props();
@@ -35,6 +37,9 @@
 <article class="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm">
 	<a href={projectHref(ws, p.project)} class="flex items-baseline gap-2 hover:underline">
 		<h3 class="truncate font-semibold">{p.project ?? 'Workspace-wide'}</h3>
+		{#if privacy.isPrivate(ws, p.project)}
+			<LockIcon class="size-3.5 shrink-0 self-center text-muted-foreground" aria-label="Private" />
+		{/if}
 		{#if !p.project}<span class="text-xs text-muted-foreground">notes without a project</span>{/if}
 	</a>
 	<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

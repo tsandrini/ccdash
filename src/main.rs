@@ -44,6 +44,7 @@ mod terminal;
 mod tokens;
 mod usage;
 mod util;
+mod visibility;
 mod waits;
 #[cfg(windows)]
 mod win;

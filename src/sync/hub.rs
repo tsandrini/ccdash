@@ -838,6 +838,44 @@ pub struct Mirror {
 }
 
 impl Mirror {
+    /// Deletes what reached the hub of the private chat `session`: its
+    /// files with their rows, and its prompt history lines. Returns how
+    /// many of each went.
+    ///
+    /// # Errors
+    ///
+    /// The database cannot be written.
+    pub async fn forget_session(&self, session: &str) -> Result<(usize, usize)> {
+        let (tree, id) = (self.tree.clone(), session.to_owned());
+        self.store
+            .exec(move |conn| -> Result<(usize, usize)> {
+                let paths: Vec<String> = conn
+                    .prepare("SELECT path FROM sync_files WHERE session = ?1")?
+                    .query_map([&id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for path in &paths {
+                    let file = tree.file(path);
+                    if let Err(e) = fs::remove_file(&file)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        warn!("forgetting {}: {e}", file.display());
+                    }
+                }
+                let tx = conn.unchecked_transaction()?;
+                tx.execute("DELETE FROM sync_files WHERE session = ?1", [&id])?;
+                let lines = tx.execute(
+                    "DELETE FROM sync_history WHERE json_valid(line)
+                        AND json_extract(line, '$.sessionId') = ?1",
+                    [&id],
+                )?;
+                tx.commit()?;
+                Ok((paths.len(), lines))
+            })
+            .await?
+    }
+}
+
+impl Mirror {
     /// Opens the tree.
     ///
     /// # Errors
@@ -1019,6 +1057,14 @@ async fn put_file(
     body: Bytes,
 ) -> Result<Response, SyncError> {
     checked(&q.path)?;
+    // NOTE: a private chat's files never land here, whatever a machine sends
+    if session_of(&q.path).is_some_and(|s| sync.hub.is_private_chat(s)) {
+        let refused = Refused {
+            row: None,
+            held_by: None,
+        };
+        return Ok((StatusCode::CONFLICT, Json(refused)).into_response());
+    }
     // NOTE: a session open on a second machine writes even when its prompts
     // are blocked (queue and cost lines); the holder's copy must win
     if let Some(session) = session_of(&q.path)
@@ -1081,9 +1127,23 @@ async fn add_history_route(
     Extension(Host(host)): Extension<Host>,
     Json(body): Json<Lines>,
 ) -> Result<Json<serde_json::Value>, SyncError> {
+    // NOTE: nor do its prompt history lines
+    let lines: Vec<String> = body
+        .lines
+        .into_iter()
+        .filter(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .is_none_or(|entry| {
+                    entry["sessionId"]
+                        .as_str()
+                        .is_none_or(|s| !sync.hub.is_private_chat(s))
+                })
+        })
+        .collect();
     let added = sync
         .store
-        .exec(move |conn| add_history(conn, &host, &body.lines, now_ms()))
+        .exec(move |conn| add_history(conn, &host, &lines, now_ms()))
         .await??;
     if added > 0 {
         sync.bump();

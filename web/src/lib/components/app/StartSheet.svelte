@@ -26,6 +26,7 @@
 	} from '#lib/api/index.js';
 	import type { StartPreset } from '#lib/starter.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { SmartSelect, type Choice } from '#lib/components/ui/smart-select/index.js';
 	import PromptField from '#lib/components/session/PromptField.svelte';
@@ -64,6 +65,8 @@
 	let model = $state('');
 	let mode = $state('');
 	let effort = $state('');
+	/** A private chat: kept in memory on the hub, deleted at its end. */
+	let privateChat = $state(false);
 	let text = $state('');
 	let field = $state<PromptField | null>(null);
 	/** Where sessions can start; null until loaded. */
@@ -184,6 +187,7 @@
 			model = preset.resume ? '' : prefs.start.model;
 			mode = preset.resume ? '' : prefs.start.mode;
 			effort = preset.resume ? '' : prefs.start.effort;
+			privateChat = false;
 			pending = null;
 			error = '';
 			targets = null;
@@ -240,7 +244,11 @@
 	});
 
 	$effect(() => {
-		if (starter.open) noteDraft(draftKey, text);
+		// NOTE: a private chat's prompt is never kept as a draft on the hub
+		if (starter.open && !privateChat) noteDraft(draftKey, text);
+	});
+	$effect(() => {
+		if (privateChat) untrack(() => clearDraft(draftKey));
 	});
 
 	// what the hub says (another device, an editor) lands unless typed over
@@ -301,7 +309,8 @@
 				effort: effort || undefined,
 				resume: resume?.id,
 				restart: switching ? true : undefined,
-				issue: issue?.slug
+				issue: issue?.slug,
+				private: privateChat && !resume && !issue ? true : undefined
 			});
 			if (!resume) prefs.setStart({ host, model, mode, effort });
 			field?.remember(body);
@@ -453,6 +462,24 @@
 					</div>
 				{/if}
 			</div>
+			{#if !switching && !resume && !issue}
+				<label class="flex items-start gap-2 text-sm" data-testid="private-chat">
+					<Switch bind:checked={privateChat} aria-label="Private chat" class="mt-0.5" />
+					<span class="flex flex-col gap-0.5">
+						<span class="font-medium">Private chat</span>
+						{#if privateChat}
+							<span class="text-xs text-muted-foreground">
+								Nothing of it is kept. The hub holds it in memory while it runs; when it ends, its
+								conversation, prompts and files are deleted from the hub and from the machine it
+								runs on, with only its cost and tokens counted. Not deleted: the files it changes,
+								Claude Code's own counters in <code class="font-mono">~/.claude.json</code>, and
+								what Anthropic keeps under your account's terms. It writes no notes and cannot be
+								continued.
+							</span>
+						{/if}
+					</span>
+				</label>
+			{/if}
 			{#if switching}
 				{#if host !== switching.host}
 					<p class="text-xs text-critical">

@@ -560,24 +560,66 @@ impl Sink for Arc<Push> {
     const NAME: &'static str = "push";
 
     async fn publish(&self, note: &Note) -> Result<()> {
-        let mut payload = serde_json::to_value(&note.content)?;
-        payload["type"] = "show".into();
-        payload["tag"] = note.seq.clone().into();
-        payload["at"] = note.opened_at.into();
+        let shaped = |content: &crate::notify::Content| -> Result<Value> {
+            let mut payload = serde_json::to_value(content)?;
+            payload["type"] = "show".into();
+            payload["tag"] = note.seq.clone().into();
+            payload["at"] = note.opened_at.into();
+            Ok(payload)
+        };
         let category = note.content.category;
-        summarize(
-            &self
-                .send_where(&payload, note.content.urgent, &topic(&note.seq), |s| {
-                    s.wants(category)
-                })
+        let (urgent, topic) = (note.content.urgent, topic(&note.seq));
+        if !note.private {
+            let payload = shaped(&note.content)?;
+            return summarize(
+                &self
+                    .send_where(&payload, urgent, &topic, |s| s.wants(category))
+                    .await?,
+            );
+        }
+        // NOTE: a device that does not show private projects learns only that one waits
+        let store = self.store.clone();
+        let now = now_ms();
+        let showing =
+            tokio::task::spawn_blocking(move || showing_private(&store.reader()?, now)).await??;
+        let shows = |s: &Subscription| s.token_id.is_some_and(|t| showing.contains(&t));
+        let full = shaped(&note.content)?;
+        let mut results = self
+            .send_where(&full, urgent, &topic, |s| s.wants(category) && shows(s))
+            .await?;
+        let plain = shaped(&note.content.private(panel_origin(&note.content.url)))?;
+        results.extend(
+            self.send_where(&plain, urgent, &topic, |s| s.wants(category) && !shows(s))
                 .await?,
-        )
+        );
+        summarize(&results)
     }
 
     async fn delete(&self, seq: &str) -> Result<()> {
         let payload = json!({ "type": "close", "tag": seq });
         summarize(&self.send_all(&payload, false, &topic(seq)).await?)
     }
+}
+
+/// The device tokens that show private projects at `now` (their setting,
+/// or a reveal).
+fn showing_private(conn: &Connection, now: i64) -> Result<std::collections::HashSet<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM ui_tokens WHERE revoked_at IS NULL
+            AND (show_private = 1 OR reveal_until > ?1)",
+    )?;
+    let ids = stmt
+        .query_map([now], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// `scheme://host` of a link into the panel.
+fn panel_origin(url: &str) -> &str {
+    let after = url.find("://").map_or(0, |i| i + 3);
+    url[after..]
+        .find('/')
+        .map_or(url, |slash| &url[..after + slash])
 }
 
 /// A plain message for the panel's "Send a test" button.

@@ -180,6 +180,29 @@ impl Catalog {
     /// # Errors
     ///
     /// Either database cannot be opened.
+    /// Deletes the session `id` from the catalog (a private chat that
+    /// ended): its rows, texts and title; how many transcripts it had.
+    ///
+    /// # Errors
+    ///
+    /// The catalog cannot be written.
+    pub fn forget(&self, id: &str) -> Result<usize> {
+        let conn = writer(&self.path)?;
+        let tx = conn.unchecked_transaction()?;
+        let ns: Vec<i64> = tx
+            .prepare("SELECT n FROM catalog WHERE id = ?1")?
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for n in &ns {
+            tx.execute("DELETE FROM catalog_texts WHERE session = ?1", [n])?;
+            tx.execute("DELETE FROM catalog_hosts WHERE session = ?1", [n])?;
+            tx.execute("DELETE FROM catalog_titles WHERE rowid = ?1", [n])?;
+            tx.execute("DELETE FROM catalog WHERE n = ?1", [n])?;
+        }
+        tx.commit()?;
+        Ok(ns.len())
+    }
+
     pub fn reader(&self) -> Result<Connection> {
         let conn = Connection::open_with_flags(
             &self.path,

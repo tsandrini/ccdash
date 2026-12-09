@@ -100,12 +100,17 @@ let
     esac
     # NOTE: ccdash's flag, not Claude Code's: the session's hooks hand it to the hub
     project=
+    private=
     args=()
     while [ $# -gt 0 ]; do
       case $1 in
         --)
           args+=("$@")
           break
+          ;;
+        --private)
+          private=1
+          shift
           ;;
         --project=*)
           project=''${1#--project=}
@@ -129,12 +134,22 @@ let
     if [ -n "$project" ]; then
       export CCDASH_PROJECT=$project
     fi
+    if [ -n "$private" ]; then
+      export CCDASH_PRIVATE=1
+    fi
     for arg in "$@"; do
       case $arg in
         --) break ;;
+        -r | --resume | --resume=* | -c | --continue | --fork-session)
+          # NOTE: a private chat's end deletes its transcript: never one that was kept
+          if [ -n "$private" ]; then
+            echo "claude: a --private chat starts afresh: it cannot continue a session" >&2
+            exit 2
+          fi
+          ;;
         --bg | --background)
-          if [ -n "$project" ]; then
-            echo "claude: --project cannot reach a --bg session: start it from the panel" >&2
+          if [ -n "$project" ] || [ -n "$private" ]; then
+            echo "claude: --project and --private cannot reach a --bg session: start it from the panel" >&2
             exit 2
           fi
           exec "$real" "$@"

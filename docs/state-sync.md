@@ -38,7 +38,8 @@ with.
 | `projects/` (transcripts, subagents, tool results, auto memory) | credentials, `~/.claude.json`                                  |
 | `file-history/` (rewind checkpoints)                            | settings, plugins, skills (Nix and your repos carry those)     |
 | `plans/`, `tasks/`, `paste-cache/`                              | the running-session registry, background jobs, shell snapshots |
-| `history.jsonl` (prompt history)                                | `projects/-tmp-*` (scratch sessions)                           |
+| `history.jsonl` (prompt history)                                | `projects/-tmp-*` (scratch sessions), and their history lines  |
+|                                                                 | private chats ([private](private.md)): files and history lines |
 
 ## 3. How files travel
 

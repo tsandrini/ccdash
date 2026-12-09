@@ -45,7 +45,7 @@ use crate::{
     hub::{
         collect::Tokens,
         core::Hub,
-        http::{ApiError, App, Auth},
+        http::{ApiError, App, Auth, Seen},
     },
     util::{self, now_ms},
 };
@@ -354,9 +354,18 @@ fn who(auth: Auth) -> String {
     }
 }
 
-/// `GET /terminals`: every machine's shells as last reported.
-async fn list(State(app): State<App>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "hosts": app.hub.terminals().await? })))
+/// `GET /terminals`: every machine's shells as last reported; none in a
+/// private project the device does not show.
+async fn list(State(app): State<App>, seen: Seen) -> Result<Json<Value>, ApiError> {
+    let mut hosts = app.hub.terminals().await?;
+    for host in &mut hosts {
+        host.shells
+            .retain(|shell| match app.workspaces.locate(&shell.cwd) {
+                Some((ws, project)) => seen.sight.sees(&ws, project.as_deref()),
+                None => true,
+            });
+    }
+    Ok(Json(json!({ "hosts": hosts })))
 }
 
 #[derive(Deserialize)]

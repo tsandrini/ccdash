@@ -30,6 +30,14 @@ pub struct History {
     pub hosts: Vec<HostTotals>,
 }
 
+impl History {
+    /// Leaves out the lanes of the sessions in `hidden` (private projects
+    /// out of the device's sight); the totals keep counting them.
+    pub fn hide(&mut self, hidden: &std::collections::HashSet<String>) {
+        self.lanes.retain(|lane| !hidden.contains(&lane.id));
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct HostTotals {

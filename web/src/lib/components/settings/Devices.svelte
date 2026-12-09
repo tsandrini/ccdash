@@ -19,13 +19,16 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { privacy, REVEAL_MINUTES } from '#lib/private.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { deviceName } from '#lib/settings.js';
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingRow from './kit/SettingRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
+	import SharedSetting from './kit/SharedSetting.svelte';
 
 	let label = $state('Phone');
 	let pairing = $state<Pairing | null>(null);
@@ -177,6 +180,63 @@
 			<span class="text-sm text-muted-foreground">From the browser's menu: Add to Home screen</span>
 		{/if}
 	</DeviceRow>
+</SettingsGroup>
+
+<SettingsGroup id="devices-private" title="Private projects" where="device">
+	{#snippet description()}
+		A project marked private on its Settings tab stays out of other projects' sessions, and out of
+		this device too unless it shows private projects: its sessions, notes, history, worktrees and
+		the text of its notifications.
+		{#if privacy.view}
+			{privacy.view.count === 0
+				? 'No project is private now.'
+				: privacy.view.count === 1
+					? 'One project is private.'
+					: `${privacy.view.count} projects are private.`}
+		{/if}
+	{/snippet}
+	<DeviceRow key="device.private">
+		{#snippet note()}
+			{#if privacy.view?.shared_token}
+				A device on the shared token never shows them: give it its own token above.
+			{/if}
+			{#if privacy.error}<span class="text-destructive" role="alert">{privacy.error}</span>{/if}
+		{/snippet}
+		<Switch
+			checked={Boolean(privacy.view?.show)}
+			disabled={!privacy.view || privacy.view.shared_token || privacy.busy}
+			aria-label="Show private projects on this device"
+			onCheckedChange={(on) => privacy.setShow(on)}
+		/>
+	</DeviceRow>
+	<SettingRow
+		id="devices.reveal"
+		label="Show them for a while"
+		help="For {REVEAL_MINUTES} minutes, then they are left out again; Shift P outside a field does the same."
+	>
+		{#if privacy.view?.show}
+			<span class="text-sm text-muted-foreground">Always shown here</span>
+		{:else if privacy.revealing}
+			<Button size="sm" variant="outline" disabled={privacy.busy} onclick={() => privacy.hide()}
+				>Hide them ({privacy.minutesLeft} min left)</Button
+			>
+		{:else}
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={!privacy.view || privacy.view.shared_token || privacy.busy}
+				onclick={() => privacy.reveal()}>Show for {REVEAL_MINUTES} minutes</Button
+			>
+		{/if}
+	</SettingRow>
+</SettingsGroup>
+
+<SettingsGroup id="devices-desktops" title="Private projects on the desktop" where="shared">
+	{#snippet description()}
+		The machines' own desktops (the DankMaterialShell bar, the Windows tray) show private projects'
+		sessions unless the machine is listed here: a laptop at work, say.
+	{/snippet}
+	<SharedSetting key="private.desktops" />
 </SettingsGroup>
 
 <SettingsGroup id="devices-connect" title="Connect a device">

@@ -22,6 +22,7 @@
 	import LoginDialog from '#lib/components/app/LoginDialog.svelte';
 	import Nav from '#lib/components/app/Nav.svelte';
 	import NotePanel from '#lib/components/notes/NotePanel.svelte';
+	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
@@ -170,6 +171,7 @@
 					<RangePicker />
 				</div>
 				<div class="ml-auto flex items-center gap-1">
+					<PrivateChip />
 					<ConnState />
 					<Button
 						variant="ghost"

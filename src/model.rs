@@ -323,6 +323,10 @@ pub struct Session {
     /// Started (or continued) from the panel: a finished turn notifies.
     #[serde(default)]
     pub launched: bool,
+    /// A private chat: the hub keeps it in memory only, and its machine
+    /// deletes what Claude Code wrote of it once it ends.
+    #[serde(default)]
+    pub private_chat: bool,
     /// A background session Claude Code retired while idle: no process runs
     /// it, and a reply restarts it from its saved conversation.
     #[serde(default)]
@@ -411,6 +415,7 @@ impl Session {
             project_pinned: false,
             branch: None,
             launched: false,
+            private_chat: false,
             asleep: false,
             name: None,
             title: None,

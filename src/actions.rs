@@ -225,6 +225,8 @@ pub struct LaunchSpec {
     pub resume: Option<String>,
     /// Handed to the session's hooks as `CCDASH_LAUNCH`.
     pub nonce: String,
+    /// A private chat: its hooks get `CCDASH_PRIVATE=1`.
+    pub private: bool,
     /// `resume` is a job of this machine and nothing about it changes: it
     /// continues on its saved options.
     pub saved: bool,
@@ -321,6 +323,9 @@ impl LaunchSpec {
     pub fn settings(&self, env: &BTreeMap<String, String>, allow: &[String]) -> Value {
         let mut all = env.clone();
         all.insert("CCDASH_LAUNCH".into(), self.nonce.clone());
+        if self.private {
+            all.insert("CCDASH_PRIVATE".into(), "1".into());
+        }
         if allow.is_empty() {
             json!({ "env": all })
         } else {
@@ -810,7 +815,7 @@ async fn run_power(command: &[String], what: &str) -> Result<(), String> {
     }
 }
 
-async fn run_with(command: &[String], id: &str) -> Result<(), String> {
+pub(crate) async fn run_with(command: &[String], id: &str) -> Result<(), String> {
     let argv: Vec<String> = command.iter().map(|a| a.replace("{id}", id)).collect();
     let (program, args) = argv.split_first().ok_or("no command configured")?;
     let output = run_within(
@@ -1056,6 +1061,7 @@ mod tests {
             effort: Some("xhigh".into()),
             resume: None,
             nonce: "0123abcd".into(),
+            private: false,
             saved: false,
         }
     }

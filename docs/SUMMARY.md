@@ -18,6 +18,7 @@
 - [Terminal](terminal.md)
 - [Attachments](attachments.md)
 - [Knowledge](knowledge.md)
+- [Private projects and chats](private.md)
 - [Reports](reports.md)
 - [Machines](machines.md)
 - [State sync](state-sync.md)

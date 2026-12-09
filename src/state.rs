@@ -154,6 +154,10 @@ pub enum StoreMsg {
         launched: bool,
         /// The explicit project (None leaves a stored one alone).
         project: Option<String>,
+        /// The workspace holding `cwd`, and the project the session counts
+        /// under (the explicit one, else its directory's).
+        workspace: Option<String>,
+        place: Option<String>,
         /// The session it continues as a copy (None leaves a stored one alone).
         continues: Option<String>,
         /// What it runs on (None leaves a stored one alone).
@@ -618,6 +622,8 @@ impl State {
         if let Some(remote) = &env.remote_id {
             s.remote_url = Some(remote_url(remote));
         }
+        // NOTE: once private, always: the hub drops what it kept of it before
+        s.private_chat |= env.private;
         if let Some(cwd) = str_of(p, "cwd")
             && cwd != s.cwd
         {
@@ -1108,6 +1114,7 @@ impl State {
         if let Some(remote) = &env.remote_id {
             s.remote_url = Some(remote_url(remote));
         }
+        s.private_chat |= env.private;
         if s.branch != env.branch {
             s.branch = env.branch.clone();
             fx.store.push(session_row(s, None));
@@ -1728,6 +1735,7 @@ impl State {
             project_pinned: false,
             branch: None,
             launched: false,
+            private_chat: false,
             asleep: false,
             name: None,
             title: None,
@@ -2211,6 +2219,8 @@ fn session_row(s: &Session, ended_at: Option<i64>) -> StoreMsg {
         branch: s.branch.clone(),
         launched: s.launched,
         project: s.project.clone().filter(|_| s.project_pinned),
+        workspace: s.workspace.clone(),
+        place: s.project.clone(),
         continues: s.continues.clone(),
         model: s.model.clone(),
         effort: s.effort.clone(),
@@ -2226,7 +2236,8 @@ const ENDED_JOBS: &[&str] = &["stopped", "failed", "error", "cancelled"];
 /// A session that sleeps when its process ends, instead of ending: Claude
 /// Code keeps the job, and an agent's belongs to the session that started it.
 fn sleeps(s: &Session) -> bool {
-    s.kind == Kind::Background && !s.is_agent()
+    // NOTE: a private chat ends with its process: nothing is kept to wake it from
+    s.kind == Kind::Background && !s.is_agent() && !s.private_chat
 }
 
 fn agent_activity(e: &AgentEntry, s: &Session) -> Option<Activity> {
@@ -2433,6 +2444,7 @@ mod tests {
             launch: None,
             project: None,
             branch: None,
+            private: false,
             payload,
         }
     }

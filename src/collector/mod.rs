@@ -8,6 +8,7 @@
 mod api;
 pub mod attachments;
 pub(crate) mod link;
+pub mod purge;
 mod queue;
 pub mod reports;
 mod skills;
@@ -45,6 +46,7 @@ use crate::{
     sync::collector::{self as sync, Cmd as SyncCmd, Handle as SyncHandle},
     usage,
     util::{self, now_ms, pid_alive},
+    visibility::Private,
     wire::{self, Envelope, Source},
     workspace::{
         Place, Workspaces,
@@ -111,6 +113,11 @@ pub enum LocalCmd {
     LinkUp,
     LinkDown,
     FromHub(Box<ToCollector>),
+    /// A private chat's files are gone from this machine.
+    Purged(String),
+    /// Purge the private chats a former run left (the machine went down
+    /// mid-chat): those no process runs.
+    PurgeLeftovers,
 }
 
 #[derive(Clone)]
@@ -392,6 +399,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
         .with_config(cfg.clone())
         .with_skills(cfg.skills.plugin_dirs.clone())
         .with_sync(sync.clone())
+        .with_self(local.sender())
         .with_workspace(workspace.clone())
         .with_worktrees(
             worktree_scans,
@@ -813,6 +821,17 @@ struct Actor {
     workspaces: Workspaces,
     sessions: HashMap<String, Session>,
     rate_limits: Option<RateLimits>,
+    /// The private projects, and whether this desktop leaves them out of
+    /// what it shows (`snapshot`, the published updates).
+    private: Private,
+    desktop_hides: bool,
+    /// Private chats of this machine not purged yet (ids only, kept on disk
+    /// in `purge::pending_file`).
+    private_chats: std::collections::BTreeSet<String>,
+    /// Purges running, by session.
+    purging: HashSet<String>,
+    /// The actor's own queue, for work done off it that reports back.
+    me: Option<mpsc::Sender<LocalCmd>>,
     channels: HashMap<u32, (u64, mpsc::Sender<ToChannel>)>,
     /// Held prompts by ask id: the envelope (for a resend) and the hook's
     /// decision slot.
@@ -917,6 +936,11 @@ impl Actor {
             workspaces: Workspaces::from_entries(&cache.workspaces),
             sessions: HashMap::new(),
             rate_limits: None,
+            private: Private::default(),
+            desktop_hides: false,
+            private_chats: purge::pending(&purge::pending_file()),
+            purging: HashSet::new(),
+            me: None,
             channels: HashMap::new(),
             held: HashMap::new(),
             calls: HashMap::new(),
@@ -1281,6 +1305,125 @@ impl Actor {
         self
     }
 
+    /// Gives the actor its own queue; a former run's private chats are
+    /// purged a little after the start.
+    fn with_self(mut self, me: mpsc::Sender<LocalCmd>) -> Self {
+        if !self.private_chats.is_empty() {
+            let later = me.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let _ = later.send(LocalCmd::PurgeLeftovers).await;
+            });
+        }
+        self.me = Some(me);
+        self
+    }
+
+    /// A hook of a private chat: its files stay home from now on, and once
+    /// it ends they go.
+    fn note_private(&mut self, env: &Envelope) {
+        if !env.private {
+            return;
+        }
+        let Some(id) = env.payload["session_id"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if let Some(sync) = &self.sync {
+            sync.keep_home(&id);
+        }
+        if self.private_chats.insert(id.clone()) {
+            purge::keep_pending(&purge::pending_file(), &self.private_chats);
+        }
+        if env.payload["hook_event_name"] == "SessionEnd" {
+            self.purge_chat(&id);
+        }
+    }
+
+    /// Deletes the private chat `id` from this machine once no process
+    /// writes to it: a background job is removed from Claude Code first.
+    fn purge_chat(&mut self, id: &str) {
+        if !paths::plain_session_id(id) || !self.purging.insert(id.to_owned()) {
+            return;
+        }
+        let session = self.sessions.get(id).cloned();
+        let short = session.as_ref().and_then(|s| s.short_id.clone());
+        let pid = session.as_ref().and_then(|s| s.pid);
+        let job = session
+            .as_ref()
+            .is_some_and(|s| s.kind == crate::model::Kind::Background);
+        let remove = self.launch.remove.clone();
+        let (me, id) = (self.me.clone(), id.to_owned());
+        tokio::spawn(async move {
+            if job
+                && let Some(short) = &short
+                && !remove.is_empty()
+            {
+                // NOTE: the job would keep its conversation to wake it from
+                if let Err(e) = actions::run_with(&remove, short).await {
+                    warn!("removing the private chat's job {short}: {e}");
+                }
+            }
+            for _ in 0..60 {
+                if !pid_alive(pid) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            // NOTE: Claude Code writes its last lines as it exits
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (root, state, gone) = (
+                crate::sync::collector::default_root(),
+                paths::state_dir(),
+                id.clone(),
+            );
+            let result = tokio::task::spawn_blocking(move || {
+                purge::purge(&root, &state, &gone, short.as_deref())
+            })
+            .await;
+            match result {
+                Ok(Ok(purged)) => info!(
+                    "private chat {} purged: {} files, {} prompt history lines",
+                    &id[..8.min(id.len())],
+                    purged.removed,
+                    purged.history_lines
+                ),
+                Ok(Err(e)) => warn!("purging private chat {id}: {e:#}"),
+                Err(e) => warn!("purging private chat {id}: {e}"),
+            }
+            if let Some(me) = me {
+                let _ = me.send(LocalCmd::Purged(id)).await;
+            }
+        });
+    }
+
+    /// Purges the private chats left from a former run that no process
+    /// runs now.
+    fn purge_leftovers(&mut self) {
+        // NOTE: Claude Code's own registry: the hub's mirror may not be here yet
+        let mut running: HashSet<String> = HashSet::new();
+        let registry = crate::sync::collector::default_root().join("sessions");
+        for file in std::fs::read_dir(registry).into_iter().flatten().flatten() {
+            let entry: Option<Value> = std::fs::read(file.path())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            if let Some(entry) = entry
+                && let Some(id) = entry["sessionId"].as_str()
+                && pid_alive(entry["pid"].as_u64().and_then(|p| u32::try_from(p).ok()))
+            {
+                running.insert(id.to_owned());
+            }
+        }
+        let left: Vec<String> = self
+            .private_chats
+            .iter()
+            .filter(|id| !running.contains(*id))
+            .cloned()
+            .collect();
+        for id in left {
+            self.purge_chat(&id);
+        }
+    }
+
     fn kick_sync(&self, cmd: SyncCmd) {
         if let Some(sync) = &self.sync {
             sync.send(cmd);
@@ -1616,8 +1759,23 @@ impl Actor {
         }
     }
 
+    /// Whether this desktop shows `s`: not a private project's session
+    /// on a machine whose desktop leaves them out.
+    fn shown(&self, s: &Session) -> bool {
+        !self.desktop_hides
+            || !s
+                .workspace
+                .as_deref()
+                .is_some_and(|ws| self.private.holds(ws, s.project.as_deref()))
+    }
+
     fn snapshot(&self, now: i64) -> Snapshot {
-        let mut sessions: Vec<Session> = self.sessions.values().cloned().collect();
+        let mut sessions: Vec<Session> = self
+            .sessions
+            .values()
+            .filter(|s| self.shown(s))
+            .cloned()
+            .collect();
         sessions.sort_by_key(|s| s.started_at);
         Snapshot {
             host: self.host.clone(),
@@ -1684,6 +1842,13 @@ impl Actor {
                 self.hub_host = host;
                 self.web_url = web_url;
                 self.workspaces = Workspaces::from_entries(&workspaces);
+                // NOTE: notes of a workspace this machine no longer serves leave its cache
+                let served: Vec<String> = self.workspaces.names();
+                let before = self.notes.len();
+                self.notes.retain(|ws, _| served.contains(ws));
+                if self.notes.len() != before {
+                    self.save_cache();
+                }
                 self.kick_workspace(WsCmd::Workspaces(
                     workspaces
                         .iter()
@@ -1724,6 +1889,12 @@ impl Actor {
                 }
                 self.save_cache();
             }
+            ToCollector::Purge { session } => self.purge_chat(&session),
+            ToCollector::Private { projects, hidden } => {
+                self.private = Private::from_pairs(projects);
+                self.desktop_hides = hidden;
+                self.publish(self.tagged("snapshot", &self.snapshot(now_ms())));
+            }
             ToCollector::Snapshot {
                 sessions,
                 rate_limits,
@@ -1738,6 +1909,15 @@ impl Actor {
                         if session.host == self.host {
                             self.sessions
                                 .insert(session.id.clone(), (**session).clone());
+                        }
+                        if !self.shown(session) {
+                            // NOTE: a session that turned private leaves the desktop
+                            let gone = Update::Removed {
+                                host: session.host.clone(),
+                                id: session.id.clone(),
+                            };
+                            self.publish(serde_json::to_value(&gone).unwrap_or(Value::Null));
+                            return;
                         }
                     }
                     Update::Removed { id, .. } => {
@@ -1808,8 +1988,10 @@ impl Actor {
                 permission_mode,
                 effort,
                 resume,
+                private,
             } => {
-                let saved = model.is_none()
+                let saved = !private
+                    && model.is_none()
                     && permission_mode.is_none()
                     && effort.is_none()
                     && resume
@@ -1833,6 +2015,7 @@ impl Actor {
                     effort,
                     resume,
                     nonce: launch.clone(),
+                    private,
                     saved,
                 };
                 self.launch(launch, spec);
@@ -1998,6 +2181,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                 if envelope.payload["hook_event_name"] == "SessionEnd" {
                     a.kick_sync(SyncCmd::Changed);
                 }
+                a.note_private(&envelope);
                 a.note_tool(&envelope);
                 a.note_touch(&envelope);
                 a.note_interrupt(&envelope);
@@ -2182,6 +2366,13 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                 a.kick_workspace(WsCmd::Connected(false));
             }
             LocalCmd::FromHub(msg) => a.take(*msg),
+            LocalCmd::Purged(id) => {
+                a.purging.remove(&id);
+                if a.private_chats.remove(&id) {
+                    purge::keep_pending(&purge::pending_file(), &a.private_chats);
+                }
+            }
+            LocalCmd::PurgeLeftovers => a.purge_leftovers(),
         }
     }
 }

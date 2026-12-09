@@ -218,6 +218,7 @@ pub fn envelope(source: Source, payload: Value, applied_title: Option<String>) -
             .ok()
             .filter(|p| !p.trim().is_empty()),
         branch: None,
+        private: std::env::var("CCDASH_PRIVATE").is_ok_and(|v| v == "1"),
         payload,
     }
 }

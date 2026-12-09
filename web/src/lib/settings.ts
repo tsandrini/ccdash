@@ -85,6 +85,12 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		section: 'devices',
 		label: 'Install as an app',
 		help: 'The panel in a window of its own, with its icon among the apps.'
+	},
+	{
+		key: 'device.private',
+		section: 'devices',
+		label: 'Shows private projects',
+		help: 'Off: they are left out everywhere on this device, notifications too, until Shift P shows them for a few minutes.'
 	}
 ];
 
