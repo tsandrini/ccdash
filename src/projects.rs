@@ -28,6 +28,9 @@ pub enum ProjectOp {
     Inspect,
     /// Delete it; `force` also when work would be lost with it.
     Delete { force: bool },
+    /// Move it to the name `to` in the same workspace, its worktrees
+    /// repaired.
+    Rename { to: String },
 }
 
 /// A machine's answer to a project ask.
@@ -267,6 +270,69 @@ pub fn delete(root: &Path, name: &str, live: &[String], force: bool) -> Result<S
     Ok(format!("{} deleted", dir.display()))
 }
 
+/// Moves the project's directory to `to`, never while a session works in
+/// it; git's links to its worktrees (inside it, and elsewhere) are
+/// repaired after the move.
+///
+/// # Errors
+///
+/// Why not, in words for the panel.
+pub fn rename(root: &Path, name: &str, to: &str, live: &[String]) -> Result<String, String> {
+    let (from, dest) = (dir_of(root, name)?, dir_of(root, to)?);
+    let facts = inspect(root, name, live)?;
+    if !facts.exists {
+        // NOTE: a rename queued for a machine without it, or done already, is no failure
+        return Ok(if dest.is_dir() {
+            format!("{} is there already", dest.display())
+        } else {
+            format!("{} was not here", from.display())
+        });
+    }
+    if facts.sessions > 0 {
+        return Err(format!(
+            "{} session(s) work in {}: stop them first",
+            facts.sessions,
+            from.display()
+        ));
+    }
+    if fs::symlink_metadata(&dest).is_ok() {
+        return Err(format!("{} exists already", dest.display()));
+    }
+    // NOTE: where git keeps the worktrees now; those inside move with the directory
+    let linked: Vec<PathBuf> = if facts.git {
+        let real = fs::canonicalize(&from).unwrap_or_else(|_| from.clone());
+        git(&from, &["worktree", "list", "--porcelain"])
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.strip_prefix("worktree "))
+            .map(PathBuf::from)
+            .filter(|p| *p != real && *p != from)
+            .map(|p| {
+                p.strip_prefix(&real)
+                    .or_else(|_| p.strip_prefix(&from))
+                    .map_or_else(|_| p.clone(), |rest| dest.join(rest))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    fs::rename(&from, &dest)
+        .map_err(|e| format!("moving {} to {}: {e}", from.display(), dest.display()))?;
+    if facts.git {
+        let mut args: Vec<String> = vec!["worktree".into(), "repair".into()];
+        args.extend(linked.iter().map(|p| p.display().to_string()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if git(&dest, &args).is_none() {
+            return Ok(format!(
+                "{} moved to {}; git worktree repair failed there: run it by hand",
+                from.display(),
+                dest.display()
+            ));
+        }
+    }
+    Ok(format!("{} moved to {}", from.display(), dest.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +384,65 @@ mod tests {
         let facts = inspect(&root, "test-private", &[]).unwrap();
         assert!(facts.exists && facts.git);
         assert_eq!((facts.dirty, facts.unpushed, facts.stashes), (0, 0, 0));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renaming_moves_the_directory_and_repairs_its_worktrees() {
+        let root = root("rename");
+        create(&root, "old").unwrap();
+        let old = root.join("old");
+        let ok = |args: &[&str]| assert!(git(&old, args).is_some(), "git {args:?}");
+        ok(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "x",
+        ]);
+        ok(&["worktree", "add", "-q", ".claude/worktrees/fix"]);
+        let outside = root.join("elsewhere-wt");
+        ok(&["worktree", "add", "-q", outside.to_str().unwrap()]);
+        assert!(
+            rename(
+                &root,
+                "old",
+                "new",
+                &[root.join("old/x").display().to_string()]
+            )
+            .is_err()
+        );
+        assert!(
+            rename(&root, "missing", "new", &[])
+                .unwrap()
+                .contains("was not here")
+        );
+        let done = rename(&root, "old", "new", &[]).unwrap();
+        assert!(done.contains("moved") && !done.contains("failed"), "{done}");
+        let new = root.join("new");
+        assert!(!old.exists() && new.join(".git").is_dir());
+        let list = git(&new, &["worktree", "list", "--porcelain"]).unwrap();
+        assert!(list.contains("new/.claude/worktrees/fix"), "{list}");
+        assert!(!list.contains("prunable"), "every link repaired: {list}");
+        assert!(git(&new.join(".claude/worktrees/fix"), &["status"]).is_some());
+        assert!(
+            git(&outside, &["status"]).is_some(),
+            "the outside worktree finds its repository"
+        );
+        assert!(
+            rename(&root, "old", "new", &[])
+                .unwrap()
+                .contains("there already")
+        );
+        create(&root, "taken").unwrap();
+        assert!(
+            rename(&root, "new", "taken", &[])
+                .unwrap_err()
+                .contains("exists already")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -379,6 +379,11 @@ pub enum Cmd {
         workspace: String,
         name: String,
     },
+    /// These machines adopt `unit` once they report it waiting.
+    WantAdopt {
+        unit: String,
+        hosts: Vec<String>,
+    },
     /// Where a project lives: its unit and the machines of its workspace.
     ProjectPlaces {
         workspace: String,
@@ -840,6 +845,7 @@ impl Hub {
             worktree_waits: HashMap::new(),
             next_worktree_ask: 0,
             project_waits: HashMap::new(),
+            adopt_wanted: HashSet::new(),
             next_project_ask: 0,
             terminals: HashMap::new(),
             terminal_waits: HashMap::new(),
@@ -1361,6 +1367,9 @@ struct Core {
     /// by ask id: the machine asked and where the answer goes.
     worktree_waits: HashMap<String, (String, oneshot::Sender<Result<WorktreeReply, String>>)>,
     next_worktree_ask: u64,
+    /// Machines that adopt a unit as soon as they report it waiting for
+    /// that: a renamed project's new unit, seeded by another machine.
+    adopt_wanted: HashSet<(String, String)>,
     /// Project asks waiting for their machine's answer, by id.
     project_waits: HashMap<String, (String, oneshot::Sender<Result<ProjectReply, String>>)>,
     next_project_ask: u64,
@@ -1787,6 +1796,11 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 }
             }
             Cmd::ProjectGone { workspace, name } => core.forget_project_unit(&workspace, &name),
+            Cmd::WantAdopt { unit, hosts } => {
+                for host in hosts {
+                    core.adopt_wanted.insert((host, unit.clone()));
+                }
+            }
             Cmd::ProjectPlaces {
                 workspace,
                 name,
@@ -2361,6 +2375,17 @@ impl Core {
         units: Vec<UnitStatus>,
         full: bool,
     ) {
+        // NOTE: a renamed project's new unit is adopted where it waits for that
+        let adopt: Vec<String> = units
+            .iter()
+            .filter(|u| u.state == UnitState::Unadopted)
+            .filter(|u| self.adopt_wanted.remove(&(host.to_owned(), u.unit.clone())))
+            .map(|u| u.unit.clone())
+            .collect();
+        for unit in adopt {
+            info!("workspace: {host} adopts {unit}, a renamed project's");
+            self.tell(host, ToCollector::WorkspaceAdopt { unit: Some(unit) });
+        }
         let Some(ws) = &mut self.workspace else {
             return;
         };
@@ -3594,6 +3619,9 @@ impl Core {
             ProjectOp::Delete { force } => {
                 info!("{id}: deleting {workspace}/{name} on {host} (force: {force})");
             }
+            ProjectOp::Rename { ref to } => {
+                info!("{id}: renaming {workspace}/{name} to {to} on {host}")
+            }
             ProjectOp::Inspect => {}
         }
         self.project_waits
@@ -3634,6 +3662,43 @@ impl Core {
                 Ok(Err(e)) => return warn!("project removals of {host}: {e:#}"),
                 Err(_) => return,
             };
+            let at = host.clone();
+            let renames = match store
+                .exec(move |conn| removals::renames_of_host(conn, &at))
+                .await
+            {
+                Ok(Ok(renames)) => renames,
+                Ok(Err(e)) => return warn!("project renames of {host}: {e:#}"),
+                Err(_) => return,
+            };
+            for rename in renames {
+                let (reply, rx) = oneshot::channel();
+                let ask = Cmd::ProjectAsk {
+                    host: host.clone(),
+                    workspace: rename.workspace.clone(),
+                    name: rename.from.clone(),
+                    op: ProjectOp::Rename {
+                        to: rename.to.clone(),
+                    },
+                    reply,
+                };
+                if cmds.send(ask).await.is_err() {
+                    return;
+                }
+                let result = rx.await.unwrap_or_else(|_| Err("the hub stopped".into()));
+                let (h, r) = (host.clone(), rename.clone());
+                let settled = store
+                    .exec(move |conn| removals::renamed(conn, &r, &h, result.err(), now_ms()))
+                    .await;
+                if let Ok(Ok(true)) = settled {
+                    let _ = cmds
+                        .send(Cmd::ProjectGone {
+                            workspace: rename.workspace,
+                            name: rename.from,
+                        })
+                        .await;
+                }
+            }
             for removal in pending {
                 let (reply, rx) = oneshot::channel();
                 let ask = Cmd::ProjectAsk {
@@ -6519,6 +6584,48 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(left, 0, "the machine deleted it: nothing waits any more");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_renamed_projects_unit_is_adopted_where_it_waits() {
+        let (hub, mut rx, dir) = hub_on_navi("adopt").await;
+        let unit = |state| UnitStatus {
+            unit: "w/new".into(),
+            kind: UnitKind::Git,
+            state,
+            detail: None,
+            snapshot: None,
+            files: 0,
+            last_pass: None,
+            failing_since: None,
+            conflicts: Vec::new(),
+            held: None,
+            diverged: Vec::new(),
+            ignored: Vec::new(),
+        };
+        let report = |state| Cmd::WorkspaceReport {
+            host: "navi".into(),
+            status: WorkspaceStatus::default(),
+            units: vec![unit(state)],
+            full: false,
+        };
+        hub.send(Cmd::WantAdopt {
+            unit: "w/new".into(),
+            hosts: vec!["navi".into()],
+        })
+        .await
+        .unwrap();
+        hub.send(report(UnitState::Seeding)).await.unwrap();
+        hub.send(report(UnitState::Unadopted)).await.unwrap();
+        let adopt = next(&mut rx, |m| matches!(m, ToCollector::WorkspaceAdopt { .. })).await;
+        assert!(matches!(adopt, ToCollector::WorkspaceAdopt { unit: Some(ref u) } if u == "w/new"));
+        // NOTE: once: a later report asks nothing more
+        hub.send(report(UnitState::Unadopted)).await.unwrap();
+        hub.snapshot().await.unwrap();
+        while let Ok(m) = rx.try_recv() {
+            assert!(!matches!(m, ToCollector::WorkspaceAdopt { .. }), "{m:?}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

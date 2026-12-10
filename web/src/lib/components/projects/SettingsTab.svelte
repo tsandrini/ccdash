@@ -12,6 +12,7 @@
 	import SharedSetting from '#lib/components/settings/kit/SharedSetting.svelte';
 	import SettingRow from '#lib/components/settings/kit/SettingRow.svelte';
 	import RemoveProjectDialog from './RemoveProjectDialog.svelte';
+	import RenameProjectDialog from './RenameProjectDialog.svelte';
 	import { live } from '#lib/live/store.svelte.js';
 	import { privacy } from '#lib/private.svelte.js';
 	import { SettingsOfPlace } from '#lib/settings.svelte.js';
@@ -22,6 +23,7 @@
 	/** Asking before a project goes out of this device's sight. */
 	let confirming = $state(false);
 	let removing = $state(false);
+	let renaming = $state(false);
 	let making = $state(false);
 
 	/** The private switch: a device that does not show private projects
@@ -105,6 +107,19 @@
 	</SettingsGroup>
 
 	{#if project}
+		<SettingsGroup id="place-project" title="The project">
+			<SettingRow
+				id="project.rename"
+				label="Name"
+				help="Renaming moves its directory on every machine and everything ccdash keeps under its name."
+			>
+				<span class="flex items-center gap-2">
+					<span class="font-mono text-sm">{project}</span>
+					<Button variant="outline" size="sm" onclick={() => (renaming = true)}>Rename…</Button>
+				</span>
+			</SettingRow>
+		</SettingsGroup>
+		<RenameProjectDialog bind:open={renaming} {ws} {project} />
 		<SettingsGroup id="place-danger" title="Danger zone">
 			<SettingRow
 				id="project.remove"

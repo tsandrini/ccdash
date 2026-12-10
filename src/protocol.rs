@@ -35,6 +35,7 @@ use crate::{
 /// envelopes and launches; `Purge` down).
 /// 27: a project's directory made, looked at and deleted for the panel
 /// (`ProjectAsk` down, `ProjectAnswer` up).
+/// 28: a project's directory renamed (`ProjectOp::Rename`).
 /// 23: a worktree's removal travels (`UnitState::Removed` and `::Kept` in
 /// `Workspace`, `WorkspaceSetup.removed`).
 /// 22: worktrees as units of the workspace sync (`UnitKind::Worktree` in
@@ -71,7 +72,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 27;
+pub const VERSION: u32 = 28;
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]

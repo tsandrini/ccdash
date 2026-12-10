@@ -3,6 +3,7 @@
 import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } from './client';
 import type {
 	NewProject,
+	Renamed,
 	RemovalView,
 	RemoveProject,
 	Removed,
@@ -498,3 +499,9 @@ export async function projectArchive(
 	);
 	return res.blob();
 }
+
+export const renameProject = (workspace: string, name: string, to: string) =>
+	postJson<Renamed>(
+		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/rename`,
+		{ to }
+	);

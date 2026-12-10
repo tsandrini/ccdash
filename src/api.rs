@@ -56,6 +56,8 @@ mod tests {
         crate::hub::manage::RemovalView::export_all(&cfg).unwrap();
         crate::hub::manage::RemoveProject::export_all(&cfg).unwrap();
         crate::hub::manage::Removed::export_all(&cfg).unwrap();
+        crate::hub::manage::RenameProject::export_all(&cfg).unwrap();
+        crate::hub::manage::Renamed::export_all(&cfg).unwrap();
         crate::projects::ProjectOp::export_all(&cfg).unwrap();
         crate::hub::http::PrivateShow::export_all(&cfg).unwrap();
         crate::hub::http::Reveal::export_all(&cfg).unwrap();

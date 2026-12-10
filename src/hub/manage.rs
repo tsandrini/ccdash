@@ -38,6 +38,7 @@ pub fn api() -> Router<App> {
         .route("/manage/projects", post(create))
         .route("/manage/projects/{workspace}/{name}", get(removal))
         .route("/manage/projects/{workspace}/{name}/remove", post(remove))
+        .route("/manage/projects/{workspace}/{name}/rename", post(rename))
         .route("/manage/projects/{workspace}/{name}/bundle", get(bundle))
         .route("/manage/projects/{workspace}/{name}/notes", get(notes_zip))
 }
@@ -651,4 +652,199 @@ async fn notes_zip(
         zip,
     )
         .into_response())
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RenameProject {
+    to: String,
+}
+
+/// What a rename did.
+#[derive(Debug, Default, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Renamed {
+    /// Per machine, what it did with its directory.
+    directories: Vec<(String, String)>,
+    /// Machines that still have to move theirs.
+    pending: Vec<String>,
+    notes: usize,
+    /// The workspace sync's unit, old and new: the new one is carried anew
+    /// and adopted by the machines that did not seed it.
+    units: Option<(String, String)>,
+}
+
+/// Renames a project: its directory on every machine (an offline one when
+/// it comes back, worktrees repaired), the workspace sync's unit (the old
+/// one stops travelling and is forgotten once every machine moved; the new
+/// one is seeded by one machine and adopted by the others), and what the
+/// hub keeps under its name: notes, settings, sessions. Refused while a
+/// session works in it, or a machine cannot move it.
+async fn rename(
+    State(app): State<App>,
+    seen: Seen,
+    Path((workspace, name)): Path<(String, String)>,
+    Json(body): Json<RenameProject>,
+) -> Result<Json<Renamed>, ApiError> {
+    checked(&app, &seen, &workspace, &name)?;
+    let to = body.to.trim().to_owned();
+    projects::dir_of(std::path::Path::new("/"), &to)
+        .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    if to == name {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "that is its name already",
+        ));
+    }
+    let target = app.hub.project_places(&workspace, &to).await?;
+    let (ws, t) = (workspace.clone(), to.clone());
+    let noted = app
+        .store
+        .exec(move |conn| -> anyhow::Result<bool> {
+            let settings: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM settings WHERE scope = 'project' AND scope_id = ?1)",
+                [format!("{ws}/{t}")],
+                |r| r.get(0),
+            )?;
+            Ok(settings || knowledge::has_project(conn, &ws, &t)?)
+        })
+        .await??;
+    if noted || target.hosts.iter().any(|h| h.has_dir == Some(true)) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{workspace} has a project {to} already"),
+        ));
+    }
+    let live = live_sessions(&app, &workspace, &name).await?;
+    if !live.is_empty() {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{} session(s) work in {name}: stop them first", live.len()),
+        ));
+    }
+    let places = app.hub.project_places(&workspace, &name).await?;
+    // NOTE: every connected machine is looked at before any moves
+    let mut holders = Vec::new();
+    for h in places.hosts.iter().filter(|h| h.connected) {
+        match app
+            .hub
+            .project_ask(&h.host, &workspace, &name, ProjectOp::Inspect)
+            .await?
+        {
+            Ok(ProjectReply::Facts(facts)) if facts.sessions > 0 => {
+                return Err(refuse(
+                    StatusCode::CONFLICT,
+                    format!("{}: {} session(s) work in it", h.host, facts.sessions),
+                ));
+            }
+            Ok(ProjectReply::Facts(facts)) if facts.exists => holders.push(h.host.clone()),
+            Ok(_) => {}
+            Err(why) => return Err(refuse(StatusCode::CONFLICT, format!("{}: {why}", h.host))),
+        }
+    }
+    let mut out = Renamed::default();
+    if let (Some(old), Some(new)) = (&places.unit, &target.unit) {
+        hand_over(&app, old, new).await?;
+        let hosts: Vec<String> = places.hosts.iter().map(|h| h.host.clone()).collect();
+        app.hub
+            .send(Cmd::WantAdopt {
+                unit: new.clone(),
+                hosts,
+            })
+            .await?;
+        out.units = Some((old.clone(), new.clone()));
+    }
+    let moving = removals::Rename {
+        workspace: workspace.clone(),
+        from: name.clone(),
+        to: to.clone(),
+    };
+    for h in &places.hosts {
+        let answer = if holders.contains(&h.host) {
+            app.hub
+                .project_ask(
+                    &h.host,
+                    &workspace,
+                    &name,
+                    ProjectOp::Rename { to: to.clone() },
+                )
+                .await?
+        } else if h.connected {
+            continue;
+        } else {
+            Err("not connected".into())
+        };
+        match answer {
+            Ok(done) => out.directories.push((h.host.clone(), said(done))),
+            Err(why) => {
+                let refusal = h.connected.then_some(why);
+                let (m, host) = (moving.clone(), h.host.clone());
+                app.store
+                    .exec(move |conn| -> anyhow::Result<()> {
+                        removals::add_rename(conn, &m, &host, now_ms())?;
+                        if refusal.is_some() {
+                            removals::renamed(conn, &m, &host, refusal, now_ms())?;
+                        }
+                        Ok(())
+                    })
+                    .await??;
+                out.pending.push(h.host.clone());
+            }
+        }
+    }
+    let (ws, from, t) = (workspace.clone(), name.clone(), to.clone());
+    out.notes = app
+        .store
+        .exec(move |conn| removals::relabel(conn, &ws, &from, &t, now_ms()))
+        .await??;
+    app.hub.settings_changed().await?;
+    app.hub
+        .send(Cmd::NotesResync {
+            workspace: Some(workspace.clone()),
+        })
+        .await?;
+    if out.pending.is_empty() && places.unit.is_some() {
+        app.hub
+            .send(Cmd::ProjectGone {
+                workspace: workspace.clone(),
+                name: name.clone(),
+            })
+            .await?;
+    }
+    info!(
+        "project {workspace}/{name} renamed to {to}: directories {:?}, pending {:?}",
+        out.directories, out.pending
+    );
+    Ok(Json(out))
+}
+
+/// The workspace sync during a rename: the new unit takes the old one's
+/// overrides and is included whatever its size; the old one stops
+/// travelling (it is forgotten once every machine moved).
+async fn hand_over(app: &App, old: &str, new: &str) -> Result<(), ApiError> {
+    let (old, new) = (old.to_owned(), new.to_owned());
+    app.store
+        .exec(move |conn| -> anyhow::Result<Result<(), String>> {
+            let (config, _) = wshub::load_config(conn)?;
+            let mut carried = config.units.get(&old).cloned().unwrap_or_default();
+            carried.include = Some(true);
+            let now = now_ms();
+            let carry = wshub::UnitOp {
+                op: "override".into(),
+                value: Some(carried),
+            };
+            if let Err(e) = wshub::unit_op(conn, &new, &carry, now)? {
+                return Ok(Err(e));
+            }
+            let stop = wshub::UnitOp {
+                op: "exclude".into(),
+                value: None,
+            };
+            Ok(wshub::unit_op(conn, &old, &stop, now)?.map(|_| ()))
+        })
+        .await??
+        .map_err(|e| refuse(StatusCode::CONFLICT, e))?;
+    app.hub.send(Cmd::WorkspaceSetupChanged).await?;
+    Ok(())
 }

@@ -1669,7 +1669,7 @@ export type ProjectNotes = { "action": "archive" } | { "action": "move", to: str
 /**
  * What the hub asks a machine to do with a project's directory.
  */
-export type ProjectOp = { "op": "create" } | { "op": "inspect" } | { "op": "delete", force: boolean, };
+export type ProjectOp = { "op": "create" } | { "op": "inspect" } | { "op": "delete", force: boolean, } | { "op": "rename", to: string, };
 
 export type ProjectUse = { cwd: string, sessions: number, working_ms: number, permission_ms: number, 
 /**
@@ -1791,6 +1791,26 @@ directories: Array<[string, string]>,
 pending: Array<string>, notes: number, };
 
 export type Rename = { title: string, };
+
+export type RenameProject = { to: string, };
+
+/**
+ * What a rename did.
+ */
+export type Renamed = { 
+/**
+ * Per machine, what it did with its directory.
+ */
+directories: Array<[string, string]>, 
+/**
+ * Machines that still have to move theirs.
+ */
+pending: Array<string>, notes: number, 
+/**
+ * The workspace sync's unit, old and new: the new one is carried anew
+ * and adopted by the machines that did not seed it.
+ */
+units: [string, string] | null, };
 
 export type Reply = { text: string, };
 

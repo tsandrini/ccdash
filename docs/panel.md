@@ -280,6 +280,19 @@ name:
 
 The project's settings go with it, and its sessions' history stays.
 
+**Renaming a project** (Settings › The project › **Rename…**) moves its
+directory on every machine (an offline one when it comes back) and repairs
+git's links to its worktrees, inside it or elsewhere. Its notes, settings
+(Private too) and sessions move with it, and the hub remembers the old
+name, so Sessions › Past shows its old sessions under the new one. Nothing
+moves while a session works in it.
+
+With the workspace sync, the old name stops travelling. The new name is
+carried anew: one machine seeds it and the others adopt it by themselves.
+The old name's copy on the hub is forgotten once every machine has moved.
+Claude Code's own transcripts keep the old directory: `claude --resume`
+lists them from there.
+
 **Search** is one thing everywhere: the box on Projects and `Ctrl K`, from any
 page. It looks through every note's title, summary and body by word prefix,
 ranked across workspaces (those in the scope), with the matching text shown.

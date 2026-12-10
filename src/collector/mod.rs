@@ -1249,6 +1249,9 @@ impl Actor {
                 ProjectOp::Delete { force } => {
                     projects::delete(&root, &name, &live, force).map(|d| (None, Some(d)))
                 }
+                ProjectOp::Rename { to } => {
+                    projects::rename(&root, &name, &to, &live).map(|d| (None, Some(d)))
+                }
             })
             .await
             .unwrap_or_else(|e| Err(format!("the machine's task failed: {e}")));

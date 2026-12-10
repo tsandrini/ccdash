@@ -255,11 +255,31 @@ fn place(
     workspaces: &Workspaces,
     cwd: &str,
     label: Option<String>,
+    aliases: &Aliases,
 ) -> (Option<String>, Option<String>) {
     match workspaces.locate(cwd) {
-        Some((ws, dir)) => (Some(ws), label.or(dir)),
+        Some((ws, dir)) => {
+            // NOTE: a renamed project's old sessions are placed by their old directory
+            let project = label
+                .or(dir)
+                .map(|p| aliases.get(&(ws.clone(), p.clone())).cloned().unwrap_or(p));
+            (Some(ws), project)
+        }
         None => (None, None),
     }
+}
+
+/// Renamed projects: `(workspace, old name)` → the name now.
+type Aliases = HashMap<(String, String), String>;
+
+/// The store's renamed projects; none where the store has no such table.
+fn aliases(conn: &Connection) -> Aliases {
+    conn.prepare_cached("SELECT workspace, old, new FROM store.project_aliases")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()
+        })
+        .unwrap_or_default()
 }
 
 fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
@@ -286,6 +306,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             r.get::<_, Option<String>>(10)?,
         ))
     })?;
+    let aliases = aliases(conn);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for row in rows {
@@ -300,7 +321,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
         if hosts.is_empty() {
             hosts.extend(host);
         }
-        let (workspace, project) = place(workspaces, &cwd, label);
+        let (workspace, project) = place(workspaces, &cwd, label, &aliases);
         let key = key_of(workspace.as_deref(), project.as_deref());
         out.push(Light {
             n,
@@ -624,6 +645,7 @@ fn session(
     open: &HashSet<String>,
     n: i64,
 ) -> Result<Option<PastSession>> {
+    let aliases = aliases(conn);
     Ok(conn
         .prepare_cached(&format!("{SESSION} WHERE c.n = ?1"))?
         .query_row([n], |r| {
@@ -639,7 +661,7 @@ fn session(
             if hosts.is_empty() && !host.is_empty() {
                 hosts.push(host.clone());
             }
-            let (workspace, project) = place(workspaces, &cwd, r.get(27)?);
+            let (workspace, project) = place(workspaces, &cwd, r.get(27)?, &aliases);
             let card = |i: usize| -> rusqlite::Result<Option<String>> {
                 Ok(r.get::<_, Option<String>>(i)?
                     .map(|t| truncate(&t, CARD_TEXT)))
