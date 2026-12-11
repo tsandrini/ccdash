@@ -203,19 +203,40 @@ pub fn inspect(root: &Path, name: &str, live: &[String]) -> Result<ProjectFacts,
     facts.branch = git(&dir, &["symbolic-ref", "--short", "-q", "HEAD"])
         .map(|b| b.trim().to_owned())
         .filter(|b| !b.is_empty());
-    if let Some(list) = git(&dir, &["worktree", "list", "--porcelain"]) {
-        let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        facts.outside_worktrees = list
-            .lines()
-            .filter_map(|l| l.strip_prefix("worktree "))
-            .filter(|p| {
-                let p = Path::new(p);
-                !p.starts_with(&real) && !p.starts_with(&dir)
-            })
-            .map(str::to_owned)
-            .collect();
-    }
+    let real = real_path(&dir);
+    facts.outside_worktrees = linked_worktrees(&dir)
+        .into_iter()
+        .filter(|(_, at)| !at.starts_with(&real))
+        .map(|(raw, _)| raw)
+        .collect();
     Ok(facts)
+}
+
+/// `path` resolved on disk (links, Windows' short names), as itself when
+/// it cannot be.
+fn real_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The worktrees git lists after the repository's own (always the first):
+/// each as git wrote it and resolved on disk. Git writes `C:/…` on
+/// Windows where the directory may be known as `C:\…\RUNNER~1\…`, so
+/// only the resolved paths are compared.
+fn linked_worktrees(dir: &Path) -> Vec<(String, PathBuf)> {
+    let list = git(dir, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    listed_worktrees(&list)
+        .into_iter()
+        .map(|raw| (raw.to_owned(), real_path(Path::new(raw))))
+        .collect()
+}
+
+/// The worktree paths of `git worktree list --porcelain`, the repository's
+/// own (the first) left out.
+fn listed_worktrees(list: &str) -> Vec<&str> {
+    list.lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .skip(1)
+        .collect()
 }
 
 /// Bytes and files under `dir`, links not followed.
@@ -299,18 +320,14 @@ pub fn rename(root: &Path, name: &str, to: &str, live: &[String]) -> Result<Stri
         return Err(format!("{} exists already", dest.display()));
     }
     // NOTE: where git keeps the worktrees now; those inside move with the directory
+    // NOTE: git gets its own paths back, never Windows' `\\?\` resolved form
     let linked: Vec<PathBuf> = if facts.git {
-        let real = fs::canonicalize(&from).unwrap_or_else(|_| from.clone());
-        git(&from, &["worktree", "list", "--porcelain"])
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| l.strip_prefix("worktree "))
-            .map(PathBuf::from)
-            .filter(|p| *p != real && *p != from)
-            .map(|p| {
-                p.strip_prefix(&real)
-                    .or_else(|_| p.strip_prefix(&from))
-                    .map_or_else(|_| p.clone(), |rest| dest.join(rest))
+        let real = real_path(&from);
+        linked_worktrees(&from)
+            .into_iter()
+            .map(|(raw, at)| {
+                at.strip_prefix(&real)
+                    .map_or_else(|_| PathBuf::from(&raw), |rest| dest.join(rest))
             })
             .collect()
     } else {
@@ -343,6 +360,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_repositorys_own_checkout_is_never_a_linked_worktree() {
+        // NOTE: as git for Windows writes it, whatever the directory is called here
+        let list = "worktree C:/Users/runneradmin/AppData/Local/Temp/p\nHEAD abc\nbranch refs/heads/main\n\n\
+            worktree C:/Users/runneradmin/AppData/Local/Temp/p/.claude/worktrees/fix\nHEAD abc\n";
+        assert_eq!(
+            listed_worktrees(list),
+            ["C:/Users/runneradmin/AppData/Local/Temp/p/.claude/worktrees/fix"]
+        );
+        assert!(listed_worktrees("").is_empty());
     }
 
     #[test]
