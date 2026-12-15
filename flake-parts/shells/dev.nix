@@ -13,6 +13,7 @@
   gh,
   markdownlint-cli,
   typos,
+  just,
   cargo,
   rustc,
   clippy,
@@ -48,6 +49,7 @@ mkShell {
       # -- BASE LANG UTILS --
       markdownlint-cli # Command line interface for MarkdownLint
       typos # Source code spell checker
+      just # the checks by tier: `just --list`
 
       # -- (YOUR) EXTRA PKGS --
       cargo

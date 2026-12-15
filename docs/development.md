@@ -29,8 +29,8 @@ Node and npm are in the devshell.
 ```sh
 cd web && npm ci
 npm run dev                   # Vite on :5173; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
-npm run check && npm run lint
-npm test                      # web/tests: Node's own runner, for helpers that import nothing
+just web                      # npm run check, npm run lint, npm test (web/tests: Node's own runner,
+                              # for helpers that import nothing)
 npm run build                 # → web/build, what a `cargo run` hub serves
 ```
 
@@ -41,7 +41,7 @@ npm run build                 # → web/build, what a `cargo run` hub serves
   served without a restart.
 - The API's TypeScript types (`web/src/lib/api/types.ts`) are generated
   from the Rust models: `cargo test api` fails while the file is stale,
-  `CCDASH_UPDATE_TYPES=1 cargo test api` rewrites it.
+  `just types` rewrites it.
 - After a change to `web/package-lock.json`, put the hash that
   `prefetch-npm-deps web/package-lock.json` prints into
   `flake-parts/pkgs/ccdash-web.nix`.
@@ -73,7 +73,7 @@ What is decided once and then the same everywhere:
   setting** unless it makes no sense on another device (then it is in
   `prefs`, in the browser). A shared setting is one entry in
   `src/settings/defs.rs` (key, kind, default, the words for it);
-  `CCDASH_UPDATE_TYPES=1 cargo test api` hands it to the panel
+  `just types` hands it to the panel
   (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
   draws it. The panel reads it with `shared.get(key)`.
 - **Settings are drawn with the kit** (`components/settings/kit/`): a
@@ -145,11 +145,39 @@ CCDASH_HUB=https://ccdash.example.org npm run dev    # the hub's public URL
 
 ## 3. Checks
 
+One command per tier, from the [justfile](https://github.com/tsandrini/ccdash/blob/main/justfile)
+(`just` is in the dev shell; `just --list` names them):
+
 ```sh
-cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
-cd web && npm run check && npm run lint && npm test
-nix flake check     # also runs the pre-commit hooks (editorconfig, markdownlint, typos, …),
-                    # `cargo test`, clippy and the VM tests
+just warm            # a new checkout's first build, test binary, clippy pass and `npm ci`
+just check           # clippy with warnings as errors, then `cargo fmt --check`
+just test hub::core  # `cargo test` with a filter; all 430 tests without one
+just web             # the panel: svelte-check, prettier, eslint, the node tests
+just types           # the API's TypeScript types written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
+just verify          # all of `nix flake check`
+```
+
+| Command       | Takes                                                    | Run it                                                                          |
+| ------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `just warm`   | 95 s in a new checkout (36 + 35 + 23 s), then nothing    | once, in the background, before the first change                                |
+| `just check`  | 5 s after a change                                       | while working on Rust                                                           |
+| `just test`   | 8 s after a change with a filter, 6 s more for all tests | while working, with the filter of the area changed; all tests before a review   |
+| `just web`    | 30 s                                                     | while working on the panel                                                      |
+| `just verify` | 2 to 3 minutes                                           | when a feature is finished; earlier only for the protocol, the schema, a module |
+
+- `just check` is clippy alone: `cargo check` and clippy keep caches of
+  their own, so running both type-checks the crate twice.
+- `just verify` is `nix flake check`: `cargo test` and clippy in the
+  sandbox, the panel's lint without a `node_modules`, the pre-commit hooks
+  (editorconfig, markdownlint, typos, …) and the VM test of the built
+  package. A flake sees only the files git knows, so it refuses to start
+  while there are files git does not know (`git add -N <file>`).
+- `just web` runs `npm ci` first when `web/node_modules` is missing or
+  older than the lock file.
+
+What the tiers leave out, for when one of them is wanted alone:
+
+```sh
 nix build .#ccdash .#ccdash-web .#ccdash-aarch64-linux
 nix build .#checks.x86_64-linux.ccdash-test -L       # `cargo test` in the sandbox
 nix build .#checks.x86_64-linux.vm-single-node -L    # one VM test, with its log
@@ -195,9 +223,6 @@ would set them up, a stand-in `claude` answering the collector:
 report, the panel, the plugin, the knowledge tools in and outside a
 workspace, and a hub restart. They need KVM; home-manager is a flake input
 for them only.
-
-`nix flake check` sees only files git knows; check a fresh clone or a copy
-before pushing new files.
 
 **Windows.** None of the above builds the `cfg(windows)` half of the crate
 ([a Windows workstation](windows.md)). The `windows` workflow

@@ -266,8 +266,8 @@ direnv allow                                     # or: nix develop
 cargo run -- hub --config hub.toml
 cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:7837/collect"
 cd web && npm ci && npm run dev                  # the panel on :5173
-cargo test && cargo clippy --all-targets
-nix flake check
+just check && just test && just web             # clippy and fmt, the tests, the panel's lint
+just verify                                      # all of `nix flake check`
 ```
 
 More (generated API types, the panel's npm hash, a second collector next to
