@@ -159,6 +159,26 @@ The terminal's tests (`cargo test terminal::`) run a tmux server of their
 own on a socket named after the test; the dev shell and the sandboxed
 check bring tmux.
 
+**Dev builds.** Two settings keep the edit-build-test round short; neither
+reaches the Nix packages, the Pi's cross build or Windows releases, which
+build with the release profile and their own linker:
+
+- `Cargo.toml` gives the dev and test profiles `debug = "line-tables-only"`
+  and no debug info for the dependencies. Backtraces keep their file and
+  line; a debugger shows no variables. For a debugging session:
+  `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+- The dev shell links with [mold](https://github.com/rui314/mold) on Linux,
+  through `CARGO_TARGET_<host triple>_RUSTFLAGS`, so a `--target` build for
+  another platform is not touched. A `RUSTFLAGS` of your own replaces it,
+  and `cargo` outside the dev shell links with the system's linker.
+
+Every checkout and worktree keeps a `target/` of its own (about 2 GB after
+a build and a test build). Do not point several of them at one
+`CARGO_TARGET_DIR`: cargo names the crate's artifacts by its path inside
+the workspace, not by where the workspace is, so a build in one worktree
+passes as up to date in the other, and `cargo run` there starts the first
+one's code.
+
 The Rust package is built in layers ([crane](https://crane.dev)): the
 dependencies are a derivation of their own that only `Cargo.toml` and
 `Cargo.lock` change, and `ccdash` compiles the crate on top of it. The
