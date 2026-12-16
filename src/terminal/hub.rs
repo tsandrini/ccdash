@@ -26,7 +26,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use futures_util::{SinkExt, StreamExt};
@@ -46,7 +46,9 @@ use crate::{
         collect::Tokens,
         core::Hub,
         http::{ApiError, App, Auth, Seen},
+        routes::Routes,
     },
+    permissions::Permission,
     util::{self, now_ms},
 };
 
@@ -502,13 +504,15 @@ async fn rename(
     Ok(Json(json!({ "renamed": id })))
 }
 
-/// The API's routes, behind its token check.
-pub fn api() -> Router<App> {
-    Router::new()
-        .route("/terminals", get(list).post(open))
-        .route("/terminals/{id}", axum::routing::delete(kill))
-        .route("/terminals/{id}/ticket", post(attach))
-        .route("/terminals/{id}/title", post(rename))
+/// The API's routes, behind its token check. A ticket is handed out to
+/// who may use the shells, and is all its socket asks for.
+pub(crate) fn api() -> Routes {
+    Routes::new()
+        .get("/terminals", Permission::ShellsRead, list)
+        .post("/terminals", Permission::ShellsUse, open)
+        .delete("/terminals/{id}", Permission::ShellsUse, kill)
+        .post("/terminals/{id}/ticket", Permission::ShellsUse, attach)
+        .post("/terminals/{id}/title", Permission::ShellsUse, rename)
 }
 
 #[cfg(test)]

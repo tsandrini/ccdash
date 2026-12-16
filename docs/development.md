@@ -21,6 +21,12 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
 - For trying a change end to end, [the rig](#5-the-rig) starts both with
   the built panel in one command (`just rig up`) and plays hook payloads
   into them.
+- A route under `/api/v1` is added through `Routes` (`src/hub/routes.rs`)
+  with the permission a token needs for it
+  ([security](security.md#3-what-a-token-may-do)); there is no way to add
+  one without. A new permission is a line in `src/permissions.rs`, and
+  `just types` hands the list to the panel. The tests walk every route
+  with a read-only key and an owner's (`just test permission`).
 
 ## 2. The panel
 
@@ -30,6 +36,7 @@ Node and npm are in the devshell.
 ```sh
 cd web && npm ci
 npm run dev                   # Vite on :5173; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
+just panel-live <hub>         # the same against a hub in use, signed in with a key: "On real data" below
 just web                      # svelte-check, prettier, eslint, npm test (web/tests: Node's own runner,
                               # for helpers that import nothing)
 npm run build                 # → web/build, what a `cargo run` hub serves
@@ -41,8 +48,9 @@ npm run build                 # → web/build, what a `cargo run` hub serves
   every route. It reads the files on every request, so a new build is
   served without a restart.
 - The API's TypeScript types (`web/src/lib/api/types.ts`) are generated
-  from the Rust models: `cargo test api` fails while the file is stale,
-  `just types` rewrites it.
+  from the Rust models, and so is the list of permissions and presets
+  (`web/src/lib/api/permissions.json`): `cargo test api` fails while a
+  file is stale, `just types` rewrites them.
 - After a change to `web/package-lock.json`, put the hash that
   `prefetch-npm-deps web/package-lock.json` prints into
   `flake-parts/pkgs/ccdash-web.nix`.
@@ -127,22 +135,54 @@ What is decided once and then the same everywhere:
 
 ### On real data
 
-`npm run dev` works against a hub that is in use, so a change shows on
+The dev server works against a hub that is in use, so a change shows on
 real sessions a second after it is saved, with nothing deployed:
 
 ```sh
-CCDASH_HUB=https://ccdash.example.org npm run dev    # the hub's public URL
+just panel-live https://ccdash.example.org    # the hub's public URL (or CCDASH_HUB), the key from CCDASH_KEY
+just panel-live                               # both from the environment; 127.0.0.1:7837 without a hub
+just panel-live <hub> -- --port 5180          # what follows `--` goes to Vite
 ```
 
-- Open <http://localhost:5173>. The dev origin keeps a token of its own:
-  mint a link under Settings › Devices in the real panel and paste it into
-  the sign-in dialog (or open `http://localhost:5173/#token=…`).
-- Everything goes through Vite's proxy with the token the browser sends:
-  the API, the live stream, the view links of reports and attachments.
-  The dev server itself holds no credentials.
-- The buttons are real: Stop stops a session, Remove removes a worktree.
-- From another device: `npm run dev -- --host` listens on every address
-  (reach it by the machine's IP address; open port 5173 in its firewall).
+Open <http://localhost:5173>. Everything goes through Vite's proxy: the
+API, the live stream, the view links of reports and attachments.
+
+- **With a key** the panel comes up signed in, with no dialog. Make one
+  in the real panel (Settings › Devices › Make a key; read-only is enough
+  to look at a change), keep it in a file only you read, and give it as
+  `CCDASH_KEY`:
+
+  ```sh
+  CCDASH_KEY=$(cat ~/.config/ccdash/dev-key) just panel-live https://ccdash.example.org
+  ```
+
+  It can be the second argument too (`just panel-live <hub> <key>`), where
+  the shell's history and the process list then have it.
+
+- **The key stays in the dev server's process.** The proxy puts it on a
+  request to `/api`, in the place of whatever token the browser sent,
+  only when this machine itself asked: the peer is loopback, the address
+  asked for is `localhost` or a loopback one, no proxy passed the request
+  on, and no other site's page made it (`web/src/lib/dev-key.ts`, with
+  its tests). It is never printed, never part of an address and never
+  sent to the browser, whose storage stays empty. Whoever else has an
+  account on this machine reaches the dev server on loopback too, and so
+  acts with the key: on a shared machine give it a read-only one.
+- **From another device** (`just panel-live <hub> -- --host` listens on
+  every address; reach it by the machine's IP address, port 5173 open in
+  its firewall) nothing is added: that browser signs in with a token of
+  its own, as below.
+- **Without a key** it is `CCDASH_HUB=… npm run dev`: the dev origin
+  keeps a token of its own. Mint a link under Settings › Devices in the
+  real panel and paste it into the sign-in dialog (or open
+  `http://localhost:5173/#token=…`).
+- The dev server says at its start whom the key signs in as, that the hub
+  refused it, that the hub is from before there were keys (older than
+  this panel), or that no hub answers. With a refused key the panel says
+  so where the sign-in dialog would be; with no hub it keeps reconnecting.
+- The buttons are real as far as the key goes: with an owner's, Stop
+  stops a session and Remove removes a worktree; with a read-only one
+  they answer "this key may not do that: missing sessions:stop".
 
 ## 3. Checks
 
@@ -152,9 +192,9 @@ One command per tier, from the [justfile](https://github.com/tsandrini/ccdash/bl
 ```sh
 just warm            # a new checkout's first build, test binary, clippy pass and `npm ci`
 just check           # clippy with warnings as errors, then `cargo fmt --check`
-just test hub::core  # `cargo test` with a filter; all 430 tests without one
+just test hub::core  # `cargo test` with a filter; all 445 tests without one
 just web             # the panel: svelte-check, prettier, eslint, the node tests
-just types           # the API's TypeScript types written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
+just types           # the API's TypeScript types and lists written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
 just verify          # all of `nix flake check`
 just rig up          # a hub, a collector and the built panel to try the change on: §5
 ```

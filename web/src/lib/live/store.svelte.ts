@@ -2,7 +2,7 @@
 // (sessions, hosts, limits, note changes), reconnecting with backoff and
 // restarting a stream that went quiet. Pages derive their views from it.
 
-import { browser } from '$app/env';
+import { browser, dev } from '$app/env';
 import { SvelteMap } from 'svelte/reactivity';
 import { Unauthorized, api, getJson, token } from '../api/client';
 import type {
@@ -108,7 +108,8 @@ class Live {
 		document.addEventListener('visibilitychange', () => {
 			if (document.visibilityState === 'visible') this.reconnectIfStale();
 		});
-		if (!token()) {
+		// NOTE: the dev server may hold a key and sign this machine's requests (`just panel-live`)
+		if (!token() && !dev) {
 			this.needToken = true;
 			this.setConn('offline', 'token needed');
 			return;

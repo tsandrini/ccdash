@@ -46,7 +46,7 @@ web: _node-modules
   done
   exit $failed
 
-# Write the API's TypeScript types and the settings' definitions anew from the Rust models
+# Write the API's TypeScript types, the settings' definitions and the permissions' catalogue anew from the Rust models
 types:
   CCDASH_UPDATE_TYPES=1 cargo test api
 
@@ -77,6 +77,32 @@ _all-files-known:
     printf 'git does not know these files, so `nix flake check` would not see them (git add -N):\n%s\n' "$new" >&2
     exit 1
   fi
+
+# The panel's dev server against a hub, signed in on this machine with a key that stays in the server's process: [HUB [KEY]], else CCDASH_HUB and CCDASH_KEY; more after `--` goes to Vite
+[positional-arguments]
+panel-live *args: _node-modules
+  #!/usr/bin/env bash
+  set -euo pipefail
+  # NOTE: the key goes on in the environment only: never echoed, never an argument of what is started here
+  named=()
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+    named+=("$1")
+    shift
+  done
+  [ $# -eq 0 ] || shift
+  if [ ${#named[@]} -gt 2 ]; then
+    echo "panel-live: [HUB [KEY]] [-- VITE ARGUMENTS]" >&2
+    exit 2
+  fi
+  [ ${#named[@]} -lt 1 ] || export CCDASH_HUB=${named[0]}
+  [ ${#named[@]} -lt 2 ] || export CCDASH_KEY=${named[1]}
+  if [ -n "${CCDASH_KEY:-}" ]; then
+    echo "panel-live: ${CCDASH_HUB:-http://127.0.0.1:7837}, this machine's requests signed with the key"
+  else
+    echo "panel-live: ${CCDASH_HUB:-http://127.0.0.1:7837}, no key: sign in with a token of this browser's own"
+  fi
+  cd web
+  exec npm run dev -- "$@"
 
 # The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, emit [SCENARIO], shot [ROUTE…]
 [positional-arguments]

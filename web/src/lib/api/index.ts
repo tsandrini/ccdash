@@ -55,6 +55,8 @@ import type {
 	SyncStats,
 	SyncView,
 	Token,
+	NewToken,
+	Preset,
 	Written,
 	Skill
 } from './types';
@@ -360,13 +362,25 @@ export const fetchPrompts = (params: {
 	limit?: number;
 }) => getJson<{ prompts: Prompt[] }>(`prompts${query(params)}`);
 
-/** The devices with a token; `bootstrap` when this one is on the configured token. */
+/** The devices and keys with a token; `bootstrap` when this one is on the configured token. */
 export type Devices = { tokens: Token[]; bootstrap: boolean };
 export const fetchTokens = () => getJson<Devices>('tokens');
 
 /** A fresh device token: the link to open (shown this once) and its QR code. */
 export type Pairing = { token: Token; url: string; svg: string };
 export const mintToken = (label: string) => postJson<Pairing>('tokens', { label });
+
+/** A fresh key: its secret, shown this once. */
+export type MintedKey = { token: Token; secret: string };
+
+/** Makes a key for a program; `days` of 0 is one that lives until it is revoked. */
+export const mintKey = (label: string, preset: Preset, days: number) =>
+	postJson<MintedKey>('tokens', {
+		label,
+		kind: 'key',
+		preset,
+		...(days > 0 ? { expires_in_days: days } : {})
+	} satisfies NewToken);
 
 export const relabelToken = (id: number, label: string) =>
 	patchJson<{ token: Token }>(`tokens/${id}`, { label });

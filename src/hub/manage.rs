@@ -6,11 +6,10 @@
 //! of the notes and of the repository can be taken before.
 
 use axum::{
-    Json, Router,
+    Json,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -22,10 +21,12 @@ use super::{
     core::Cmd,
     http::{ApiError, App, Seen},
     removals,
+    routes::Routes,
 };
 use crate::{
     knowledge::{self, ProjectNotes, export::NoteRef},
     model::Activity,
+    permissions::Permission,
     projects::{self, ProjectFacts, ProjectOp, ProjectReply},
     settings::{self, Scope},
     util::now_ms,
@@ -33,14 +34,38 @@ use crate::{
     workspace::{UnitOverride, hub as wshub},
 };
 
-pub fn api() -> Router<App> {
-    Router::new()
-        .route("/manage/projects", post(create))
-        .route("/manage/projects/{workspace}/{name}", get(removal))
-        .route("/manage/projects/{workspace}/{name}/remove", post(remove))
-        .route("/manage/projects/{workspace}/{name}/rename", post(rename))
-        .route("/manage/projects/{workspace}/{name}/bundle", get(bundle))
-        .route("/manage/projects/{workspace}/{name}/notes", get(notes_zip))
+/// The API's routes, behind its token check: all of them part of making,
+/// renaming or removing a project, what a removal shows and takes along
+/// first included.
+pub(crate) fn api() -> Routes {
+    use Permission::ProjectsManage;
+    Routes::new()
+        .post("/manage/projects", ProjectsManage, create)
+        .get(
+            "/manage/projects/{workspace}/{name}",
+            ProjectsManage,
+            removal,
+        )
+        .post(
+            "/manage/projects/{workspace}/{name}/remove",
+            ProjectsManage,
+            remove,
+        )
+        .post(
+            "/manage/projects/{workspace}/{name}/rename",
+            ProjectsManage,
+            rename,
+        )
+        .get(
+            "/manage/projects/{workspace}/{name}/bundle",
+            ProjectsManage,
+            bundle,
+        )
+        .get(
+            "/manage/projects/{workspace}/{name}/notes",
+            ProjectsManage,
+            notes_zip,
+        )
 }
 
 fn refuse(status: StatusCode, why: impl Into<String>) -> ApiError {

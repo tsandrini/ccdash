@@ -207,6 +207,11 @@ turns: number, turn_claude_ms: number, turn_tools_ms: number, turn_permission_ms
 export type BundleOverride = { auto_include_mb: number | null, sync_ignored: Array<Ignored>, always_exclude: Array<string>, };
 
 /**
+ * What a request was signed in with.
+ */
+export type CallerKind = "bootstrap" | "device" | "key";
+
+/**
  * A note in a list: everything but the body, plus its first lines.
  */
 export type Card = { workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
@@ -489,6 +494,12 @@ export type Decision = { "kind": "selected", rule: string | null, } | { "kind": 
 export type DecisionUse = { source: string, decision: string, count: number, };
 
 /**
+ * What a refused request is told (403): the codes its route needs and
+ * those of them the token lacks.
+ */
+export type Denied = { message: string, required: Array<Permission>, missing: Array<Permission>, };
+
+/**
  * Where the directory goes.
  */
 export type DirectoryAction = { "where": "keep" } | { "where": "here", host: string, } | { "where": "everywhere" };
@@ -658,6 +669,11 @@ export type HeldReport = { commit: string, added: number, deleted: number, track
  * A held snapshot the hub knows about.
  */
 export type HeldView = { unit: string, host: string, held: HeldReport, };
+
+/**
+ * What a code grants beyond what its name says.
+ */
+export type Hint = "escalation" | "sensitive";
 
 export type Histogram = { counts: [number, number, number, number, number, number], median_ms: number | null, };
 
@@ -972,6 +988,9 @@ tables: Array<TableSize> | null, measured_at: number | null, };
 
 export type Kind = "interactive" | "background";
 
+/**
+ * A token's new label (`PATCH /tokens/{id}`).
+ */
 export type Label = { label: string, };
 
 export type Lane = { id: string, label: string, host: string, cwd: string, live: boolean, 
@@ -1180,6 +1199,27 @@ can_lock: boolean,
 locked: boolean | null, };
 
 /**
+ * What the caller is and may do (`GET /me`).
+ */
+export type Me = { kind: CallerKind, 
+/**
+ * Its token's id and label; null on the hub's configured token.
+ */
+id: number | null, label: string | null, 
+/**
+ * The preset it is granted; null for a set of its own.
+ */
+preset: Preset | null, 
+/**
+ * What it may do now.
+ */
+codes: Array<Permission>, 
+/**
+ * When a key ends (ms); null for one that does not, and for a device.
+ */
+expires_at: number | null, };
+
+/**
  * Bytes.
  */
 export type Memory = { total: number, 
@@ -1245,6 +1285,27 @@ host: string,
  * Private from the start: marked before the directory exists.
  */
 private?: boolean, };
+
+/**
+ * `POST /tokens`: a new device or a new key, and what it may do.
+ */
+export type NewToken = { label: string, 
+/**
+ * A device, paired by a link (the default), or a key, shown once.
+ */
+kind?: TokenKind, 
+/**
+ * The preset it is granted; `owner` when no `codes` are given either.
+ */
+preset?: Preset, 
+/**
+ * A set of its own instead of a preset.
+ */
+codes?: Array<Permission>, 
+/**
+ * A key's life in days; without it the key works until it is revoked.
+ */
+expires_in_days?: number, };
 
 export type Nic = { name: string, mac: string, 
 /**
@@ -1541,6 +1602,11 @@ export type PastSort = "best" | "recent" | "started" | "prompts" | "size" | "cos
  */
 export type PastText = { id: number, at: number, text: string, };
 
+/**
+ * One thing a token may do: the code a route needs.
+ */
+export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";
+
 export type Permissions = { asks: number, allowed: number, denied: number, median_answer_ms: number | null, questions: number, median_question_ms: number | null, plans: number, plans_approved: number, 
 /**
  * Tool calls auto mode refused, by tool.
@@ -1562,6 +1628,12 @@ export type Place = { home?: string, root?: string, };
  * Asleep or waking, as far as the hub knows.
  */
 export type Power = { "state": "asleep", since: number, } | { "state": "waking", since: number, };
+
+/**
+ * A set of permissions defined here, so it follows the codes as they are
+ * added.
+ */
+export type Preset = "owner" | "read-only";
 
 /**
  * `POST /api/v1/workspace/config/preview`: what a configuration would
@@ -2485,14 +2557,23 @@ sources: Array<SourceUse>, errors_by_status: Array<[string, number]>, edits: Arr
 decisions: Array<DecisionUse>, };
 
 /**
- * A device's token as the panel sees it: never the secret.
+ * A device's or a key's token as the panel sees it: never the secret.
  */
 export type Token = { id: number, label: string, user_agent: string | null, created_at: number, last_seen_at: number | null, 
 /**
- * Set while the pairing link waits to be opened; past it the token
- * is dead.
+ * Past it the token is dead. A device's is set while its pairing
+ * link waits to be opened and lifted by its first request; a key's
+ * is its expiry and stays.
  */
-expires_at: number | null, 
+expires_at: number | null, kind: TokenKind, 
+/**
+ * The preset it is granted; null for a set of its own.
+ */
+preset: Preset | null, 
+/**
+ * What it may do now: the preset's permissions, or its own set.
+ */
+codes: Array<Permission>, 
 /**
  * The token of the request that listed it.
  */
@@ -2505,6 +2586,11 @@ show_private: boolean,
  * It shows them for now, until then: a reveal (ms).
  */
 reveal_until: number | null, };
+
+/**
+ * How a token came to whoever holds it.
+ */
+export type TokenKind = "device" | "key";
 
 export type ToolCount = { name: string, calls: number, failed: number, };
 

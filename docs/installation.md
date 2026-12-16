@@ -197,6 +197,11 @@ speak a versioned protocol; a collector older or newer than its hub is
 refused (`refused: the hub speaks protocol 17, not 16` in its log) until
 both run the same release.
 
+Going back to a release from before devices and keys had permissions:
+revoke the keys and the tokens that hold less than everything first,
+since the older hub takes each of them for a token that may do
+everything ([security](security.md#3-what-a-token-may-do)).
+
 A release that changes only the panel leaves the `ccdash` package as it
 was: the hub's machine alone has something to switch to (the link at
 `/etc/ccdash/web`), and neither the hub nor a collector restarts. Reload

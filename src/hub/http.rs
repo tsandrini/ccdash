@@ -5,7 +5,9 @@
 //! devices' tokens (`/tokens`) and how the machines' copies of Claude
 //! Code's state stand (`/sync`). Every `/api` route needs
 //! `Authorization: Bearer <token>`: the bootstrap token from the
-//! configuration or a device's own (see `crate::tokens`). `/act/{key}/…`
+//! configuration, a device's own or a key (see `crate::tokens`), and the
+//! permission the route is declared with (`routes`, `super::routes`,
+//! `crate::permissions`): 403 names what the token lacks. `/act/{key}/…`
 //! takes the one-time key of a notification button instead, `/collect`
 //! and `/sync/` a collector's token (see `super::collect`,
 //! `crate::sync::hub`).
@@ -25,7 +27,7 @@ use axum::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{delete, get, patch, post, put},
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,7 +43,9 @@ use super::{
     attachments,
     collect::{self, Tokens},
     core::{Cmd, Dirs, Hub, LaunchIssue, LaunchReq},
-    reports, web,
+    reports,
+    routes::Routes,
+    web,
 };
 use crate::{
     actions::{self, EFFORTS, MAX_PROMPT, PERMISSION_MODES},
@@ -61,6 +65,7 @@ use crate::{
     messages,
     model::{Activity, Kind, LaunchTarget, Session, Snapshot, TargetWorkspace, Update},
     paths,
+    permissions::{Denied, Grant, Permission, Preset},
     push::{self, Push},
     settings,
     store::{self, Store},
@@ -127,6 +132,7 @@ pub(crate) struct Guard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Auth {
     Bootstrap,
+    /// A token of the store by its id: a device's or a key.
     Device(i64),
 }
 
@@ -136,6 +142,79 @@ impl Auth {
             Self::Device(id) => Some(id),
             Self::Bootstrap => None,
         }
+    }
+}
+
+/// What a request was signed in with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CallerKind {
+    /// The hub's configured token.
+    Bootstrap,
+    /// The token of a device paired by a link.
+    Device,
+    /// A key.
+    Key,
+}
+
+/// What the caller is and may do; on every `/api` request as an
+/// extension, next to [`Auth`]. The routes' check reads it
+/// (`super::routes`).
+#[derive(Clone, Debug)]
+pub(crate) struct Caller {
+    /// Its token as the request found it; none on the bootstrap token.
+    token: Option<Arc<tokens::Token>>,
+    grant: Grant,
+}
+
+impl Caller {
+    /// A caller on `token` (none: the bootstrap token) granted `grant`.
+    pub(crate) fn new(token: Option<tokens::Token>, grant: Grant) -> Self {
+        Self {
+            token: token.map(Arc::new),
+            grant,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> CallerKind {
+        match self.token.as_deref().map(|t| t.kind) {
+            None => CallerKind::Bootstrap,
+            Some(tokens::TokenKind::Device) => CallerKind::Device,
+            Some(tokens::TokenKind::Key) => CallerKind::Key,
+        }
+    }
+
+    /// Whether it may do what `permission` names.
+    pub(crate) fn holds(&self, permission: Permission) -> bool {
+        self.grant.holds(permission)
+    }
+
+    /// When its token stops working by itself (ms): a key's expiry.
+    fn ends_at(&self) -> Option<i64> {
+        self.token
+            .as_deref()
+            .filter(|t| t.kind == tokens::TokenKind::Key)
+            .and_then(|t| t.expires_at)
+    }
+
+    /// How a refusal and the log call it.
+    pub(crate) fn who(&self) -> &'static str {
+        match self.kind() {
+            CallerKind::Bootstrap => "the hub's token",
+            CallerKind::Device => "this device",
+            CallerKind::Key => "this key",
+        }
+    }
+
+    /// The refusal for lacking some of `required`.
+    pub(crate) fn denied(&self, what: &str, required: Vec<Permission>) -> Denied {
+        let missing = required
+            .iter()
+            .copied()
+            .filter(|p| !self.holds(*p))
+            .collect();
+        Denied::new(self.who(), what, required, missing)
     }
 }
 
@@ -157,105 +236,14 @@ pub async fn serve(
     catalog: Catalog,
     terminals: Arc<crate::terminal::hub::Terminals>,
 ) {
-    let api = Router::new()
-        .route("/snapshot", get(snapshot))
-        .route("/sessions/{id}", get(session))
-        .route("/sessions/{id}/title", post(rename))
-        .route("/sessions/{id}/project", post(set_project))
-        .route("/sessions/{id}/reply", post(reply))
-        .route("/sessions/{id}/messages", post(message))
-        .route("/sessions/{id}/asks/{ask}", post(answer))
-        .route("/sessions/{id}/stop", post(stop))
-        .route("/sessions/{id}/interrupt", post(interrupt))
-        .route("/sessions/{id}/resolved", post(resolve).delete(keep_open))
-        .route("/sessions/{id}/forget", post(forget))
-        .route("/sessions/{id}/open", post(open))
-        .route("/machines/{host}", delete(forget_machine))
-        .route("/machines/{host}/suspend", post(suspend_machine))
-        .route("/machines/{host}/lock", post(lock_machine))
-        .route("/machines/{host}/wake", post(wake_machine))
-        .route("/launches", post(launch))
-        .route("/launch-targets", get(launch_targets))
-        .route("/worktrees", get(worktrees))
-        .route("/worktrees/changes", get(worktree_changes))
-        .route("/worktrees/remove", post(worktree_remove))
-        .route("/worktrees/try", post(worktree_try))
-        .route("/worktrees/back", post(worktree_back))
-        .merge(crate::terminal::hub::api())
-        .merge(super::manage::api())
-        .route("/here", get(here))
-        .route("/drafts/{key}", put(put_draft).delete(delete_draft))
-        .route("/drafts/{key}/edit", post(edit_draft))
-        .route("/drafts/{key}/edit/cancel", post(cancel_edit))
-        .route("/skills", get(skills))
-        .route("/launches/{id}", get(launch_of))
-        .route("/past", get(past))
-        .route("/past/{id}", get(past_session))
-        .route("/past/{id}/conversation", get(past_conversation))
-        .route("/prompts", get(prompts))
-        .route("/history", get(history))
-        .route("/analytics", get(analytics))
-        .route("/store", get(kept))
-        .route("/limits", get(limits))
-        .route("/stream", get(stream))
-        .route("/projects", get(projects_view))
-        .route("/graph", get(graph))
-        .route("/notes", get(notes))
-        .route("/notes/export", post(export_notes))
-        .route("/notes/{workspace}/{slug}", get(note).put(put_note))
-        .route("/notes/{workspace}/{slug}/op", post(note_op))
-        .route("/reports/{workspace}/{slug}/view", post(reports::mint))
-        .route("/reports/{workspace}/{slug}/file", get(reports::file))
-        .route(
-            "/attachments",
-            get(attachments::list).post(attachments::upload),
-        )
-        .route(
-            "/attachments/{id}",
-            get(attachments::one)
-                .patch(attachments::patch)
-                .delete(attachments::remove),
-        )
-        .route(
-            "/attachments/{id}/transcribe",
-            post(attachments::transcribe),
-        )
-        .route("/push", get(push_info))
-        .route(
-            "/push/subscriptions",
-            post(push_subscribe).delete(push_unsubscribe),
-        )
-        .route("/push/test", post(push_test))
-        .route("/push/prefs", put(push_prefs))
-        .route("/tokens", get(devices).post(mint))
-        .route("/tokens/{id}", patch(relabel).delete(revoke))
-        .route("/private", get(private_view).put(private_put))
-        .route("/private/reveal", post(private_reveal).delete(private_hide))
-        .route("/settings", get(settings_all))
-        .route("/settings/{key}", put(setting_put).delete(setting_reset))
-        .route("/sync", get(sync_view))
-        .route("/sync/{host}/resync", post(sync_resync))
-        .route("/sync/conflicts/{id}", delete(sync_dismiss))
-        .route("/sync/conflicts/{id}/resolve", post(sync_resolve))
-        .route("/sync/stats", get(sync_stats))
-        .route("/workspace", get(workspace_view))
-        .route("/workspace/stats", get(workspace_stats))
-        .route("/workspace/coverage", get(workspace_coverage))
-        .route("/workspace/config", put(workspace_config))
-        .route("/workspace/config/preview", post(workspace_preview))
-        .route("/workspace/units/{*unit}", post(workspace_unit))
-        .route("/workspace/history/{*unit}", get(workspace_history))
-        .route("/workspace/held/{host}/{*unit}", post(workspace_held))
-        .route("/workspace/conflicts/{id}", post(workspace_conflict))
-        .route("/workspace/conflicts/{id}/blob", get(workspace_blob))
-        .route("/workspace/{host}/resync", post(workspace_resync))
-        .layer(middleware::from_fn_with_state(
-            Guard {
-                bootstrap: token,
-                store: store.clone(),
-            },
-            auth,
-        ));
+    let (api, _) = routes().finish();
+    let api = api.layer(middleware::from_fn_with_state(
+        Guard {
+            bootstrap: token,
+            store: store.clone(),
+        },
+        auth,
+    ));
     let mut app = Router::new()
         .route("/act/{key}/{action}", post(button))
         .route("/reports/-/view/{key}", get(reports::view))
@@ -303,6 +291,164 @@ pub async fn serve(
     {
         warn!("http: {e}");
     }
+}
+
+/// Every route under `/api/v1` with the permission it needs: the one
+/// place a route of the API is declared (the shells' and the projects'
+/// own are merged in from their modules). What is reached without a token
+/// (a view link, a shell's ticket, a notification's button) is outside
+/// and is covered by the route here that hands it out.
+pub(crate) fn routes() -> Routes {
+    use Permission as P;
+    Routes::new()
+        .get_for_any_token("/me", me)
+        .get("/snapshot", P::SessionsRead, snapshot)
+        .get("/stream", P::SessionsRead, stream)
+        .get("/here", P::SessionsRead, here)
+        .get("/sessions/{id}", P::SessionsRead, session)
+        .post("/sessions/{id}/title", P::SessionsManage, rename)
+        .post("/sessions/{id}/project", P::SessionsManage, set_project)
+        .post("/sessions/{id}/reply", P::SessionsReply, reply)
+        .post("/sessions/{id}/messages", P::SessionsReply, message)
+        .post("/sessions/{id}/asks/{ask}", P::SessionsAnswer, answer)
+        .post("/sessions/{id}/stop", P::SessionsStop, stop)
+        .post("/sessions/{id}/interrupt", P::SessionsStop, interrupt)
+        .post("/sessions/{id}/resolved", P::SessionsManage, resolve)
+        .delete("/sessions/{id}/resolved", P::SessionsManage, keep_open)
+        .post("/sessions/{id}/forget", P::SessionsManage, forget)
+        .post("/sessions/{id}/open", P::SessionsManage, open)
+        .put("/drafts/{key}", P::SessionsReply, put_draft)
+        .delete("/drafts/{key}", P::SessionsReply, delete_draft)
+        .post("/drafts/{key}/edit", P::SessionsReply, edit_draft)
+        .post("/drafts/{key}/edit/cancel", P::SessionsReply, cancel_edit)
+        .post("/launches", P::SessionsLaunch, launch)
+        .get("/launches/{id}", P::SessionsRead, launch_of)
+        // NOTE: also read to pin a session's project and to make a project
+        .get("/launch-targets", P::SessionsRead, launch_targets)
+        .get("/skills", P::SessionsRead, skills)
+        .get("/past", P::SessionsRead, past)
+        .get("/past/{id}", P::SessionsRead, past_session)
+        .get(
+            "/past/{id}/conversation",
+            P::SessionsRead,
+            past_conversation,
+        )
+        .get("/prompts", P::SessionsRead, prompts)
+        .get("/history", P::SessionsRead, history)
+        .delete("/machines/{host}", P::MachinesForget, forget_machine)
+        .post(
+            "/machines/{host}/suspend",
+            P::MachinesPower,
+            suspend_machine,
+        )
+        .post("/machines/{host}/lock", P::MachinesPower, lock_machine)
+        .post("/machines/{host}/wake", P::MachinesPower, wake_machine)
+        .get("/worktrees", P::WorktreesRead, worktrees)
+        .get("/worktrees/changes", P::WorktreesRead, worktree_changes)
+        .post("/worktrees/remove", P::WorktreesManage, worktree_remove)
+        .post("/worktrees/try", P::WorktreesManage, worktree_try)
+        .post("/worktrees/back", P::WorktreesManage, worktree_back)
+        .merge(crate::terminal::hub::api())
+        .merge(super::manage::api())
+        .get("/analytics", P::AnalyticsRead, analytics)
+        .get("/store", P::AnalyticsRead, kept)
+        .get("/limits", P::AnalyticsRead, limits)
+        .get("/projects", P::NotesRead, projects_view)
+        .get("/graph", P::NotesRead, graph)
+        .get("/notes", P::NotesRead, notes)
+        // NOTE: a POST for its body: it reads the picked notes into an archive
+        .post("/notes/export", P::NotesRead, export_notes)
+        .get("/notes/{workspace}/{slug}", P::NotesRead, note)
+        .put("/notes/{workspace}/{slug}", P::NotesWrite, put_note)
+        .post("/notes/{workspace}/{slug}/op", P::NotesWrite, note_op)
+        // NOTE: a POST that changes nothing: it hands out the link a report is read by
+        .post(
+            "/reports/{workspace}/{slug}/view",
+            P::NotesRead,
+            reports::mint,
+        )
+        .get(
+            "/reports/{workspace}/{slug}/file",
+            P::NotesRead,
+            reports::file,
+        )
+        .get("/attachments", P::AttachmentsRead, attachments::list)
+        .post("/attachments", P::AttachmentsWrite, attachments::upload)
+        .get("/attachments/{id}", P::AttachmentsRead, attachments::one)
+        .patch("/attachments/{id}", P::AttachmentsWrite, attachments::patch)
+        .delete(
+            "/attachments/{id}",
+            P::AttachmentsWrite,
+            attachments::remove,
+        )
+        .post(
+            "/attachments/{id}/transcribe",
+            P::AttachmentsWrite,
+            attachments::transcribe,
+        )
+        // NOTE: which devices get notifications: read with the devices
+        .get("/push", P::DevicesRead, push_info)
+        .post("/push/subscriptions", P::PushManage, push_subscribe)
+        .delete("/push/subscriptions", P::PushManage, push_unsubscribe)
+        .post("/push/test", P::PushManage, push_test)
+        .put("/push/prefs", P::PushManage, push_prefs)
+        .get("/tokens", P::DevicesRead, devices)
+        .post("/tokens", P::DevicesManage, mint)
+        .patch("/tokens/{id}", P::DevicesManage, relabel)
+        .delete("/tokens/{id}", P::DevicesManage, revoke)
+        // NOTE: how many projects are out of this device's sight: read with the sessions
+        .get("/private", P::SessionsRead, private_view)
+        .put("/private", P::PrivateView, private_put)
+        .post("/private/reveal", P::PrivateView, private_reveal)
+        .delete("/private/reveal", P::PrivateView, private_hide)
+        .get("/settings", P::SettingsRead, settings_all)
+        .put("/settings/{key}", P::SettingsWrite, setting_put)
+        .delete("/settings/{key}", P::SettingsWrite, setting_reset)
+        .get("/sync", P::SyncRead, sync_view)
+        .get("/sync/stats", P::SyncRead, sync_stats)
+        .post("/sync/{host}/resync", P::SyncManage, sync_resync)
+        .delete("/sync/conflicts/{id}", P::SyncManage, sync_dismiss)
+        .post("/sync/conflicts/{id}/resolve", P::SyncManage, sync_resolve)
+        .get("/workspace", P::WorkspaceRead, workspace_view)
+        .get("/workspace/stats", P::WorkspaceRead, workspace_stats)
+        .get("/workspace/coverage", P::WorkspaceRead, workspace_coverage)
+        .get(
+            "/workspace/history/{*unit}",
+            P::WorkspaceRead,
+            workspace_history,
+        )
+        .get(
+            "/workspace/conflicts/{id}/blob",
+            P::WorkspaceRead,
+            workspace_blob,
+        )
+        // NOTE: a POST for its body: what a configuration would decide, nothing changed
+        .post(
+            "/workspace/config/preview",
+            P::WorkspaceRead,
+            workspace_preview,
+        )
+        .put("/workspace/config", P::WorkspaceManage, workspace_config)
+        .post(
+            "/workspace/units/{*unit}",
+            P::WorkspaceManage,
+            workspace_unit,
+        )
+        .post(
+            "/workspace/held/{host}/{*unit}",
+            P::WorkspaceManage,
+            workspace_held,
+        )
+        .post(
+            "/workspace/conflicts/{id}",
+            P::WorkspaceManage,
+            workspace_conflict,
+        )
+        .post(
+            "/workspace/{host}/resync",
+            P::WorkspaceManage,
+            workspace_resync,
+        )
 }
 
 /// The address a request came from: the peer's, or behind a proxy on this
@@ -366,7 +512,8 @@ pub fn load_token(cfg: &HubConfig) -> Result<String> {
     Ok(token)
 }
 
-/// The bootstrap token in constant time, else a device's by its hash.
+/// The bootstrap token in constant time, else a device's or a key by its
+/// hash; what the token may do goes with the request.
 async fn auth(State(guard): State<Guard>, mut request: Request, next: Next) -> Response {
     let given = request
         .headers()
@@ -378,29 +525,40 @@ async fn auth(State(guard): State<Guard>, mut request: Request, next: Next) -> R
         return StatusCode::UNAUTHORIZED.into_response();
     };
     // NOTE: the bootstrap token is no device: it never shows private projects
-    let (who, screen) = if util::constant_time_eq(given.as_bytes(), guard.bootstrap.as_bytes()) {
-        (Auth::Bootstrap, Screen::default())
-    } else {
-        match guard.device(&given, user_agent(request.headers())).await {
-            Ok(Some(token)) => {
-                let now = now_ms();
-                let screen = Screen {
-                    shows: token.shows_private(now),
-                    until: token
-                        .reveal_until
-                        .filter(|until| !token.show_private && *until > now),
-                };
-                (Auth::Device(token.id), screen)
+    let (who, screen, caller) =
+        if util::constant_time_eq(given.as_bytes(), guard.bootstrap.as_bytes()) {
+            (
+                Auth::Bootstrap,
+                Screen::default(),
+                Caller::new(None, Grant::OWNER),
+            )
+        } else {
+            match guard.device(&given, user_agent(request.headers())).await {
+                Ok(Some(token)) => {
+                    let now = now_ms();
+                    let screen = Screen {
+                        shows: token.shows_private(now),
+                        until: token
+                            .reveal_until
+                            .filter(|until| !token.show_private && *until > now),
+                    };
+                    let grant = token.grant();
+                    (
+                        Auth::Device(token.id),
+                        screen,
+                        Caller::new(Some(token), grant),
+                    )
+                }
+                Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+                Err(e) => {
+                    warn!("auth: {e:#}");
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
             }
-            Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-            Err(e) => {
-                warn!("auth: {e:#}");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        }
-    };
+        };
     request.extensions_mut().insert(who);
     request.extensions_mut().insert(screen);
+    request.extensions_mut().insert(caller);
     next.run(request).await
 }
 
@@ -585,9 +743,9 @@ impl axum::extract::FromRequestParts<App> for Seen {
 }
 
 impl Guard {
-    /// The device behind `secret`, if it is a live token; its first use
-    /// claims it and its seen stamp moves at most once a minute, written
-    /// before the request runs so what it reads is current.
+    /// The token behind `secret`, if it is a live one; a device's first
+    /// use claims it and the seen stamp moves at most once a minute,
+    /// written before the request runs so what it reads is current.
     async fn device(
         &self,
         secret: &str,
@@ -602,7 +760,7 @@ impl Guard {
         let Some(token) = found else {
             return Ok(None);
         };
-        let stale = token.expires_at.is_some()
+        let stale = token.unclaimed()
             || token.user_agent != user_agent
             || token
                 .last_seen_at
@@ -1824,7 +1982,10 @@ async fn button(
 
 // --- devices ----------------------------------------------------------------
 
+/// A token's new label (`PATCH /tokens/{id}`).
+// NOTE: a field it does not know is refused: a rename must not pass for a changed grant
 #[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export_to = "types.ts")]
 pub(crate) struct Label {
     label: String,
@@ -1839,8 +2000,37 @@ impl Label {
     }
 }
 
-/// The devices with a token, the caller's flagged `current`; `bootstrap`
-/// when the caller is on the configured token instead.
+/// What the caller is and may do (`GET /me`).
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Me {
+    kind: CallerKind,
+    /// Its token's id and label; null on the hub's configured token.
+    id: Option<i64>,
+    label: Option<String>,
+    /// The preset it is granted; null for a set of its own.
+    preset: Option<Preset>,
+    /// What it may do now.
+    codes: Vec<Permission>,
+    /// When a key ends (ms); null for one that does not, and for a device.
+    expires_at: Option<i64>,
+}
+
+/// What the caller is and may do: any live token may ask.
+async fn me(Extension(caller): Extension<Caller>) -> Json<Me> {
+    let token = caller.token.as_deref();
+    Json(Me {
+        kind: caller.kind(),
+        id: token.map(|t| t.id),
+        label: token.map(|t| t.label.clone()),
+        preset: caller.grant.preset(),
+        codes: caller.grant.codes(),
+        expires_at: caller.ends_at(),
+    })
+}
+
+/// The devices and keys with a token, the caller's flagged `current`;
+/// `bootstrap` when the caller is on the configured token instead.
 async fn devices(
     State(app): State<App>,
     Extension(who): Extension<Auth>,
@@ -1859,19 +2049,119 @@ async fn devices(
     })))
 }
 
-/// Mints a token for a new device: the address to open (the token in its
-/// fragment, shown this once) and its QR code. Unopened, it dies in an
-/// hour.
-async fn mint(State(app): State<App>, Json(body): Json<Label>) -> Result<Json<Value>, ApiError> {
-    let label = body.clean()?;
+/// `POST /tokens`: a new device or a new key, and what it may do.
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewToken {
+    label: String,
+    /// A device, paired by a link (the default), or a key, shown once.
+    #[serde(default)]
+    #[ts(optional, as = "Option<tokens::TokenKind>")]
+    kind: Option<String>,
+    /// The preset it is granted; `owner` when no `codes` are given either.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Preset>")]
+    preset: Option<String>,
+    /// A set of its own instead of a preset.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<Permission>>")]
+    codes: Option<Vec<String>>,
+    /// A key's life in days; without it the key works until it is revoked.
+    #[serde(default)]
+    #[ts(optional)]
+    expires_in_days: Option<u32>,
+}
+
+impl NewToken {
+    /// What the token is to be: its kind, its grant and, for a key, when
+    /// it ends. 422 with the reason for what is none of these.
+    fn parsed(&self, now: i64) -> Result<(tokens::TokenKind, Grant, Option<i64>), ApiError> {
+        let refuse = |why: String| ApiError(StatusCode::UNPROCESSABLE_ENTITY, why);
+        let kind = match self.kind.as_deref() {
+            None => tokens::TokenKind::Device,
+            Some(name) => tokens::TokenKind::parse(name)
+                .ok_or_else(|| refuse(format!("unknown kind {name:?}: device or key")))?,
+        };
+        let grant = match (self.preset.as_deref(), &self.codes) {
+            (Some(_), Some(_)) => {
+                return Err(refuse("a preset or codes, not both".into()));
+            }
+            (Some(name), None) => Grant::Preset(Preset::parse(name).ok_or_else(|| {
+                let known: Vec<&str> = Preset::ALL.iter().map(|p| p.name()).collect();
+                refuse(format!("unknown preset {name:?}: {}", known.join(" or ")))
+            })?),
+            (None, Some(codes)) if codes.is_empty() => {
+                return Err(refuse("no codes: a token needs at least one".into()));
+            }
+            (None, Some(codes)) => Grant::of(
+                codes
+                    .iter()
+                    .map(|code| {
+                        Permission::parse(code)
+                            .ok_or_else(|| refuse(format!("unknown permission {code:?}")))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            (None, None) => Grant::OWNER,
+        };
+        let expires_at = match (kind, self.expires_in_days) {
+            (_, None) => None,
+            (tokens::TokenKind::Device, Some(_)) => {
+                return Err(refuse(
+                    "a device's token does not expire, it is revoked: only a key takes an expiry"
+                        .into(),
+                ));
+            }
+            (tokens::TokenKind::Key, Some(days)) if (1..=tokens::MAX_KEY_DAYS).contains(&days) => {
+                Some(now + i64::from(days) * DAY_MS)
+            }
+            (tokens::TokenKind::Key, Some(days)) => {
+                return Err(refuse(format!(
+                    "a key lives 1 to {} days, not {days}",
+                    tokens::MAX_KEY_DAYS
+                )));
+            }
+        };
+        Ok((kind, grant, expires_at))
+    }
+}
+
+/// Mints a token. For a new device: the address to open (the token in its
+/// fragment, shown this once) and its QR code; unopened, it dies in an
+/// hour. For a key: the secret, shown this once, and no link. The caller
+/// hands out only what it holds itself: 403 names what it lacks.
+async fn mint(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Json(body): Json<NewToken>,
+) -> Result<Response, ApiError> {
+    let label = tokens::label(&body.label).ok_or(ApiError(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the label is empty".into(),
+    ))?;
     let now = now_ms();
+    let (kind, grant, expires_at) = body.parsed(now)?;
+    let lacks = caller.grant.lacks_of(&grant);
+    if !lacks.is_empty() {
+        return Ok(Denied::new(caller.who(), "grant that", grant.codes(), lacks).into_response());
+    }
     let (token, secret) = app
         .store
-        .exec(move |conn| tokens::mint(conn, &label, now))
+        .exec(move |conn| match kind {
+            tokens::TokenKind::Device => tokens::mint(conn, &label, &grant, now),
+            tokens::TokenKind::Key => tokens::mint_key(conn, &label, &grant, expires_at, now),
+        })
         .await??;
-    let url = util::web_url(&app.public_url, &secret);
-    let svg = util::qr_svg(&url)?;
-    Ok(Json(json!({ "token": token, "url": url, "svg": svg })))
+    Ok(match kind {
+        tokens::TokenKind::Device => {
+            let url = util::web_url(&app.public_url, &secret);
+            let svg = util::qr_svg(&url)?;
+            Json(json!({ "token": token, "url": url, "svg": svg }))
+        }
+        tokens::TokenKind::Key => Json(json!({ "token": token, "secret": secret })),
+    }
+    .into_response())
 }
 
 /// The scope a settings request is about: neither name is everywhere.
@@ -2012,8 +2302,8 @@ async fn relabel(
     Ok(Json(json!({ "token": token })))
 }
 
-/// Revokes a device's token and drops its push subscriptions; a stream it
-/// holds open ends.
+/// Revokes a device's token or a key and drops its push subscriptions; a
+/// stream it holds open ends.
 async fn revoke(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
     let now = now_ms();
     let subscriptions = app
@@ -2340,6 +2630,7 @@ async fn limits(State(app): State<App>) -> Result<Json<LimitTracks>, ApiError> {
 async fn stream(
     State(app): State<App>,
     Extension(who): Extension<Auth>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
 ) -> impl IntoResponse {
     let updates = BroadcastStream::new(app.hub.subscribe());
@@ -2353,7 +2644,8 @@ async fn stream(
         }
         Err(_) => (None, HashSet::new()),
     };
-    let revealed = seen.until;
+    // NOTE: a reveal's end, or a key's: whichever comes first ends the stream
+    let ends = seen.until.into_iter().chain(caller.ends_at()).min();
     let updates = updates.filter_map(move |update| match update {
         Ok(update) => seen
             .update(update, &mut hidden)
@@ -2380,8 +2672,8 @@ async fn stream(
             }
             std::future::pending::<()>().await;
         };
-        let reveal_ends = async {
-            match revealed {
+        let ended = async {
+            match ends {
                 Some(until) => {
                     let left = u64::try_from(until - now_ms()).unwrap_or(0);
                     tokio::time::sleep(Duration::from_millis(left)).await;
@@ -2392,7 +2684,7 @@ async fn stream(
         tokio::select! {
             () = device => {}
             Ok(()) = private.changed() => {}
-            () = reveal_ends => {}
+            () = ended => {}
         }
     };
     // NOTE: Sse says `no-cache`, which leaves it in the HTTP cache: see `store.svelte.ts`
@@ -3623,7 +3915,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let (device, secret) = store
-            .exec(|conn| tokens::mint(conn, "Phone", now_ms()))
+            .exec(|conn| tokens::mint(conn, "Phone", &Grant::OWNER, now_ms()))
             .await
             .unwrap()
             .unwrap();
@@ -3666,12 +3958,380 @@ mod tests {
 
         // an unopened link dies after its hour
         let (late, secret) = store
-            .exec(|conn| tokens::mint(conn, "Lost", now_ms() - tokens::PAIRING_MS - 1))
+            .exec(|conn| {
+                tokens::mint(
+                    conn,
+                    "Lost",
+                    &Grant::OWNER,
+                    now_ms() - tokens::PAIRING_MS - 1,
+                )
+            })
             .await
             .unwrap()
             .unwrap();
         assert!(late.expires_at.is_some());
         assert_eq!(who(addr, Some(secret)).await.0, 401);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use axum::http::Method;
+
+    use super::{super::routes::call, *};
+    use crate::tokens::TokenKind;
+
+    /// A hub with nothing in it, served on loopback behind the bootstrap
+    /// token `boot`: its address, its store and its directory.
+    async fn hub(name: &str) -> (std::net::SocketAddr, Store, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+        let workspaces = Workspaces::configured(&[]);
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            workspaces.clone(),
+            store.clone(),
+            None,
+            0,
+            None,
+            BTreeMap::new(),
+            false,
+        );
+        let sync = sync::hub::Mirror::open(store.clone(), &dir.join("sync"), hub.clone()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(
+            listener,
+            hub,
+            store.clone(),
+            Arc::new("boot".into()),
+            workspaces,
+            Tokens::new(BTreeMap::new()),
+            "http://hub".into(),
+            None,
+            dir.join("web"),
+            sync,
+            None,
+            Arc::new(reports::Reports::open(&dir.join("reports"), 1).unwrap()),
+            None,
+            Catalog::open(&dir.join("catalog.db"), &dir.join("t.db")).unwrap(),
+            crate::terminal::hub::Terminals::new().unwrap(),
+        ));
+        (addr, store, dir)
+    }
+
+    /// A key of `grant`, as the store mints it: its secret.
+    async fn key(store: &Store, grant: Grant) -> String {
+        store
+            .exec(move |conn| tokens::mint_key(conn, "test", &grant, None, now_ms()))
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+    }
+
+    /// A registered path with something in the place of each parameter.
+    fn filled(path: &str) -> String {
+        let segments: Vec<&str> = path
+            .split('/')
+            .map(|segment| match segment {
+                "{id}" => "0",
+                s if s.starts_with("{*") => "a/b",
+                s if s.starts_with('{') => "x",
+                s => s,
+            })
+            .collect();
+        format!("/api/v1{}", segments.join("/"))
+    }
+
+    #[test]
+    fn every_route_names_its_code_and_every_code_has_a_route() {
+        let (_, table) = routes().finish();
+        let mut seen = BTreeSet::new();
+        for route in &table {
+            assert!(
+                seen.insert((route.method.as_str(), route.path)),
+                "{} {} twice",
+                route.method,
+                route.path
+            );
+        }
+        // only what the caller itself is needs no code
+        let open: Vec<_> = table
+            .iter()
+            .filter(|r| r.needs.is_none())
+            .map(|r| (r.method.as_str(), r.path))
+            .collect();
+        assert_eq!(open, [("GET", "/me")]);
+        let used: BTreeSet<Permission> = table.iter().filter_map(|r| r.needs).collect();
+        for permission in Permission::ALL {
+            assert!(used.contains(permission), "no route needs {permission}");
+        }
+        // what a reading code opens changes nothing: a GET, or one of the
+        // three that take their question as a body
+        let reading: BTreeSet<&str> = table
+            .iter()
+            .filter(|r| r.method != Method::GET && r.needs.is_some_and(Permission::reads))
+            .map(|r| r.path)
+            .collect();
+        assert_eq!(
+            reading,
+            BTreeSet::from([
+                "/notes/export",
+                "/reports/{workspace}/{slug}/view",
+                "/workspace/config/preview",
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn the_whole_table_is_refused_or_passed_by_the_token_s_codes() {
+        let (addr, store, dir) = hub("table").await;
+        let reader = key(&store, Grant::Preset(Preset::ReadOnly)).await;
+        let owner = key(&store, Grant::OWNER).await;
+        let (_, table) = routes().finish();
+        assert!(table.len() > 90, "{} routes", table.len());
+        let (mut refused, mut passed) = (0, 0);
+        for route in &table {
+            let path = filled(route.path);
+            let what = format!("{} {path}", route.method);
+            assert_eq!(
+                call(addr, &route.method, &path, None, None).await.0,
+                401,
+                "{what} without a token"
+            );
+            let (status, body) = call(addr, &route.method, &path, Some(&reader), None).await;
+            match route.needs.filter(|p| !Preset::ReadOnly.holds(*p)) {
+                Some(lacking) => {
+                    // NOTE: only the check answers in this shape: the handler was not reached
+                    assert_eq!(status, 403, "{what} with a read-only key");
+                    assert_eq!(
+                        body,
+                        json!({
+                            "message": format!("this key may not do that: missing {lacking}"),
+                            "required": [lacking],
+                            "missing": [lacking],
+                        }),
+                        "{what}"
+                    );
+                    refused += 1;
+                }
+                None => {
+                    assert!(
+                        status != 401 && status != 403,
+                        "{what} with a read-only key: {status}"
+                    );
+                    passed += 1;
+                }
+            }
+            for bearer in [owner.as_str(), "boot"] {
+                let status = call(addr, &route.method, &path, Some(bearer), None).await.0;
+                assert!(
+                    status != 401 && status != 403,
+                    "{what} with an owner's token: {status}"
+                );
+            }
+        }
+        // both kinds were met: the table is not all of one
+        assert!(
+            refused > 30 && passed > 30,
+            "{refused} refused, {passed} passed"
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_token_says_what_it_is_and_grants_only_what_it_holds() {
+        let (addr, store, dir) = hub("grants").await;
+        let post = |bearer: &str, body: Value| {
+            let bearer = bearer.to_owned();
+            async move {
+                call(
+                    addr,
+                    &Method::POST,
+                    "/api/v1/tokens",
+                    Some(&bearer),
+                    Some(body),
+                )
+                .await
+            }
+        };
+        let me = |bearer: &str| {
+            let bearer = bearer.to_owned();
+            async move {
+                call(addr, &Method::GET, "/api/v1/me", Some(&bearer), None)
+                    .await
+                    .1
+            }
+        };
+
+        // the bootstrap token is an owner; so is a device paired as before
+        let boot = me("boot").await;
+        assert_eq!(
+            (&boot["kind"], &boot["preset"], &boot["id"]),
+            (&json!("bootstrap"), &json!("owner"), &Value::Null)
+        );
+        assert_eq!(
+            boot["codes"].as_array().unwrap().len(),
+            Permission::ALL.len()
+        );
+        let (status, paired) = post("boot", json!({ "label": "Phone" })).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            (&paired["token"]["kind"], &paired["token"]["preset"]),
+            (&json!("device"), &json!("owner"))
+        );
+        assert!(paired["url"].as_str().unwrap().contains("#token="));
+        assert!(paired.get("secret").is_none());
+
+        // a key: its secret once, no link, and afterwards only what it is
+        let (status, minted) = post(
+            "boot",
+            json!({ "label": "dev panel", "kind": "key", "preset": "read-only", "expires_in_days": 30 }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let secret = minted["secret"].as_str().unwrap().to_owned();
+        assert!(secret.starts_with(tokens::KEY_PREFIX));
+        assert!(minted.get("url").is_none() && minted.get("svg").is_none());
+        let expires = minted["token"]["expires_at"].as_i64().unwrap();
+        assert!((expires - now_ms() - 30 * DAY_MS).abs() < 60_000);
+        let mine = me(&secret).await;
+        assert_eq!(
+            (&mine["kind"], &mine["preset"], &mine["label"]),
+            (&json!("key"), &json!("read-only"), &json!("dev panel"))
+        );
+        assert_eq!(mine["expires_at"], expires);
+        assert_eq!(mine["codes"], json!(Preset::ReadOnly.codes()));
+        let (status, listed) =
+            call(addr, &Method::GET, "/api/v1/tokens", Some(&secret), None).await;
+        assert_eq!(status, 200);
+        assert!(!listed.to_string().contains(&secret));
+        let row = listed["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["label"] == "dev panel")
+            .unwrap();
+        assert_eq!(
+            (&row["kind"], &row["preset"], &row["current"]),
+            (&json!("key"), &json!("read-only"), &json!(true))
+        );
+        assert_eq!(row["codes"], mine["codes"]);
+        // the key still has its expiry after it was used
+        let id = row["id"].as_i64().unwrap();
+        let kept = tokens::get(&store.reader().unwrap(), id).unwrap().unwrap();
+        assert_eq!(
+            (kept.kind, kept.expires_at),
+            (TokenKind::Key, Some(expires))
+        );
+
+        // a read-only key makes no tokens at all
+        let (status, body) = post(&secret, json!({ "label": "More" })).await;
+        assert_eq!(status, 403);
+        assert_eq!(body["missing"], json!(["devices:manage"]));
+
+        // a set of its own hands out what is in it, and no more
+        let (status, minted) = post(
+            "boot",
+            json!({ "label": "Tablet", "kind": "key", "codes": ["devices:manage", "sessions:read"] }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(minted["token"]["preset"], Value::Null);
+        assert_eq!(
+            minted["token"]["codes"],
+            json!(["sessions:read", "devices:manage"])
+        );
+        let limited = minted["secret"].as_str().unwrap().to_owned();
+        let (status, _) = post(
+            &limited,
+            json!({ "label": "Reader", "kind": "key", "codes": ["sessions:read"] }),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, body) = post(
+            &limited,
+            json!({ "label": "Writer", "kind": "key", "codes": ["sessions:read", "sessions:reply"] }),
+        )
+        .await;
+        assert_eq!(status, 403);
+        assert_eq!(
+            body,
+            json!({
+                "message": "this key may not grant that: missing sessions:reply",
+                "required": ["sessions:read", "sessions:reply"],
+                "missing": ["sessions:reply"],
+            })
+        );
+        // a preset only with every one of its codes; the default is the owner's
+        for body in [
+            json!({ "label": "Reads", "preset": "read-only" }),
+            json!({ "label": "All", "preset": "owner" }),
+            json!({ "label": "All" }),
+        ] {
+            let (status, refused) = post(&limited, body.clone()).await;
+            assert_eq!(status, 403, "{body}");
+            assert!(!refused["missing"].as_array().unwrap().is_empty());
+        }
+        let count = || {
+            tokens::list(&store.reader().unwrap(), now_ms())
+                .unwrap()
+                .len()
+        };
+        assert_eq!(count(), 4);
+
+        // what is no kind, preset, code or life is refused with the reason
+        for (body, why) in [
+            (json!({ "label": "x", "preset": "root" }), "unknown preset"),
+            (
+                json!({ "label": "x", "codes": ["sessions:fly"] }),
+                "unknown permission",
+            ),
+            (json!({ "label": "x", "codes": [] }), "at least one"),
+            (
+                json!({ "label": "x", "preset": "owner", "codes": ["sessions:read"] }),
+                "not both",
+            ),
+            (json!({ "label": "x", "kind": "robot" }), "unknown kind"),
+            (json!({ "label": "x", "expires_in_days": 7 }), "only a key"),
+            (
+                json!({ "label": "x", "kind": "key", "expires_in_days": 0 }),
+                "1 to",
+            ),
+            (json!({ "label": " ", "kind": "key" }), "label is empty"),
+        ] {
+            let (status, answer) = post("boot", body.clone()).await;
+            assert_eq!(status, 422, "{body}");
+            assert!(
+                answer["error"].as_str().unwrap().contains(why),
+                "{body}: {answer}"
+            );
+        }
+        // NOTE: a misspelt field must not fall back to an owner's token
+        let (status, _) = post("boot", json!({ "label": "x", "permissions": [] })).await;
+        assert_eq!(status, 422);
+        assert_eq!(count(), 4);
+        // nor does a rename take a grant: nothing is renamed, nothing granted
+        let path = format!("/api/v1/tokens/{}", mine["id"]);
+        let renamed = json!({ "label": "y", "preset": "owner" });
+        let (status, _) = call(addr, &Method::PATCH, &path, Some("boot"), Some(renamed)).await;
+        assert_eq!(status, 422);
+        let mine = me(&secret).await;
+        assert_eq!(
+            (&mine["label"], &mine["preset"]),
+            (&json!("dev panel"), &json!("read-only"))
+        );
+        let renamed = json!({ "label": "y" });
+        let (status, _) = call(addr, &Method::PATCH, &path, Some("boot"), Some(renamed)).await;
+        assert_eq!((status, &me(&secret).await["label"]), (200, &json!("y")));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

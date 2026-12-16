@@ -12,6 +12,7 @@ pub mod import;
 pub mod manage;
 pub mod removals;
 pub mod reports;
+pub mod routes;
 mod web;
 
 use std::{

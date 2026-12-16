@@ -565,7 +565,10 @@ The sections:
   worktrees; whether memories nobody looked at are marked stale, and
   after how many days without being verified or recalled.
 - **Devices**: this device's token and the panel as an app, a link that
-  pairs one more device, and every paired device, renamed and revoked.
+  pairs one more device, a key for a program (read-only or everything,
+  with an expiry, shown once), and every paired device and key with what
+  it may do, renamed and revoked
+  ([security](security.md#3-what-a-token-may-do)).
 - **Deployment**: read-only. What the hub does and keeps (history and the
   texts, the database's size and, after **Measure**, where the space
   goes) and what each machine's collector does, each with the key in the

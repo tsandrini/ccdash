@@ -1,8 +1,8 @@
 //! The API's TypeScript types for the panel, generated from the Rust
-//! models with ts-rs into `web/src/lib/api/types.ts`, and the shared
-//! settings' definitions beside them (`settings.json`). The tests fail
-//! while a committed file is stale; `CCDASH_UPDATE_TYPES=1 cargo test
-//! api` rewrites both.
+//! models with ts-rs into `web/src/lib/api/types.ts`, and beside them the
+//! shared settings' definitions (`settings.json`) and the permissions'
+//! catalogue (`permissions.json`). The tests fail while a committed file
+//! is stale; `CCDASH_UPDATE_TYPES=1 cargo test api` rewrites all three.
 
 #[cfg(test)]
 mod tests {
@@ -43,6 +43,10 @@ mod tests {
         crate::push::Subscription::export_all(&cfg).unwrap();
         crate::push::Outcome::export_all(&cfg).unwrap();
         crate::tokens::Token::export_all(&cfg).unwrap();
+        crate::permissions::Denied::export_all(&cfg).unwrap();
+        crate::permissions::Hint::export_all(&cfg).unwrap();
+        crate::hub::http::Me::export_all(&cfg).unwrap();
+        crate::hub::http::NewToken::export_all(&cfg).unwrap();
         crate::hub::http::Rename::export_all(&cfg).unwrap();
         crate::hub::http::SetProject::export_all(&cfg).unwrap();
         crate::hub::http::Reply::export_all(&cfg).unwrap();
@@ -102,6 +106,25 @@ mod tests {
         assert!(
             committed == generated,
             "{SETTINGS} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
+        );
+    }
+
+    /// The permissions' catalogue, as the panel is built with it.
+    const PERMISSIONS: &str = "web/src/lib/api/permissions.json";
+
+    #[test]
+    fn permissions_json_is_current() {
+        let generated = crate::permissions::catalogue_json();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(PERMISSIONS);
+        if std::env::var_os("CCDASH_UPDATE_TYPES").is_some() {
+            std::fs::write(&path, &generated).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(
+            committed == generated,
+            "{PERMISSIONS} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
         );
     }
 

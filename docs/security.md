@@ -6,11 +6,14 @@ them. They can also lock or suspend the machines that allow it
 (`power.lock`, `power.suspend`) and wake machines over the LAN, and on a
 machine that keeps shells (`shells.enable`) they have a shell as your user
 ([terminal](terminal.md#8-security)). Treat a token like an SSH key and
-keep the hub on your LAN or VPN.
+keep the hub on your LAN or VPN. That is a token that may do everything,
+as every paired device's is; a key can be given less
+([what a token may do](#3-what-a-token-may-do)).
 
 1. [Tokens](#1-tokens)
 2. [Pairing a device](#2-pairing-a-device)
-3. [What reaches the hub](#3-what-reaches-the-hub)
+3. [What a token may do](#3-what-a-token-may-do)
+4. [What reaches the hub](#4-what-reaches-the-hub)
 
 A [private project](private.md) is left out of what the hub sends to a
 device that does not show it; that keeps it off a screen, it is no
@@ -22,6 +25,7 @@ lock: any device can turn showing on for itself.
 | ---------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | bootstrap        | `tokenFile` on the hub          | compared in constant time                                                                                 |
 | device           | each paired browser             | random, stored as SHA-256, revocable                                                                      |
+| key              | a program (a script, a server)  | `ccd_` and random bytes, shown once, stored as SHA-256, revocable, with an expiry when given one          |
 | collector        | each workstation (`collectors`) | names the machine; only `/collect`, `/sync/`, `/git/`, the report upload and the attachment fetch take it |
 | notification key | one prompt's buttons            | random, dies with the prompt                                                                              |
 | view link        | one report's frame              | HMAC-signed, an hour, key drawn at start ([reports](reports.md#6-security))                               |
@@ -46,9 +50,92 @@ with its pencil, or revoke it to sign it out at its next request and end
 its push notifications. A device still on the bootstrap token sees "shared
 token" there and can take one of its own.
 
-## 3. What reaches the hub
+## 3. What a token may do
 
-- The API under `/api/v1` needs a bearer token for everything.
+Every route of the API names one permission, and a token passes only
+with it. A token holds a preset or a set of permissions of its own:
+
+| Preset      | Holds                                                             |
+| ----------- | ----------------------------------------------------------------- |
+| `owner`     | everything, also what is added later                              |
+| `read-only` | every permission ending in `:read`: it looks, and changes nothing |
+
+The bootstrap token and every paired device are owners. A **key** is for
+a program rather than a browser: Settings › Devices › Make a key gives
+it a name, one of the two presets and a life (a day to a year, or until
+it is revoked), and shows it once; the hub keeps its hash. A set of its
+own is made through the API for now (`POST /api/v1/tokens` with
+`"kind": "key"` and `"codes": […]`); `GET /api/v1/me` tells a token what
+it is and holds.
+
+| Permission          | Lets a token                                                                                    | Mark |
+| ------------------- | ----------------------------------------------------------------------------------------------- | ---- |
+| `sessions:read`     | See sessions with their conversations, the machines, past sessions and history                  |      |
+| `sessions:reply`    | Send prompts and messages to sessions, and write their drafts                                   | more |
+| `sessions:answer`   | Answer a session's permission prompts and questions                                             | more |
+| `sessions:stop`     | Stop and interrupt sessions                                                                     |      |
+| `sessions:manage`   | Rename sessions, set their project, mark them resolved, forget them, open them on their machine |      |
+| `sessions:launch`   | Start sessions on a machine                                                                     | more |
+| `shells:read`       | See the shells kept on the machines                                                             |      |
+| `shells:use`        | Open, attach, name and end shells on the machines                                               | more |
+| `worktrees:read`    | See the machines' worktrees and what they change                                                |      |
+| `worktrees:manage`  | Remove worktrees, try them in their base checkout and take that back                            | more |
+| `machines:power`    | Suspend, lock and wake machines                                                                 |      |
+| `machines:forget`   | Drop an offline machine from the list                                                           |      |
+| `notes:read`        | Read notes, the projects' boards, the graph and reports                                         |      |
+| `notes:write`       | Write, verify and remove notes; notes are put into sessions at their start                      | care |
+| `projects:manage`   | Make, rename and remove projects with their directories, and download them                      | more |
+| `attachments:read`  | See and open the files attached to prompts                                                      |      |
+| `attachments:write` | Attach files, pin and remove them, have recordings put into words                               |      |
+| `analytics:read`    | See usage, limits and what the store keeps                                                      |      |
+| `sync:read`         | See how the machines' copies of Claude Code's state stand                                       |      |
+| `sync:manage`       | Resync a machine's state and settle its conflicts                                               |      |
+| `workspace:read`    | See the workspace sync: units, machines, history and conflicts                                  |      |
+| `workspace:manage`  | Change the workspace sync's configuration and units, settle what it holds                       | more |
+| `devices:read`      | See the devices and keys, and which of them get notifications                                   |      |
+| `devices:manage`    | Pair devices and make keys, rename and revoke them                                              | more |
+| `settings:read`     | Read the shared settings                                                                        |      |
+| `settings:write`    | Change the shared settings, also which projects are private                                     | care |
+| `private:view`      | Show private projects on this device                                                            | care |
+| `push:manage`       | Get notifications on this device; their buttons answer permission prompts                       | more |
+
+- **more**: with it a token reaches further than the line says. A prompt
+  or an answer makes a session run what it likes, a shell is your user,
+  a notification's buttons answer permission prompts, and whoever makes
+  tokens or changes what is synced widens what there is to hold.
+- **care**: it reads or changes what not every holder should: what is
+  put into every session, the settings, the private projects.
+- A refused request answers 403 with what is missing
+  (`{"message", "required", "missing"}`) before anything is done, and the
+  panel shows the message where the action's error goes: "this key may
+  not do that: missing sessions:stop".
+- A token hands out only what it holds: one with `devices:manage` that
+  asks for a token with more is refused the same way.
+- What is opened by a link rather than with the token is handed out
+  under a permission: a report's frame under `notes:read`, an attached
+  file under `attachments:read` (and to whoever just uploaded it), a
+  terminal's ticket under `shells:use`, a notification's buttons to the
+  devices subscribed under `push:manage`. A revoked token or a key past
+  its expiry gets no more notifications, and its live stream ends.
+- Not covered: a token is not held to some workspaces or projects (a
+  [private project](private.md) aside), the lists of worktrees, projects
+  and usage name the sessions in them, and a shell that is open stays
+  open after its token is gone, until it is closed.
+
+**Before going back to an older hub**, revoke the keys and every token
+that holds less than everything (Settings › Devices), and make them anew
+afterwards. A hub from before there were permissions knows none of this:
+on the same database it takes every token for one that may do
+everything, a read-only key too, and at a key's first use it clears the
+key's expiry (to that hub an expiry is the hour a pairing link is good
+for). Rolled forward again, such a key is read-only once more, but it no
+longer expires.
+
+## 4. What reaches the hub
+
+- The API under `/api/v1` needs a bearer token for everything, and for
+  each route the permission it names
+  ([above](#3-what-a-token-may-do)).
 - `/act/<key>/<action>` takes a notification button's one-time key; the
   access token never goes into a notification.
 - `/collect` and `/sync/` take a collector's token; `/sync/` paths are

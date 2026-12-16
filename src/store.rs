@@ -199,6 +199,9 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("sessions", "place", "TEXT"),
     ("ui_tokens", "show_private", "INTEGER"),
     ("ui_tokens", "reveal_until", "INTEGER"),
+    ("ui_tokens", "kind", "TEXT NOT NULL DEFAULT 'device'"),
+    ("ui_tokens", "preset", "TEXT DEFAULT 'owner'"),
+    ("ui_tokens", "permissions", "TEXT"),
 ];
 
 const UPSERT_SESSION: &str = "

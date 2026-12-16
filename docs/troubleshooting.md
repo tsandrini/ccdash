@@ -12,6 +12,7 @@ what the hub knows of this machine.
 4. [A button is missing](#4-a-button-is-missing)
 5. [No notifications](#5-no-notifications)
 6. [The panel asks for a token](#6-the-panel-asks-for-a-token)
+7. [An action is refused](#7-an-action-is-refused)
 
 ## 1. A machine does not show up
 
@@ -87,3 +88,13 @@ Open the link `sudo -u ccdash ccdash url --hub --config /etc/ccdash/hub.toml`
 prints on the hub ([installation](installation.md#6-your-phone)): it signs
 the browser in with a token of its own. A device signed out after the
 bootstrap token changed pairs again the same way.
+
+## 7. An action is refused
+
+"this key may not do that: missing sessions:stop" under a button means
+the token this browser or program uses does not hold that permission.
+Settings › Devices shows what each token holds; a token with more is made
+there by one that holds it
+([security](security.md#3-what-a-token-may-do)). The panel's dev server
+with a read-only key (`just panel-live`) answers so to every button that
+changes something.

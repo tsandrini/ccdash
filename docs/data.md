@@ -62,12 +62,13 @@ seconds apart.
 | `event_facts`      | every row of `events` again without its long texts (what was said, a tool's output and command line): kinds, tools, durations, outcomes. History and Analytics read this one, so a year of it is quick to sum up; the database keeps it in step by itself                                 |
 | `worktree_log`     | a row for every life of a worktree on a machine: when it was made or first reported, when it was gone, the most files and commits it held, the sessions seen in it. Written when something about one changes                                                                              |
 
-Claims end with their session or their deadline; revoked device tokens go
-after a while. Not pruned: `notes`, `links`, `notes_fts` (knowledge),
+Claims end with their session or their deadline; revoked device tokens
+and keys, and keys past their expiry, go after a while. Not pruned:
+`notes`, `links`, `notes_fts` (knowledge),
 `settings` (the shared settings: a row per setting that is not at its
 default, with when and from which device it was set; and a `seeded` row
 per key that moved out of the hub's file, so its value there is taken
-over once only), live device tokens
+over once only), live device tokens and keys
 and their push subscriptions, `sync_files`,
 `sync_history`, `sync_conflicts`, `sync_growth` (state sync),
 `workspace_units`, `workspace_refs`, `workspace_conflicts`,

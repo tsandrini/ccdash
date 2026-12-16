@@ -1,21 +1,20 @@
 // The hub's API: bearer token from `#token=` (pairing) kept in
-// localStorage, JSON helpers, and `Unauthorized` for a rejected token.
+// localStorage, JSON helpers, `Unauthorized` for a rejected token and
+// `Forbidden` for one that lacks a permission (`errors.ts`).
 
 import { browser } from '$app/env';
+import { DEV_KEY_HEADER } from '../dev-key';
+import { refusal, Unauthorized } from './errors';
+
+export { ApiError, Forbidden, Unauthorized } from './errors';
 
 const TOKEN_KEY = 'ccdash.token';
 
-export class Unauthorized extends Error {}
+let devKeyRefused = false;
 
-/** A rejected request, with the hub's status (409 for a version conflict). */
-export class ApiError extends Error {
-	constructor(
-		message: string,
-		public status: number
-	) {
-		super(message);
-	}
-}
+/** Whether the hub refused the key the dev server signs this machine's
+ * requests with (`just panel-live`): no token typed here would change it. */
+export const refusedDevKey = () => devKeyRefused;
 
 export const token = () => (browser ? (localStorage.getItem(TOKEN_KEY) ?? '') : '');
 
@@ -35,17 +34,11 @@ export async function api(path: string, init: RequestInit = {}): Promise<Respons
 		...init,
 		headers: { ...init.headers, Authorization: `Bearer ${token()}` }
 	});
-	if (res.status === 401) throw new Unauthorized();
-	if (!res.ok) {
-		const text = await res.text();
-		let message = text;
-		try {
-			message = JSON.parse(text).error || text;
-		} catch {
-			// not JSON
-		}
-		throw new ApiError(message || `${res.status} ${res.statusText}`, res.status);
+	if (res.status === 401) {
+		devKeyRefused = res.headers.has(DEV_KEY_HEADER);
+		throw new Unauthorized();
 	}
+	if (!res.ok) throw refusal(res.status, await res.text(), `${res.status} ${res.statusText}`);
 	return res;
 }
 

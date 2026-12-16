@@ -346,6 +346,22 @@ pub fn subscriptions(conn: &Connection) -> Result<Vec<Subscription>> {
     Ok(rows)
 }
 
+/// The subscriptions a message goes to at `now`: not those of a token
+/// that is revoked or past its expiry. What a notification carries (the
+/// buttons that answer a prompt) is for a token that still works.
+fn receiving(conn: &Connection, now: i64) -> Result<Vec<Subscription>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM push_subscriptions p WHERE p.token_id IS NULL OR EXISTS
+            (SELECT 1 FROM ui_tokens t WHERE t.id = p.token_id AND t.revoked_at IS NULL
+                AND (t.expires_at IS NULL OR t.expires_at > ?1))
+            ORDER BY id"
+    ))?;
+    let rows = stmt
+        .query_map([now], row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// Adds the subscription, or refreshes the keys (and the device token) of
 /// a known endpoint.
 pub fn subscribe(
@@ -454,7 +470,8 @@ impl Push {
         self.send_where(payload, urgent, topic, |_| true).await
     }
 
-    /// `send_all` to the subscriptions `wanted` picks.
+    /// `send_all` to the subscriptions `wanted` picks, of those whose token
+    /// still works.
     pub async fn send_where(
         self: &Arc<Self>,
         payload: &Value,
@@ -463,7 +480,8 @@ impl Push {
         wanted: impl Fn(&Subscription) -> bool,
     ) -> Result<Vec<(Subscription, Outcome)>> {
         let store = self.store.clone();
-        let subs = tokio::task::spawn_blocking(move || subscriptions(&store.reader()?)).await??;
+        let now = now_ms();
+        let subs = tokio::task::spawn_blocking(move || receiving(&store.reader()?, now)).await??;
         let subs: Vec<Subscription> = subs.into_iter().filter(|s| wanted(s)).collect();
         let body = payload.to_string();
         let mut out = Vec::with_capacity(subs.len());
@@ -896,6 +914,56 @@ mod tests {
         assert!(subscriptions(&store.reader().unwrap()).unwrap().is_empty());
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_message_goes_to_no_subscription_of_a_dead_token() {
+        use crate::{permissions::Grant, tokens};
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(tokens::SCHEMA).unwrap();
+        let sub = |endpoint: &str| {
+            Subscribe {
+            endpoint: endpoint.into(),
+            keys: SubscribeKeys {
+                p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
+                auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
+            },
+        }
+        };
+        let (device, _) = tokens::mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
+        tokens::touch(&conn, device.id, None, 1_500).unwrap();
+        let (key, _) = tokens::mint_key(&conn, "Key", &Grant::OWNER, Some(5_000), 1_000).unwrap();
+        subscribe(&conn, &sub("https://p/shared"), None, None, 2_000).unwrap();
+        subscribe(
+            &conn,
+            &sub("https://p/device"),
+            None,
+            Some(device.id),
+            2_000,
+        )
+        .unwrap();
+        subscribe(&conn, &sub("https://p/key"), None, Some(key.id), 2_000).unwrap();
+        let to = |now: i64| -> Vec<String> {
+            receiving(&conn, now)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.endpoint)
+                .collect()
+        };
+        assert_eq!(
+            to(4_999),
+            ["https://p/shared", "https://p/device", "https://p/key"]
+        );
+        // the key's expiry passed: nothing more goes to it, the row is still listed
+        assert_eq!(to(5_000), ["https://p/shared", "https://p/device"]);
+        assert_eq!(subscriptions(&conn).unwrap().len(), 3);
+        conn.execute(
+            "UPDATE ui_tokens SET revoked_at = 6000 WHERE id = ?1",
+            [device.id],
+        )
+        .unwrap();
+        assert_eq!(to(6_000), ["https://p/shared"]);
     }
 
     #[test]

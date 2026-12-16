@@ -26,10 +26,11 @@ let
         (flake-root + "/Cargo.toml")
         (flake-root + "/Cargo.lock")
         (flake-root + "/src")
-        # NOTE: `cargo test api` checks the exported types and the settings' definitions
-        # against these files
+        # NOTE: `cargo test api` checks the exported types, the settings' definitions
+        # and the permissions' catalogue against these files
         (flake-root + "/web/src/lib/api/types.ts")
         (flake-root + "/web/src/lib/api/settings.json")
+        (flake-root + "/web/src/lib/api/permissions.json")
         (flake-root + "/dms-plugin")
         (flake-root + "/claude-plugin")
       ];

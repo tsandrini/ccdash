@@ -8,6 +8,7 @@
 
 import { browser } from '$app/env';
 import { ApiError, Unauthorized, del, getJson, query, token } from './api/client';
+import { refusal } from './api/errors';
 import type { Attachment } from './api/types';
 import { prefs } from './prefs.svelte';
 
@@ -202,7 +203,7 @@ export function upload(
 						xhr.status
 					)
 				);
-			else reject(new ApiError(body.error || `The hub answered ${xhr.status}.`, xhr.status));
+			else reject(refusal(xhr.status, xhr.responseText, `The hub answered ${xhr.status}.`));
 		};
 		options.signal?.addEventListener('abort', () => xhr.abort());
 		xhr.send(file);

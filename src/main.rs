@@ -31,6 +31,7 @@ mod notify;
 mod otlp;
 mod palette;
 mod paths;
+mod permissions;
 mod procs;
 mod projects;
 mod protocol;
@@ -629,7 +630,7 @@ fn print_url(config: Option<PathBuf>, hub: bool, qr: bool, label: &str) -> Resul
         let cfg: HubConfig = config::load(config)?;
         let label = tokens::label(label).context("the label is empty")?;
         let conn = store::open_writer(&cfg.store_path())?;
-        let (_, secret) = tokens::mint(&conn, &label, util::now_ms())?;
+        let (_, secret) = tokens::mint(&conn, &label, &permissions::Grant::OWNER, util::now_ms())?;
         eprintln!(
             "A pairing link for one device, good for an hour; revoke it in Settings › Devices."
         );

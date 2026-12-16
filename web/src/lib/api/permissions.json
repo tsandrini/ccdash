@@ -1,0 +1,198 @@
+{
+	"permissions": [
+		{
+			"code": "sessions:read",
+			"description": "See sessions with their conversations, the machines, past sessions and history",
+			"hint": null
+		},
+		{
+			"code": "sessions:reply",
+			"description": "Send prompts and messages to sessions, and write their drafts",
+			"hint": "escalation"
+		},
+		{
+			"code": "sessions:answer",
+			"description": "Answer a session's permission prompts and questions",
+			"hint": "escalation"
+		},
+		{
+			"code": "sessions:stop",
+			"description": "Stop and interrupt sessions",
+			"hint": null
+		},
+		{
+			"code": "sessions:manage",
+			"description": "Rename sessions, set their project, mark them resolved, forget them, open them on their machine",
+			"hint": null
+		},
+		{
+			"code": "sessions:launch",
+			"description": "Start sessions on a machine",
+			"hint": "escalation"
+		},
+		{
+			"code": "shells:read",
+			"description": "See the shells kept on the machines",
+			"hint": null
+		},
+		{
+			"code": "shells:use",
+			"description": "Open, attach, name and end shells on the machines",
+			"hint": "escalation"
+		},
+		{
+			"code": "worktrees:read",
+			"description": "See the machines' worktrees and what they change",
+			"hint": null
+		},
+		{
+			"code": "worktrees:manage",
+			"description": "Remove worktrees, try them in their base checkout and take that back",
+			"hint": "escalation"
+		},
+		{
+			"code": "machines:power",
+			"description": "Suspend, lock and wake machines",
+			"hint": null
+		},
+		{
+			"code": "machines:forget",
+			"description": "Drop an offline machine from the list",
+			"hint": null
+		},
+		{
+			"code": "notes:read",
+			"description": "Read notes, the projects' boards, the graph and reports",
+			"hint": null
+		},
+		{
+			"code": "notes:write",
+			"description": "Write, verify and remove notes; notes are put into sessions at their start",
+			"hint": "sensitive"
+		},
+		{
+			"code": "projects:manage",
+			"description": "Make, rename and remove projects with their directories, and download them",
+			"hint": "escalation"
+		},
+		{
+			"code": "attachments:read",
+			"description": "See and open the files attached to prompts",
+			"hint": null
+		},
+		{
+			"code": "attachments:write",
+			"description": "Attach files, pin and remove them, have recordings put into words",
+			"hint": null
+		},
+		{
+			"code": "analytics:read",
+			"description": "See usage, limits and what the store keeps",
+			"hint": null
+		},
+		{
+			"code": "sync:read",
+			"description": "See how the machines' copies of Claude Code's state stand",
+			"hint": null
+		},
+		{
+			"code": "sync:manage",
+			"description": "Resync a machine's state and settle its conflicts",
+			"hint": null
+		},
+		{
+			"code": "workspace:read",
+			"description": "See the workspace sync: units, machines, history and conflicts",
+			"hint": null
+		},
+		{
+			"code": "workspace:manage",
+			"description": "Change the workspace sync's configuration and units, settle what it holds",
+			"hint": "escalation"
+		},
+		{
+			"code": "devices:read",
+			"description": "See the devices and keys, and which of them get notifications",
+			"hint": null
+		},
+		{
+			"code": "devices:manage",
+			"description": "Pair devices and make keys, rename and revoke them",
+			"hint": "escalation"
+		},
+		{
+			"code": "settings:read",
+			"description": "Read the shared settings",
+			"hint": null
+		},
+		{
+			"code": "settings:write",
+			"description": "Change the shared settings, also which projects are private",
+			"hint": "sensitive"
+		},
+		{
+			"code": "private:view",
+			"description": "Show private projects on this device",
+			"hint": "sensitive"
+		},
+		{
+			"code": "push:manage",
+			"description": "Get notifications on this device; their buttons answer permission prompts",
+			"hint": "escalation"
+		}
+	],
+	"presets": [
+		{
+			"codes": [
+				"sessions:read",
+				"sessions:reply",
+				"sessions:answer",
+				"sessions:stop",
+				"sessions:manage",
+				"sessions:launch",
+				"shells:read",
+				"shells:use",
+				"worktrees:read",
+				"worktrees:manage",
+				"machines:power",
+				"machines:forget",
+				"notes:read",
+				"notes:write",
+				"projects:manage",
+				"attachments:read",
+				"attachments:write",
+				"analytics:read",
+				"sync:read",
+				"sync:manage",
+				"workspace:read",
+				"workspace:manage",
+				"devices:read",
+				"devices:manage",
+				"settings:read",
+				"settings:write",
+				"private:view",
+				"push:manage"
+			],
+			"description": "Everything, also what is added later",
+			"label": "Owner",
+			"name": "owner"
+		},
+		{
+			"codes": [
+				"sessions:read",
+				"shells:read",
+				"worktrees:read",
+				"notes:read",
+				"attachments:read",
+				"analytics:read",
+				"sync:read",
+				"workspace:read",
+				"devices:read",
+				"settings:read"
+			],
+			"description": "Sees what the panel shows and changes nothing; no private projects, no notifications",
+			"label": "Read-only",
+			"name": "read-only"
+		}
+	]
+}

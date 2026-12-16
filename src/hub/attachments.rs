@@ -41,12 +41,13 @@ use tracing::{info, warn};
 
 use super::{
     collect::Tokens,
-    http::{ApiError, App, Seen},
+    http::{ApiError, App, Caller, Seen},
 };
 use crate::{
     attachments::{self as rows, Attachment, ID_LEN, Kind},
     config::HubAttachments,
     fsx::{self, ModeExt},
+    permissions::Permission,
     store::Store,
     sync::hub::{Host, collector_auth},
     util::now_ms,
@@ -541,8 +542,10 @@ pub(crate) struct Patch {
 }
 
 /// `PATCH /attachments/<id>`: pin it, or let the retention have it again.
+/// The answer's view link is for who may read attachments, too.
 pub(crate) async fn patch(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     AxPath(id): AxPath<String>,
     Json(body): Json<Patch>,
 ) -> Result<Json<Value>, ApiError> {
@@ -552,8 +555,11 @@ pub(crate) async fn patch(
     app.store
         .exec(move |conn| rows::set_pinned(conn, &key, body.pinned))
         .await??;
-    let row = row_of(&app, &id).await?;
-    Ok(Json(json!({ "attachment": files.shown(row, now_ms()) })))
+    let mut row = files.shown(row_of(&app, &id).await?, now_ms());
+    if !caller.holds(Permission::AttachmentsRead) {
+        row.url = None;
+    }
+    Ok(Json(json!({ "attachment": row })))
 }
 
 /// `DELETE /attachments/<id>`: the row and the file.

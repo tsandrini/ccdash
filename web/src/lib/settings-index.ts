@@ -69,6 +69,14 @@ export const SETTINGS_INDEX: Found[] = [
 		where: 'device',
 		href: at('devices', 'devices.pair')
 	},
+	{
+		id: 'devices.key',
+		label: 'Make a key',
+		help: 'A token for a program, shown once: read-only or everything, with an expiry',
+		section: 'devices',
+		where: 'shared',
+		href: at('devices', 'devices.key')
+	},
 	...DEPLOYMENT.map(([id, label, help]): Found => ({
 		id,
 		label,
