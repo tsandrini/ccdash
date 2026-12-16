@@ -4,6 +4,7 @@
 2. [The panel](#2-the-panel)
 3. [Checks](#3-checks)
 4. [The demo](#4-the-demo)
+5. [The rig](#5-the-rig)
 
 ## 1. The daemons
 
@@ -17,9 +18,9 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
   give a second collector, or the hooks of a test session, a place next to
   the real one.
 - `CCDASH_LOG=info,ccdash=debug` for more log.
-- A dev hub with a dummy bootstrap token (`devtoken-not-secret`) on
-  `127.0.0.1` is the usual end-to-end setup; feed it hook payloads with
-  `printf '{…}' | CCDASH_RUNTIME_DIR=… ccdash emit`.
+- For trying a change end to end, [the rig](#5-the-rig) starts both with
+  the built panel in one command (`just rig up`) and plays hook payloads
+  into them.
 
 ## 2. The panel
 
@@ -29,7 +30,7 @@ Node and npm are in the devshell.
 ```sh
 cd web && npm ci
 npm run dev                   # Vite on :5173; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
-just web                      # npm run check, npm run lint, npm test (web/tests: Node's own runner,
+just web                      # svelte-check, prettier, eslint, npm test (web/tests: Node's own runner,
                               # for helpers that import nothing)
 npm run build                 # → web/build, what a `cargo run` hub serves
 ```
@@ -155,6 +156,7 @@ just test hub::core  # `cargo test` with a filter; all 430 tests without one
 just web             # the panel: svelte-check, prettier, eslint, the node tests
 just types           # the API's TypeScript types written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
 just verify          # all of `nix flake check`
+just rig up          # a hub, a collector and the built panel to try the change on: §5
 ```
 
 | Command       | Takes                                                    | Run it                                                                          |
@@ -162,7 +164,7 @@ just verify          # all of `nix flake check`
 | `just warm`   | 95 s in a new checkout (36 + 35 + 23 s), then nothing    | once, in the background, before the first change                                |
 | `just check`  | 5 s after a change                                       | while working on Rust                                                           |
 | `just test`   | 8 s after a change with a filter, 6 s more for all tests | while working, with the filter of the area changed; all tests before a review   |
-| `just web`    | 30 s                                                     | while working on the panel                                                      |
+| `just web`    | 5 s; 20 s the first time                                 | while working on the panel                                                      |
 | `just verify` | 2 to 3 minutes                                           | when a feature is finished; earlier only for the protocol, the schema, a module |
 
 - `just check` is clippy alone: `cargo check` and clippy keep caches of
@@ -173,7 +175,11 @@ just verify          # all of `nix flake check`
   package. A flake sees only the files git knows, so it refuses to start
   while there are files git does not know (`git add -N <file>`).
 - `just web` runs `npm ci` first when `web/node_modules` is missing or
-  older than the lock file.
+  older than the lock file. Its four tools run side by side, and prettier
+  and eslint keep a cache under `web/node_modules/.cache` (by content), so
+  they look only at the files that changed. svelte-check still type-checks
+  everything; an eslint rule that reads types can miss an error a change
+  in another file caused, which `just verify` (no cache) then finds.
 
 What the tiers leave out, for when one of them is wanted alone:
 
@@ -292,14 +298,22 @@ the composer or the sizes, and look at the phone screenshots: the checks
 catch what overflows, not what merely looks crowded.
 
 ```sh
-cargo run -- demo &
+just rig up                                # the demo's data and the built panel: §5
+just rig shot                              # every main page at every size → target/rig/shots
+just rig shot --only phone-small,phone     # some of the sizes
+just rig shot /projects /settings/devices  # these pages instead of the main ones
+```
+
+Without the rig, on a demo already running (`cargo run -- demo`, after
+`npm run build`):
+
+```sh
 export PLAYWRIGHT_CORE=$(nix build nixpkgs#playwright-driver --no-link --print-out-paths)
 export PLAYWRIGHT_BROWSERS_PATH=$(nix build nixpkgs#playwright-driver.browsers --no-link --print-out-paths)
 node web/scripts/viewports.mjs --out /tmp/ccdash-viewports
-node web/scripts/viewports.mjs --only phone-small,phone   # some of them
 ```
 
-The demo serves `web/build`, so `npm run build` first. A phone here is a
+A phone here is a
 screen whose short side is under 600 CSS pixels: that is what the Auto
 text size goes by (`prefs.svelte.ts`).
 
@@ -322,3 +336,75 @@ take a few seconds) before shooting.
 | `machines.png`  | `/machines`                                                       | 1280×500  |
 | `report.png`    | `/reports/acme/dependency-audit--2026-11`                         | 1280×800  |
 | `phone.png`     | `/`                                                               | 390×844   |
+
+## 5. The rig
+
+A rig is this checkout's own hub, collector and built panel on loopback,
+for trying a change end to end before anything is deployed: one command
+starts it, and every checkout and worktree can run one of its own beside
+the others.
+
+```sh
+just rig up                      # build what changed, start the hub and the collector, print the address
+just rig status                  # the address, the processes, the logs
+just rig emit                    # the scenarios there are
+just rig emit start              # play one: a session starts and works
+just rig shot /sessions          # screenshots at the standard viewports → target/rig/shots
+just rig restart                 # after a change to the Rust code
+just rig down
+```
+
+`just rig up` runs `cargo build`, builds the panel when `web/src` is
+newer than `web/build`, and is back in under a second when neither
+changed (about 6 s after a change to either, a cold build in a new
+worktree). The hub reads the panel's files on every request, so after a
+panel change `npm run build` is enough; `just rig restart` takes a new
+binary.
+
+- **Slots.** A rig has a number: its port is 7850 plus the slot, its
+  sockets are in `$XDG_RUNTIME_DIR/ccdash-rig-<slot>`, its files (database,
+  logs, pids) in `target/rig` of the checkout. `up` takes the lowest slot
+  nothing listens on and keeps it for the checkout; `CCDASH_RIG_SLOT=3 just
+rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
+  files.
+- **Data.** By default the hub is `ccdash demo --collector rig`:
+  [the demo's](#4-the-demo) made-up week, written anew at every start,
+  and the token `demo`. `just rig up --from backup.db` starts a plain hub
+  on a copy of a backup instead (`ccdash backup`; the token is `rig`,
+  Web Push is off, `CCDASH_RIG_WORKSPACES=/a:/b` names its workspace
+  directories). The copy is made at every `up --from`; the backup itself
+  is only read.
+- **The collector** is a real one, called `rig`, with everything that
+  looks at this machine or starts something on it turned off (niri, the
+  process poll, `/usage`, launches); it never calls `claude`. Its
+  sessions are the ones `emit` plays; a `sleep` stands in for each
+  session's Claude Code process (Stop in the panel ends it), and
+  `target/rig/agents.sh` for `claude agents`.
+- **`just rig emit <scenario> [session]`** plays the lines of
+  `scripts/rig-scenarios/<scenario>.scenario` through the real hooks
+  (`ccdash emit`, `tee`, `ask`):
+
+  | Scenario     | What happens                                                       |
+  | ------------ | ------------------------------------------------------------------ |
+  | `start`      | a new session: a prompt, a file read, a command still running      |
+  | `ask`        | it asks for a permission and waits; the answer lands in `asks.log` |
+  | `turn`       | it ends its turn with a reply: the owner's turn                    |
+  | `end`        | it ends, its process is gone                                       |
+  | `background` | a new background session (`claude --bg`) at work                   |
+  | `worktree`   | a new session in a worktree (`.claude/worktrees/<task>`)           |
+
+  `start`, `background` and `worktree` make a session; the others go on
+  in the last one made, or in the one named. A scenario is a text file, a
+  line a step: `hook`, `statusline` or `ask` with a payload, `agent` with
+  the session's entry in `claude agents`, `new`, `cwd`, `sleep`, `gone`;
+  `{session}`, `{short}`, `{pid}`, `{cwd}` and `{now}` are filled in. For
+  a payload of your own, `just rig status` prints the environment a hook
+  needs.
+
+- **`just rig shot [route…]`** is the [viewport sweep](#viewports) on the
+  rig: with routes, those pages; without, the main ones (they name the
+  demo's sessions, so on a backup give routes). Playwright comes from the
+  flake's nixpkgs at the first run (a download of 430 MB, once).
+
+A rig on a backup shows real sessions and notes on loopback with a
+well-known token: keep it on this machine, and `just rig down` when done.

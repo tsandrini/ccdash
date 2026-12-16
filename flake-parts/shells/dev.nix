@@ -19,7 +19,7 @@
   clippy,
   rustfmt,
   rust-analyzer,
-  mold-wrapped,
+  mold,
   nodejs,
   prefetch-npm-deps,
   tmux,
@@ -31,8 +31,8 @@ let
 in
 mkShell {
   packages =
-    (lib.optional (pre-commit != null) pre-commit.settings.enabledPackages)
-    ++ lib.optional useMold mold-wrapped # the dev builds' linker, see `env`
+    (lib.optionals (pre-commit != null) pre-commit.settings.enabledPackages)
+    ++ lib.optional useMold mold # the dev builds' linker, see `env`
     ++ [
       # -- NIX UTILS --
       nil # Yet another language server for Nix

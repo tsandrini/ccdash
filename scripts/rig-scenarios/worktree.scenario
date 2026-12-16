@@ -1,0 +1,9 @@
+# a new session working in a worktree of a repository (.claude/worktrees/<task>)
+new
+cwd /home/demo/code/acme/storefront/.claude/worktrees/cart-badge
+agent {"sessionId":"{session}","pid":{pid},"cwd":"{cwd}","kind":"interactive","status":"busy","startedAt":{now}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SessionStart","source":"startup","model":"claude-fable-5-2"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"UserPromptSubmit","prompt":"Show the number of items on the cart icon.","permission_mode":"default"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"{cwd}/src/lib/CartIcon.svelte","old_string":"<Icon />","new_string":"<Icon /><Badge count={items.length} />"}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"{cwd}/src/lib/CartIcon.svelte","old_string":"<Icon />","new_string":"<Icon /><Badge count={items.length} />"},"duration_ms":30}
+statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Cart badge","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":0.09,"total_lines_added":1,"total_lines_removed":1},"context_window":{"used_percentage":4}}

@@ -1,0 +1,3 @@
+# the current session ends: its process is gone
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}
+gone

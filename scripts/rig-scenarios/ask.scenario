@@ -1,0 +1,4 @@
+# the current session asks for a permission and waits for the panel's answer (the decision: asks.log)
+agent {"sessionId":"{session}","pid":{pid},"cwd":"{cwd}","kind":"interactive","status":"waiting","waitingFor":"permission","startedAt":{now}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin retry-payments","description":"Push the branch"}}
+ask {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git push origin retry-payments","description":"Push the branch"}}

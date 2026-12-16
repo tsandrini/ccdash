@@ -211,6 +211,11 @@ enum Command {
         dir: Option<PathBuf>,
         #[arg(long, default_value = "127.0.0.1:7840")]
         listen: std::net::SocketAddr,
+        /// Also takes a real collector announcing HOST, with the demo's
+        /// token (the `token` file in its directory): a dev rig, see
+        /// `just rig`.
+        #[arg(long, value_name = "HOST")]
+        collector: Option<String>,
     },
     /// Ends Claude Code process PID and everything under it from inside its
     /// console, then turns off the terminal modes it left on (run by the
@@ -570,9 +575,14 @@ fn main() -> ExitCode {
         #[cfg(windows)]
         Command::Win(command) => win::run(command),
         Command::Export { config, db, dir } => export(config, db, &dir),
-        Command::Demo { dir, listen } => {
+        Command::Demo {
+            dir,
+            listen,
+            collector,
+        } => {
             logging();
-            hub_here("ccdash demo, a hub,").and_then(|()| demo::run(dir, listen))
+            hub_here("ccdash demo, a hub,")
+                .and_then(|()| demo::run(dir, listen, collector.as_deref()))
         }
     };
     match result {

@@ -14,9 +14,37 @@ check:
 test *filter:
   cargo test {{ filter }}
 
-# The panel: svelte-check, prettier, eslint and the node tests
+# The panel: svelte-check, prettier, eslint and the node tests, side by side; prettier and eslint skip the files they passed before
 web: _node-modules
-  cd web && npm run check && npm run lint && npm test
+  #!/usr/bin/env bash
+  set -uo pipefail
+  cd web
+  PATH=$PWD/node_modules/.bin:$PATH
+  # NOTE: caches by content (a checkout changes every file's time), under node_modules/.cache
+  declare -A tools=(
+    [svelte-check]="svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+    [prettier]="prettier --check --cache --cache-strategy content ."
+    [eslint]="eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ ."
+    [tests]="node --test 'tests/*.test.ts'"
+  )
+  out=$(mktemp -d)
+  trap 'rm -rf "$out"' EXIT
+  declare -A pids
+  for tool in "${!tools[@]}"; do
+    bash -c "${tools[$tool]}" >"$out/$tool" 2>&1 &
+    pids[$tool]=$!
+  done
+  failed=0
+  for tool in svelte-check prettier eslint tests; do
+    if wait "${pids[$tool]}"; then
+      echo "ok    $tool"
+    else
+      failed=1
+      echo "FAIL  $tool"
+      cat "$out/$tool"
+    fi
+  done
+  exit $failed
 
 # Write the API's TypeScript types and the settings' definitions anew from the Rust models
 types:
@@ -49,3 +77,7 @@ _all-files-known:
     printf 'git does not know these files, so `nix flake check` would not see them (git add -N):\n%s\n' "$new" >&2
     exit 1
   fi
+
+# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, emit [SCENARIO], shot [ROUTE…]
+rig *args: _node-modules
+  @scripts/rig.sh {{ args }}

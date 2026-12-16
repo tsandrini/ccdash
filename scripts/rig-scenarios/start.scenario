@@ -1,0 +1,11 @@
+# a new session starts and works: a prompt, a file read, a command still running
+new
+agent {"sessionId":"{session}","pid":{pid},"cwd":"{cwd}","kind":"interactive","status":"busy","startedAt":{now}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SessionStart","source":"startup","model":"claude-fable-5-2"}
+statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Retry the payment client","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":0.04,"total_lines_added":0,"total_lines_removed":0},"context_window":{"used_percentage":3}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"UserPromptSubmit","prompt":"The payment client gives up on the first timeout. Add a retry with backoff and a test for it.","permission_mode":"default"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"MessageDisplay","message_id":"{short}-1","delta":"I'll read the client first, then add the retry and run its tests.","final":true}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"{cwd}/src/payments/client.ts"}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"{cwd}/src/payments/client.ts"},"duration_ms":40}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"npm test -- payments","description":"Run the payment tests"}}
+statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Retry the payment client","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":0.19,"total_lines_added":0,"total_lines_removed":0},"context_window":{"used_percentage":6}}

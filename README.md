@@ -268,6 +268,7 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
 cd web && npm ci && npm run dev                  # the panel on :5173
 just check && just test && just web             # clippy and fmt, the tests, the panel's lint
 just verify                                      # all of `nix flake check`
+just rig up                                      # a hub, a collector and the panel of this checkout, to try a change on
 ```
 
 More (generated API types, the panel's npm hash, a second collector next to

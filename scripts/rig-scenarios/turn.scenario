@@ -1,0 +1,5 @@
+# the current session ends its turn with a reply: the owner's turn
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"npm test -- payments"},"duration_ms":4200,"tool_response":{"stdout":"12 passed","stderr":"","interrupted":false}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"Stop","last_assistant_message":"The client now retries three times with backoff; the new test covers a timeout followed by a success. All 12 payment tests pass."}
+statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Retry the payment client","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":0.41,"total_lines_added":27,"total_lines_removed":4},"context_window":{"used_percentage":9}}
+agent {"sessionId":"{session}","pid":{pid},"cwd":"{cwd}","kind":"interactive","status":"idle","startedAt":{now}}

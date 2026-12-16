@@ -3,6 +3,10 @@
 // breaks first on a small screen, and writes a screenshot of every page.
 //
 //   node web/scripts/viewports.mjs [--base http://127.0.0.1:7840] [--out DIR] [--only phone-small,laptop]
+//                                  [--route /projects]…
+//
+// With `--route` (repeatable) it opens those pages instead of the main
+// ones: any hub will do then (`just rig shot`), not only the demo.
 //
 // Needs `PLAYWRIGHT_CORE` (the playwright-core package directory) and
 // `PLAYWRIGHT_BROWSERS_PATH`; docs/development.md has the Nix lines.
@@ -47,6 +51,7 @@ const { values: args } = parseArgs({
 		base: { type: 'string', default: 'http://127.0.0.1:7840' },
 		out: { type: 'string', default: 'viewports' },
 		only: { type: 'string' },
+		route: { type: 'string', multiple: true },
 		token: { type: 'string', default: 'demo' }
 	}
 });
@@ -56,6 +61,17 @@ if (!process.env.PLAYWRIGHT_CORE) {
 	process.exit(2);
 }
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE);
+
+/** A route's name in its screenshot's file: `/sessions/past?q=x` is `sessions-past-q-x`. */
+const label = (route) => route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'now';
+const notRoutes = (args.route ?? []).filter((route) => !route.startsWith('/'));
+if (notRoutes.length) {
+	console.error(`A route starts with "/": ${notRoutes.join(', ')}.`);
+	process.exit(2);
+}
+const pages = args.route?.map((route) => [label(route), route]) ?? PAGES;
+/** A session's page, with the chat and the composer. */
+const isChat = (path) => /^\/sessions\/[0-9a-f-]{36}/.test(path);
 
 const wanted = args.only?.split(',') ?? Object.keys(VIEWPORTS);
 const unknown = wanted.filter((name) => !VIEWPORTS[name]);
@@ -68,7 +84,7 @@ if (unknown.length) {
 mkdirSync(args.out, { recursive: true });
 
 /** What is wrong with the page as it stands; empty when nothing is. */
-async function problems(page, name, landscape) {
+async function problems(page, chat, landscape) {
 	const found = await page.evaluate(() => {
 		const out = [];
 		const root = document.documentElement;
@@ -90,7 +106,7 @@ async function problems(page, name, landscape) {
 		}
 		return out;
 	});
-	if (!name.startsWith('chat')) return found;
+	if (!chat) return found;
 	const session = await page.evaluate(() => {
 		const footer = document.querySelector('footer');
 		const tabs = document.querySelector('[role=tablist]');
@@ -132,20 +148,20 @@ try {
 			await page.waitForSelector('main');
 		} catch {
 			console.error(
-				`No panel answers at ${args.base}: start \`ccdash demo\` first, or pass --base.`
+				`No panel answers at ${args.base}: start \`ccdash demo\` or a rig first, or pass --base.`
 			);
 			await browser.close();
 			process.exit(2);
 		}
-		for (const [label, path] of PAGES) {
+		for (const [label, path] of pages) {
 			// NOTE: a goto that only changes the hash does not load; go through a blank page
 			await page.goto('about:blank');
 			await page.goto(args.base + path);
-			await page.waitForSelector(label.startsWith('chat') ? '.cm-content' : 'main');
+			await page.waitForSelector(isChat(path) ? '.cm-content' : 'main');
 			await page.waitForTimeout(1500);
 			await page.screenshot({ path: join(args.out, `${name}-${label}.png`) });
 			const found = [
-				...(await problems(page, label, width > height && touch)),
+				...(await problems(page, isChat(path), width > height && touch)),
 				...errors.splice(0)
 			];
 			failed += found.length;

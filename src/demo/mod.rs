@@ -27,11 +27,12 @@ const TOKEN: &str = "demo";
 const MARKER: &str = ".ccdash-demo";
 
 /// Runs the demo hub in `dir` (made, or emptied when it is the demo's own)
-/// on `listen` until a signal.
-pub fn run(dir: Option<PathBuf>, listen: SocketAddr) -> Result<()> {
+/// on `listen` until a signal. With `collector`, a real collector of that
+/// host name may link beside the stand-ins, with the demo's token.
+pub fn run(dir: Option<PathBuf>, listen: SocketAddr, collector: Option<&str>) -> Result<()> {
     let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("ccdash-demo"));
     fresh(&dir)?;
-    let cfg = Arc::new(config(&dir, listen)?);
+    let cfg = Arc::new(config(&dir, listen, collector)?);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -72,7 +73,7 @@ fn fresh(dir: &Path) -> Result<()> {
 }
 
 /// The demo hub's configuration, also left in `dir/hub.toml` to read.
-fn config(dir: &Path, listen: SocketAddr) -> Result<HubConfig> {
+fn config(dir: &Path, listen: SocketAddr, collector: Option<&str>) -> Result<HubConfig> {
     // NOTE: a JSON string is a valid TOML basic string
     let q = |s: String| serde_json::to_string(&s).unwrap_or_default();
     let path = |name: &str| q(dir.join(name).display().to_string());
@@ -88,7 +89,8 @@ fn config(dir: &Path, listen: SocketAddr) -> Result<HubConfig> {
         [knowledge]\nreflect = false\n\
         [workspaces]\ndirs = [{dirs}]\n\
         [sync]\ndir = {sync}\n\
-        [reports]\ndir = {reports}\n",
+        [reports]\ndir = {reports}\n\
+        {collect}",
         listen = q(listen.to_string()),
         token = path("token"),
         url = q(format!("http://{listen}")),
@@ -96,7 +98,29 @@ fn config(dir: &Path, listen: SocketAddr) -> Result<HubConfig> {
         dirs = dirs.join(", "),
         sync = path("claude"),
         reports = path("reports"),
+        collect = collector.map_or_else(String::new, |host| format!(
+            "[collect.tokens]\n{} = {}\n",
+            q(host.to_owned()),
+            path("token")
+        )),
     );
     std::fs::write(dir.join("hub.toml"), &toml)?;
     toml::from_str(&toml).context("the demo's hub configuration")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_collector_links_with_the_demos_token() {
+        let dir = std::env::temp_dir().join(format!("ccdash-demo-config-{}", std::process::id()));
+        fresh(&dir).unwrap();
+        let listen: SocketAddr = "127.0.0.1:7840".parse().unwrap();
+        let alone = config(&dir, listen, None).unwrap();
+        assert!(alone.collect.tokens.is_empty());
+        let with = config(&dir, listen, Some("rig-1")).unwrap();
+        assert_eq!(with.collect.tokens.get("rig-1"), Some(&dir.join("token")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
