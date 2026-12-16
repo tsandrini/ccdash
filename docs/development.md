@@ -26,7 +26,10 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
   ([security](security.md#3-what-a-token-may-do)); there is no way to add
   one without. A new permission is a line in `src/permissions.rs`, and
   `just types` hands the list to the panel. The tests walk every route
-  with a read-only key and an owner's (`just test permission`).
+  with a read-only key and an owner's (`just test permission`). What an
+  answer or the stream holds of another permission than its route's is
+  left out for a token without it (`Seen::may`, `Seen::update` in
+  `src/hub/http.rs`), with a line in security's table and a test.
 
 ## 2. The panel
 
@@ -35,8 +38,9 @@ Node and npm are in the devshell.
 
 ```sh
 cd web && npm ci
-npm run dev                   # Vite on :5173; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
-just panel-live <hub>         # the same against a hub in use, signed in with a key: "On real data" below
+npm run dev                   # Vite on :5180; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
+just panel-live               # the same on this checkout's rig, signed in with its token
+just panel-live <hub>         # or against a hub in use, signed in with a key: "On real data" below
 just web                      # svelte-check, prettier, eslint, npm test (web/tests: Node's own runner,
                               # for helpers that import nothing)
 npm run build                 # → web/build, what a `cargo run` hub serves
@@ -54,6 +58,14 @@ npm run build                 # → web/build, what a `cargo run` hub serves
 - After a change to `web/package-lock.json`, put the hash that
   `prefetch-npm-deps web/package-lock.json` prints into
   `flake-parts/pkgs/ccdash-web.nix`.
+- The dev server has a port of ccdash's own, not Vite's 5173 that every
+  other project takes: 5180 plus the slot of the checkout's
+  [rig](#5-the-rig) (5180 for a checkout that never had one), so each
+  worktree's dev server has its own. It does not move on to the next port
+  when that one is taken: it says so and stops. `vite preview` is on 4180
+  plus the slot in the same way. Both are decided in `web/vite.config.ts`
+  (a stopgap until a worktree's whole stack gets its ports in one place);
+  `-- --port N` after `just panel-live` overrides it.
 - The service worker only registers in the built app, so push and the
   offline shell are checked against `web/build` served by a hub.
 
@@ -77,6 +89,15 @@ What is decided once and then the same everywhere:
   bar's scope; what is a taste of the device (theme, text size, code
   wrapping) is in `prefs`.
 - **Code is a `CodeBlock`**: colours, line numbers, copy, wrap.
+- **A control that writes names its permission**: `needs="sessions:stop"`
+  on a `Button` (or a `SmartSelect`), `{...needs('sessions:stop')}` spread
+  last on any other control (`lib/access.svelte.ts`), with the code of
+  the route it calls. A token without it gets the control where it is,
+  switched off, the reason as its tooltip; nothing is hidden. What reads
+  another area's data on a page asks `access.can('<area>:read')` first, so
+  no request is made that the hub would refuse, and an area names its
+  read permission in `lib/nav.ts`: the shell says in one line that it is
+  missing. A handler reached by a key as well checks `access.can` itself.
 - **A setting has one home** ([configuration](configuration.md)): what
   runs where is a key in a daemon's file; anything else is a **shared
   setting** unless it makes no sense on another device (then it is in
@@ -147,12 +168,20 @@ real sessions a second after it is saved, with nothing deployed:
 
 ```sh
 just panel-live https://ccdash.example.org    # the hub's public URL (or CCDASH_HUB), the key from CCDASH_KEY
-just panel-live                               # both from the environment; 127.0.0.1:7837 without a hub
-just panel-live <hub> -- --port 5180          # what follows `--` goes to Vite
+just panel-live                               # no hub named: this checkout's rig, with its token
+just panel-live <hub> -- --port 5199          # what follows `--` goes to Vite
 ```
 
-Open <http://localhost:5173>. Everything goes through Vite's proxy: the
-API, the live stream, the view links of reports and attachments.
+Open the address it prints (<http://localhost:5180>, plus the rig's slot).
+Everything goes through Vite's proxy: the API, the live stream, the view
+links of reports and attachments.
+
+- **With no hub named** (no argument, no `CCDASH_HUB`) it is this
+  checkout's rig: its address and its token come from the rig's own files
+  (`just rig where`), so `just rig up` and `just panel-live` are the whole
+  loop for a change to the panel. With no rig up it says so and stops. A
+  `CCDASH_KEY` given beside it is used in the place of the rig's token:
+  a read-only key made on the rig shows the panel as such a key sees it.
 
 - **With a key** the panel comes up signed in, with no dialog. Make one
   in the real panel (Settings › Devices › Make a key; read-only is enough
@@ -175,21 +204,28 @@ API, the live stream, the view links of reports and attachments.
   sent to the browser, whose storage stays empty. Whoever else has an
   account on this machine reaches the dev server on loopback too, and so
   acts with the key: on a shared machine give it a read-only one.
+  The one request that would end the key (`DELETE /api/v1/me`) is never
+  signed: the dev server answers it itself (409), since the key is ended
+  in the hub's own panel, Settings › Devices.
 - **From another device** (`just panel-live <hub> -- --host` listens on
-  every address; reach it by the machine's IP address, port 5173 open in
-  its firewall) nothing is added: that browser signs in with a token of
-  its own, as below.
+  every address; reach it by the machine's IP address, the dev server's
+  port open in its firewall) nothing is added: that browser signs in with
+  a token of its own, as below.
 - **Without a key** it is `CCDASH_HUB=… npm run dev`: the dev origin
   keeps a token of its own. Mint a link under Settings › Devices in the
   real panel and paste it into the sign-in dialog (or open
-  `http://localhost:5173/#token=…`).
+  `http://localhost:5180/#token=…`).
 - The dev server says at its start whom the key signs in as, that the hub
   refused it, that the hub is from before there were keys (older than
   this panel), or that no hub answers. With a refused key the panel says
   so where the sign-in dialog would be; with no hub it keeps reconnecting.
 - The buttons are real as far as the key goes: with an owner's, Stop
   stops a session and Remove removes a worktree; with a read-only one
-  they answer "this key may not do that: missing sessions:stop".
+  they are switched off, each with the permission it lacks as its
+  tooltip ("This key may not do this: missing sessions:stop"), and the
+  composer keeps what is typed on the device without sending any of it.
+  Settings › Devices offers no Sign out there: the key is the dev
+  server's, not this browser's to end.
 
 ## 3. Checks
 
@@ -399,6 +435,9 @@ just rig up                                # the demo's data and the built panel
 just rig shot                              # every main page at every size → target/rig/shots
 just rig shot --only phone-small,phone     # some of the sizes
 just rig shot /projects /settings/devices  # these pages instead of the main ones
+just rig shot --full /settings/composer    # the whole page, however far it scrolls
+just rig shot --as read-only /sessions     # as a key of that preset sees it (`-as-read-only` in the file's name)
+just rig shot --as sessions:read /         # or of those permissions, commas between
 ```
 
 Without the rig, on a demo already running (`cargo run -- demo`, after
@@ -508,7 +547,20 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
 - **`just rig shot [route…]`** is the [viewport sweep](#viewports) on the
   rig: with routes, those pages; without, the main ones (they name the
   demo's sessions, so on a backup give routes). Playwright comes from the
-  flake's nixpkgs at the first run (a download of 430 MB, once).
+  flake's nixpkgs at the first run (a download of 430 MB, once). `--full`
+  takes each page whole: the page scrolls inside the panel's frame, so
+  the window is made as tall as the page for the picture, and the checks
+  are made before, at the viewport's own size. `--as` signs the panel in
+  with a key of that preset (`owner`, `read-only`) or of those
+  permissions, made on the rig for the sweep and revoked after it. A
+  request the hub then refuses for a missing permission is a problem (the
+  panel must not ask for what its token may not do), and so is an error
+  on the console, a control switched off for an owner, and anything sent
+  while a key that may not reply types into a session's composer. Each
+  page's line counts the controls that are off for the key, by
+  permission: run it as `read-only` after adding a control that writes.
+- **`just rig where`** prints the running rig's address and token, a
+  line each: what `just panel-live` reads.
 
 A rig on a backup shows real sessions and notes on loopback with a
 well-known token: keep it on this machine, and `just rig down` when done.

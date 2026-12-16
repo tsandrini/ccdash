@@ -3,7 +3,10 @@
 // copy for a reload before the hub answers. A field writes through
 // `noteDraft` on every change (the hub after a short pause), and adopts
 // what the hub says through `remoteDraft` when it did not type meanwhile.
+// A token that may not reply (`sessions:reply`) keeps its text on the
+// device alone: nothing of it is sent.
 
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { putDraft, type Draft } from './api/index';
 import { live } from './live/store.svelte';
@@ -48,6 +51,7 @@ export function initialDraft(key: string): string {
  * pause (an empty text drops the draft). */
 export function noteDraft(key: string, text: string) {
 	prefs.setDraft(key, text);
+	if (!access.can('sessions:reply')) return;
 	if (text === synced[key] || (text === '' && synced[key] === undefined)) {
 		clearTimeout(timers[key]);
 		delete pending[key];
@@ -64,7 +68,7 @@ export async function flushDraft(key: string): Promise<void> {
 	const text = pending[key];
 	if (text === undefined) return;
 	delete pending[key];
-	if (live.drafts.get(key)?.editing) return;
+	if (live.drafts.get(key)?.editing || !access.can('sessions:reply')) return;
 	try {
 		const { draft } = await putDraft(key, text);
 		synced[key] = draft.text;
@@ -81,7 +85,7 @@ export function clearDraft(key: string) {
 	clearTimeout(timers[key]);
 	delete pending[key];
 	prefs.setDraft(key, '');
-	if (synced[key]) {
+	if (synced[key] && access.can('sessions:reply')) {
 		synced[key] = '';
 		putDraft(key, '')
 			.then(({ draft }) => live.putDraft(draft))

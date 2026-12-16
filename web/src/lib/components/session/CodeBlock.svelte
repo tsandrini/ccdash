@@ -18,6 +18,7 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { commandsOf, readsAsCommands, runnable } from '#lib/commands.js';
 	import { useRunner } from '#lib/run.svelte.js';
+	import { needs } from '#lib/access.svelte.js';
 	import { cn, copyText } from '#lib/utils.js';
 
 	let {
@@ -106,6 +107,7 @@
 					: `the ${commands.length} commands, one at a time,`} at its prompt, unsent"
 				data-testid="code-run"
 				onclick={() => runner?.run(commands)}
+				{...needs('shells:use')}
 			>
 				<PlayIcon class="size-3" />
 				Run

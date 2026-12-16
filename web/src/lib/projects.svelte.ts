@@ -1,6 +1,7 @@
 // The Projects data, loaded per workspace scope and reloaded when notes
 // change or a live session's claim moves (the board derives from both).
 
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchProjects } from './api/index';
 import type { Projects, WorkspaceProjects } from './api/types';
@@ -33,6 +34,8 @@ class ProjectsStore {
 	}
 
 	async load(workspace?: string) {
+		// NOTE: read on other areas' pages too (Now, a session): nothing for a token without notes
+		if (!access.can('notes:read')) return;
 		const key = workspace ?? '';
 		if (key !== this.#key) {
 			this.#key = key;

@@ -6,6 +6,7 @@
 	// where it ended, where the search matched, every prompt, the files it
 	// edited. Conversation: your prompts and Claude's text in order (tool
 	// calls left out), paged, opened at a match or a prompt.
+	import { access } from '#lib/access.svelte.js';
 	import { tick, untrack } from 'svelte';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -74,7 +75,7 @@
 	let target = $state<number | null>(null);
 
 	const s = $derived(detail?.session);
-	const why = $derived(s ? cannotResume(s) : null);
+	const why = $derived(s ? (access.why('sessions:launch') ?? cannotResume(s)) : null);
 	const machineOnline = (h: string) => live.hosts.some((x) => x.name === h && x.connected);
 
 	// Run on the commands of this session's replies: it has no pane any

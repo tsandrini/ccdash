@@ -47,6 +47,7 @@
 		type TaskFacts
 	} from '#lib/worktrees.js';
 	import { runOn } from '#lib/run.svelte.js';
+	import { needs } from '#lib/access.svelte.js';
 	import WorktreeFilters from './WorktreeFilters.svelte';
 
 	/** The table's own width from which every column has room. */
@@ -501,7 +502,11 @@
 				</DropdownMenu.Item>
 			{/if}
 			{#if r.t.copies.some((c) => c.tried)}
-				<DropdownMenu.Item disabled={busy} onSelect={() => tryout(r, 'back')}>
+				<DropdownMenu.Item
+					disabled={busy}
+					onSelect={() => tryout(r, 'back')}
+					{...needs('worktrees:manage')}
+				>
 					<span class="flex flex-col">
 						<span>Put it back</span>
 						<span class="text-xs text-muted-foreground"
@@ -510,7 +515,11 @@
 					</span>
 				</DropdownMenu.Item>
 			{:else if tryable(landCopy(r)) && live.connected(landCopy(r).host)}
-				<DropdownMenu.Item disabled={busy} onSelect={() => tryout(r, 'try')}>
+				<DropdownMenu.Item
+					disabled={busy}
+					onSelect={() => tryout(r, 'try')}
+					{...needs('worktrees:manage')}
+				>
 					<span class="flex flex-col">
 						<span>Try it here</span>
 						<span class="text-xs text-muted-foreground"
@@ -520,7 +529,7 @@
 				</DropdownMenu.Item>
 			{/if}
 			{#if commands.length && landable(r)}
-				<DropdownMenu.Item onSelect={() => land(r)}>
+				<DropdownMenu.Item onSelect={() => land(r)} {...needs('shells:use')}>
 					<span class="flex flex-col">
 						<span>Land it…</span>
 						<span class="text-xs text-muted-foreground"
@@ -540,18 +549,29 @@
 				</DropdownMenu.Item>
 			{/if}
 			{#if r.t.unit && r.removed}
-				<DropdownMenu.Item disabled={busy} onSelect={() => unitOp([r], 'include', 'brought back')}>
+				<DropdownMenu.Item
+					disabled={busy}
+					onSelect={() => unitOp([r], 'include', 'brought back')}
+					{...needs('workspace:manage')}
+				>
 					<span class="flex flex-col">
 						<span>Bring it back</span>
 						<span class="text-xs text-muted-foreground">The copies that are left travel again</span>
 					</span>
 				</DropdownMenu.Item>
 			{:else if r.t.unit && r.travels}
-				<DropdownMenu.Item onSelect={() => (confirming = { rows: [r], op: 'ignore' })}>
+				<DropdownMenu.Item
+					onSelect={() => (confirming = { rows: [r], op: 'ignore' })}
+					{...needs('workspace:manage')}
+				>
 					Ignore for the sync…
 				</DropdownMenu.Item>
 			{:else if r.t.unit && live.hub?.features.worktree_sync}
-				<DropdownMenu.Item disabled={busy} onSelect={() => unitOp([r], 'include', 'set to travel')}>
+				<DropdownMenu.Item
+					disabled={busy}
+					onSelect={() => unitOp([r], 'include', 'set to travel')}
+					{...needs('workspace:manage')}
+				>
 					Let it travel
 				</DropdownMenu.Item>
 			{/if}
@@ -560,6 +580,7 @@
 				variant="destructive"
 				disabled={!r.goes}
 				onSelect={() => (confirming = { rows: [r], op: 'remove' })}
+				{...needs('worktrees:manage')}
 			>
 				<span class="flex flex-col">
 					<span>Remove…</span>
@@ -614,6 +635,7 @@
 		variant="outline"
 		size="xs"
 		disabled={busy || !canGo.length}
+		needs="worktrees:manage"
 		onclick={() => (confirming = { rows: canGo, op: 'remove' })}
 	>
 		Remove {canGo.length === ticked.length ? '' : `the ${canGo.length} that can go`}…
@@ -623,6 +645,7 @@
 			variant="outline"
 			size="xs"
 			disabled={busy}
+			needs="workspace:manage"
 			onclick={() => (confirming = { rows: canIgnore, op: 'ignore' })}
 		>
 			Ignore {canIgnore.length === ticked.length ? '' : canIgnore.length} for the sync…
@@ -716,10 +739,17 @@
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (confirming = null)}>Cancel</Button>
 				{#if confirming.op === 'remove'}
-					<Button variant="destructive" disabled={busy} onclick={() => remove(list)}>Remove</Button>
+					<Button
+						variant="destructive"
+						disabled={busy}
+						needs="worktrees:manage"
+						onclick={() => remove(list)}>Remove</Button
+					>
 				{:else}
-					<Button disabled={busy} onclick={() => unitOp(list, 'ignore', 'taken out of the sync')}
-						>Ignore</Button
+					<Button
+						disabled={busy}
+						needs="workspace:manage"
+						onclick={() => unitOp(list, 'ignore', 'taken out of the sync')}>Ignore</Button
 					>
 				{/if}
 			</Dialog.Footer>

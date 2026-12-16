@@ -265,7 +265,7 @@ Every key with its default: [configuration](docs/configuration.md).
 direnv allow                                     # or: nix develop
 cargo run -- hub --config hub.toml
 cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:7837/collect"
-cd web && npm ci && npm run dev                  # the panel on :5173
+cd web && npm ci && npm run dev                  # the panel on :5180
 just check && just test && just web             # clippy and fmt, the tests, the panel's lint
 just verify                                      # all of `nix flake check`
 just rig up                                      # a hub, a collector and the panel of this checkout, to try a change on

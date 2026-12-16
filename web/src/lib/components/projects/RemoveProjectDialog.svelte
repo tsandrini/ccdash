@@ -345,7 +345,12 @@
 			<Dialog.Footer class="items-center">
 				{#if blocked}<span class="mr-auto text-xs text-muted-foreground">{blocked}</span>{/if}
 				<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-				<Button variant="destructive" disabled={!!blocked || busy} onclick={remove}>
+				<Button
+					variant="destructive"
+					disabled={!!blocked || busy}
+					needs="projects:manage"
+					onclick={remove}
+				>
 					Remove {project}
 				</Button>
 			</Dialog.Footer>

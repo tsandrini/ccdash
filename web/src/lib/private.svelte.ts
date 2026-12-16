@@ -4,6 +4,7 @@
 // leaves them out of everything it sends otherwise; a change reloads the
 // page, so every view is read again with what the device sees now.
 
+import { access } from './access.svelte';
 import { del, getJson, postJson, putJson, Unauthorized } from './api/client';
 import type { PrivateView } from './api/types';
 import { live } from './live/store.svelte';
@@ -81,6 +82,9 @@ class Privacy {
 	}
 
 	private async change(send: () => Promise<unknown>) {
+		// NOTE: Shift P and the palette come here too: said, and nothing asked of the hub
+		const denied = access.why('private:view');
+		if (denied !== undefined) return void (this.error = denied);
 		this.busy = true;
 		try {
 			await send();

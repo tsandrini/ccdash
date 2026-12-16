@@ -2,6 +2,7 @@
 // visit of the panel, again when asked. The range picker shows where the
 // history starts, Settings › History the rest.
 
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchKept } from './api/index';
 import type { Kept } from './api/types';
@@ -25,6 +26,9 @@ class KeptState {
 	 *   while on a large database.
 	 */
 	async load(measure = false) {
+		// NOTE: the range picker asks on every page: nothing asked for a token without analytics
+		const denied = access.why('analytics:read');
+		if (denied !== undefined) return void (this.failed = denied);
 		this.#asked = true;
 		this.loading = true;
 		try {

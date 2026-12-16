@@ -141,6 +141,7 @@
 				size="sm"
 				class="ml-auto"
 				disabled={!live.hosts.some((h) => h.connected)}
+				needs="sessions:launch"
 				title={live.hosts.some((h) => h.connected)
 					? 'Start a Claude Code session here'
 					: 'No host is connected'}
@@ -151,7 +152,7 @@
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
-						<Button variant="outline" size="sm" {...props}>
+						<Button variant="outline" size="sm" needs="notes:write" {...props}>
 							<PlusIcon /> New <ChevronDownIcon class="size-3 opacity-60" />
 						</Button>
 					{/snippet}
@@ -180,6 +181,7 @@
 				aria-label="Grid behind the board"
 				aria-pressed={prefs.grid}
 				title="Grid"
+				needs="settings:write"
 				onclick={() => prefs.setGrid(!prefs.grid)}
 			>
 				<Grid3x3Icon />

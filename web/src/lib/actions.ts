@@ -1,6 +1,7 @@
 // What can be done to a session, in one list: the cards' Actions menus,
 // the buttons Now and the session page pin, and their confirmations all
-// come from here.
+// come from here. Each names the permission its route needs: a token
+// without it is shown the action switched off, with why.
 
 import type { Component } from 'svelte';
 import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
@@ -20,6 +21,8 @@ import {
 	stopSession,
 	type Session
 } from './api/index';
+import { access } from './access.svelte';
+import type { Permission } from './api/types';
 import { live } from './live/store.svelte';
 import { busy, isBackground, label } from './session';
 import { resumableSession, starter } from './starter.svelte';
@@ -33,6 +36,8 @@ export type SessionAction = {
 	id: ActionId;
 	label: (s: Session) => string;
 	icon: Component;
+	/** The permission it needs. */
+	needs: Permission;
 	/** Ends the session (red in menus, a red confirm button). */
 	destructive?: boolean;
 	/** Offered for the session as it is now. */
@@ -56,6 +61,7 @@ async function put(call: Promise<{ session: Session }>) {
 export const ACTIONS: SessionAction[] = [
 	{
 		id: 'open',
+		needs: 'sessions:manage',
 		label: (s) => `Open on ${s.host}`,
 		icon: MonitorUpIcon,
 		offered: (s) => running(s) && online(s) && isBackground(s) && live.features(s.host).attach,
@@ -66,6 +72,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'interrupt',
+		needs: 'sessions:stop',
 		label: () => 'Interrupt',
 		icon: OctagonXIcon,
 		offered: (s) => running(s) && online(s) && s.hooked && busy(s),
@@ -77,6 +84,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'resolve',
+		needs: 'sessions:manage',
 		label: () => 'Resolved',
 		icon: CircleCheckIcon,
 		offered: (s) =>
@@ -105,6 +113,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'keep',
+		needs: 'sessions:manage',
 		label: () => 'Keep open',
 		icon: LockOpenIcon,
 		offered: (s) => running(s) && Boolean(s.resolved),
@@ -115,6 +124,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'continue',
+		needs: 'sessions:launch',
 		label: () => 'Resume…',
 		icon: PlayIcon,
 		offered: (s) => !running(s) && Boolean(s.workspace),
@@ -122,6 +132,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'switch',
+		needs: 'sessions:launch',
 		label: () => 'Switch model & effort…',
 		icon: RepeatIcon,
 		// NOTE: a running session takes neither from outside: its sheet stops it and continues a copy
@@ -135,6 +146,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'kill',
+		needs: 'sessions:stop',
 		label: () => 'Kill',
 		icon: CircleOffIcon,
 		destructive: true,
@@ -151,6 +163,7 @@ export const ACTIONS: SessionAction[] = [
 	},
 	{
 		id: 'forget',
+		needs: 'sessions:manage',
 		label: () => 'Forget',
 		icon: EraserIcon,
 		offered: (s) => running(s) && !online(s),
@@ -164,6 +177,15 @@ export const ACTIONS: SessionAction[] = [
 		run: (s) => put(forgetSession(s.id))
 	}
 ];
+
+/**
+ * Why an offered action cannot run now.
+ *
+ * @returns The permission this token lacks for it, else what about the
+ *   session stands in its way; null when it can run.
+ */
+export const whyNot = (a: SessionAction, s: Session): string | null =>
+	access.why(a.needs) ?? a.blocked?.(s) ?? null;
 
 /** Where a resolved session stands, for a line on its card and page. */
 export function resolvedNote(s: Session): string | null {

@@ -1,11 +1,12 @@
 <script lang="ts">
 	// A session's actions (#lib/actions): those in `pin` as buttons, the
 	// others in an Actions menu, `omit`ted ones nowhere. One blocked shows
-	// disabled in the menu with why; those that ask first open a dialog
-	// naming the session and the host.
+	// disabled in the menu with why (so does one this token may not do; a
+	// pinned one stays a button, switched off); those that ask first open
+	// a dialog naming the session and the host.
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
-	import { ACTIONS, type ActionId, type SessionAction } from '#lib/actions.js';
+	import { ACTIONS, whyNot, type ActionId, type SessionAction } from '#lib/actions.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import type { Session } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -77,6 +78,7 @@
 				variant={a.id === 'resolve' || a.id === 'continue' ? 'default' : 'outline'}
 				size="xs"
 				disabled={busy}
+				needs={a.needs}
 				onclick={() => start(a)}
 			>
 				<a.icon />
@@ -100,7 +102,7 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end" class="max-w-72">
 					{#each rest as a, i (a.id)}
-						{@const why = a.blocked?.(s) ?? null}
+						{@const why = whyNot(a, s)}
 						{#if a.destructive && i > 0}<DropdownMenu.Separator />{/if}
 						<DropdownMenu.Item
 							variant={a.destructive ? 'destructive' : 'default'}
@@ -151,6 +153,7 @@
 				<Button
 					variant={confirming.destructive || confirming.id === 'forget' ? 'destructive' : 'default'}
 					disabled={busy}
+					needs={confirming.needs}
 					onclick={() => confirming && run(confirming)}>{prompt.button}</Button
 				>
 			</Dialog.Footer>

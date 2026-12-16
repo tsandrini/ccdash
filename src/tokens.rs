@@ -1,10 +1,11 @@
 //! Tokens for the web UI and API, shown once and kept as a SHA-256 hash.
 //! A **device**'s is minted at pairing: its link lives an hour unless a
 //! request claims it. A **key** is for a program (`ccd_…`): no link, and
-//! it lives until its expiry, if it has one. Each is granted a preset or
-//! a set of permissions of its own (`crate::permissions`). Revoking a
-//! token drops its push subscriptions with it. The configured
-//! `token_file` stays the bootstrap token and is never stored here.
+//! it lives until its expiry, if it has one, and can be renewed. Each is
+//! granted a preset or a set of permissions of its own
+//! (`crate::permissions`), which can be changed. Revoking a token drops
+//! its push subscriptions with it. The configured `token_file` stays the
+//! bootstrap token and is never stored here.
 
 use std::collections::BTreeSet;
 
@@ -126,6 +127,12 @@ impl Token {
     /// Whether its pairing link still waits to be opened.
     pub fn unclaimed(&self) -> bool {
         self.kind == TokenKind::Device && self.expires_at.is_some()
+    }
+
+    /// Whether it still works at `now`, as far as its expiry goes: a key
+    /// before its end, a pairing link within its hour.
+    pub fn live(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|at| at > now)
     }
 }
 
@@ -277,6 +284,17 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Token>> {
         .optional()?)
 }
 
+/// The token with that id unless it is revoked: a live one, or one past
+/// its expiry whose row is still kept ([`Token::live`] tells them apart).
+pub fn kept(conn: &Connection, id: i64) -> Result<Option<Token>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM ui_tokens WHERE id = ?1 AND revoked_at IS NULL"
+        ))?
+        .query_row([id], row)
+        .optional()?)
+}
+
 /// The live token behind `secret`: not revoked, and neither an unclaimed
 /// link past its hour nor a key past its expiry.
 pub fn lookup(conn: &Connection, secret: &str, now: i64) -> Result<Option<Token>> {
@@ -339,6 +357,38 @@ pub fn relabel(conn: &Connection, id: i64, label: &str, now: i64) -> Result<Opti
         "UPDATE ui_tokens SET label = ?2 WHERE id = ?1 AND revoked_at IS NULL
             AND (expires_at IS NULL OR expires_at > ?3)",
         params![id, label, now],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    get(conn, id)
+}
+
+/// Gives the token another grant: what it may do from its next request
+/// on. `None` when no live token has that id.
+pub fn regrant(conn: &Connection, id: i64, grant: &Grant, now: i64) -> Result<Option<Token>> {
+    let (preset, permissions) = grant_columns(grant);
+    let changed = conn.execute(
+        "UPDATE ui_tokens SET preset = ?2, permissions = ?3 WHERE id = ?1 AND revoked_at IS NULL
+            AND (expires_at IS NULL OR expires_at > ?4)",
+        params![id, preset, permissions, now],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    get(conn, id)
+}
+
+/// Gives a key a new expiry (ms), or none: it then lives until it is
+/// revoked. A key past its expiry works again while its row is kept (a
+/// week); a revoked one stays revoked. `None` when no such key has that
+/// id: a device's token is not renewed.
+pub fn renew(conn: &Connection, id: i64, expires_at: Option<i64>) -> Result<Option<Token>> {
+    // NOTE: as `touch` tells them apart: whatever is no device keeps an expiry
+    let changed = conn.execute(
+        "UPDATE ui_tokens SET expires_at = ?2
+            WHERE id = ?1 AND revoked_at IS NULL AND kind <> 'device'",
+        params![id, expires_at],
     )?;
     if changed == 0 {
         return Ok(None);
@@ -564,6 +614,53 @@ mod tests {
             stored_grant(Some("read-only"), Some(r#"["sessions:stop"]"#)),
             Grant::Preset(Preset::ReadOnly)
         );
+    }
+
+    #[test]
+    fn a_grant_is_changed_and_a_key_renewed() {
+        let conn = db();
+        let reads = Grant::Preset(Preset::ReadOnly);
+        let (key, secret) = mint_key(&conn, "ci", &reads, Some(10_000), 1_000).unwrap();
+
+        // another grant holds from the next lookup on, a preset or a set of its own
+        let own = Grant::of([Permission::SessionsRead]);
+        let changed = regrant(&conn, key.id, &own, 2_000).unwrap().unwrap();
+        assert_eq!((changed.preset, changed.grant()), (None, own.clone()));
+        assert_eq!(lookup(&conn, &secret, 2_000).unwrap().unwrap().grant(), own);
+        let back = regrant(&conn, key.id, &Grant::OWNER, 2_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.preset, Some(Preset::Owner));
+        let permissions: Option<String> = conn
+            .query_row("SELECT permissions FROM ui_tokens", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(permissions, None);
+        // neither a key past its expiry nor a token that is none
+        assert_eq!(regrant(&conn, key.id, &own, 10_000).unwrap(), None);
+        assert_eq!(regrant(&conn, 99, &own, 2_000).unwrap(), None);
+
+        // renewed: an expired key works again, with a new expiry or none
+        assert_eq!(lookup(&conn, &secret, 10_000).unwrap(), None);
+        assert!(!kept(&conn, key.id).unwrap().unwrap().live(10_000));
+        let renewed = renew(&conn, key.id, Some(20_000)).unwrap().unwrap();
+        assert_eq!(renewed.expires_at, Some(20_000));
+        assert!(renewed.live(10_000));
+        assert!(lookup(&conn, &secret, 10_000).unwrap().is_some());
+        let forever = renew(&conn, key.id, None).unwrap().unwrap();
+        assert_eq!(forever.expires_at, None);
+
+        // a device's expiry is its pairing hour: not renewed
+        let (device, _) = mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
+        assert_eq!(renew(&conn, device.id, Some(20_000)).unwrap(), None);
+        assert_eq!(
+            get(&conn, device.id).unwrap().unwrap().expires_at,
+            Some(1_000 + PAIRING_MS)
+        );
+        // a revoked key stays revoked
+        revoke(&conn, key.id, 3_000).unwrap();
+        assert_eq!(renew(&conn, key.id, Some(20_000)).unwrap(), None);
+        assert_eq!(kept(&conn, key.id).unwrap(), None);
+        assert_eq!(lookup(&conn, &secret, 3_000).unwrap(), None);
     }
 
     #[test]

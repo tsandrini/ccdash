@@ -1,6 +1,7 @@
 // The shells tmux keeps on the machines, kept once for the whole panel and
 // loaded again when a machine reports that its shells changed.
 
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchTerminals } from './api/index';
 import type { HostShells, Shell } from './api/types';
@@ -49,7 +50,8 @@ export const terminals = new Terminals();
 export function useTerminals(): Terminals {
 	$effect(() => {
 		const n = live.terminals.n;
-		if (live.ready) terminals.refresh(n);
+		// NOTE: read on a session's page too: nothing for a token without shells
+		if (live.ready && access.can('shells:read')) terminals.refresh(n);
 	});
 	return terminals;
 }

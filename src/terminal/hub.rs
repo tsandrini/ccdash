@@ -357,15 +357,22 @@ fn who(auth: Auth) -> String {
 }
 
 /// `GET /terminals`: every machine's shells as last reported; none in a
-/// private project the device does not show.
+/// private project the device does not show. The session a shell was
+/// opened from is named only to a token that reads sessions.
 async fn list(State(app): State<App>, seen: Seen) -> Result<Json<Value>, ApiError> {
     let mut hosts = app.hub.terminals().await?;
+    let sessions = seen.may(Permission::SessionsRead);
     for host in &mut hosts {
         host.shells
             .retain(|shell| match app.workspaces.locate(&shell.cwd) {
                 Some((ws, project)) => seen.sight.sees(&ws, project.as_deref()),
                 None => true,
             });
+        if !sessions {
+            for shell in &mut host.shells {
+                shell.session = None;
+            }
+        }
     }
     Ok(Json(json!({ "hosts": hosts })))
 }

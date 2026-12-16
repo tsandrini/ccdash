@@ -1,12 +1,65 @@
 import tailwindcss from '@tailwindcss/vite';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
-import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
-import { DEV_KEY_HEADER, signs } from './src/lib/dev-key.ts';
+import { connect } from 'node:net';
+import { defineConfig, type Connect, type Plugin, type ProxyOptions } from 'vite';
+import { DEV_KEY_HEADER, KEEPS_ITS_KEY, verdict } from './src/lib/dev-key.ts';
+
+/** The slot of this checkout's rig (`just rig`, `target/rig/slot`); 0
+ * for a checkout that never had one. */
+function rigSlot(): number {
+	try {
+		const dir = process.env.CCDASH_RIG_DIR || new URL('../target/rig', import.meta.url).pathname;
+		const slot = Number(readFileSync(`${dir}/slot`, 'utf8').trim());
+		return Number.isInteger(slot) && slot >= 0 ? slot : 0;
+	} catch {
+		return 0;
+	}
+}
+
+/** The ports of this checkout's dev server and of `vite preview`: ccdash's
+ * own instead of Vite's 5173 and 4173, which other projects take, and one
+ * per checkout by its rig's slot. NOTE: a stopgap until ports are given
+ * out per worktree; the one place they are decided. */
+const DEV_PORT = 5180 + rigSlot();
+const PREVIEW_PORT = 4180 + rigSlot();
+
+/** Whether something on this machine answers on `port` at `host`. */
+const answers = (host: string, port: number) =>
+	new Promise<boolean>((resolve) => {
+		const socket = connect({ host, port });
+		const done = (open: boolean) => {
+			socket.destroy();
+			resolve(open);
+		};
+		socket.setTimeout(1000, () => done(false));
+		socket.once('connect', () => done(true));
+		socket.once('error', () => done(false));
+	});
+
+/** Refuses to start on a port something else has. NOTE: `strictPort`
+ * sees only the address Vite binds itself: beside a server on the other
+ * address family `localhost` would be two servers. */
+const ownPort = (): Plugin => {
+	const refuseTaken = async (port: number) => {
+		for (const host of ['127.0.0.1', '::1'])
+			if (await answers(host, port))
+				throw new Error(
+					`ccdash: port ${port} is taken (something answers on ${host}): stop it, or pass another port after \`--\` (--port)`
+				);
+	};
+	return {
+		name: 'ccdash-own-port',
+		configureServer: (server) => refuseTaken(server.config.server.port ?? DEV_PORT),
+		configurePreviewServer: (server) => refuseTaken(server.config.preview.port ?? PREVIEW_PORT)
+	};
+};
 
 /** The hub `npm run dev` proxies to: a dev hub on this machine, or the
- * real one by its public URL (`CCDASH_HUB=https://ccdash.example.org`). */
+ * real one by its public URL (`CCDASH_HUB=https://ccdash.example.org`);
+ * `just panel-live` without one names this checkout's rig. */
 const hub = process.env.CCDASH_HUB || 'http://127.0.0.1:7837';
 
 /** A key of that hub (`just panel-live`): this machine's requests to the
@@ -21,6 +74,15 @@ const toHub = { target: hub, changeOrigin: true };
 /** The requests the proxy signed, to mark the hub's answers to them. */
 const signed = new WeakSet<IncomingMessage>();
 
+/** What becomes of a request to the API (`verdict`). */
+const verdictOn = (req: IncomingMessage) =>
+	verdict({
+		remoteAddress: req.socket.remoteAddress,
+		headers: req.headers,
+		method: req.method,
+		url: req.url
+	});
+
 /** The API's proxy. With a key, a request this machine made (`signs`)
  * gets it as its bearer, in the place of whatever the browser sent, and
  * the answer says so (the panel then knows whose refusal a 401 is). A
@@ -31,7 +93,8 @@ const api: ProxyOptions = key
 			...toHub,
 			configure(proxy) {
 				proxy.on('proxyReq', (proxyReq, req) => {
-					if (!signs({ remoteAddress: req.socket.remoteAddress, headers: req.headers })) return;
+					// NOTE: only `sign`: what would end the key (`keepsItsKey`) never gets it
+					if (verdictOn(req) !== 'sign') return;
 					proxyReq.setHeader('authorization', `Bearer ${key}`);
 					signed.add(req);
 				});
@@ -41,6 +104,25 @@ const api: ProxyOptions = key
 			}
 		}
 	: toHub;
+
+/** Answers itself (409) the request that would end the dev server's own
+ * key, `DELETE /api/v1/me` from this machine, and never passes it on: the
+ * key is the owner's to end, in the hub's own panel. The same request
+ * with a token of its own, from another address, goes on to the hub.
+ * NOTE: `configureServer` puts this before Vite's proxy. */
+const keepsItsKey = (): Plugin => {
+	const refuse: Connect.NextHandleFunction = (req, res, next) => {
+		if (!key || verdictOn(req) !== 'refuse') return next();
+		res.writeHead(409, { 'content-type': 'application/json' });
+		res.end(JSON.stringify({ error: KEEPS_ITS_KEY }));
+	};
+	return {
+		name: 'ccdash-keeps-its-key',
+		configureServer: (server) => void server.middlewares.use(refuse),
+		// NOTE: `vite preview` proxies as the dev server does
+		configurePreviewServer: (server) => void server.middlewares.use(refuse)
+	};
+};
 
 /** Says at the start whom the key signs in as, or that the hub does not
  * take it, is from before there were keys, or does not answer: asked of
@@ -68,8 +150,11 @@ const announceKey = (): Plugin => ({
 					);
 				const me = (await res.json()) as { kind: string; label?: string; preset?: string };
 				const grant = me.preset ?? 'a set of its own';
+				// NOTE: a rig's own token is the hub's configured one, which has no label
+				const who =
+					me.kind === 'bootstrap' ? "the hub's configured token" : `the ${me.kind} "${me.label}"`;
 				log.info(
-					`ccdash: ${hub} as the ${me.kind} "${me.label ?? ''}" (${grant}); only this machine's requests are signed with it`
+					`ccdash: ${hub} as ${who} (${grant}); only this machine's requests are signed with it`
 				);
 			}, noAnswer)
 			.catch((e: Error) => log.warn(`ccdash: ${hub} answered what a hub does not (${e.message})`));
@@ -78,6 +163,8 @@ const announceKey = (): Plugin => ({
 
 export default defineConfig({
 	plugins: [
+		ownPort(),
+		keepsItsKey(),
 		announceKey(),
 		tailwindcss(),
 		sveltekit({
@@ -94,7 +181,10 @@ export default defineConfig({
 	],
 	// NOTE: xterm.js breaks when its modules are minified again for an older target
 	build: { target: 'es2022' },
+	preview: { port: PREVIEW_PORT, strictPort: true },
 	server: {
+		port: DEV_PORT,
+		strictPort: true,
 		// The API with the live stream, notification buttons, the view links
 		// of reports and attachments (`/reports/<ws>/…` is a page), and the
 		// shells' sockets

@@ -55,6 +55,7 @@ import type {
 	SyncStats,
 	SyncView,
 	Token,
+	TokenChange,
 	NewToken,
 	Preset,
 	Written,
@@ -383,11 +384,16 @@ export const mintKey = (label: string, preset: Preset, days: number) =>
 	} satisfies NewToken);
 
 export const relabelToken = (id: number, label: string) =>
-	patchJson<{ token: Token }>(`tokens/${id}`, { label });
+	patchJson<{ token: Token }>(`tokens/${id}`, { label } satisfies TokenChange);
 
-/** Revokes the token and drops the device's push subscriptions. */
+/** Revokes the token and drops the device's push subscriptions. Refused
+ * (403) for a token that holds more than this one. */
 export const revokeToken = (id: number) =>
 	del<{ revoked: boolean; subscriptions: number }>(`tokens/${id}`);
+
+/** Ends this device's own token ("Sign out"): any token may. Refused (409)
+ * on the hub's configured token, which is not kept on the hub. */
+export const endSelf = () => del<{ revoked: boolean; subscriptions: number }>('me');
 
 export const fetchHistory = (params: {
 	since?: number;

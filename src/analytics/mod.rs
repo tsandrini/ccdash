@@ -124,6 +124,22 @@ impl Analytics {
             .oldest
             .retain(|w| seen(&w.workspace, w.project.as_deref()));
     }
+
+    /// Leaves out every session the figures name (the fullest contexts,
+    /// the slowest calls with what they ran, the waits left longest), for
+    /// a viewer that reads the figures and not sessions. The totals keep
+    /// counting them.
+    pub fn leave_out_sessions(&mut self) {
+        self.context.sessions.clear();
+        self.anatomy.slowest.clear();
+        self.waiting.late.clear();
+    }
+
+    /// Leaves out the open worktrees the figures list by name and path,
+    /// for a viewer that does not read worktrees. The counts stay.
+    pub fn leave_out_worktrees(&mut self) {
+        self.worktrees.oldest.clear();
+    }
 }
 
 #[derive(Debug, Default, Serialize, TS)]

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A one-line reply from a list: the quick replies as chips, a field,
 	// Send (through the channel) or Next prompt.
+	import { access, needs } from '#lib/access.svelte.js';
 	import { goto } from '$app/navigation';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { messageTo, replyTo } from '#lib/api/index.js';
@@ -16,10 +17,18 @@
 	let busy = $state(false);
 	let error = $state('');
 	let sent = $state('');
+	/** In the field of a token that may not reply: short, a card's field is narrow on a phone. */
+	const off = $derived(
+		access.can('sessions:reply')
+			? undefined
+			: access.me
+				? 'Missing sessions:reply'
+				: access.why('sessions:reply')
+	);
 
 	async function send(kind: 'reply' | 'message', value = text) {
 		const body = value.trim();
-		if (!body) return;
+		if (!body || !access.can('sessions:reply')) return;
 		busy = true;
 		error = '';
 		try {
@@ -44,6 +53,7 @@
 				variant="outline"
 				size="xs"
 				disabled={busy}
+				needs="sessions:reply"
 				onclick={() => send(s.channel ? 'reply' : 'message', q)}>{q}</Button
 			>
 		{/each}
@@ -57,19 +67,23 @@
 	>
 		<Input
 			bind:value={text}
-			placeholder={s.channel ? 'Reply…' : 'Note for the next prompt…'}
+			placeholder={off ?? (s.channel ? 'Reply…' : 'Note for the next prompt…')}
 			aria-label="Reply to {s.title ?? s.id}"
 			disabled={busy}
 			class="h-8"
+			{...needs('sessions:reply')}
 		/>
 		{#if s.channel}
-			<Button type="submit" size="sm" disabled={busy || !text.trim()}>Send</Button>
+			<Button type="submit" size="sm" disabled={busy || !text.trim()} needs="sessions:reply"
+				>Send</Button
+			>
 		{/if}
 		<Button
 			type="button"
 			variant={s.channel ? 'outline' : 'default'}
 			size="sm"
 			disabled={busy || !text.trim()}
+			needs="sessions:reply"
 			title="Hand the text to Claude as context with its next prompt, without starting a turn"
 			onclick={() => send('message')}>Next prompt</Button
 		>

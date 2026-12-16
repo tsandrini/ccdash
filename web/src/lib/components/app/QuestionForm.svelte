@@ -83,6 +83,8 @@
 		</div>
 	{/each}
 	<div class="flex justify-end">
-		<Button size="sm" disabled={disabled || !complete} onclick={submit}>Answer</Button>
+		<Button size="sm" disabled={disabled || !complete} needs="sessions:answer" onclick={submit}
+			>Answer</Button
+		>
 	</div>
 </div>

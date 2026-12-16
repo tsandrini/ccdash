@@ -108,6 +108,7 @@
 		variant="outline"
 		size="xs"
 		disabled={busy}
+		needs="machines:power"
 		onclick={(e: MouseEvent) => {
 			e.preventDefault();
 			run();
@@ -139,7 +140,7 @@
 	<div class="flex flex-col gap-1.5">
 		<div class="flex flex-wrap items-center gap-2">
 			{#if canLock(h) && !locked}
-				<Button variant="outline" size="sm" disabled={busy} onclick={lock}>
+				<Button variant="outline" size="sm" disabled={busy} needs="machines:power" onclick={lock}>
 					{#if doing === 'lock'}<LoaderCircleIcon class="size-4 animate-spin" />{:else}<LockIcon
 							class="size-4"
 						/>{/if}
@@ -151,6 +152,7 @@
 					variant="outline"
 					size="sm"
 					disabled={busy}
+					needs="machines:power"
 					onclick={() => {
 						error = '';
 						asking = 'suspend';
@@ -165,7 +167,7 @@
 					Waking… {fmtDuration(live.now - h.power.since)}
 				</span>
 			{:else if canWake(h, live.now)}
-				<Button variant="outline" size="sm" disabled={busy} onclick={wake}>
+				<Button variant="outline" size="sm" disabled={busy} needs="machines:power" onclick={wake}>
 					{#if doing === 'wake'}<LoaderCircleIcon class="size-4 animate-spin" />{:else}<SunIcon
 							class="size-4"
 						/>{/if}
@@ -178,6 +180,7 @@
 					size="sm"
 					class="ml-auto text-muted-foreground"
 					disabled={busy}
+					needs="machines:forget"
 					onclick={() => {
 						error = '';
 						asking = 'forget';
@@ -242,7 +245,7 @@
 			{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (asking = null)}>Cancel</Button>
-				<Button disabled={busy} onclick={suspend}>
+				<Button disabled={busy} needs="machines:power" onclick={suspend}>
 					{#if busy}<LoaderCircleIcon class="size-4 animate-spin" />{/if}
 					{working.length ? 'Suspend anyway' : 'Suspend'}
 				</Button>
@@ -258,7 +261,9 @@
 			{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (asking = null)}>Cancel</Button>
-				<Button variant="destructive" disabled={busy} onclick={forget}>Forget</Button>
+				<Button variant="destructive" disabled={busy} needs="machines:forget" onclick={forget}
+					>Forget</Button
+				>
 			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>

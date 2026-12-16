@@ -1017,11 +1017,6 @@ tables: Array<TableSize> | null, measured_at: number | null, };
 
 export type Kind = "interactive" | "background";
 
-/**
- * A token's new label (`PATCH /tokens/{id}`).
- */
-export type Label = { label: string, };
-
 export type Lane = { id: string, label: string, host: string, cwd: string, live: boolean, 
 /**
  * Started by Claude; its finished time is not a wait on you.
@@ -1932,6 +1927,15 @@ pending: Array<string>, notes: number,
  */
 units: [string, string] | null, };
 
+/**
+ * `POST /tokens/{id}/renew`: a key's new life, counted from now.
+ */
+export type Renew = { 
+/**
+ * In days; without it the key works until it is revoked.
+ */
+expires_in_days?: number, };
+
 export type Reply = { text: string, };
 
 /**
@@ -2634,6 +2638,20 @@ show_private: boolean,
  * It shows them for now, until then: a reveal (ms).
  */
 reveal_until: number | null, };
+
+/**
+ * `PATCH /tokens/{id}`: a token's new label, its new grant (a preset or
+ * codes), or both.
+ */
+export type TokenChange = { label?: string, 
+/**
+ * The preset it is granted from now on.
+ */
+preset?: Preset, 
+/**
+ * A set of its own instead of a preset.
+ */
+codes?: Array<Permission>, };
 
 /**
  * How a token came to whoever holds it.

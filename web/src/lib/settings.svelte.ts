@@ -15,6 +15,7 @@
 
 import { browser } from '$app/env';
 import generated from './api/settings.json' with { type: 'json' };
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchSettings, putSetting, resetSetting } from './api/index';
 import type { SettingDefinition, SettingHeld, SettingLower, SettingScope } from './api/types';
@@ -134,7 +135,8 @@ export interface SettingsPlace {
 	from(key: string): SettingScope | null;
 	/** The narrower places inside this one that have a value of their own. */
 	lower(key: string): SettingLower[];
-	/** Sets the setting at this place. Resolves to whether the hub took it. */
+	/** Sets the setting at this place. Resolves to whether the hub took it;
+	 * a token without `settings:write` is told why not, and nothing is sent. */
 	set(key: string, value: unknown): Promise<boolean>;
 	/** Takes this place's own value away. */
 	reset(key: string): Promise<boolean>;
@@ -146,6 +148,14 @@ function whyNot(e: unknown): string | null {
 	// NOTE: fetch rejects with a TypeError when the hub cannot be reached at all
 	if (e instanceof TypeError) return 'The hub did not answer: nothing changed.';
 	return e instanceof Error ? e.message : String(e);
+}
+
+/** Why this token writes no shared setting, kept as the row's error; nothing when it may. */
+function readOnly(errors: Record<string, string>, key: string): boolean {
+	const why = access.why('settings:write');
+	if (why === undefined) return false;
+	errors[key] = why;
+	return true;
 }
 
 class Shared implements SettingsPlace {
@@ -219,6 +229,7 @@ class Shared implements SettingsPlace {
 	 * @returns Whether the hub took it.
 	 */
 	async set(key: string, value: unknown): Promise<boolean> {
+		if (readOnly(this.errors, key)) return false;
 		const before = this.#held[key];
 		this.#held[key] = { value, from: 'everywhere', updated_at: Date.now(), updated_by: null };
 		delete this.errors[key];
@@ -239,6 +250,7 @@ class Shared implements SettingsPlace {
 	 * shows at once, and the hub is told once it has been still for `ms`.
 	 */
 	setSoon(key: string, value: unknown, ms = 400) {
+		if (readOnly(this.errors, key)) return;
 		const waiting = this.#soon.get(key);
 		clearTimeout(waiting?.timer);
 		const before = waiting ? waiting.before : this.#held[key];
@@ -260,6 +272,7 @@ class Shared implements SettingsPlace {
 
 	/** Puts a setting back to its default, for every device. */
 	async reset(key: string): Promise<boolean> {
+		if (readOnly(this.errors, key)) return false;
 		delete this.errors[key];
 		try {
 			this.#held[key] = await resetSetting(key);
@@ -273,6 +286,8 @@ class Shared implements SettingsPlace {
 
 	/** Reads every setting from the hub; a call during a reading reads once more after it. */
 	async load(): Promise<void> {
+		// NOTE: a token that reads no settings has what the device kept, else the defaults
+		if (!access.can('settings:read')) return;
 		if (this.#reading) {
 			this.#again = true;
 			return;
@@ -287,7 +302,8 @@ class Shared implements SettingsPlace {
 			this.#keep();
 			const first = !this.loaded;
 			this.loaded = true;
-			if (first) this.#takeOver();
+			// NOTE: giving a device's own values to the hub is a write
+			if (first && access.can('settings:write')) this.#takeOver();
 		} catch (e) {
 			// NOTE: away or refused: what the device kept stays in use
 			if (e instanceof Unauthorized) this.unauthorized = true;
@@ -394,6 +410,7 @@ export class SettingsOfPlace implements SettingsPlace {
 
 	/** Sets the setting for this place. It shows at once and goes back when the hub refuses it. */
 	async set(key: string, value: unknown): Promise<boolean> {
+		if (readOnly(this.errors, key)) return false;
 		const before = this.#held[key];
 		this.#held[key] = { value, from: this.scope, updated_at: Date.now(), updated_by: null };
 		delete this.errors[key];
@@ -410,6 +427,7 @@ export class SettingsOfPlace implements SettingsPlace {
 
 	/** Takes this place's own value away: the place above decides again. */
 	async reset(key: string): Promise<boolean> {
+		if (readOnly(this.errors, key)) return false;
 		delete this.errors[key];
 		try {
 			this.#held[key] = await resetSetting(key, this.#at);
@@ -428,6 +446,8 @@ export class SettingsOfPlace implements SettingsPlace {
 
 	/** Reads this place's settings from the hub; what is shown stays when it is away. */
 	async load(): Promise<void> {
+		const unread = access.why('settings:read');
+		if (unread !== undefined) return void (this.unread = unread);
 		try {
 			const { values, lower } = await fetchSettings(this.#at);
 			this.#held = values;

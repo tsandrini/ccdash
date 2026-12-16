@@ -25,6 +25,7 @@
 	variant="outline"
 	{size}
 	disabled={!connected}
+	needs="sessions:launch"
 	title={connected ? 'Start a session on this issue' : 'No host is connected'}
 	onclick={() => {
 		onstart?.();

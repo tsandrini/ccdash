@@ -3,6 +3,7 @@
 	// open issues, the workspace sync and Claude's state, every line a link
 	// to its area. What cannot be read (a sync that is off) is left out; a
 	// line in the warning colour is one that wants the owner.
+	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchSync, fetchWorkspace, type SyncView, type WorkspaceView } from '#lib/api/index.js';
 	import { fmtDuration, plural } from '#lib/format.js';
@@ -28,8 +29,8 @@
 	async function load() {
 		// NOTE: only what is on: the hub answers 404 for a sync it does not run
 		const [ws, state] = await Promise.allSettled([
-			live.hub?.features.workspace ? fetchWorkspace() : null,
-			live.anyHost('sync') ? fetchSync() : null
+			live.hub?.features.workspace && access.can('workspace:read') ? fetchWorkspace() : null,
+			live.anyHost('sync') && access.can('sync:read') ? fetchSync() : null
 		]);
 		if ([ws, state].some((r) => r.status === 'rejected' && r.reason instanceof Unauthorized)) {
 			live.needToken = true;

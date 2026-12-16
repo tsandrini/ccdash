@@ -4,13 +4,19 @@
 
 import { browser } from '$app/env';
 import { DEV_KEY_HEADER } from '../dev-key';
-import { refusal, Unauthorized } from './errors';
+import { Forbidden, refusal, Unauthorized } from './errors';
 
 export { ApiError, Forbidden, Unauthorized } from './errors';
 
 const TOKEN_KEY = 'ccdash.token';
 
+let devKeySigned = false;
 let devKeyRefused = false;
+
+/** Whether the dev server signed the last request with its key
+ * (`just panel-live`): the hub then answers for that key, whatever token
+ * this browser holds. */
+export const signedByDevKey = () => devKeySigned;
 
 /** Whether the hub refused the key the dev server signs this machine's
  * requests with (`just panel-live`): no token typed here would change it. */
@@ -29,16 +35,28 @@ export function tokenFrom(text: string): string {
 	return (match ? decodeURIComponent(match[1]) : text).trim();
 }
 
+let forbidden = () => {};
+
+/** What to do after the hub refused a request for a missing permission:
+ * what the panel believes this token may do is out of date
+ * (`access.svelte.ts`). */
+export const onForbidden = (then: () => void) => (forbidden = then);
+
 export async function api(path: string, init: RequestInit = {}): Promise<Response> {
 	const res = await fetch(`/api/v1/${path}`, {
 		...init,
 		headers: { ...init.headers, Authorization: `Bearer ${token()}` }
 	});
+	devKeySigned = res.headers.has(DEV_KEY_HEADER);
 	if (res.status === 401) {
-		devKeyRefused = res.headers.has(DEV_KEY_HEADER);
+		devKeyRefused = devKeySigned;
 		throw new Unauthorized();
 	}
-	if (!res.ok) throw refusal(res.status, await res.text(), `${res.status} ${res.statusText}`);
+	if (!res.ok) {
+		const refused = refusal(res.status, await res.text(), `${res.status} ${res.statusText}`);
+		if (refused instanceof Forbidden) forbidden();
+		throw refused;
+	}
 	return res;
 }
 

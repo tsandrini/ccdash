@@ -24,6 +24,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import { handoffs, Queue } from '#lib/run.svelte.js';
+	import { needs } from '#lib/access.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { label } from '#lib/session.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
@@ -191,6 +192,7 @@
 		type="button"
 		class="flex min-w-0 items-center gap-1.5 text-left font-medium hover:underline"
 		onclick={() => (view.value.open = `${s.host}/${s.id}`)}
+		{...needs('shells:use')}
 	>
 		<i
 			class="inline-block size-1.5 shrink-0 rounded-full {s.attached ? 'bg-your-turn' : 'bg-idle'}"
@@ -237,12 +239,14 @@
 			variant="outline"
 			size="xs"
 			disabled={!live.connected(s.host)}
+			needs="shells:use"
 			onclick={() => (view.value.open = `${s.host}/${s.id}`)}>Open</Button
 		>
 		<Button
 			variant="ghost"
 			size="xs"
 			disabled={!live.connected(s.host)}
+			needs="shells:use"
 			onclick={() => (ending = s)}>End…</Button
 		>
 	</span>
@@ -288,7 +292,7 @@
 				placeholder="Directory (home when empty)"
 				aria-label="Directory of the new shell"
 			/>
-			<Button type="submit" size="sm" class="h-8" data-testid="terminal-start">
+			<Button type="submit" size="sm" class="h-8" needs="shells:use" data-testid="terminal-start">
 				<PlusIcon /> New shell
 			</Button>
 		</form>
@@ -382,7 +386,7 @@
 			</Dialog.Header>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (ending = null)}>Cancel</Button>
-				<Button variant="destructive" onclick={() => end(shell)}>End it</Button>
+				<Button variant="destructive" needs="shells:use" onclick={() => end(shell)}>End it</Button>
 			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>

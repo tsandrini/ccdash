@@ -7,7 +7,7 @@
 	// pairing and old notifications are honoured.
 	import './layout.css';
 	import { onMount, untrack } from 'svelte';
-	import { browser } from '$app/env';
+	import { browser, dev } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import MenuIcon from '@lucide/svelte/icons/menu';
@@ -27,7 +27,8 @@
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
-	import { setToken } from '#lib/api/client.js';
+	import { setToken, token } from '#lib/api/client.js';
+	import { access } from '#lib/access.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { shared } from '#lib/settings.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
@@ -45,7 +46,12 @@
 		if (type !== 'popstate' && from?.url?.pathname !== to?.url?.pathname) mainEl?.scrollTo(0, 0);
 	});
 
-	const title = $derived(areas.find((a) => a.match(page.url.pathname))?.label ?? 'ccdash');
+	const area = $derived(areas.find((a) => a.match(page.url.pathname)));
+	const title = $derived(area?.label ?? 'ccdash');
+	/** The permission this page reads with, when the hub said this token lacks it. */
+	const unread = $derived(
+		area?.needs && access.me && !access.can(area.needs) ? area.needs : undefined
+	);
 
 	/** What a link's hash asks: pairing (`#token=`), a notification's
 	 * session (`#session=`), `#pair`. */
@@ -77,8 +83,10 @@
 
 	// NOTE: before the pages mount: their first fetch must carry a pairing link's token
 	if (browser) {
-		const token = parseHash(location.hash)?.token;
-		if (token) setToken(token);
+		const paired = parseHash(location.hash)?.token;
+		if (paired) setToken(paired);
+		// NOTE: and they wait for what the token may read (a dev server may hold a key instead)
+		if (token() || dev) void access.load();
 	}
 
 	$effect(() => prefs.takePalettes(live.hosts));
@@ -88,7 +96,8 @@
 	// it was away.
 	$effect(() => {
 		void live.settings;
-		if (live.ready && live.conn.kind === 'live') untrack(() => void shared.load());
+		if (live.ready && live.conn.kind === 'live' && access.can('settings:read'))
+			untrack(() => void shared.load());
 	});
 	$effect(() => {
 		if (shared.unauthorized) live.needToken = true;
@@ -201,7 +210,13 @@
 						<a class="underline" href="/settings">Pick which to keep</a>
 					</p>
 				{/if}
-				{@render children()}
+				{#if unread}
+					<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-denied">
+						{access.who} may not read {title}: missing <code>{unread}</code>.
+					</p>
+				{:else if !access.pending}
+					{@render children()}
+				{/if}
 			</main>
 		</div>
 	</div>

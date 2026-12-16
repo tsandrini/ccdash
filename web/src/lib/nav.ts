@@ -3,7 +3,9 @@
 // and measured around it, and the panel's own settings. Adding an area
 // is one entry here plus its route folder. An area whose feature is off
 // everywhere stays out of the sidebar and the palette (its route still
-// answers).
+// answers). An area names the permission its page reads with (`needs`):
+// a token without it is told so in one line where the page would be
+// (the shell, `routes/+layout.svelte`).
 
 import type { Component } from 'svelte';
 import ActivityIcon from '@lucide/svelte/icons/activity';
@@ -19,7 +21,7 @@ import HistoryIcon from '@lucide/svelte/icons/history';
 import ListIcon from '@lucide/svelte/icons/list';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
-import type { Session } from './api/types';
+import type { Permission, Session } from './api/types';
 import { live } from './live/store.svelte';
 import { shown } from './session';
 
@@ -38,6 +40,8 @@ export type Area = {
 	badge?: (sessions: Session[]) => number;
 	/** Whether the area is offered at all; always without. */
 	on?: () => boolean;
+	/** The permission its pages read with; without one any token reads them. */
+	needs?: Permission;
 };
 
 const under = (prefix: string) => (path: string) =>
@@ -46,6 +50,7 @@ const under = (prefix: string) => (path: string) =>
 export const areas: Area[] = [
 	{
 		href: '/',
+		needs: 'sessions:read',
 		group: 'work',
 		label: 'Now',
 		icon: ActivityIcon,
@@ -55,6 +60,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/sessions',
+		needs: 'sessions:read',
 		group: 'work',
 		label: 'Sessions',
 		icon: ListIcon,
@@ -63,6 +69,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/projects',
+		needs: 'notes:read',
 		group: 'work',
 		label: 'Projects',
 		icon: FolderKanbanIcon,
@@ -70,6 +77,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/worktrees',
+		needs: 'worktrees:read',
 		group: 'work',
 		label: 'Worktrees',
 		icon: FolderGitIcon,
@@ -78,6 +86,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/terminals',
+		needs: 'shells:read',
 		group: 'work',
 		label: 'Terminals',
 		icon: SquareTerminalIcon,
@@ -86,6 +95,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/reports',
+		needs: 'notes:read',
 		group: 'work',
 		label: 'Reports',
 		icon: FileChartColumnIcon,
@@ -93,6 +103,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/files',
+		needs: 'attachments:read',
 		group: 'around',
 		label: 'Files',
 		icon: FilesIcon,
@@ -101,6 +112,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/history',
+		needs: 'sessions:read',
 		group: 'around',
 		label: 'History',
 		icon: HistoryIcon,
@@ -108,6 +120,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/analytics/overview',
+		needs: 'analytics:read',
 		group: 'around',
 		label: 'Analytics',
 		icon: BarChart3Icon,
@@ -115,6 +128,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/machines',
+		needs: 'sessions:read',
 		group: 'around',
 		label: 'Machines',
 		icon: ComputerIcon,
@@ -122,6 +136,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/state',
+		needs: 'sync:read',
 		group: 'around',
 		label: 'Claude state',
 		icon: HardDriveIcon,
@@ -130,6 +145,7 @@ export const areas: Area[] = [
 	},
 	{
 		href: '/workspace',
+		needs: 'workspace:read',
 		group: 'around',
 		label: 'Workspace',
 		icon: FolderSyncIcon,

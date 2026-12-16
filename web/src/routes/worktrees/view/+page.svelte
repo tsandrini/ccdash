@@ -203,6 +203,7 @@
 							variant="outline"
 							size="sm"
 							data-testid="worktree-land"
+							needs="shells:use"
 							title="A shell on {host} in its repository; each line is put at the prompt for you to change and send"
 							onclick={() =>
 								runOn({
@@ -225,7 +226,13 @@
 
 		{#if removable(w)}
 			<section class="flex flex-wrap items-center gap-3">
-				<Button variant="outline" size="sm" disabled={removing || offline} onclick={remove}>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={removing || offline}
+					needs="worktrees:manage"
+					onclick={remove}
+				>
 					<Trash2Icon class="size-4" aria-hidden="true" />
 					{w.missing ? 'Clear it' : 'Remove the worktree'}
 				</Button>

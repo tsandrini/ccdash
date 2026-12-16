@@ -167,7 +167,9 @@
 			{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button variant="outline" type="button" onclick={() => (open = false)}>Cancel</Button>
-				<Button type="submit" disabled={!valid || !host || busy}>Make it</Button>
+				<Button type="submit" disabled={!valid || !host || busy} needs="projects:manage"
+					>Make it</Button
+				>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

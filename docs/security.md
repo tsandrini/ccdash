@@ -68,6 +68,16 @@ own is made through the API for now (`POST /api/v1/tokens` with
 `"kind": "key"` and `"codes": […]`); `GET /api/v1/me` tells a token what
 it is and holds.
 
+What a token holds is changed with `PATCH /api/v1/tokens/{id}` (a
+`"preset"` or `"codes"`, a `"label"`, or both), and a key gets a new life
+with `POST /api/v1/tokens/{id}/renew` (`"expires_in_days"`, 1 to 3650
+counted from now; without it the key lives until it is revoked). A key
+past its expiry can be renewed while the hub still keeps its row, a week;
+a device's token does not expire and takes no renewal. Any token ends
+itself with `DELETE /api/v1/me`, which needs no permission: that is
+Settings › Devices › Sign out. The hub's configured token is not ended
+there (409): it is the one in `http.token_file`.
+
 | Permission          | Lets a token                                                                                    | Mark |
 | ------------------- | ----------------------------------------------------------------------------------------------- | ---- |
 | `sessions:read`     | See sessions with their conversations, the machines, past sessions and history                  |      |
@@ -108,9 +118,21 @@ it is and holds.
 - A refused request answers 403 with what is missing
   (`{"message", "required", "missing"}`) before anything is done, and the
   panel shows the message where the action's error goes: "this key may
-  not do that: missing sessions:stop".
+  not do that: missing sessions:stop". The hub's log has every refusal at
+  `info`, with the token's id and label and never its secret.
 - A token hands out only what it holds: one with `devices:manage` that
-  asks for a token with more is refused the same way.
+  asks for a token with more, or to give a token more, is refused the
+  same way. It changes, renews and revokes only a token it could have
+  made, one whose permissions are all among its own: a token that holds
+  more is out of its reach (403, naming what the caller lacks of it; to a
+  caller without `devices:read` that tells part of what the other holds).
+- When what a token holds changes, its live stream ends as at a revoke,
+  and the panel asks again what it may do.
+- The panel asks `GET /me` before its pages load, at every reconnect of
+  the stream and after a 403. A control that writes stays where it is,
+  switched off, with the missing permission as its tooltip; an area whose
+  read permission is missing says so in one line and asks the hub for
+  nothing. Until the hub has answered, everything is off.
 - What is opened by a link rather than with the token is handed out
   under a permission: a report's frame under `notes:read`, an attached
   file under `attachments:read` (and to whoever just uploaded it), a
@@ -118,9 +140,48 @@ it is and holds.
   devices subscribed under `push:manage`. A revoked token or a key past
   its expiry gets no more notifications, and its live stream ends.
 - Not covered: a token is not held to some workspaces or projects (a
-  [private project](private.md) aside), the lists of worktrees, projects
-  and usage name the sessions in them, and a shell that is open stays
+  [private project](private.md) aside), and a shell that is open stays
   open after its token is gone, until it is closed.
+
+**What an answer holds of another permission** is left out for a token
+without it, so a key with one `:read` reads that and no more:
+
+| Answer                              | Belongs to another permission                                                                                                   | Without it                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `/snapshot`, `/stream`              | the limits (`analytics:read`); the prompts being written (`sessions:reply`, the permission of every draft route)                | not sent                                  |
+| `/stream`                           | that notes (`notes:read`), worktrees (`worktrees:read`), shells (`shells:read`) or a shared setting (`settings:read`) changed   | not told                                  |
+| `/worktrees`                        | the sessions in a worktree and the one that made it (`sessions:read`)                                                           | left out                                  |
+| `/terminals`                        | the session a shell was opened for (`sessions:read`)                                                                            | left out                                  |
+| `/projects`                         | who works on an issue; the title, machine and state of the session that wrote a progress entry (`sessions:read`)                | left out; the entry keeps its author's id |
+| `/analytics`                        | the sessions it names: fullest contexts, slowest turns, late answers (`sessions:read`); the oldest worktrees (`worktrees:read`) | left out; the figures stay                |
+| `/attachments`, `/attachments/{id}` | the session a file was attached in (`sessions:read`)                                                                            | left out                                  |
+
+What stays, and why:
+
+- **A session is read with what it did.** Its row and conversation
+  (`/snapshot`, `/stream`, `/sessions/{id}`, `/past`) name its branch, the
+  issue it claims, the reports it published (workspace, slug and title),
+  the files it was sent and the worktrees it works in: that is the
+  session's own record, and `sessions:read` reads it. Opening the note,
+  the report or the file itself needs their own permission.
+- **The machines and the hub** (`hosts`, `hub` and their updates) are
+  part of `sessions:read`, with what each machine does (whether it keeps
+  shells or worktrees, syncs, takes attachments), and so are launches:
+  sessions being started.
+- `/launch-targets` and `/skills` (`sessions:read`) name the projects
+  with a directory on a machine and its skills: what a prompt field
+  offers. The projects' names are in every session's row.
+- `/worktrees` keeps how each worktree stands in the workspace sync: the
+  worktree's own state, which its page shows. The sync's configuration,
+  history and conflicts stay under `workspace:read`.
+- `/projects` says that an issue is being worked on, not by whom, and a
+  progress entry keeps the id of the session that wrote it: the note's
+  own author, as `/notes` gives it.
+- `/analytics` keeps its figures per project, machine, tool and command,
+  and one example of each permission rule: usage is what the permission
+  is for, and none of it names a session.
+- An upload's answer names the session the file was attached in: the
+  uploader said it.
 
 **Before going back to an older hub**, revoke the keys and every token
 that holds less than everything (Settings › Devices), and make them anew

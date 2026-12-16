@@ -5,6 +5,7 @@
 	// every device.
 	// Which machine puts a recording into words and which one opens the
 	// editor are this device's.
+	import { access } from '#lib/access.svelte.js';
 	import { editHostFor } from '#lib/drafts.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs, type Template } from '#lib/prefs.svelte.js';
@@ -84,6 +85,7 @@
 				label={vimrc.label}
 				max={vimrc.kind.max}
 				code
+				disabled={!access.can('settings:write')}
 				onchange={saveVimrc}
 			>
 				{#snippet after()}
@@ -105,6 +107,7 @@
 	<SharedSetting key="composer.templates">
 		<TemplatesControl
 			value={prefs.templates}
+			disabled={!access.can('settings:write')}
 			onchange={(list: Template[]) => shared.set('composer.templates', list)}
 		/>
 	</SharedSetting>

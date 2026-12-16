@@ -221,13 +221,20 @@
 						<FileChartColumnIcon /> Open the report
 					</Button>
 				{/if}
-				<Button size="sm" variant="outline" onclick={() => (editing = true)} disabled={busy}>
+				<Button
+					size="sm"
+					variant="outline"
+					needs="notes:write"
+					onclick={() => (editing = true)}
+					disabled={busy}
+				>
 					<PencilIcon /> Edit
 				</Button>
 				{#if v.kind === 'memory'}
 					<Button
 						size="sm"
 						variant="outline"
+						needs="notes:write"
 						onclick={verify}
 						disabled={busy}
 						title="It is still true: resets the stale flag and the verification clock"
@@ -244,11 +251,17 @@
 					{#if v.status !== 'archived'}
 						<WorkOnIssue {ws} issue={v} size="sm" onstart={() => notePanel.close()} />
 					{/if}
-					<Button size="sm" variant="outline" onclick={toggleClosed} disabled={busy}
-						>{v.status === 'archived' ? 'Reopen' : 'Close'}</Button
+					<Button
+						size="sm"
+						variant="outline"
+						needs="notes:write"
+						onclick={toggleClosed}
+						disabled={busy}>{v.status === 'archived' ? 'Reopen' : 'Close'}</Button
 					>
 				{:else if v.status !== 'archived'}
-					<Button size="sm" variant="ghost" onclick={archive} disabled={busy}>Archive</Button>
+					<Button size="sm" variant="ghost" needs="notes:write" onclick={archive} disabled={busy}
+						>Archive</Button
+					>
 				{/if}
 				{#if actionError}<span class="text-xs text-critical" role="alert">{actionError}</span>{/if}
 			</footer>

@@ -496,6 +496,7 @@ pub(crate) async fn list(
     };
     let store = app.store.clone();
     let live = app.hub.snapshot().await?.sessions;
+    let sessions = seen.may(Permission::SessionsRead);
     let (all, total) = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
         // NOTE: what was attached in a private project stays out of sight with it
@@ -507,12 +508,24 @@ pub(crate) async fn list(
     .await
     .map_err(anyhow::Error::from)??;
     let now = now_ms();
-    let shown: Vec<Attachment> = all.into_iter().map(|a| files.shown(a, now)).collect();
+    let shown: Vec<Attachment> = all
+        .into_iter()
+        .map(|a| told(files.shown(a, now), sessions))
+        .collect();
     Ok(Json(json!({
         "attachments": shown,
         "total_bytes": total,
         "limits": files.limits(),
     })))
+}
+
+/// `row` as a token is told of it: which session it was attached in
+/// only when the token reads `sessions`.
+fn told(mut row: Attachment, sessions: bool) -> Attachment {
+    if !sessions {
+        row.session = None;
+    }
+    row
 }
 
 async fn row_of(app: &App, id: &str) -> Result<Attachment, ApiError> {
@@ -529,11 +542,14 @@ async fn row_of(app: &App, id: &str) -> Result<Attachment, ApiError> {
 /// `GET /attachments/<id>`: one row, with a fresh view link.
 pub(crate) async fn one(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     AxPath(id): AxPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    let row = row_of(&app, &id).await?;
-    Ok(Json(json!({ "attachment": files.shown(row, now_ms()) })))
+    let row = files.shown(row_of(&app, &id).await?, now_ms());
+    Ok(Json(json!({
+        "attachment": told(row, caller.holds(Permission::SessionsRead)),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -559,7 +575,9 @@ pub(crate) async fn patch(
     if !caller.holds(Permission::AttachmentsRead) {
         row.url = None;
     }
-    Ok(Json(json!({ "attachment": row })))
+    Ok(Json(json!({
+        "attachment": told(row, caller.holds(Permission::SessionsRead)),
+    })))
 }
 
 /// `DELETE /attachments/<id>`: the row and the file.

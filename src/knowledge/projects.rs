@@ -43,6 +43,25 @@ pub struct WorkspaceProjects {
     pub total: usize,
 }
 
+impl WorkspaceProjects {
+    /// Leaves out what the sessions' own records say, for a viewer that
+    /// reads notes and not sessions: which session works on an issue, and
+    /// of the one that logged an entry its machine, its title and whether
+    /// it still runs. Its id stays: the note itself says who wrote it.
+    pub fn leave_out_sessions(&mut self) {
+        for project in &mut self.projects {
+            for issue in project.issues.iter_mut().chain(&mut project.closed) {
+                issue.working = None;
+            }
+            for by in project.progress.iter_mut().filter_map(|e| e.by.as_mut()) {
+                by.host = None;
+                by.label = by.session.chars().take(8).collect();
+                by.live = false;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Project {
@@ -661,6 +680,61 @@ mod tests {
             "a closed issue keeps its title"
         );
         assert!(progress[1].on.is_none());
+    }
+
+    #[test]
+    fn a_viewer_that_reads_no_sessions_is_told_which_wrote_and_no_more() {
+        let conn = db();
+        let now = 100 * DAY_MS;
+        let issue = add_issue(&conn, "Ship it", "s1", now - DAY_MS);
+        apply(
+            &conn,
+            "ws",
+            Some("repo"),
+            Some("session-seven"),
+            &NoteOp::Progress {
+                text: "half way".into(),
+                issue: Some(issue.clone()),
+                project: None,
+            },
+            now - 1000,
+        )
+        .unwrap();
+        let mut at_work = session("session-seven", Some(&issue));
+        at_work.title = Some("The checkout rewrite".into());
+
+        let mut view = build(&conn, "ws", &[at_work], now).unwrap();
+        let project = view.projects.last().unwrap();
+        assert_eq!(
+            project.issues[0].working.as_ref().unwrap().label,
+            "The checkout rewrite"
+        );
+        let by = project.progress[0].by.as_ref().unwrap();
+        assert_eq!(
+            (by.label.as_str(), by.host.as_deref(), by.live),
+            ("The checkout rewrite", Some("navi"), true)
+        );
+
+        view.leave_out_sessions();
+        let project = view.projects.last().unwrap();
+        // the board still says the issue is being worked on, not by whom
+        assert!(project.issues[0].in_progress);
+        assert_eq!(project.issues[0].working, None);
+        let by = project.progress[0].by.as_ref().unwrap();
+        assert_eq!(
+            (
+                by.session.as_str(),
+                by.label.as_str(),
+                by.host.as_deref(),
+                by.live
+            ),
+            ("session-seven", "session-", None, false)
+        );
+        assert!(
+            !serde_json::to_string(&view)
+                .unwrap()
+                .contains("checkout rewrite")
+        );
     }
 
     #[test]

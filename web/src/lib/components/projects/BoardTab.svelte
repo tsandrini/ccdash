@@ -113,6 +113,7 @@
 						size="xs"
 						class="ml-auto"
 						disabled={busy === issue.slug}
+						needs="notes:write"
 						onclick={() => toggle(issue)}>{issue.status === 'archived' ? 'Reopen' : 'Close'}</Button
 					>
 				</div>

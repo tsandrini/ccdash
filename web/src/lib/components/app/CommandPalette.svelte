@@ -5,6 +5,7 @@
 	// notes, so nothing here filters them again: a hit can match in its body
 	// alone. A note opens beside the page; from the composer's `[[` it is
 	// handed back instead, and only notes are offered.
+	import { needs } from '#lib/access.svelte.js';
 	import { goto } from '$app/navigation';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
@@ -178,6 +179,7 @@
 						palette.close();
 						void privacy.toggle();
 					}}
+					{...needs('private:view')}
 				>
 					<LockOpenIcon class="size-4 opacity-70" />
 					{privacy.revealing

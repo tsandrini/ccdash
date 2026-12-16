@@ -103,17 +103,25 @@
 								Writing {c.pending === 'mine' ? `${c.host}'s` : `${c.other_host}'s`} version on {c.host}…
 							</span>
 						{:else}
-							<Button size="xs" disabled={busy || !online} onclick={() => act(c, 'mine')}
-								>Keep {c.host}'s</Button
+							<Button
+								size="xs"
+								disabled={busy || !online}
+								needs="workspace:manage"
+								onclick={() => act(c, 'mine')}>Keep {c.host}'s</Button
 							>
 							<Button
 								variant="outline"
 								size="xs"
 								disabled={busy || !online}
+								needs="workspace:manage"
 								onclick={() => act(c, 'theirs')}>Take {c.other_host}'s</Button
 							>
-							<Button variant="ghost" size="xs" disabled={busy} onclick={() => act(c, 'dismiss')}
-								>Dismiss</Button
+							<Button
+								variant="ghost"
+								size="xs"
+								disabled={busy}
+								needs="workspace:manage"
+								onclick={() => act(c, 'dismiss')}>Dismiss</Button
 							>
 							{#if c.kind !== 'binary'}
 								<Button variant="ghost" size="xs" onclick={() => show(c)}

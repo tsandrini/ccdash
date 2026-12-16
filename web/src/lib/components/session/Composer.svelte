@@ -8,6 +8,9 @@
 	// the hub (`drafts.ts`): it survives reloads and follows the owner from
 	// the phone to the desk, and Edit in the editor opens it on a
 	// machine. `i` anywhere on the page goes back to the field, as Esc left it.
+	// A token that may not reply can still write here: the text stays on
+	// its device, nothing of it is sent, and the field says why.
+	import { access } from '#lib/access.svelte.js';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
@@ -46,7 +49,9 @@
 	const tray = new Tray(s.id, sessionDraft(s.id));
 	/** The hub keeps attachments and the session's machine fetches them. */
 	const canAttach = $derived(
-		Boolean(live.hub?.features.attachments) && live.features(s.host).attachments
+		Boolean(live.hub?.features.attachments) &&
+			live.features(s.host).attachments &&
+			access.can('attachments:write')
 	);
 	const empty = $derived(!text.trim() && !(canAttach && tray.ids.length));
 	let field = $state<PromptField | null>(null);
@@ -54,6 +59,7 @@
 	let error = $state('');
 
 	const canReply = $derived((s.channel || s.asleep) && s.activity !== 'gone');
+	const mayReply = $derived(access.can('sessions:reply'));
 	const canStop = $derived(working(s) && s.hooked && live.connected(s.host));
 	const draft = $derived(live.drafts.get(key));
 	const editHost = $derived(editHostFor(s.host));
@@ -70,7 +76,7 @@
 	});
 
 	async function stop() {
-		if (stopping || s.interrupting) return;
+		if (stopping || s.interrupting || !access.can('sessions:stop')) return;
 		stopping = true;
 		error = '';
 		try {
@@ -85,7 +91,7 @@
 
 	function quickReply(index: number) {
 		const q = prefs.quick[index];
-		if (!q || busy) return;
+		if (!q || busy || !mayReply) return;
 		text = q;
 		submit(canReply ? 'reply' : 'message');
 	}
@@ -113,7 +119,7 @@
 
 	async function submit(kind: 'reply' | 'message') {
 		const body = canAttach ? tray.compose(text) : text.trim();
-		if (!body || busy || tray.busy || draft?.editing) return;
+		if (!body || busy || tray.busy || draft?.editing || !mayReply) return;
 		// NOTE: the field goes read-only while busy and loses focus; it gets it back
 		// where it had it (not on a phone that tapped the button)
 		const refocus = field?.hasFocus() ?? false;
@@ -137,7 +143,7 @@
 	}
 
 	async function edit() {
-		if (!editHost || busy) return;
+		if (!editHost || busy || !mayReply) return;
 		error = '';
 		try {
 			const sent = text;
@@ -172,6 +178,7 @@
 					size="xs"
 					class="shrink-0"
 					disabled={busy || Boolean(draft?.editing)}
+					needs="sessions:reply"
 					title={i < 9 ? `Ctrl Shift ${i + 1}` : undefined}
 					onclick={() => quickReply(i)}>{q}</Button
 				>
@@ -186,11 +193,12 @@
 		session={s.id}
 		host={s.host}
 		workspace={s.workspace}
-		placeholder={s.asleep
-			? 'Message Claude… (wakes the session)'
-			: canReply
-				? 'Message Claude…'
-				: 'Note for the next prompt…'}
+		placeholder={access.why('sessions:reply') ??
+			(s.asleep
+				? 'Message Claude… (wakes the session)'
+				: canReply
+					? 'Message Claude…'
+					: 'Note for the next prompt…')}
 		label="Message to Claude"
 		disabled={busy}
 		editing={draft?.editing ?? null}
@@ -213,6 +221,7 @@
 					variant="outline"
 					class="text-critical"
 					disabled={stopping || Boolean(s.interrupting)}
+					needs="sessions:stop"
 					title={s.interrupting
 						? 'Asked already: Claude stops at its next step'
 						: 'Interrupt the turn: Claude stops at its next step, then reads what you send'}
@@ -225,6 +234,7 @@
 					type="submit"
 					size="sm"
 					disabled={busy || tray.busy || empty || Boolean(draft?.editing)}
+					needs="sessions:reply"
 					title={tray.busy ? 'Waiting for the upload' : 'Send (Ctrl Enter)'}>Send</Button
 				>
 			{/if}
@@ -233,6 +243,7 @@
 				size="sm"
 				variant={canReply ? 'outline' : 'default'}
 				disabled={busy || tray.busy || empty || Boolean(draft?.editing)}
+				needs="sessions:reply"
 				title="Hand the text to Claude as context with its next prompt, without starting a turn (Ctrl Shift Enter)"
 				onclick={() => submit('message')}>Next prompt</Button
 			>

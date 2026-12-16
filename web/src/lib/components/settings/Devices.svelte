@@ -1,11 +1,13 @@
 <script lang="ts">
-	// Settings › Devices: this device (its token, the panel as an app),
-	// pairing one more (a token per link), a key for a program (shown
-	// once), and every device and key with a token: renamed and revoked
-	// here. Push is under Notifications.
+	// Settings › Devices: this device (its token and signing out, the panel
+	// as an app), pairing one more (a token per link), a key for a program
+	// (shown once), and every device and key with a token: renamed and
+	// revoked here. Push is under Notifications.
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import { access, needs } from '#lib/access.svelte.js';
 	import { clearToken, setToken, tokenFrom, Unauthorized } from '#lib/api/client.js';
 	import {
+		endSelf,
 		fetchPush,
 		fetchTokens,
 		mintKey,
@@ -53,11 +55,19 @@
 	let editRef = $state<HTMLInputElement | null>(null);
 	let saving = $state(false);
 	let revoking = $state<Token | null>(null);
+	let leaving = $state(false);
 	let push = $state<PushInfo | null>(null);
 	let status = $state('');
 	let busy = $state(false);
 
-	const current = $derived(devices?.tokens.find((t) => t.current) ?? null);
+	/** Why the list cannot be read; nothing when it can. */
+	const unread = $derived(access.me ? access.why('devices:read') : undefined);
+	/** Why a token cannot be renamed or revoked from here: it holds what
+	 * this one lacks (the hub refuses that); nothing when it can. */
+	const above = (t: Token) =>
+		t.codes.some((code) => !access.can(code))
+			? `${access.who} may not change a token that holds more than its own`
+			: undefined;
 
 	function failed(e: unknown, set: (message: string) => void) {
 		if (e instanceof Unauthorized) live.needToken = true;
@@ -65,6 +75,7 @@
 	}
 
 	async function load() {
+		if (!access.can('devices:read')) return;
 		try {
 			devices = await fetchTokens();
 			devicesError = '';
@@ -177,6 +188,23 @@
 		}
 	}
 
+	/** Ends this device's own token: any token may, whatever else it may do. */
+	async function signOut() {
+		if (access.devKey) return;
+		busy = true;
+		status = '';
+		try {
+			await endSelf();
+			leaving = false;
+			clearToken();
+			live.signOut();
+		} catch (e) {
+			failed(e, (m) => (status = m));
+		} finally {
+			busy = false;
+		}
+	}
+
 	const pushOn = (t: Token) => push?.subscriptions.some((s) => s.token_id === t.id) ?? false;
 
 	/** What holds a token: the browser by its name; for a key the program's
@@ -191,18 +219,40 @@
 <SettingsGroup id="devices-this" title="This device" where="device">
 	<DeviceRow key="device.token">
 		{#snippet note()}
-			{#if devices?.bootstrap}
+			{#if access.me?.kind === 'bootstrap'}
 				It is on the hub's configured token, shared with whoever has it, which cannot be revoked by
 				itself.
-			{:else if current}
-				Revoke it below to sign this device out.
+			{:else if access.me && access.devKey}
+				The dev server signs this machine's requests with this key (<code>just panel-live</code>):
+				it is not this browser's to sign out with.
+			{:else if access.me?.kind === 'key'}
+				Signing out ends this key, wherever it is used: a new one is made in these settings by
+				someone who may.
+			{:else if access.me}
+				Signing out ends its token: to come back, pair it again.
 			{/if}
 			{#if status}<span class="text-destructive" role="alert">{status}</span>{/if}
 		{/snippet}
-		{#if devices?.bootstrap}
-			<Button size="sm" disabled={busy} onclick={ownToken}>Give it its own token</Button>
-		{:else if current}
-			<span class="text-sm">Its own, as <span class="font-medium">{current.label}</span></span>
+		{#if access.me?.kind === 'bootstrap'}
+			<Button size="sm" disabled={busy} needs="devices:manage" onclick={ownToken}
+				>Give it its own token</Button
+			>
+		{:else if access.me}
+			<span class="flex flex-wrap items-center gap-2 sm:justify-end">
+				<span class="text-sm" data-testid="device-self"
+					>{access.me.kind === 'key' ? 'A key' : 'Its own'}, as
+					<span class="font-medium">{access.me.label}</span></span
+				>
+				{#if !access.devKey}
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={busy}
+						data-testid="sign-out"
+						onclick={() => (leaving = true)}>Sign out</Button
+					>
+				{/if}
+			</span>
 		{:else}
 			<span class="text-sm text-muted-foreground">…</span>
 		{/if}
@@ -243,6 +293,7 @@
 			disabled={!privacy.view || privacy.view.shared_token || privacy.busy}
 			aria-label="Show private projects on this device"
 			onCheckedChange={(on) => privacy.setShow(on)}
+			{...needs('private:view')}
 		/>
 	</DeviceRow>
 	<SettingRow
@@ -253,14 +304,19 @@
 		{#if privacy.view?.show}
 			<span class="text-sm text-muted-foreground">Always shown here</span>
 		{:else if privacy.revealing}
-			<Button size="sm" variant="outline" disabled={privacy.busy} onclick={() => privacy.hide()}
-				>Hide them ({privacy.minutesLeft} min left)</Button
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={privacy.busy}
+				needs="private:view"
+				onclick={() => privacy.hide()}>Hide them ({privacy.minutesLeft} min left)</Button
 			>
 		{:else}
 			<Button
 				size="sm"
 				variant="outline"
 				disabled={!privacy.view || privacy.view.shared_token || privacy.busy}
+				needs="private:view"
 				onclick={() => privacy.reveal()}>Show for {REVEAL_MINUTES} minutes</Button
 			>
 		{/if}
@@ -296,7 +352,7 @@
 					aria-label="Label of the new device"
 					maxlength={60}
 				/>
-				<Button type="submit" size="sm" disabled={busy}>New link</Button>
+				<Button type="submit" size="sm" disabled={busy} needs="devices:manage">New link</Button>
 			</form>
 			{#if pairing}
 				<img
@@ -366,7 +422,9 @@
 					label="How long the key lives"
 					class="h-8 w-36 text-sm"
 				/>
-				<Button type="submit" size="sm" disabled={busy} data-testid="key-new">New key</Button>
+				<Button type="submit" size="sm" disabled={busy} needs="devices:manage" data-testid="key-new"
+					>New key</Button
+				>
 			</form>
 			{#if minted}
 				<code
@@ -425,7 +483,12 @@
 										if (e.key === 'Escape') editId = null;
 									}}
 								/>
-								<Button type="submit" size="xs" disabled={saving || !editLabel.trim()}>Save</Button>
+								<Button
+									type="submit"
+									size="xs"
+									disabled={saving || !editLabel.trim()}
+									needs="devices:manage">Save</Button
+								>
 								<Button type="button" variant="ghost" size="xs" onclick={() => (editId = null)}
 									>Cancel</Button
 								>
@@ -436,7 +499,9 @@
 								variant="ghost"
 								size="icon-xs"
 								aria-label="Rename {t.label}"
-								title="Rename"
+								title={above(t) ?? 'Rename'}
+								disabled={above(t) !== undefined}
+								needs="devices:manage"
 								onclick={() => edit(t)}><PencilIcon /></Button
 							>
 						{/if}
@@ -466,14 +531,23 @@
 						{#if pushOn(t)}· push on{/if}
 					</div>
 				</div>
-				<Button variant="outline" size="xs" disabled={busy} onclick={() => (revoking = t)}
-					>Revoke</Button
+				<Button
+					variant="outline"
+					size="xs"
+					disabled={busy || above(t) !== undefined}
+					title={above(t)}
+					needs="devices:manage"
+					onclick={() => (revoking = t)}>Revoke</Button
 				>
 			</div>
 		{/each}
 	{:else if devices}
 		<p class="py-3 text-sm text-muted-foreground">
 			No device or key has a token of its own yet; every one is on the shared token.
+		</p>
+	{:else if unread}
+		<p class="py-3 text-sm text-muted-foreground" role="status" data-testid="area-denied">
+			{access.who} may not read the devices and keys: missing <code>devices:read</code>.
 		</p>
 	{:else if !devicesError}
 		<p class="py-3 text-sm text-muted-foreground">Loading…</p>
@@ -495,7 +569,7 @@
 				{revoking?.current ? 'Sign this device out?' : `Revoke ${revoking?.label ?? ''}?`}
 			</Dialog.Title>
 			<Dialog.Description>
-				{#if revoking?.current}
+				{#if revoking?.current && revoking.kind !== 'key'}
 					This signs this device out: its token stops working and its push notifications end. To
 					come back, pair it again from another device or with
 					<code class="font-mono">ccdash url --hub --qr</code>.
@@ -508,8 +582,37 @@
 		</Dialog.Header>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (revoking = null)}>Cancel</Button>
-			<Button variant="destructive" disabled={busy} onclick={() => revoking && revoke(revoking)}
-				>Revoke</Button
+			<Button
+				variant="destructive"
+				disabled={busy}
+				needs="devices:manage"
+				onclick={() => revoking && revoke(revoking)}>Revoke</Button
+			>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={leaving}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Sign this device out?</Dialog.Title>
+			<Dialog.Description>
+				{#if access.me?.kind === 'key'}
+					The key stops working, here and wherever else it is used. To come back, someone who may (<code
+						class="font-mono">devices:manage</code
+					>) makes a new key in these settings.
+				{:else}
+					Its token stops working and its push notifications end. To come back, pair it again from
+					another device or with
+					<code class="font-mono">ccdash url --hub --qr</code>.
+				{/if}
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if status}<p class="text-sm text-destructive" role="alert">{status}</p>{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (leaving = false)}>Cancel</Button>
+			<Button variant="destructive" disabled={busy} data-testid="sign-out-confirm" onclick={signOut}
+				>Sign out</Button
 			>
 		</Dialog.Footer>
 	</Dialog.Content>

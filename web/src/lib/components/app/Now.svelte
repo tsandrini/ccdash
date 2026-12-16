@@ -6,6 +6,7 @@
 	// their windows, the system and the last progress; a phone stacks them.
 	// "Start a session" opens the start sheet in the scope's workspace;
 	// "Resume…" goes to the past sessions.
+	import { access } from '#lib/access.svelte.js';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -95,6 +96,7 @@
 	}
 
 	async function loadProjects() {
+		if (!access.can('notes:read')) return;
 		try {
 			projects = await fetchProjects({ workspace: scope.params().workspace });
 		} catch (e) {
@@ -112,6 +114,7 @@
 	}
 
 	async function loadTracks() {
+		if (!access.can('analytics:read')) return;
 		try {
 			tracks = (await fetchLimitTracks()).tracks;
 		} catch (e) {
@@ -181,6 +184,7 @@
 					size="sm"
 					disabled={!live.hosts.some((h) => h.connected)}
 					title={live.hosts.some((h) => h.connected) ? undefined : 'No host is connected'}
+					needs="sessions:launch"
 					onclick={() => starter.show({ ws: scope.current.ws[0] ?? null })}
 				>
 					<PlayIcon /> Start a session
@@ -285,21 +289,27 @@
 	<aside class="flex min-w-0 flex-col gap-5">
 		<section class="flex flex-col gap-2">
 			<h2 class="text-base font-semibold">Limits</h2>
-			<div class="grid grid-cols-2 gap-2">
-				<LimitTile
-					name="5-hour limit"
-					limit={live.rateLimits?.five_hour}
-					track={track('five_hour')}
-				/>
-				<LimitTile
-					name="7-day limit"
-					limit={live.rateLimits?.seven_day}
-					track={track('seven_day')}
-				/>
-				{#each live.rateLimits?.scoped ?? [] as l (l.label)}
-					<LimitTile name="{l.label} limit" limit={l} track={track(l.label)} />
-				{/each}
-			</div>
+			{#if access.can('analytics:read')}
+				<div class="grid grid-cols-2 gap-2">
+					<LimitTile
+						name="5-hour limit"
+						limit={live.rateLimits?.five_hour}
+						track={track('five_hour')}
+					/>
+					<LimitTile
+						name="7-day limit"
+						limit={live.rateLimits?.seven_day}
+						track={track('seven_day')}
+					/>
+					{#each live.rateLimits?.scoped ?? [] as l (l.label)}
+						<LimitTile name="{l.label} limit" limit={l} track={track(l.label)} />
+					{/each}
+				</div>
+			{:else}
+				<p class="text-sm text-muted-foreground" role="status">
+					{access.who} may not read the limits: missing <code>analytics:read</code>.
+				</p>
+			{/if}
 		</section>
 
 		<section class="flex flex-col gap-2">

@@ -84,6 +84,7 @@
 					variant="outline"
 					size="xs"
 					disabled={busy || !h.connected || !h.status}
+					needs="sync:manage"
 					onclick={() => (resyncing = h.host)}>Resync</Button
 				>
 			</li>
@@ -110,7 +111,9 @@
 		</Dialog.Header>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (resyncing = null)}>Cancel</Button>
-			<Button disabled={busy} onclick={() => resyncing && resync(resyncing)}>Resync</Button>
+			<Button disabled={busy} needs="sync:manage" onclick={() => resyncing && resync(resyncing)}
+				>Resync</Button
+			>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

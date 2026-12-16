@@ -222,7 +222,7 @@
 							class="h-8"
 							autofocus
 						/>
-						<Button type="submit" size="sm">Save</Button>
+						<Button type="submit" size="sm" needs="sessions:manage">Save</Button>
 						<Button type="button" variant="ghost" size="sm" onclick={() => (editing = false)}
 							>Cancel</Button
 						>
@@ -238,6 +238,7 @@
 									size="icon-xs"
 									aria-label="Rename session"
 									title="Rename"
+									needs="sessions:manage"
 									onclick={() => {
 										title = label(s);
 										editing = true;
@@ -379,6 +380,7 @@
 								<Button
 									size="sm"
 									variant={s.continued_as ? 'outline' : 'default'}
+									needs="sessions:launch"
 									onclick={() => starter.show({ resume: resumableSession(s) })}>Resume…</Button
 								>
 							{/if}

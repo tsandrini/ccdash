@@ -259,6 +259,18 @@ colours stay the validated ones. */
 	--font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace;
 }
 
+/* What this device's token may not do (`lib/access.svelte.ts`): switched off, yet still */
+/* hovered, so that its tooltip says which permission is missing. NOTE: outside the layers, */
+/* so it wins over the primitives' `disabled:pointer-events-none`. */
+[data-denied] {
+	pointer-events: auto;
+	cursor: not-allowed;
+}
+/* NOTE: a link has no `disabled`: one switched off this way must not be followed */
+a[data-denied][href] {
+	pointer-events: none;
+}
+
 @layer base {
 	* {
 		@apply border-border outline-ring/50;

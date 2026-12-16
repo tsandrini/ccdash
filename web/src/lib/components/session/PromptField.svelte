@@ -60,6 +60,7 @@
 	import TextQuoteIcon from '@lucide/svelte/icons/text-quote';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { marked } from 'marked';
+	import { access, needs } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchSkills, type Editing, type Prompt } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -515,11 +516,12 @@
 
 	/** Why attaching is off, for the menu's disabled entry. */
 	const attachOff = $derived(
-		live.hub?.features.attachments
-			? host
-				? `${host}'s collector does not fetch attachments ([attachments] enable, hub.token_file)`
-				: 'Pick a machine first'
-			: 'Attachments are off on the hub ([attachments] enable)'
+		access.why('attachments:write') ??
+			(live.hub?.features.attachments
+				? host
+					? `${host}'s collector does not fetch attachments ([attachments] enable, hub.token_file)`
+					: 'Pick a machine first'
+				: 'Attachments are off on the hub ([attachments] enable)')
 	);
 	const frameClass =
 		'flex min-h-0 flex-col rounded-lg border bg-background transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40';
@@ -678,6 +680,7 @@
 								? undefined
 								: 'No connected machine opens an editor: set [edit] command in its collector'}
 							onSelect={onedit}
+							{...needs('sessions:reply')}
 						>
 							<SquareTerminalIcon />
 							Edit in your editor
@@ -703,6 +706,7 @@
 							checked={!prefs.attach.resize}
 							closeOnSelect={false}
 							onCheckedChange={(full) => prefs.setAttach({ resize: !full })}
+							{...needs('settings:write')}
 						>
 							Photos in full size
 						</DropdownMenu.CheckboxItem>
@@ -718,6 +722,7 @@
 							? undefined
 							: 'No connected machine puts recordings into words: set [transcribe] command in its collector'}
 						onSelect={() => dictation.start()}
+						{...needs('attachments:write')}
 					>
 						<MicIcon /> Dictate
 						<span class="ml-auto pl-2 text-xs text-muted-foreground"
@@ -769,6 +774,7 @@
 					title="Dictate: record, and {dictateHost} puts it into words here"
 					aria-label="Dictate"
 					disabled={locked}
+					needs="attachments:write"
 					onclick={() => dictation.start()}
 				>
 					<MicIcon />

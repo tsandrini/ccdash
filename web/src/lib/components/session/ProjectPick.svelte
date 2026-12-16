@@ -72,6 +72,7 @@
 		{value}
 		options={choices}
 		disabled={busy || names === null}
+		needs="sessions:manage"
 		searchPlaceholder="Filter projects"
 		onchange={pick}
 	/>

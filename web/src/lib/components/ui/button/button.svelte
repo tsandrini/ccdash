@@ -1,6 +1,7 @@
 <script lang="ts" module>
 	import { type VariantProps, tv } from 'tailwind-variants';
 	import { cn, type WithElementRef } from '#lib/utils.js';
+	import type { Permission } from '#lib/api/types.js';
 	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 
 	export const buttonVariants = tv({
@@ -45,10 +46,16 @@
 		WithElementRef<HTMLAnchorAttributes> & {
 			variant?: ButtonVariant;
 			size?: ButtonSize;
+			/** The permission what it does needs: a token without it gets
+			 * the button switched off, with why as its tooltip
+			 * (`lib/access.svelte.ts`). */
+			needs?: Permission;
 		};
 </script>
 
 <script lang="ts">
+	import { needs as offWithout } from '#lib/access.svelte.js';
+
 	let {
 		class: className,
 		variant = 'default',
@@ -56,10 +63,17 @@
 		ref = $bindable(null),
 		href = undefined,
 		type = 'button',
-		disabled,
+		disabled: ownDisabled,
+		needs,
 		children,
 		...restProps
 	}: ButtonProps = $props();
+
+	// NOTE: an icon's `title` is its only name: kept as the label while the reason is the tooltip
+	const off = $derived(
+		needs ? offWithout(needs, restProps['aria-label'] ? null : restProps.title) : {}
+	);
+	const disabled = $derived(ownDisabled || off.disabled);
 </script>
 
 {#if href}
@@ -72,6 +86,9 @@
 		role={disabled ? 'link' : undefined}
 		tabindex={disabled ? -1 : undefined}
 		{...restProps}
+		title={off.title ?? restProps.title}
+		aria-label={off['aria-label'] ?? restProps['aria-label']}
+		data-denied={off['data-denied']}
 	>
 		{@render children?.()}
 	</a>
@@ -83,6 +100,9 @@
 		{type}
 		{disabled}
 		{...restProps}
+		title={off.title ?? restProps.title}
+		aria-label={off['aria-label'] ?? restProps['aria-label']}
+		data-denied={off['data-denied']}
 	>
 		{@render children?.()}
 	</button>

@@ -1,0 +1,44 @@
+// What the panel takes a token to be allowed: nothing until the hub has
+// said, then what its codes hold; and what switches a control off.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { offFor, whoIs, whyNot } from '../src/lib/access.ts';
+import type { Me } from '../src/lib/api/types.ts';
+
+const key: Me = {
+	kind: 'key',
+	id: 7,
+	label: 'CI',
+	preset: 'read-only',
+	codes: ['sessions:read', 'notes:read'],
+	expires_at: null
+};
+
+test('everything is off until the hub has said what the token may do', () => {
+	assert.equal(whyNot(null, 'sessions:read'), 'The hub has not said yet what this device may do');
+});
+
+test('a missing permission is named as the hub names it in a refusal', () => {
+	assert.equal(whyNot(key, 'sessions:read'), undefined);
+	assert.equal(whyNot(key, 'sessions:stop'), 'This key may not do this: missing sessions:stop');
+	const device: Me = { ...key, kind: 'device', preset: null };
+	assert.equal(whyNot(device, 'notes:write'), 'This device may not do this: missing notes:write');
+	assert.deepEqual(
+		[whoIs(key), whoIs(device), whoIs(null)],
+		['This key', 'This device', 'This device']
+	);
+});
+
+test('a control that is off is disabled, with why as its tooltip', () => {
+	assert.deepEqual(offFor(undefined), {});
+	assert.deepEqual(offFor(undefined, 'Rename'), {});
+	const why = whyNot(key, 'sessions:manage');
+	assert.deepEqual(offFor(why), {
+		disabled: true,
+		title: 'This key may not do this: missing sessions:manage',
+		'data-denied': ''
+	});
+	// an icon named by its title alone keeps that name
+	assert.equal(offFor(why, 'Rename')['aria-label'], 'Rename');
+	assert.equal('aria-label' in offFor(why, null), false);
+});

@@ -4,8 +4,9 @@
 #
 #   rig.sh up [--from BACKUP.db]   start it (the demo's made-up data, or a copy of a backup)
 #   rig.sh down | restart | status
+#   rig.sh where                       the running rig's address and token, a line each (`just panel-live`)
 #   rig.sh emit [SCENARIO [SESSION]]   play recorded hook payloads into it
-#   rig.sh shot [ROUTE…] [--only VIEWPORTS] [--out DIR]   screenshots at the standard viewports
+#   rig.sh shot [ROUTE…] [--only VIEWPORTS] [--full] [--as PRESET|CODES] [--out DIR]   screenshots at the standard viewports
 #
 # Environment:
 #   CCDASH_RIG_SLOT        the number of a rig about to start: its port is 7850 + slot.
@@ -338,6 +339,16 @@ status() {
 	[ $state = up ]
 }
 
+# The running rig's address and its token, a line each, for what signs in
+# to it by itself (`just panel-live`). The token is the demo's or `rig`:
+# well known, no secret.
+where() {
+	[ -f "$dir/slot" ] || die "no rig here yet: just rig up"
+	slot_of
+	alive hub || die "the rig is down: just rig up"
+	printf '%s\n%s\n' "$url" "$(cat "$dir/token")"
+}
+
 # --- emit: a scenario's lines played into the collector ---
 
 # Fills a scenario line's placeholders in.
@@ -450,11 +461,20 @@ shot() {
 			args+=(--only "$2")
 			shift 2
 			;;
+		--full)
+			args+=(--full)
+			shift
+			;;
+		--as)
+			[ $# -ge 2 ] || die "--as takes a preset (owner, read-only) or permissions (sessions:read,notes:read)"
+			args+=(--as "$2")
+			shift 2
+			;;
 		/*)
 			args+=(--route "$1")
 			shift
 			;;
-		*) die "shot takes routes (/projects), --only VIEWPORTS and --out DIR, not '$1'" ;;
+		*) die "shot takes routes (/projects), --only VIEWPORTS, --full, --as PRESET|CODES and --out DIR, not '$1'" ;;
 		esac
 	done
 	playwright
@@ -476,7 +496,8 @@ restart)
 	up "$@"
 	;;
 status) status ;;
+where) where ;;
 emit) emit "$@" ;;
 shot) shot "$@" ;;
-*) die "up [--from BACKUP.db], down, restart, status, emit [SCENARIO [SESSION]] or shot [ROUTE…]" ;;
+*) die "up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO [SESSION]] or shot [ROUTE…]" ;;
 esac

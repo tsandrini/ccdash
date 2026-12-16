@@ -45,6 +45,7 @@
 	import { KIND_COLOR, KIND_LABEL, KINDS } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
+	import { needs } from '#lib/access.svelte.js';
 	import { prefs, type GraphColour, type GraphLayout, type GraphSize } from '#lib/prefs.svelte.js';
 	import GraphInspector from './GraphInspector.svelte';
 	import NoteGraph from './NoteGraph.svelte';
@@ -459,6 +460,7 @@
 					size="xs"
 					variant={value === id ? 'secondary' : 'ghost'}
 					aria-pressed={value === id}
+					needs="settings:write"
 					onclick={() => set(id)}>{label}</Button
 				>
 			{/each}
@@ -486,6 +488,7 @@
 			{step}
 			{value}
 			oninput={(e) => set(Number((e.currentTarget as HTMLInputElement).value))}
+			{...needs('settings:write')}
 		/>
 	</label>
 {/snippet}
@@ -594,8 +597,12 @@
 					{@render slider('Gravity', look.physics.gravity, 0, 0.3, 0.01, (gravity) =>
 						setPhysics({ gravity })
 					)}
-					<Button variant="ghost" size="xs" class="self-start" onclick={() => prefs.resetGraph()}
-						>Reset</Button
+					<Button
+						variant="ghost"
+						size="xs"
+						class="self-start"
+						needs="settings:write"
+						onclick={() => prefs.resetGraph()}>Reset</Button
 					>
 				</Popover.Content>
 			</Popover.Root>
@@ -611,7 +618,8 @@
 						onclick={() => {
 							failed3d = '';
 							prefs.setGraph({ view: v });
-						}}>{v}</button
+						}}
+						{...needs('settings:write')}>{v}</button
 					>
 				{/each}
 			</span>

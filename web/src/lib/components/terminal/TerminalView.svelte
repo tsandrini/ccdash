@@ -15,6 +15,7 @@
 	import type { Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { Ended } from '#lib/api/types.js';
+	import { access } from '#lib/access.svelte.js';
 	import { ApiError, Unauthorized } from '#lib/api/client.js';
 	import { attachTerminal, openTerminal } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -144,6 +145,12 @@
 		refit();
 		const [cols, rows] = [term.cols, term.rows];
 		let ticket: string;
+		// NOTE: said where the shell would be, and nothing asked of the hub
+		const denied = access.why('shells:use');
+		if (denied !== undefined) {
+			connecting = false;
+			return set('ended', denied);
+		}
 		try {
 			if (shell) ticket = (await attachTerminal(shell, host, cols, rows)).ticket;
 			else {

@@ -3,6 +3,7 @@
 	// (shared: the hub decides it once for every device), push on this
 	// device and the kinds it wants of those, and every device the hub
 	// sends to with how the last one went.
+	import { access, needs } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchPush,
@@ -39,6 +40,9 @@
 
 	async function load() {
 		if (!pwa.pushSupported) return;
+		// NOTE: which devices notify is read with the devices
+		const unread = access.why('devices:read');
+		if (unread !== undefined) return void (pushError = unread);
 		try {
 			push = await fetchPush();
 			sub = await pwa.subscription();
@@ -149,13 +153,18 @@
 		{/snippet}
 		{#if !unable && push}
 			<div class="flex flex-wrap gap-1.5 sm:justify-end">
-				{#if sub}<Button variant="outline" size="sm" disabled={busy} onclick={sendTest}
-						>Send a test</Button
+				{#if sub}<Button
+						variant="outline"
+						size="sm"
+						disabled={busy}
+						needs="push:manage"
+						onclick={sendTest}>Send a test</Button
 					>{/if}
 				<Button
 					size="sm"
 					variant={sub ? 'outline' : 'default'}
 					disabled={busy}
+					needs="push:manage"
 					data-testid="push-toggle"
 					onclick={togglePush}>{sub ? 'Turn off' : 'Turn on'}</Button
 				>
@@ -181,6 +190,7 @@
 									checked={wants(mine.categories, c.id)}
 									disabled={prefsBusy}
 									onCheckedChange={(on) => toggleKind(c.id, on === true)}
+									{...needs('push:manage')}
 								/>
 								{c.label}
 							</label>

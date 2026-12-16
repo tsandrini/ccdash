@@ -3,6 +3,7 @@
 	// minutes it has left that hides them again; nothing otherwise, so a
 	// screen at work does not say there is anything to show. Shift P
 	// outside a field starts a reveal, or ends the one running.
+	import { needs } from '#lib/access.svelte.js';
 	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 	import { onMount } from 'svelte';
 	import { privacy } from '#lib/private.svelte.js';
@@ -35,6 +36,7 @@
 		disabled={privacy.busy}
 		onclick={() => privacy.hide()}
 		data-testid="private-chip"
+		{...needs('private:view')}
 	>
 		<LockOpenIcon class="size-3.5" aria-hidden="true" />
 		<span>Private · {privacy.minutesLeft} min</span>

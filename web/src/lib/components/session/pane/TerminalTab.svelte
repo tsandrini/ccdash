@@ -140,7 +140,7 @@
 						}}
 					>
 						<Input bind:value={name} class="h-7 w-40 text-xs" maxlength={80} autofocus />
-						<Button type="submit" size="xs">Name</Button>
+						<Button type="submit" size="xs" needs="shells:use">Name</Button>
 					</form>
 				{:else}
 					<button
@@ -180,7 +180,13 @@
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
-							<Button {...props} variant="ghost" size="xs" data-testid="terminal-new">
+							<Button
+								{...props}
+								variant="ghost"
+								size="xs"
+								needs="shells:use"
+								data-testid="terminal-new"
+							>
 								<PlusIcon /> New shell
 							</Button>
 						{/snippet}
@@ -209,6 +215,7 @@
 					variant="ghost"
 					size="xs"
 					title="A new shell in {s.cwd}"
+					needs="shells:use"
 					data-testid="terminal-new"
 					onclick={() => open()}
 				>
@@ -221,6 +228,7 @@
 					size="xs"
 					class="ml-auto text-muted-foreground"
 					data-testid="terminal-end"
+					needs="shells:use"
 					onclick={() => (ending = current)}>End it…</Button
 				>
 			{/if}
@@ -282,7 +290,7 @@
 			</Dialog.Header>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => (ending = null)}>Cancel</Button>
-				<Button variant="destructive" onclick={() => end(tab)}>End it</Button>
+				<Button variant="destructive" needs="shells:use" onclick={() => end(tab)}>End it</Button>
 			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>

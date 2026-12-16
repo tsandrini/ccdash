@@ -3,6 +3,7 @@
 	// Tool calls: Allow / Deny / Always allow. Questions: options, several
 	// for multi-select, or free text. Plans: Approve / Keep planning. A note
 	// turns a denial into feedback Claude carries on with.
+	import { access, needs } from '#lib/access.svelte.js';
 	import type { Answer, Ask } from '#lib/api/types.js';
 	import { answerAsk } from '#lib/api/index.js';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -55,7 +56,7 @@
 	{#if ask.kind === 'question'}
 		<QuestionForm
 			questions={ask.questions}
-			disabled={busy}
+			disabled={busy || !access.can('sessions:answer')}
 			onanswer={(answers) => send({ action: 'answer', answers })}
 		/>
 		<div class="flex flex-wrap items-center gap-2">
@@ -66,8 +67,12 @@
 					onclick={() => (noteOpen = true)}>Skip with a note</button
 				>
 			{/if}
-			<Button variant="outline" size="sm" disabled={busy} onclick={() => send({ action: 'deny' })}
-				>Dismiss</Button
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={busy}
+				needs="sessions:answer"
+				onclick={() => send({ action: 'deny' })}>Dismiss</Button
 			>
 		</div>
 	{:else if ask.kind === 'plan'}
@@ -81,10 +86,19 @@
 					onclick={() => (noteOpen = true)}>Keep planning with a note</button
 				>
 			{/if}
-			<Button variant="outline" size="sm" disabled={busy} onclick={() => send({ action: 'deny' })}
-				>Keep planning</Button
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={busy}
+				needs="sessions:answer"
+				onclick={() => send({ action: 'deny' })}>Keep planning</Button
 			>
-			<Button size="sm" disabled={busy} onclick={() => send({ action: 'allow' })}>Approve</Button>
+			<Button
+				size="sm"
+				disabled={busy}
+				needs="sessions:answer"
+				onclick={() => send({ action: 'allow' })}>Approve</Button
+			>
 		</div>
 	{:else}
 		{#if ask.description}<p>{ask.description}</p>{/if}
@@ -100,22 +114,33 @@
 			{#if !noteOpen}
 				<button
 					type="button"
-					class="mr-auto text-xs text-muted-foreground underline"
-					onclick={() => (noteOpen = true)}>Deny with a note</button
+					class="mr-auto text-xs text-muted-foreground underline disabled:opacity-50"
+					onclick={() => (noteOpen = true)}
+					{...needs('sessions:answer')}>Deny with a note</button
 				>
 			{/if}
-			<Button variant="outline" size="sm" disabled={busy} onclick={() => send({ action: 'deny' })}
-				>Deny</Button
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={busy}
+				needs="sessions:answer"
+				onclick={() => send({ action: 'deny' })}>Deny</Button
 			>
 			{#if ask.always}
 				<Button
 					variant="outline"
 					size="sm"
 					disabled={busy}
+					needs="sessions:answer"
 					onclick={() => send({ action: 'always' })}>Always allow</Button
 				>
 			{/if}
-			<Button size="sm" disabled={busy} onclick={() => send({ action: 'allow' })}>Allow</Button>
+			<Button
+				size="sm"
+				disabled={busy}
+				needs="sessions:answer"
+				onclick={() => send({ action: 'allow' })}>Allow</Button
+			>
 		</div>
 		{#if ask.always}<p class="text-xs text-muted-foreground">Always allow: {ask.always}</p>{/if}
 	{/if}
@@ -132,6 +157,7 @@
 				<Button
 					size="sm"
 					disabled={busy || !note.trim()}
+					needs="sessions:answer"
 					onclick={() => send({ action: 'deny', message: note })}>Send note</Button
 				>
 			</div>

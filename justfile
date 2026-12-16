@@ -78,7 +78,7 @@ _all-files-known:
     exit 1
   fi
 
-# The panel's dev server against a hub, signed in on this machine with a key that stays in the server's process: [HUB [KEY]], else CCDASH_HUB and CCDASH_KEY; more after `--` goes to Vite
+# The panel's dev server against a hub, signed in on this machine with a key that stays in the server's process: [HUB [KEY]], else CCDASH_HUB and CCDASH_KEY, else this checkout's rig with its token; more after `--` goes to Vite
 [positional-arguments]
 panel-live *args: _node-modules
   #!/usr/bin/env bash
@@ -96,15 +96,25 @@ panel-live *args: _node-modules
   fi
   [ ${#named[@]} -lt 1 ] || export CCDASH_HUB=${named[0]}
   [ ${#named[@]} -lt 2 ] || export CCDASH_KEY=${named[1]}
+  if [ -z "${CCDASH_HUB:-}" ]; then
+    # NOTE: no hub named: this checkout's rig, signed in with its own (well-known) token unless a key is given
+    rig=$(scripts/rig.sh where) || {
+      echo "panel-live: no hub named, so this checkout's rig is meant, and that is not up: \`just rig up\` first, or name a hub" >&2
+      exit 1
+    }
+    export CCDASH_HUB=${rig%%$'\n'*}
+    [ -n "${CCDASH_KEY:-}" ] || export CCDASH_KEY=${rig##*$'\n'}
+    echo "panel-live: this checkout's rig"
+  fi
   if [ -n "${CCDASH_KEY:-}" ]; then
-    echo "panel-live: ${CCDASH_HUB:-http://127.0.0.1:7837}, this machine's requests signed with the key"
+    echo "panel-live: $CCDASH_HUB, this machine's requests signed with the key"
   else
-    echo "panel-live: ${CCDASH_HUB:-http://127.0.0.1:7837}, no key: sign in with a token of this browser's own"
+    echo "panel-live: $CCDASH_HUB, no key: sign in with a token of this browser's own"
   fi
   cd web
   exec npm run dev -- "$@"
 
-# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, emit [SCENARIO], shot [ROUTE…]
+# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES]
 [positional-arguments]
 rig *args: _node-modules
   @scripts/rig.sh "$@"

@@ -235,7 +235,7 @@
 		</div>
 	{/if}
 	<div class="flex items-center gap-2">
-		<Button type="submit" size="sm" disabled={busy}
+		<Button type="submit" size="sm" disabled={busy} needs="notes:write"
 			>{isNew ? `Create ${KIND_LABEL[kind].toLowerCase()}` : 'Save'}</Button
 		>
 		<Button type="button" size="sm" variant="ghost" onclick={oncancel}>Cancel</Button>

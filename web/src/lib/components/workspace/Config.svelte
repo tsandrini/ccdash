@@ -470,7 +470,9 @@
 			</div>
 		{/if}
 		<div class="flex flex-wrap items-center gap-2">
-			<Button type="submit" size="sm" disabled={busy || !dirty}>Save</Button>
+			<Button type="submit" size="sm" needs="workspace:manage" disabled={busy || !dirty}
+				>Save</Button
+			>
 			{#if dirty}
 				<Button type="button" variant="ghost" size="sm" disabled={busy} onclick={discard}
 					>Discard</Button
@@ -592,6 +594,7 @@
 										size="xs"
 										variant={u.status === 'waiting' ? 'default' : 'outline'}
 										disabled={acting !== null}
+										needs="workspace:manage"
 										onclick={() => act(u.unit, 'include')}>Include</Button
 									>
 								{/if}
@@ -600,6 +603,7 @@
 										variant="ghost"
 										size="xs"
 										disabled={acting !== null}
+										needs="workspace:manage"
 										onclick={() => act(u.unit, 'ignore')}>Ignore</Button
 									>
 								{/if}

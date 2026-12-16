@@ -153,7 +153,7 @@
 				<Dialog.Footer class="items-center">
 					{#if blocked}<span class="mr-auto text-xs text-muted-foreground">{blocked}</span>{/if}
 					<Button variant="outline" type="button" onclick={() => (open = false)}>Cancel</Button>
-					<Button type="submit" disabled={!!blocked || busy}>Rename</Button>
+					<Button type="submit" disabled={!!blocked || busy} needs="projects:manage">Rename</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

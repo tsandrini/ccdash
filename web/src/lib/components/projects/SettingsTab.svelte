@@ -2,6 +2,7 @@
 	// A workspace's or a project's own settings: what is about the sessions
 	// working there. Each is as the place above has it until it is set
 	// here; the rows and groups are the Settings pages' own kit.
+	import { needs } from '#lib/access.svelte.js';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -84,6 +85,7 @@
 				<Switch
 					bind:checked={() => place.get<boolean>('private.project') === true, setPrivate}
 					aria-label="Private project"
+					{...needs('settings:write')}
 				/>
 			</SharedSetting>
 		</SettingsGroup>
@@ -115,7 +117,12 @@
 			>
 				<span class="flex items-center gap-2">
 					<span class="font-mono text-sm">{project}</span>
-					<Button variant="outline" size="sm" onclick={() => (renaming = true)}>Rename…</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						needs="projects:manage"
+						onclick={() => (renaming = true)}>Rename…</Button
+					>
 				</span>
 			</SettingRow>
 		</SettingsGroup>
@@ -126,7 +133,12 @@
 				label="Remove this project"
 				help="Its notes archived, moved or deleted; its directory kept, deleted on one machine or everywhere. Each step is shown before anything happens."
 			>
-				<Button variant="destructive" size="sm" onclick={() => (removing = true)}>Remove…</Button>
+				<Button
+					variant="destructive"
+					size="sm"
+					needs="projects:manage"
+					onclick={() => (removing = true)}>Remove…</Button
+				>
 			</SettingRow>
 		</SettingsGroup>
 		<RemoveProjectDialog bind:open={removing} {ws} {project} />
@@ -146,7 +158,8 @@
 		</Dialog.Header>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (confirming = false)}>Cancel</Button>
-			<Button disabled={making} onclick={makePrivate}>Make it private</Button>
+			<Button disabled={making} needs="settings:write" onclick={makePrivate}>Make it private</Button
+			>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

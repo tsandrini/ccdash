@@ -149,7 +149,13 @@
 			{/each}
 		</ul>
 		<div class="flex flex-wrap items-center gap-2">
-			<Button size="xs" variant="outline" disabled={busy} onclick={bringBack}>Bring it back</Button>
+			<Button
+				size="xs"
+				variant="outline"
+				disabled={busy}
+				needs="workspace:manage"
+				onclick={bringBack}>Bring it back</Button
+			>
 			<span class="text-xs text-muted-foreground">
 				The copies that are left travel again, and {gone.by} gets the worktree back.
 			</span>

@@ -189,6 +189,7 @@
 			size="icon-sm"
 			onclick={() => setArchived(!archived)}
 			disabled={!note || busy === 'archive'}
+			needs="notes:write"
 			aria-label={archived ? 'Restore' : 'Archive'}
 			title={archived
 				? 'Restore: back into the lists'

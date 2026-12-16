@@ -10,6 +10,7 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { page } from '$app/state';
 	import { folds } from '#lib/folds.svelte.js';
+	import { access } from '#lib/access.svelte.js';
 	import { definitionOf } from '#lib/settings.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { provideGroup } from './group.js';
@@ -47,6 +48,8 @@
 	const here = placeHere();
 	const place = $derived(here());
 	const def = $derived(master ? definitionOf(master) : null);
+	/** Why this token cannot change the master (a shared setting). */
+	const locked = $derived(master ? access.why('settings:write') : undefined);
 	const active = $derived(on ?? (master ? place.get(master) === true : true));
 	const open = $derived(!(folds.of(id) ?? !active));
 	/** The control stays beside the heading on a narrow screen too. */
@@ -118,6 +121,7 @@
 				{#if where}<Where {where} />{/if}
 				{#if master && place.isSet(master)}
 					<ResetLink
+						{locked}
 						onreset={() => {
 							folds.set(id, undefined);
 							void place.reset(master);
@@ -135,11 +139,16 @@
 			{/if}
 		</div>
 		{#if master && def}
-			<div class={cn('min-w-0', small ? 'shrink-0' : 'pl-5 sm:max-w-[55%] sm:shrink-0 sm:pl-0')}>
+			<div
+				class={cn('min-w-0', small ? 'shrink-0' : 'pl-5 sm:max-w-[55%] sm:shrink-0 sm:pl-0')}
+				title={locked}
+				data-denied={locked === undefined ? undefined : ''}
+			>
 				<SettingControl
 					kind={def.kind}
 					value={place.get(master)}
 					label={def.label}
+					disabled={locked !== undefined}
 					onchange={(value) => {
 						// NOTE: the group follows the master again, whatever a click had left
 						folds.set(id, undefined);

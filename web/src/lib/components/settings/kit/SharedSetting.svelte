@@ -4,8 +4,10 @@
 	// workspace's or a project's page the row is about that place: it says
 	// where its value comes from, a change sets it there, and Reset gives
 	// it back to the place above. A setting with an editor of its own gives
-	// it as the row's content.
+	// it as the row's content. For a token without `settings:write` the row
+	// is read-only and says why (an editor of its own switches itself off).
 	import type { Snippet } from 'svelte';
+	import { access } from '#lib/access.svelte.js';
 	import { definitionOf } from '#lib/settings.svelte.js';
 	import LowerPlaces from './LowerPlaces.svelte';
 	import { originOf } from '#lib/settings.js';
@@ -32,6 +34,7 @@
 
 	const here = placeHere();
 	const place = $derived(here());
+	const locked = $derived(access.why('settings:write'));
 	const def = $derived(definitionOf(key));
 	const kind = $derived(def.kind);
 	const under = $derived(
@@ -67,6 +70,7 @@
 	resetTitle={narrow ? 'Back to what the place above has' : undefined}
 	{origin}
 	error={place.errors[key] ?? ''}
+	{locked}
 	note={lowerHere || note ? notes : undefined}
 >
 	{#if children}
@@ -76,7 +80,7 @@
 			{kind}
 			value={place.get(key)}
 			label={def.label}
-			{disabled}
+			disabled={disabled || locked !== undefined}
 			onchange={(value) => place.set(key, value)}
 		/>
 	{/if}

@@ -19,6 +19,7 @@
 	import { findSettings, sectionLabel, type Found } from '#lib/settings-index.js';
 	import { SECTIONS, sectionOf } from '#lib/settings.js';
 	import { definitionOf, shared } from '#lib/settings.svelte.js';
+	import { access } from '#lib/access.svelte.js';
 
 	const views = {
 		composer: Composer,
@@ -65,6 +66,18 @@
 		<SearchBox bind:value={query} hint="Find a setting" class="ml-auto w-full sm:w-56" />
 	</div>
 
+	{#if access.me && !access.can('settings:read')}
+		<p class="text-sm text-muted-foreground" role="status" data-testid="settings-unread">
+			{access.who} may not read the shared settings (missing <code>settings:read</code>): they are
+			shown as this device last had them, else at their defaults.
+		</p>
+	{:else if access.me && !access.can('settings:write')}
+		<p class="text-sm text-muted-foreground" role="status" data-testid="settings-read-only">
+			{access.who} may not change the shared settings (missing <code>settings:write</code>): their
+			rows are read-only. What is kept on this device can still be changed.
+		</p>
+	{/if}
+
 	{#if differing.length}
 		<div
 			class="flex flex-col gap-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm"
@@ -76,7 +89,7 @@
 				<span class="font-medium">{differing.join(', ')}</span>. The shared ones are in use.
 			</p>
 			<div class="flex flex-wrap gap-2">
-				<Button size="sm" variant="outline" onclick={() => shared.useOwn()}
+				<Button size="sm" variant="outline" needs="settings:write" onclick={() => shared.useOwn()}
 					>Use this device's everywhere</Button
 				>
 				<Button size="sm" variant="ghost" onclick={() => shared.keepShared()}

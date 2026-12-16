@@ -1,9 +1,12 @@
 // One live store for the whole panel: the snapshot and the SSE stream
 // (sessions, hosts, limits, note changes), reconnecting with backoff and
 // restarting a stream that went quiet. Pages derive their views from it.
+// Every (re)connect asks what the token may do (`access.svelte.ts`): the
+// hub ends a token's stream when its grant changes.
 
 import { browser, dev } from '$app/env';
 import { SvelteMap } from 'svelte/reactivity';
+import { access } from '../access.svelte';
 import { Unauthorized, api, getJson, token } from '../api/client';
 import type {
 	Draft,
@@ -119,7 +122,8 @@ class Live {
 
 	/** Starts streaming (again) once a token is there. */
 	run() {
-		if (this.#streaming) return;
+		// NOTE: a token given while streaming: the loop asks at its next connect only
+		if (this.#streaming) return void access.load();
 		this.needToken = false;
 		this.#streaming = true;
 		this.loop().finally(() => (this.#streaming = false));
@@ -144,7 +148,10 @@ class Live {
 		let delay = 1000;
 		for (;;) {
 			this.#abort = new AbortController();
+			void access.load();
 			try {
+				// NOTE: nothing to stream for a token that reads no sessions; asked again at the next round
+				if (access.me && !access.can('sessions:read')) throw new Error('no sessions:read');
 				this.setConn('connecting');
 				// NOTE: a connect in flight is not a stale stream: the watchdog would abort it at its next tick
 				this.#last = Date.now();
@@ -173,7 +180,8 @@ class Live {
 					return;
 				}
 			}
-			this.setConn('reconnecting');
+			if (access.me && !access.can('sessions:read')) this.setConn('offline', 'no sessions:read');
+			else this.setConn('reconnecting');
 			await new Promise((resolve) => setTimeout(resolve, delay));
 			delay = Math.min(delay * 2, 30_000);
 		}

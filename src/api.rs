@@ -52,7 +52,8 @@ mod tests {
         crate::hub::http::Reply::export_all(&cfg).unwrap();
         crate::hub::http::PutNote::export_all(&cfg).unwrap();
         crate::hub::http::Unsubscribe::export_all(&cfg).unwrap();
-        crate::hub::http::Label::export_all(&cfg).unwrap();
+        crate::hub::http::TokenChange::export_all(&cfg).unwrap();
+        crate::hub::http::Renew::export_all(&cfg).unwrap();
         crate::hub::http::LaunchBody::export_all(&cfg).unwrap();
         crate::hub::http::ExportBody::export_all(&cfg).unwrap();
         crate::hub::http::PrivateView::export_all(&cfg).unwrap();

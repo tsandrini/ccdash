@@ -112,6 +112,7 @@ bootstrap token changed pairs again the same way.
 the token this browser or program uses does not hold that permission.
 Settings › Devices shows what each token holds; a token with more is made
 there by one that holds it
-([security](security.md#3-what-a-token-may-do)). The panel's dev server
-with a read-only key (`just panel-live`) answers so to every button that
-changes something.
+([security](security.md#3-what-a-token-may-do)). The panel itself
+switches such a button off and says the same as its tooltip; the message
+under a button comes when what the token holds changed a moment ago, or
+from a program that asks the API itself.

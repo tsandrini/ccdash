@@ -1,8 +1,9 @@
 //! The API's routes with the permission each needs. [`Routes`] is the
 //! only way a route gets under `/api/v1`: it takes the code with the
-//! handler, checks it before the handler runs (403 with what is missing)
-//! and keeps the table the tests go through, so no route is without its
-//! code and none is left unchecked. `super::http::routes` lists them all.
+//! handler, checks it before the handler runs (403 with what is missing,
+//! logged with the token's id and label) and keeps the table the tests go
+//! through, so no route is without its code and none is left unchecked.
+//! `super::http::routes` lists them all.
 
 use axum::{
     Json, Router,
@@ -13,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{self, MethodRouter},
 };
-use tracing::debug;
+use tracing::info;
 
 use super::http::{App, Caller};
 use crate::permissions::{Denied, Permission};
@@ -24,7 +25,8 @@ pub(crate) struct Route {
     pub method: Method,
     /// Under `/api/v1`, as registered (`/sessions/{id}`).
     pub path: &'static str,
-    /// None: any live token may (only what the caller itself is, `/me`).
+    /// None: any live token may (only what the caller itself is, and
+    /// ending its own token: `/me`).
     pub needs: Option<Permission>,
 }
 
@@ -117,6 +119,16 @@ impl<S: Clone + Send + Sync + 'static> Routes<S> {
         self.add(Method::GET, path, None, routing::get(handler))
     }
 
+    /// `DELETE path` for any live token: the caller ending its own token.
+    /// Nothing else belongs here.
+    pub fn delete_for_any_token<H, T>(self, path: &'static str, handler: H) -> Self
+    where
+        H: Handler<T, S>,
+        T: 'static,
+    {
+        self.add(Method::DELETE, path, None, routing::delete(handler))
+    }
+
     /// Takes in the routes another module declares.
     pub fn merge(mut self, other: Self) -> Self {
         self.router = self.router.merge(other.router);
@@ -146,9 +158,9 @@ async fn require(needs: Permission, request: Request, next: Next) -> Response {
     match request.extensions().get::<Caller>() {
         Some(caller) if caller.holds(needs) => next.run(request).await,
         Some(caller) => {
-            debug!(
+            info!(
                 "api: {} refused {} {}: missing {needs}",
-                caller.who(),
+                caller.named(),
                 request.method(),
                 request.uri().path()
             );
@@ -162,6 +174,38 @@ async fn require(needs: Permission, request: Request, next: Next) -> Response {
 impl IntoResponse for Denied {
     fn into_response(self) -> Response {
         (StatusCode::FORBIDDEN, Json(self)).into_response()
+    }
+}
+
+/// Keeps every signal away from the thread it is made on, until dropped.
+///
+/// A signal with a handler (the `SIGCHLD` of a child another test
+/// started) ends a read on a socket that has a timeout with `EINTR`,
+/// whatever the handler's flags (signal(7)). For [`call`] that is the wait
+/// for the answer, after the request was sent: asking again would run it
+/// twice, so the wait is kept from being interrupted instead.
+#[cfg(all(test, unix))]
+struct Unsignalled(libc::sigset_t);
+
+#[cfg(all(test, unix))]
+impl Unsignalled {
+    fn new() -> Self {
+        // SAFETY: both sets are this frame's own, and only this thread's mask changes
+        unsafe {
+            let mut all: libc::sigset_t = std::mem::zeroed();
+            let mut before: libc::sigset_t = std::mem::zeroed();
+            libc::sigfillset(&mut all);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &all, &mut before);
+            Self(before)
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+impl Drop for Unsignalled {
+    fn drop(&mut self) {
+        // SAFETY: the mask this thread had before, read by the call that changed it
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.0, std::ptr::null_mut()) };
     }
 }
 
@@ -181,6 +225,9 @@ pub(crate) async fn call(
     let (method, url) = (method.clone(), format!("http://{addr}{path}"));
     let bearer = bearer.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
+        // NOTE: the pool's threads are used again: the mask is put back when this ends
+        #[cfg(unix)]
+        let _quiet = Unsignalled::new();
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(std::time::Duration::from_secs(30)))

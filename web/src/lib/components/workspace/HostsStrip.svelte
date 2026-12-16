@@ -89,6 +89,7 @@
 					variant="outline"
 					size="xs"
 					disabled={busy || !h.connected || !h.status}
+					needs="workspace:manage"
 					onclick={() => resync(h.host)}>Resync</Button
 				>
 			</li>

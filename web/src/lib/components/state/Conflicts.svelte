@@ -138,16 +138,22 @@
 								{c.pending === 'hub' ? 'Deleting the copy' : 'Putting the copy in place'} on {c.host}…
 							</span>
 						{:else}
-							<Button size="xs" disabled={!online} onclick={() => (asking = { c, keep: 'hub' })}
-								>Keep the current version</Button
+							<Button
+								size="xs"
+								disabled={!online}
+								needs="sync:manage"
+								onclick={() => (asking = { c, keep: 'hub' })}>Keep the current version</Button
 							>
 							<Button
 								variant="outline"
 								size="xs"
 								disabled={!online}
+								needs="sync:manage"
 								onclick={() => (asking = { c, keep: 'copy' })}>Use the copy</Button
 							>
-							<Button variant="ghost" size="xs" onclick={() => hide(c.id)}>Hide</Button>
+							<Button variant="ghost" size="xs" needs="sync:manage" onclick={() => hide(c.id)}
+								>Hide</Button
+							>
 							{#if !online}<span class="text-xs text-muted-foreground"
 									>{c.host} is offline: it holds the copy.</span
 								>{/if}
@@ -186,6 +192,7 @@
 			<Button
 				variant={asking?.keep === 'hub' ? 'destructive' : 'default'}
 				disabled={busy}
+				needs="sync:manage"
 				onclick={resolve}>{asking?.keep === 'hub' ? 'Delete the copy' : 'Use the copy'}</Button
 			>
 		</Dialog.Footer>

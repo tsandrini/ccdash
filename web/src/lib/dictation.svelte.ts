@@ -4,6 +4,7 @@
 // over before they are sent. The recording is not kept.
 
 import { browser } from '$app/env';
+import { access } from './access.svelte';
 import { Unauthorized, postJson } from './api/client';
 import { upload } from './attachments.svelte';
 import { live } from './live/store.svelte';
@@ -80,6 +81,9 @@ export class Dictation {
 	/** Asks for the microphone and starts recording. */
 	async start() {
 		if (this.busy) return;
+		// NOTE: a recording is kept on the hub as an attachment
+		const denied = access.why('attachments:write');
+		if (denied !== undefined) return void (this.error = denied);
 		this.error = '';
 		if (!canRecord()) {
 			this.error = isSecureContext

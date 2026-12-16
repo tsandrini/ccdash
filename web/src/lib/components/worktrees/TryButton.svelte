@@ -44,6 +44,7 @@
 		variant="outline"
 		{size}
 		disabled={busy || !on}
+		needs="worktrees:manage"
 		data-testid="worktree-back"
 		title="Takes its files out of {repo} again; a file you changed there since is left as it is"
 		onclick={() => ask('back')}>{busy ? 'Putting it back…' : 'Put it back'}</Button
@@ -53,6 +54,7 @@
 		variant="outline"
 		{size}
 		disabled={busy || !on}
+		needs="worktrees:manage"
 		data-testid="worktree-try"
 		title="Puts its changes into {repo} on {w.host} as uncommitted changes that follow it, for the dev server there; never over changes {repo} has of its own"
 		onclick={() => ask('try')}>{busy ? 'Trying it…' : 'Try it here'}</Button

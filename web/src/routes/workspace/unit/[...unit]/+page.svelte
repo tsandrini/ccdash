@@ -2,6 +2,7 @@
 	// One unit: its state on every machine, the snapshot history, its
 	// conflicts, the ignored directories present with a switch each, and the
 	// unit's overrides (paused, limits, conflict shape, exclude it).
+	import { needs } from '#lib/access.svelte.js';
 	import { page } from '$app/state';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
@@ -166,7 +167,9 @@
 			This unit does not travel. It may be new, excluded or ignored: see the Workspace page.
 		</p>
 		<div>
-			<Button size="sm" disabled={busy} onclick={() => send('include')}>Include it</Button>
+			<Button size="sm" disabled={busy} needs="workspace:manage" onclick={() => send('include')}
+				>Include it</Button
+			>
 		</div>
 	{:else if row}
 		<section class="flex flex-col gap-2">
@@ -193,6 +196,7 @@
 									<Button
 										size="xs"
 										disabled={busy || !h.connected}
+										needs="workspace:manage"
 										onclick={() => send('adopt', undefined, h.host)}>Adopt here</Button
 									>
 								{/if}
@@ -200,6 +204,7 @@
 									variant="outline"
 									size="xs"
 									disabled={busy || !h.connected}
+									needs="workspace:manage"
 									onclick={() => resync(h.host)}>Resync</Button
 								>
 							</span>
@@ -264,6 +269,7 @@
 									aria-label="Carry {path}"
 									onCheckedChange={(on) =>
 										send('override', toggled(path, on, quiescentDefault(path)))}
+									{...needs('workspace:manage')}
 								/>
 							</span>
 						</li>
@@ -297,12 +303,13 @@
 						<option value="set_aside">keep local, other side on the hub</option>
 					</select>
 				</label>
-				<Button type="submit" size="sm" disabled={busy}>Save</Button>
+				<Button type="submit" size="sm" needs="workspace:manage" disabled={busy}>Save</Button>
 				<Button
 					type="button"
 					variant="outline"
 					size="sm"
 					disabled={busy}
+					needs="workspace:manage"
 					onclick={() => send(over.paused ? 'resume' : 'pause')}
 					>{over.paused ? 'Resume' : 'Pause'}</Button
 				>
@@ -311,6 +318,7 @@
 					variant="ghost"
 					size="sm"
 					disabled={busy}
+					needs="workspace:manage"
 					onclick={() => send('exclude')}>Exclude this unit</Button
 				>
 			</form>

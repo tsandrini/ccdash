@@ -152,6 +152,7 @@
 						size="xs"
 						class="ml-auto"
 						disabled={busy || !h.connected || !h.status}
+						needs="workspace:manage"
 						onclick={() => resync(h.host)}>Resync</Button
 					>
 				</div>

@@ -129,6 +129,7 @@
 						size="xs"
 						class="shrink-0"
 						data-testid="pane-land"
+						needs="shells:use"
 						title="Its commands go to the Terminal tab, each put at the prompt for you to change and send"
 						onclick={() => runner.run(commands)}>Land it…</Button
 					>

@@ -4,6 +4,7 @@
 // notes, and an order.
 
 import { untrack } from 'svelte';
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchNotes } from './api/index';
 import type { Hit, NoteKind } from './api/types';
@@ -77,6 +78,8 @@ export class NoteSearch {
 		retired: boolean,
 		limit: number
 	) {
+		// NOTE: the palette searches on every page: nothing for a token without notes
+		if (!access.can('notes:read')) return void (this.hits = []);
 		this.searching = true;
 		const prefix = q.match(KIND_PREFIX);
 		try {

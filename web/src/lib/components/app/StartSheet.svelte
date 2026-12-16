@@ -13,6 +13,7 @@
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		cancelEdit,
@@ -105,10 +106,14 @@
 	const tray = new Tray();
 	/** The hub keeps attachments and the picked machine fetches them. */
 	const canAttach = $derived(
-		Boolean(live.hub?.features.attachments) && Boolean(host) && live.features(host).attachments
+		Boolean(live.hub?.features.attachments) &&
+			Boolean(host) &&
+			live.features(host).attachments &&
+			access.can('attachments:write')
 	);
 	const ready = $derived(
 		Boolean(
+			access.can('sessions:launch') &&
 			host &&
 			ws &&
 			(resume || project) &&
@@ -326,7 +331,7 @@
 	}
 
 	async function edit() {
-		if (!editHost) return;
+		if (!editHost || !access.can('sessions:reply')) return;
 		error = '';
 		try {
 			const sent = text;
@@ -559,6 +564,7 @@
 							size="sm"
 							variant={switching && !stopped ? 'destructive' : 'default'}
 							disabled={!ready}
+							needs="sessions:launch"
 							title="Ctrl Enter"
 						>
 							{#if busy || pending}<LoaderCircleIcon class="animate-spin" />{/if}

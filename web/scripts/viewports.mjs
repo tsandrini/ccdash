@@ -3,10 +3,21 @@
 // breaks first on a small screen, and writes a screenshot of every page.
 //
 //   node web/scripts/viewports.mjs [--base http://127.0.0.1:7840] [--out DIR] [--only phone-small,laptop]
-//                                  [--route /projects]…
+//                                  [--route /projects]… [--full] [--as read-only|sessions:read,…]
 //
 // With `--route` (repeatable) it opens those pages instead of the main
-// ones: any hub will do then (`just rig shot`), not only the demo.
+// ones: any hub will do then (`just rig shot`), not only the demo. With
+// `--full` a screenshot is of the whole page, however far it scrolls (a
+// settings page is longer than a screen); the checks are still made at
+// the viewport's own size. With `--as` the panel is signed in with a key
+// of that preset (`owner`, `read-only`) or of those permissions (codes
+// with commas between), made for the sweep with `--token` and revoked
+// after it: the pages as such a key sees them. A request the
+// hub refuses for a missing permission and an error on the console are
+// problems then (the panel must not ask for what its token may not do),
+// so is a control switched off for an owner, and a key that may not reply
+// types into a session's composer, which must send nothing. Each page's
+// line says how many controls are off for the key, and for which codes.
 //
 // Needs `PLAYWRIGHT_CORE` (the playwright-core package directory) and
 // `PLAYWRIGHT_BROWSERS_PATH`; docs/development.md has the Nix lines.
@@ -45,6 +56,10 @@ const MIN_CHAT_SHARE = 0.4;
 const MIN_CHAT_SHARE_LANDSCAPE = 0.15;
 /** The composer's buttons are one row: its bar is at most this tall, in root em. */
 const MAX_BAR_REM = 3;
+/** The tallest whole page `--full` takes, in CSS pixels. */
+const MAX_FULL_HEIGHT = 20000;
+/** Longer than the composer waits before it saves a draft (`DRAFT_DEBOUNCE_MS`). */
+const DRAFT_WAIT_MS = 1500;
 
 const { values: args } = parseArgs({
 	options: {
@@ -52,6 +67,8 @@ const { values: args } = parseArgs({
 		out: { type: 'string', default: 'viewports' },
 		only: { type: 'string' },
 		route: { type: 'string', multiple: true },
+		full: { type: 'boolean', default: false },
+		as: { type: 'string' },
 		token: { type: 'string', default: 'demo' }
 	}
 });
@@ -128,6 +145,55 @@ async function problems(page, chat, landscape) {
 	return found;
 }
 
+/** The reason of every control the page shows switched off for its token (`data-denied`). */
+const deniedControls = (page) =>
+	page.evaluate(() =>
+		[...document.querySelectorAll('[data-denied]')]
+			.filter((el) => el.getBoundingClientRect().width)
+			.map((el) => el.getAttribute('title') ?? '')
+	);
+/** The codes a page's denied controls name, each with its count: ` (sessions:reply ×3)`. */
+function codes(denied) {
+	const count = new Map();
+	for (const why of denied) {
+		const code = why.match(/missing (\S+)$/)?.[1] ?? 'no reason given';
+		count.set(code, (count.get(code) ?? 0) + 1);
+	}
+	const each = [...count].map(([code, n]) => `${code} ×${n}`);
+	return each.length ? ` (${each.join(', ')})` : '';
+}
+
+/** The hub's API as `--token`. */
+const api = (path, init = {}) =>
+	fetch(`${args.base}/api/v1/${path}`, {
+		...init,
+		headers: { Authorization: `Bearer ${args.token}`, 'Content-Type': 'application/json' }
+	});
+/** With `--as`: the key the panel is signed in with, for a day at most. */
+let key = null;
+if (args.as) {
+	/** A code has a colon, a preset has none. */
+	const grant = args.as.includes(':') ? { codes: args.as.split(',') } : { preset: args.as };
+	const made = await api('tokens', {
+		method: 'POST',
+		body: JSON.stringify({
+			label: `shots as ${args.as}`,
+			kind: 'key',
+			expires_in_days: 1,
+			...grant
+		})
+	}).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
+	if (!made.ok) {
+		console.error(`No ${args.as} key from ${args.base}: ${made.status} ${await made.text()}`);
+		process.exit(2);
+	}
+	const { token, secret } = await made.json();
+	const owner = args.as === 'owner';
+	key = { id: token.id, secret, owner, replies: owner || args.as.includes('sessions:reply') };
+}
+const signedIn = key?.secret ?? args.token;
+const suffix = args.as ? `-as-${label(args.as)}` : '';
+
 const browser = await chromium.launch();
 let failed = 0;
 try {
@@ -142,9 +208,26 @@ try {
 		});
 		const page = await context.newPage();
 		const errors = [];
+		/** While a key that may not reply types into the composer. */
+		let typing = false;
 		page.on('pageerror', (e) => errors.push(String(e)));
+		if (key) {
+			page.on('response', (res) => {
+				if (res.status() === 403)
+					errors.push(`refused (403): ${res.request().method()} ${new URL(res.url()).pathname}`);
+			});
+			page.on('console', (msg) => {
+				// NOTE: the browser's own line for a failed request; a refusal is counted above
+				if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource'))
+					errors.push(`console: ${msg.text().slice(0, 120)}`);
+			});
+			page.on('request', (req) => {
+				if (typing && req.method() !== 'GET')
+					errors.push(`sent while typing: ${req.method()} ${new URL(req.url()).pathname}`);
+			});
+		}
 		try {
-			await page.goto(`${args.base}/#token=${args.token}`);
+			await page.goto(`${args.base}/#token=${signedIn}`);
 			await page.waitForSelector('main');
 		} catch {
 			console.error(
@@ -159,19 +242,43 @@ try {
 			await page.goto(args.base + path);
 			await page.waitForSelector(isChat(path) ? '.cm-content' : 'main');
 			await page.waitForTimeout(1500);
-			await page.screenshot({ path: join(args.out, `${name}-${label}.png`) });
-			const found = [
-				...(await problems(page, isChat(path), width > height && touch)),
-				...errors.splice(0)
-			];
+			const found = await problems(page, isChat(path), width > height && touch);
+			// NOTE: the page scrolls inside `main`, not the window: a taller window shows all of it
+			const more = args.full
+				? await page.evaluate(() => {
+						const main = document.querySelector('main');
+						return main ? main.scrollHeight - main.clientHeight : 0;
+					})
+				: 0;
+			if (more > 0) {
+				await page.setViewportSize({ width, height: Math.min(height + more, MAX_FULL_HEIGHT) });
+				await page.waitForTimeout(300);
+			}
+			await page.screenshot({ path: join(args.out, `${name}-${label}${suffix}.png`) });
+			if (more > 0) await page.setViewportSize({ width, height });
+			let off = '';
+			if (key) {
+				const denied = await deniedControls(page);
+				if (key.owner) found.push(...denied.map((why) => `off for an owner: ${why}`));
+				else off = `  ${denied.length} off${codes(denied)}`;
+				if (!key.replies && isChat(path)) {
+					typing = true;
+					await page.click('.cm-content');
+					await page.keyboard.type('typed by the sweep');
+					await page.waitForTimeout(DRAFT_WAIT_MS);
+					typing = false;
+				}
+			}
+			found.push(...errors.splice(0));
 			failed += found.length;
-			console.log(`${found.length ? 'FAIL' : 'ok  '} ${name} ${width}×${height} ${path}`);
+			console.log(`${found.length ? 'FAIL' : 'ok  '} ${name} ${width}×${height} ${path}${off}`);
 			for (const line of found) console.log(`       ${line}`);
 		}
 		await context.close();
 	}
 } finally {
 	await browser.close();
+	if (key) await api(`tokens/${key.id}`, { method: 'DELETE' }).catch(() => {});
 }
 console.log(
 	failed ? `${failed} problems; screenshots in ${args.out}` : `All fine; screenshots in ${args.out}`

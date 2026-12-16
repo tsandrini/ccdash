@@ -2,6 +2,7 @@
 // deferred install prompt and this device's push subscription.
 
 import { browser, dev } from '$app/env';
+import { access } from './access.svelte';
 import { subscribePush, unsubscribePush } from './api';
 import { token } from './api/client';
 
@@ -48,10 +49,13 @@ class Pwa {
 		this.installPrompt = null;
 	}
 
-	/** Re-sends this device's subscription, so a renewed endpoint reaches the hub. */
+	/** Re-sends this device's subscription, so a renewed endpoint reaches
+	 * the hub; nothing for a token that manages no notifications. */
 	async syncSubscription() {
 		if (!this.pushSupported || !token()) return;
 		try {
+			await access.load();
+			if (!access.can('push:manage')) return;
 			const sub = await this.subscription();
 			if (sub) await subscribePush(sub.toJSON());
 		} catch {

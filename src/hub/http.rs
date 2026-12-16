@@ -7,7 +7,9 @@
 //! `Authorization: Bearer <token>`: the bootstrap token from the
 //! configuration, a device's own or a key (see `crate::tokens`), and the
 //! permission the route is declared with (`routes`, `super::routes`,
-//! `crate::permissions`): 403 names what the token lacks. `/act/{key}/…`
+//! `crate::permissions`): 403 names what the token lacks. What in an
+//! answer or on the stream belongs to another code than its route's is
+//! left out for a token without that code (`Seen::may`). `/act/{key}/…`
 //! takes the one-time key of a notification button instead, `/collect`
 //! and `/sync/` a collector's token (see `super::collect`,
 //! `crate::sync::hub`).
@@ -36,7 +38,7 @@ use tokio::{
     sync::{broadcast, oneshot},
 };
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
-use tracing::warn;
+use tracing::{info, warn};
 use ts_rs::TS;
 
 use super::{
@@ -108,8 +110,8 @@ pub struct App {
     pub(crate) reports: Arc<reports::Reports>,
     /// The files attached to prompts; None when `[attachments] enable` is off.
     pub(crate) attachments: Option<Arc<attachments::Attachments>>,
-    /// Ids of tokens revoked since the start, or whose view of private
-    /// projects changed; open streams on them end.
+    /// Ids of tokens revoked since the start, or whose grant, expiry or
+    /// view of private projects changed; open streams on them end.
     revoked: broadcast::Sender<i64>,
     /// The workspace repositories, when the workspace sync is on.
     git: Option<GitState>,
@@ -207,6 +209,16 @@ impl Caller {
         }
     }
 
+    /// How the log names it: its kind with its token's id and label,
+    /// never the secret (`key 7 "dev panel"`).
+    pub(crate) fn named(&self) -> String {
+        match self.token.as_deref() {
+            None => "the hub's token".to_owned(),
+            // NOTE: a label is the owner's text: quoted, so it cannot break a log line
+            Some(token) => format!("{} {} {:?}", token.kind.name(), token.id, token.label),
+        }
+    }
+
     /// The refusal for lacking some of `required`.
     pub(crate) fn denied(&self, what: &str, required: Vec<Permission>) -> Denied {
         let missing = required
@@ -215,6 +227,21 @@ impl Caller {
             .filter(|p| !self.holds(*p))
             .collect();
         Denied::new(self.who(), what, required, missing)
+    }
+
+    /// The refusal of something a handler found the caller may not do
+    /// (`what`: "grant that"), for lacking `missing` of `required`; it is
+    /// logged as the routes' own refusals are.
+    fn refused(&self, what: &str, required: Vec<Permission>, missing: Vec<Permission>) -> Denied {
+        let denied = Denied::new(self.who(), what, required, missing);
+        info!("api: {} refused: {}", self.named(), denied.message);
+        denied
+    }
+
+    /// What `grant` holds that the caller does not: empty when the caller
+    /// may hand it out, or change and revoke a token that has it.
+    fn lacks_of(&self, grant: &Grant) -> Vec<Permission> {
+        self.grant.lacks_of(grant)
     }
 }
 
@@ -302,6 +329,7 @@ pub(crate) fn routes() -> Routes {
     use Permission as P;
     Routes::new()
         .get_for_any_token("/me", me)
+        .delete_for_any_token("/me", end_self)
         .get("/snapshot", P::SessionsRead, snapshot)
         .get("/stream", P::SessionsRead, stream)
         .get("/here", P::SessionsRead, here)
@@ -394,7 +422,8 @@ pub(crate) fn routes() -> Routes {
         .put("/push/prefs", P::PushManage, push_prefs)
         .get("/tokens", P::DevicesRead, devices)
         .post("/tokens", P::DevicesManage, mint)
-        .patch("/tokens/{id}", P::DevicesManage, relabel)
+        .patch("/tokens/{id}", P::DevicesManage, change_token)
+        .post("/tokens/{id}/renew", P::DevicesManage, renew)
         .delete("/tokens/{id}", P::DevicesManage, revoke)
         // NOTE: how many projects are out of this device's sight: read with the sessions
         .get("/private", P::SessionsRead, private_view)
@@ -580,6 +609,9 @@ pub(crate) struct Seen {
     pub shows: bool,
     /// When a reveal ends (ms): what was shown goes out of sight again.
     pub until: Option<i64>,
+    /// What the request's token may do: an answer leaves out what belongs
+    /// to another code than its route's when the token lacks that code.
+    grant: Grant,
 }
 
 impl Seen {
@@ -588,12 +620,20 @@ impl Seen {
         workspace.is_none_or(|ws| self.sight.sees(ws, project))
     }
 
+    /// Whether the request's token holds `permission`. A route's own code
+    /// is checked before its handler; this is for the parts of an answer
+    /// that belong to another one (`docs/security.md` §3 lists them).
+    pub fn may(&self, permission: Permission) -> bool {
+        self.grant.holds(permission)
+    }
+
     fn sees(&self, s: &Session) -> bool {
         self.session(s.workspace.as_deref(), s.project.as_deref())
     }
 
-    /// `snap` without the sessions out of sight and their drafts; the ids
-    /// left out, for a stream that follows it.
+    /// `snap` without the sessions out of sight and their drafts, and
+    /// without what belongs to a code the token lacks (the limits, the
+    /// drafts); the ids left out, for a stream that follows it.
     fn snapshot(&self, mut snap: Snapshot) -> (Snapshot, HashSet<String>) {
         let hidden: HashSet<String> = snap
             .sessions
@@ -606,13 +646,41 @@ impl Seen {
             snap.drafts
                 .retain(|d| draft_session(&d.key).is_none_or(|id| !hidden.contains(id)));
         }
+        if !self.may(Permission::AnalyticsRead) {
+            snap.rate_limits = None;
+        }
+        if !self.may(Permission::SessionsReply) {
+            snap.drafts.clear();
+        }
         (snap, hidden)
     }
 
+    /// The code an update belongs to when that is not the stream's own
+    /// (`sessions:read`): a token without it is not sent the update.
+    fn code_of(update: &Update) -> Option<Permission> {
+        match update {
+            Update::RateLimits { .. } => Some(Permission::AnalyticsRead),
+            Update::Notes { .. } => Some(Permission::NotesRead),
+            Update::Worktrees { .. } => Some(Permission::WorktreesRead),
+            Update::Terminals { .. } => Some(Permission::ShellsRead),
+            Update::Settings => Some(Permission::SettingsRead),
+            // NOTE: a draft is the composer's: its routes have no other code
+            Update::Draft { .. } => Some(Permission::SessionsReply),
+            Update::Session { .. }
+            | Update::Removed { .. }
+            | Update::Hosts { .. }
+            | Update::Hub { .. }
+            | Update::Launch { .. } => None,
+        }
+    }
+
     /// What a stream that left out `hidden` sends for `update`: nothing
-    /// for what is out of sight, a removal for a session that just went
-    /// out of it.
+    /// for what is out of sight or belongs to a code the token lacks, a
+    /// removal for a session that just went out of sight.
     fn update(&self, update: Update, hidden: &mut HashSet<String>) -> Option<Update> {
+        if Self::code_of(&update).is_some_and(|code| !self.may(code)) {
+            return None;
+        }
         match update {
             Update::Session { session } if !self.sees(&session) => {
                 // NOTE: a session that turned private leaves the screen
@@ -730,6 +798,11 @@ impl axum::extract::FromRequestParts<App> for Seen {
             .copied()
             .unwrap_or_default();
         let private = app.hub.private();
+        // NOTE: the token check puts the caller on every request: without one, nothing is held
+        let grant = parts
+            .extensions
+            .get::<Caller>()
+            .map_or_else(|| Grant::of([]), |caller| caller.grant.clone());
         Ok(Self {
             sight: Viewer::Screen {
                 shows: screen.shows,
@@ -738,6 +811,7 @@ impl axum::extract::FromRequestParts<App> for Seen {
             private,
             shows: screen.shows,
             until: screen.until,
+            grant,
         })
     }
 }
@@ -1497,14 +1571,22 @@ async fn cancel_edit(
 }
 
 /// The linked git worktrees every machine last reported, by machine, each
-/// with the live sessions seen working in it.
+/// with the live sessions seen working in it: those, and the session
+/// that had a worktree made, only for a token that reads sessions.
 async fn worktrees(State(app): State<App>, seen: Seen) -> Result<Json<Value>, ApiError> {
     let mut hosts = app.hub.worktrees().await?;
+    let sessions = seen.may(Permission::SessionsRead);
     for host in &mut hosts {
         host.worktrees.retain(|w| {
             seen.sight
                 .sees(&w.worktree.workspace, w.worktree.project.as_deref())
         });
+        if !sessions {
+            for w in &mut host.worktrees {
+                w.sessions.clear();
+                w.worktree.made_by = None;
+            }
+        }
     }
     Ok(Json(json!({ "hosts": hosts })))
 }
@@ -1982,21 +2064,82 @@ async fn button(
 
 // --- devices ----------------------------------------------------------------
 
-/// A token's new label (`PATCH /tokens/{id}`).
-// NOTE: a field it does not know is refused: a rename must not pass for a changed grant
+/// `PATCH /tokens/{id}`: a token's new label, its new grant (a preset or
+/// codes), or both.
+// NOTE: a field it does not know is refused: a misspelt grant must not pass for a rename
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export_to = "types.ts")]
-pub(crate) struct Label {
-    label: String,
+pub(crate) struct TokenChange {
+    #[serde(default)]
+    #[ts(optional)]
+    label: Option<String>,
+    /// The preset it is granted from now on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Preset>")]
+    preset: Option<String>,
+    /// A set of its own instead of a preset.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<Permission>>")]
+    codes: Option<Vec<String>>,
 }
 
-impl Label {
-    fn clean(&self) -> Result<String, ApiError> {
-        tokens::label(&self.label).ok_or(ApiError(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "the label is empty".into(),
-        ))
+/// `POST /tokens/{id}/renew`: a key's new life, counted from now.
+#[derive(Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Renew {
+    /// In days; without it the key works until it is revoked.
+    #[serde(default)]
+    #[ts(optional)]
+    expires_in_days: Option<u32>,
+}
+
+fn unprocessable(why: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::UNPROCESSABLE_ENTITY, why.into())
+}
+
+/// A label as a request gave it; 422 when nothing is left of it.
+fn clean_label(raw: &str) -> Result<String, ApiError> {
+    tokens::label(raw).ok_or_else(|| unprocessable("the label is empty"))
+}
+
+/// The grant a request names: a preset or codes, none when it names
+/// neither. 422 with the reason for both at once, a preset or a code
+/// that is none, and an empty set.
+fn grant_of(preset: Option<&str>, codes: Option<&[String]>) -> Result<Option<Grant>, ApiError> {
+    Ok(Some(match (preset, codes) {
+        (None, None) => return Ok(None),
+        (Some(_), Some(_)) => return Err(unprocessable("a preset or codes, not both")),
+        (Some(name), None) => Grant::Preset(Preset::parse(name).ok_or_else(|| {
+            let known: Vec<&str> = Preset::ALL.iter().map(|p| p.name()).collect();
+            unprocessable(format!("unknown preset {name:?}: {}", known.join(" or ")))
+        })?),
+        (None, Some([])) => return Err(unprocessable("no codes: a token needs at least one")),
+        (None, Some(codes)) => Grant::of(
+            codes
+                .iter()
+                .map(|code| {
+                    Permission::parse(code)
+                        .ok_or_else(|| unprocessable(format!("unknown permission {code:?}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    }))
+}
+
+/// When a key asked to live `days` from `now` ends (ms); none: until it
+/// is revoked. 422 for a life outside 1 to [`tokens::MAX_KEY_DAYS`] days.
+fn key_expiry(days: Option<u32>, now: i64) -> Result<Option<i64>, ApiError> {
+    match days {
+        None => Ok(None),
+        Some(days) if (1..=tokens::MAX_KEY_DAYS).contains(&days) => {
+            Ok(Some(now + i64::from(days) * DAY_MS))
+        }
+        Some(days) => Err(unprocessable(format!(
+            "a key lives 1 to {} days, not {days}",
+            tokens::MAX_KEY_DAYS
+        ))),
     }
 }
 
@@ -2049,6 +2192,10 @@ async fn devices(
     })))
 }
 
+/// Why a device's token takes no expiry of its own.
+const NO_EXPIRY: &str =
+    "a device's token does not expire, it is revoked: only a key takes an expiry";
+
 /// `POST /tokens`: a new device or a new key, and what it may do.
 #[derive(Deserialize, TS)]
 #[ts(export_to = "types.ts")]
@@ -2077,51 +2224,16 @@ impl NewToken {
     /// What the token is to be: its kind, its grant and, for a key, when
     /// it ends. 422 with the reason for what is none of these.
     fn parsed(&self, now: i64) -> Result<(tokens::TokenKind, Grant, Option<i64>), ApiError> {
-        let refuse = |why: String| ApiError(StatusCode::UNPROCESSABLE_ENTITY, why);
         let kind = match self.kind.as_deref() {
             None => tokens::TokenKind::Device,
             Some(name) => tokens::TokenKind::parse(name)
-                .ok_or_else(|| refuse(format!("unknown kind {name:?}: device or key")))?,
+                .ok_or_else(|| unprocessable(format!("unknown kind {name:?}: device or key")))?,
         };
-        let grant = match (self.preset.as_deref(), &self.codes) {
-            (Some(_), Some(_)) => {
-                return Err(refuse("a preset or codes, not both".into()));
-            }
-            (Some(name), None) => Grant::Preset(Preset::parse(name).ok_or_else(|| {
-                let known: Vec<&str> = Preset::ALL.iter().map(|p| p.name()).collect();
-                refuse(format!("unknown preset {name:?}: {}", known.join(" or ")))
-            })?),
-            (None, Some(codes)) if codes.is_empty() => {
-                return Err(refuse("no codes: a token needs at least one".into()));
-            }
-            (None, Some(codes)) => Grant::of(
-                codes
-                    .iter()
-                    .map(|code| {
-                        Permission::parse(code)
-                            .ok_or_else(|| refuse(format!("unknown permission {code:?}")))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            (None, None) => Grant::OWNER,
-        };
+        let grant =
+            grant_of(self.preset.as_deref(), self.codes.as_deref())?.unwrap_or(Grant::OWNER);
         let expires_at = match (kind, self.expires_in_days) {
-            (_, None) => None,
-            (tokens::TokenKind::Device, Some(_)) => {
-                return Err(refuse(
-                    "a device's token does not expire, it is revoked: only a key takes an expiry"
-                        .into(),
-                ));
-            }
-            (tokens::TokenKind::Key, Some(days)) if (1..=tokens::MAX_KEY_DAYS).contains(&days) => {
-                Some(now + i64::from(days) * DAY_MS)
-            }
-            (tokens::TokenKind::Key, Some(days)) => {
-                return Err(refuse(format!(
-                    "a key lives 1 to {} days, not {days}",
-                    tokens::MAX_KEY_DAYS
-                )));
-            }
+            (tokens::TokenKind::Device, Some(_)) => return Err(unprocessable(NO_EXPIRY)),
+            (_, days) => key_expiry(days, now)?,
         };
         Ok((kind, grant, expires_at))
     }
@@ -2136,15 +2248,14 @@ async fn mint(
     Extension(caller): Extension<Caller>,
     Json(body): Json<NewToken>,
 ) -> Result<Response, ApiError> {
-    let label = tokens::label(&body.label).ok_or(ApiError(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "the label is empty".into(),
-    ))?;
+    let label = clean_label(&body.label)?;
     let now = now_ms();
     let (kind, grant, expires_at) = body.parsed(now)?;
-    let lacks = caller.grant.lacks_of(&grant);
+    let lacks = caller.lacks_of(&grant);
     if !lacks.is_empty() {
-        return Ok(Denied::new(caller.who(), "grant that", grant.codes(), lacks).into_response());
+        return Ok(caller
+            .refused("grant that", grant.codes(), lacks)
+            .into_response());
     }
     let (token, secret) = app
         .store
@@ -2287,24 +2398,195 @@ async fn setting_reset(
     Ok(Json(held))
 }
 
-async fn relabel(
+/// Why a caller does not get at another token.
+enum Unreachable {
+    /// No token has that id, or it is revoked (or, for a change, expired).
+    Missing,
+    /// It holds what the caller does not: its codes, and those the
+    /// caller lacks.
+    Above(Vec<Permission>, Vec<Permission>),
+    /// What was asked is not done to a token of its kind.
+    Unfit(&'static str),
+}
+
+impl Unreachable {
+    /// The answer to `caller`, who meant to `what` ("change", "revoke").
+    fn answer(self, caller: &Caller, what: &str) -> Response {
+        match self {
+            Self::Missing => {
+                ApiError(StatusCode::NOT_FOUND, "no such device".into()).into_response()
+            }
+            Self::Above(holds, lacks) => caller
+                .refused(&format!("{what} a token that holds more"), holds, lacks)
+                .into_response(),
+            Self::Unfit(why) => unprocessable(why).into_response(),
+        }
+    }
+}
+
+/// The token `id` for a caller that may change or revoke it: one it could
+/// have made itself, so one whose codes are all among its own.
+fn reachable(
+    conn: &rusqlite::Connection,
+    caller: &Caller,
+    id: i64,
+) -> Result<Result<tokens::Token, Unreachable>> {
+    let Some(token) = tokens::kept(conn, id)? else {
+        return Ok(Err(Unreachable::Missing));
+    };
+    let lacks = caller.lacks_of(&token.grant());
+    Ok(if lacks.is_empty() {
+        Ok(token)
+    } else {
+        Err(Unreachable::Above(token.codes, lacks))
+    })
+}
+
+/// Renames a token, gives it another grant, or both. The caller changes
+/// only a token it could have made itself, and gives it only what it
+/// holds itself: 403 names what it lacks. When the grant changed, a stream
+/// the token holds open ends, so its panel asks again what it may do.
+async fn change_token(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
-    Json(body): Json<Label>,
-) -> Result<Json<Value>, ApiError> {
-    let label = body.clean()?;
+    Json(body): Json<TokenChange>,
+) -> Result<Response, ApiError> {
+    let label = body.label.as_deref().map(clean_label).transpose()?;
+    let grant = grant_of(body.preset.as_deref(), body.codes.as_deref())?;
+    if label.is_none() && grant.is_none() {
+        return Err(unprocessable(
+            "nothing to change: a label, a preset or codes",
+        ));
+    }
+    if let Some(grant) = &grant {
+        let lacks = caller.lacks_of(grant);
+        if !lacks.is_empty() {
+            return Ok(caller
+                .refused("grant that", grant.codes(), lacks)
+                .into_response());
+        }
+    }
     let now = now_ms();
-    let token = app
+    let regranted = grant.is_some();
+    let who = caller.clone();
+    let changed = app
         .store
-        .exec(move |conn| tokens::relabel(conn, id, &label, now))
-        .await??
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such device".into()))?;
-    Ok(Json(json!({ "token": token })))
+        .exec(move |conn| -> Result<Result<tokens::Token, Unreachable>> {
+            let tx = conn.transaction()?;
+            let mut token = match reachable(&tx, &who, id)? {
+                Ok(token) if token.live(now) => token,
+                Ok(_) => return Ok(Err(Unreachable::Missing)),
+                Err(e) => return Ok(Err(e)),
+            };
+            if let Some(label) = &label {
+                token = tokens::relabel(&tx, id, label, now)?.context("token vanished")?;
+            }
+            if let Some(grant) = &grant {
+                token = tokens::regrant(&tx, id, grant, now)?.context("token vanished")?;
+            }
+            tx.commit()?;
+            Ok(Ok(token))
+        })
+        .await??;
+    Ok(match changed {
+        Ok(token) => {
+            if regranted {
+                let grant = token.preset.map_or_else(
+                    || {
+                        let codes: Vec<&str> = token.codes.iter().map(|p| p.code()).collect();
+                        codes.join(", ")
+                    },
+                    |preset| preset.name().to_owned(),
+                );
+                info!(
+                    "api: {} gave the {} {} {:?} the grant {grant}",
+                    caller.named(),
+                    token.kind.name(),
+                    token.id,
+                    token.label,
+                );
+                let _ = app.revoked.send(id);
+            }
+            Json(json!({ "token": token })).into_response()
+        }
+        Err(e) => e.answer(&caller, "change"),
+    })
+}
+
+/// Gives a key a new expiry, counted from now (1 to 3650 days), or none.
+/// One past its expiry works again while the hub still keeps it (a week);
+/// a device's token is not renewed (422). The caller renews only a key it
+/// could have made itself. A stream the key holds open ends, so it comes
+/// back with its new end.
+async fn renew(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<i64>,
+    Json(body): Json<Renew>,
+) -> Result<Response, ApiError> {
+    let expires_at = key_expiry(body.expires_in_days, now_ms())?;
+    let who = caller.clone();
+    let renewed = app
+        .store
+        .exec(move |conn| -> Result<Result<tokens::Token, Unreachable>> {
+            match reachable(conn, &who, id)? {
+                Ok(token) if token.kind == tokens::TokenKind::Device => {
+                    Ok(Err(Unreachable::Unfit(NO_EXPIRY)))
+                }
+                Ok(_) => Ok(tokens::renew(conn, id, expires_at)?.ok_or(Unreachable::Missing)),
+                Err(e) => Ok(Err(e)),
+            }
+        })
+        .await??;
+    Ok(match renewed {
+        Ok(token) => {
+            let _ = app.revoked.send(id);
+            Json(json!({ "token": token })).into_response()
+        }
+        Err(e) => e.answer(&caller, "renew"),
+    })
 }
 
 /// Revokes a device's token or a key and drops its push subscriptions; a
-/// stream it holds open ends.
-async fn revoke(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
+/// stream it holds open ends. The caller revokes only a token it could
+/// have made itself: 403 names what it lacks.
+async fn revoke(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let now = now_ms();
+    let who = caller.clone();
+    let revoked = app
+        .store
+        .exec(move |conn| -> Result<Result<usize, Unreachable>> {
+            match reachable(conn, &who, id)? {
+                Ok(_) => Ok(tokens::revoke(conn, id, now)?.ok_or(Unreachable::Missing)),
+                Err(e) => Ok(Err(e)),
+            }
+        })
+        .await??;
+    Ok(match revoked {
+        Ok(subscriptions) => {
+            let _ = app.revoked.send(id);
+            Json(json!({ "revoked": true, "subscriptions": subscriptions })).into_response()
+        }
+        Err(e) => e.answer(&caller, "revoke"),
+    })
+}
+
+/// Ends the caller's own token, as a revoke does: any live token may,
+/// whatever it holds ("Sign out"). The hub's configured token is no row
+/// to revoke (409).
+async fn end_self(
+    State(app): State<App>,
+    Extension(who): Extension<Auth>,
+) -> Result<Json<Value>, ApiError> {
+    let id = who.device().ok_or(ApiError(
+        StatusCode::CONFLICT,
+        "the hub's configured token is not ended here: it is the one in `http.token_file`".into(),
+    ))?;
     let now = now_ms();
     let subscriptions = app
         .store
@@ -2605,6 +2887,12 @@ async fn analytics(
         )?;
         let hidden = seen.hidden_sessions(&conn, &snapshot.sessions)?;
         analytics.hide(&hidden, &seen.sight, &workspaces);
+        if !seen.may(Permission::SessionsRead) {
+            analytics.leave_out_sessions();
+        }
+        if !seen.may(Permission::WorktreesRead) {
+            analytics.leave_out_worktrees();
+        }
         Ok::<_, anyhow::Error>(analytics)
     })
     .await
@@ -2730,7 +3018,8 @@ impl NotesQuery {
 /// What the Projects pages show: every workspace's live notes grouped by
 /// project, the issues with their derived state (from the live sessions'
 /// claims and the recent writes), plus the notes the lifecycle pass
-/// flagged.
+/// flagged. Which session works on an issue or logged an entry is said
+/// only to a token that reads sessions.
 async fn projects_view(
     State(app): State<App>,
     seen: Seen,
@@ -2743,10 +3032,16 @@ async fn projects_view(
     let now = now_ms();
     let workspaces = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
-        names
+        let mut workspaces = names
             .iter()
             .map(|ws| projects::build(&conn, ws, &sessions, &seen.sight, now))
-            .collect::<Result<Vec<_>>>()
+            .collect::<Result<Vec<_>>>()?;
+        if !seen.may(Permission::SessionsRead) {
+            workspaces
+                .iter_mut()
+                .for_each(projects::WorkspaceProjects::leave_out_sessions);
+        }
+        Ok(workspaces)
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -3983,11 +4278,18 @@ mod permission_tests {
     use axum::http::Method;
 
     use super::{super::routes::call, *};
-    use crate::tokens::TokenKind;
+    use crate::{tokens::TokenKind, visibility::Private};
 
     /// A hub with nothing in it, served on loopback behind the bootstrap
     /// token `boot`: its address, its store and its directory.
     async fn hub(name: &str) -> (std::net::SocketAddr, Store, PathBuf) {
+        let (addr, store, dir, _) = hub_with(name).await;
+        (addr, store, dir)
+    }
+
+    /// The same, and the hub itself, for a test that reports to it as a
+    /// machine would; this one keeps attachments.
+    async fn hub_with(name: &str) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
         let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
@@ -4006,9 +4308,10 @@ mod permission_tests {
         let sync = sync::hub::Mirror::open(store.clone(), &dir.join("sync"), hub.clone()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let files = attachments::Attachments::open(&dir.join("attachments"), Default::default());
         tokio::spawn(serve(
             listener,
-            hub,
+            hub.clone(),
             store.clone(),
             Arc::new("boot".into()),
             workspaces,
@@ -4019,11 +4322,11 @@ mod permission_tests {
             sync,
             None,
             Arc::new(reports::Reports::open(&dir.join("reports"), 1).unwrap()),
-            None,
+            Some(Arc::new(files.unwrap())),
             Catalog::open(&dir.join("catalog.db"), &dir.join("t.db")).unwrap(),
             crate::terminal::hub::Terminals::new().unwrap(),
         ));
-        (addr, store, dir)
+        (addr, store, dir, hub)
     }
 
     /// A key of `grant`, as the store mints it: its secret.
@@ -4062,13 +4365,13 @@ mod permission_tests {
                 route.path
             );
         }
-        // only what the caller itself is needs no code
+        // only what the caller itself is, and ending its own token, needs no code
         let open: Vec<_> = table
             .iter()
             .filter(|r| r.needs.is_none())
             .map(|r| (r.method.as_str(), r.path))
             .collect();
-        assert_eq!(open, [("GET", "/me")]);
+        assert_eq!(open, [("GET", "/me"), ("DELETE", "/me")]);
         let used: BTreeSet<Permission> = table.iter().filter_map(|r| r.needs).collect();
         for permission in Permission::ALL {
             assert!(used.contains(permission), "no route needs {permission}");
@@ -4106,6 +4409,10 @@ mod permission_tests {
                 401,
                 "{what} without a token"
             );
+            // NOTE: `DELETE /me` would end the keys this walk goes on with: it has a test of its own
+            if route.needs.is_none() && route.method != Method::GET {
+                continue;
+            }
             let (status, body) = call(addr, &route.method, &path, Some(&reader), None).await;
             match route.needs.filter(|p| !Preset::ReadOnly.holds(*p)) {
                 Some(lacking) => {
@@ -4319,11 +4626,26 @@ mod permission_tests {
         let (status, _) = post("boot", json!({ "label": "x", "permissions": [] })).await;
         assert_eq!(status, 422);
         assert_eq!(count(), 4);
-        // nor does a rename take a grant: nothing is renamed, nothing granted
+        // nor does a change pass with a field that is none: nothing is renamed, nothing granted
         let path = format!("/api/v1/tokens/{}", mine["id"]);
-        let renamed = json!({ "label": "y", "preset": "owner" });
-        let (status, _) = call(addr, &Method::PATCH, &path, Some("boot"), Some(renamed)).await;
-        assert_eq!(status, 422);
+        for body in [
+            json!({ "label": "y", "permissions": ["sessions:stop"] }),
+            json!({ "label": "y", "preset": "root" }),
+            json!({ "label": "y", "preset": "owner", "codes": ["sessions:read"] }),
+            json!({ "label": "y", "codes": [] }),
+            json!({ "label": " ", "preset": "owner" }),
+            json!({}),
+        ] {
+            let (status, _) = call(
+                addr,
+                &Method::PATCH,
+                &path,
+                Some("boot"),
+                Some(body.clone()),
+            )
+            .await;
+            assert_eq!(status, 422, "{body}");
+        }
         let mine = me(&secret).await;
         assert_eq!(
             (&mine["label"], &mine["preset"]),
@@ -4332,6 +4654,796 @@ mod permission_tests {
         let renamed = json!({ "label": "y" });
         let (status, _) = call(addr, &Method::PATCH, &path, Some("boot"), Some(renamed)).await;
         assert_eq!((status, &me(&secret).await["label"]), (200, &json!("y")));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `method path` under `/api/v1/tokens` as `bearer`, with `body`.
+    async fn tokens_call(
+        addr: std::net::SocketAddr,
+        method: Method,
+        path: &str,
+        bearer: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let path = format!("/api/v1/tokens{path}");
+        call(addr, &method, &path, Some(bearer), body).await
+    }
+
+    /// A key of `codes` made through the API by the hub's own token: its
+    /// id and its secret.
+    async fn key_of(addr: std::net::SocketAddr, label: &str, grant: Value) -> (i64, String) {
+        let mut body = json!({ "label": label, "kind": "key" });
+        body.as_object_mut()
+            .unwrap()
+            .extend(grant.as_object().unwrap().clone());
+        let (status, minted) = tokens_call(addr, Method::POST, "", "boot", Some(body)).await;
+        assert_eq!(status, 200, "{label}: {minted}");
+        (
+            minted["token"]["id"].as_i64().unwrap(),
+            minted["secret"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_token_changes_and_revokes_only_what_it_could_have_made() {
+        let (addr, store, dir) = hub("reach").await;
+        let me = |bearer: &str| {
+            let bearer = bearer.to_owned();
+            async move {
+                call(addr, &Method::GET, "/api/v1/me", Some(&bearer), None)
+                    .await
+                    .1
+            }
+        };
+        let codes = json!({ "codes": ["devices:manage", "sessions:read"] });
+        let (limited_id, limited) = key_of(addr, "Limited", codes).await;
+        let (reader_id, reader) =
+            key_of(addr, "Reader", json!({ "codes": ["sessions:read"] })).await;
+        let (owner_id, owner) = key_of(addr, "Owner", json!({ "preset": "owner" })).await;
+        let (stopper_id, _) = key_of(addr, "Stopper", json!({ "codes": ["sessions:stop"] })).await;
+        let at = |id: i64| format!("/{id}");
+
+        // it raises neither its own grant nor another's above what it holds
+        for (id, grant) in [
+            (limited_id, json!({ "preset": "owner" })),
+            (limited_id, json!({ "preset": "read-only" })),
+            (
+                limited_id,
+                json!({ "codes": ["devices:manage", "sessions:read", "sessions:reply"] }),
+            ),
+            (
+                reader_id,
+                json!({ "codes": ["sessions:read", "sessions:stop"] }),
+            ),
+            (reader_id, json!({ "preset": "owner" })),
+        ] {
+            let (status, body) =
+                tokens_call(addr, Method::PATCH, &at(id), &limited, Some(grant.clone())).await;
+            assert_eq!(status, 403, "{id} {grant}: {body}");
+            assert!(
+                body["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("this key may not grant that: missing "),
+                "{body}"
+            );
+            assert!(!body["missing"].as_array().unwrap().is_empty());
+        }
+        let (status, body) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(reader_id),
+            &limited,
+            Some(json!({ "codes": ["sessions:read", "sessions:stop"] })),
+        )
+        .await;
+        assert_eq!((status, &body["missing"]), (403, &json!(["sessions:stop"])));
+        assert_eq!(
+            me(&limited).await["codes"],
+            json!(["sessions:read", "devices:manage"])
+        );
+        assert_eq!(me(&reader).await["codes"], json!(["sessions:read"]));
+
+        // a token that holds more is neither renamed, regranted, renewed nor revoked
+        for id in [owner_id, stopper_id] {
+            for (method, path, body) in [
+                (Method::PATCH, at(id), Some(json!({ "label": "Mine now" }))),
+                (
+                    Method::PATCH,
+                    at(id),
+                    Some(json!({ "codes": ["sessions:read"] })),
+                ),
+                (Method::POST, format!("/{id}/renew"), Some(json!({}))),
+                (Method::DELETE, at(id), None),
+            ] {
+                let (status, refused) =
+                    tokens_call(addr, method.clone(), &path, &limited, body).await;
+                assert_eq!(status, 403, "{method} {path}: {refused}");
+                assert!(
+                    refused["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("a token that holds more: missing "),
+                    "{refused}"
+                );
+            }
+        }
+        let (status, refused) =
+            tokens_call(addr, Method::DELETE, &at(stopper_id), &limited, None).await;
+        assert_eq!(
+            (status, refused),
+            (
+                403,
+                json!({
+                    "message": "this key may not revoke a token that holds more: missing sessions:stop",
+                    "required": ["sessions:stop"],
+                    "missing": ["sessions:stop"],
+                })
+            )
+        );
+        let mine = me(&owner).await;
+        assert_eq!(
+            (&mine["label"], &mine["preset"]),
+            (&json!("Owner"), &json!("owner"))
+        );
+
+        // what it could have made, it renames, regrants, renews and revokes
+        let (status, changed) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(reader_id),
+            &limited,
+            Some(json!({ "label": "Looker", "codes": ["sessions:read"] })),
+        )
+        .await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(
+            (&changed["token"]["label"], &changed["token"]["codes"]),
+            (&json!("Looker"), &json!(["sessions:read"]))
+        );
+        let (status, renewed) = tokens_call(
+            addr,
+            Method::POST,
+            &format!("/{reader_id}/renew"),
+            &limited,
+            Some(json!({ "expires_in_days": 7 })),
+        )
+        .await;
+        assert_eq!(status, 200, "{renewed}");
+        let expires = renewed["token"]["expires_at"].as_i64().unwrap();
+        assert!((expires - now_ms() - 7 * DAY_MS).abs() < 60_000);
+        assert_eq!(me(&reader).await["expires_at"], expires);
+        // the owner gives more; the token says so at its next request
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(reader_id),
+            "boot",
+            Some(json!({ "preset": "read-only" })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let mine = me(&reader).await;
+        assert_eq!(
+            (&mine["preset"], &mine["codes"]),
+            (&json!("read-only"), &json!(Preset::ReadOnly.codes()))
+        );
+        // now it holds more than the limited key: out of its reach
+        let (status, _) = tokens_call(addr, Method::DELETE, &at(reader_id), &limited, None).await;
+        assert_eq!(status, 403);
+
+        // a token lowers its own grant, and then has what it kept
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(limited_id),
+            &limited,
+            Some(json!({ "codes": ["devices:manage"] })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(me(&limited).await["codes"], json!(["devices:manage"]));
+        let (status, _) = call(addr, &Method::GET, "/api/v1/snapshot", Some(&limited), None).await;
+        assert_eq!(status, 403);
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(limited_id),
+            &limited,
+            Some(json!({ "codes": ["devices:manage", "sessions:read"] })),
+        )
+        .await;
+        assert_eq!(status, 403);
+
+        // a key lives 1 to 3650 days or until revoked; a device's token is not renewed
+        let renew = |id: i64, body: Value| async move {
+            tokens_call(
+                addr,
+                Method::POST,
+                &format!("/{id}/renew"),
+                "boot",
+                Some(body),
+            )
+            .await
+        };
+        for days in [0, 3651, 99999] {
+            let (status, refused) = renew(owner_id, json!({ "expires_in_days": days })).await;
+            assert_eq!(status, 422, "{days}");
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("1 to 3650 days"),
+                "{refused}"
+            );
+        }
+        let (status, _) = renew(owner_id, json!({ "days": 7 })).await;
+        assert_eq!(status, 422);
+        assert_eq!(me(&owner).await["expires_at"], Value::Null);
+        let (status, renewed) = renew(owner_id, json!({ "expires_in_days": 3650 })).await;
+        assert_eq!(status, 200);
+        assert!(renewed["token"]["expires_at"].as_i64().unwrap() > now_ms() + 3649 * DAY_MS);
+        let (status, renewed) = renew(owner_id, json!({})).await;
+        assert_eq!(
+            (status, &renewed["token"]["expires_at"]),
+            (200, &Value::Null)
+        );
+        let (status, paired) = tokens_call(
+            addr,
+            Method::POST,
+            "",
+            "boot",
+            Some(json!({ "label": "Phone" })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let phone = paired["token"]["id"].as_i64().unwrap();
+        let (status, refused) = renew(phone, json!({ "expires_in_days": 7 })).await;
+        assert_eq!(status, 422);
+        assert!(refused["error"].as_str().unwrap().contains("only a key"));
+        assert_eq!(paired["token"]["expires_at"], {
+            let kept = tokens::get(&store.reader().unwrap(), phone)
+                .unwrap()
+                .unwrap();
+            json!(kept.expires_at)
+        });
+
+        // an expired key is renewed, and not otherwise changed; a revoked one is gone
+        let (expired_id, expired) = key_of(addr, "Ran out", json!({ "preset": "read-only" })).await;
+        store
+            .exec(move |conn| tokens::renew(conn, expired_id, Some(now_ms() - 1)))
+            .await
+            .unwrap()
+            .unwrap();
+        let get_me = |bearer: String| async move {
+            call(addr, &Method::GET, "/api/v1/me", Some(&bearer), None)
+                .await
+                .0
+        };
+        assert_eq!(get_me(expired.clone()).await, 401);
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &at(expired_id),
+            "boot",
+            Some(json!({ "label": "x" })),
+        )
+        .await;
+        assert_eq!(status, 404);
+        let (status, _) = renew(expired_id, json!({ "expires_in_days": 1 })).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_me(expired.clone()).await, 200);
+        let (status, _) = tokens_call(addr, Method::DELETE, &at(expired_id), "boot", None).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_me(expired).await, 401);
+        for (method, path, body) in [
+            (Method::PATCH, at(expired_id), Some(json!({ "label": "x" }))),
+            (
+                Method::POST,
+                format!("/{expired_id}/renew"),
+                Some(json!({})),
+            ),
+            (Method::DELETE, at(expired_id), None),
+            (Method::DELETE, at(9999), None),
+        ] {
+            let (status, _) = tokens_call(addr, method.clone(), &path, "boot", body).await;
+            assert_eq!(status, 404, "{method} {path}");
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn any_live_token_ends_itself_and_no_other() {
+        let (addr, store, dir) = hub("end").await;
+        let status = |method: Method, path: &'static str, bearer: String| async move {
+            call(addr, &method, path, Some(&bearer), None).await.0
+        };
+        // a token that may do next to nothing still signs itself out
+        let (_, stopper) = key_of(addr, "Stopper", json!({ "codes": ["sessions:stop"] })).await;
+        let (reader_id, reader) = key_of(addr, "Reader", json!({ "preset": "read-only" })).await;
+        let (_, other) = key_of(addr, "Other", json!({ "preset": "read-only" })).await;
+        store
+            .exec(move |conn| {
+                let sub = push::Subscribe {
+                    endpoint: "https://p/reader".into(),
+                    keys: push::SubscribeKeys {
+                        p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
+                        auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
+                    },
+                };
+                push::subscribe(conn, &sub, None, Some(reader_id), now_ms())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        for secret in [&stopper, &reader] {
+            assert_eq!(status(Method::GET, "/api/v1/me", secret.clone()).await, 200);
+        }
+        let (code, ended) = call(addr, &Method::DELETE, "/api/v1/me", Some(&reader), None).await;
+        assert_eq!(
+            (code, ended),
+            (200, json!({ "revoked": true, "subscriptions": 1 }))
+        );
+        assert_eq!(
+            status(Method::DELETE, "/api/v1/me", stopper.clone()).await,
+            200
+        );
+        for secret in [&stopper, &reader] {
+            assert_eq!(status(Method::GET, "/api/v1/me", secret.clone()).await, 401);
+            assert_eq!(
+                status(Method::DELETE, "/api/v1/me", secret.clone()).await,
+                401
+            );
+        }
+        // no one else went, and the hub's own token is not ended this way
+        assert_eq!(status(Method::GET, "/api/v1/me", other).await, 200);
+        assert_eq!(
+            status(Method::DELETE, "/api/v1/me", "boot".into()).await,
+            409
+        );
+        assert_eq!(status(Method::GET, "/api/v1/me", "boot".into()).await, 200);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_lists_name_a_session_only_to_a_token_that_reads_sessions() {
+        let (addr, store, dir, hub) = hub_with("lists").await;
+        hub.send(Cmd::Worktrees {
+            host: "desk".into(),
+            worktrees: vec![crate::worktrees::Worktree {
+                workspace: "w".into(),
+                project: Some("app".into()),
+                name: "fix".into(),
+                path: "/w/app/.claude/worktrees/fix".into(),
+                branch: Some("fix".into()),
+                head: "0123abcd".into(),
+                base: Some("main".into()),
+                ahead: Some(1),
+                behind: Some(0),
+                changed: 1,
+                untracked: 0,
+                size: None,
+                changed_at: 7,
+                missing: false,
+                locked: false,
+                made_by: Some("s1".into()),
+                made_at: Some(5),
+                tried: false,
+            }],
+        })
+        .await
+        .unwrap();
+        hub.send(Cmd::Terminals {
+            host: "desk".into(),
+            shells: vec![crate::terminal::Shell {
+                id: "abcdef012345".into(),
+                cwd: "/w/app".into(),
+                command: "fish".into(),
+                title: None,
+                session: Some("s1".into()),
+                created_at: 5,
+                attached: false,
+            }],
+        })
+        .await
+        .unwrap();
+        let id = "0123456789abcdef01234567";
+        store
+            .exec(move |conn| {
+                crate::attachments::insert(
+                    conn,
+                    &crate::attachments::Attachment {
+                        id: id.into(),
+                        name: "shot.png".into(),
+                        kind: crate::attachments::Kind::Image,
+                        mime: "image/png".into(),
+                        bytes: 3,
+                        sha256: "00".into(),
+                        session: Some("s1".into()),
+                        workspace: Some("w".into()),
+                        created_at: now_ms(),
+                        fetched_at: None,
+                        pinned: false,
+                        expires_at: None,
+                        url: None,
+                    },
+                )
+            })
+            .await
+            .unwrap()
+            .unwrap();
+
+        let lists = |codes: Value| async move {
+            let (_, key) = key_of(addr, "Lists", json!({ "codes": codes })).await;
+            let get = |path: String| {
+                let key = key.clone();
+                async move {
+                    let (status, body) = call(addr, &Method::GET, &path, Some(&key), None).await;
+                    assert_eq!(status, 200, "{path}: {body}");
+                    body
+                }
+            };
+            let worktrees = get("/api/v1/worktrees".into()).await;
+            let shells = get("/api/v1/terminals".into()).await;
+            let files = get("/api/v1/attachments".into()).await;
+            let file = get(format!("/api/v1/attachments/{id}")).await;
+            let pinned = call(
+                addr,
+                &Method::PATCH,
+                &format!("/api/v1/attachments/{id}"),
+                Some(&key),
+                Some(json!({ "pinned": true })),
+            )
+            .await;
+            assert_eq!(pinned.0, 200);
+            // the rest of each row is there either way
+            assert_eq!(worktrees["hosts"][0]["worktrees"][0]["name"], "fix");
+            assert_eq!(shells["hosts"][0]["shells"][0]["command"], "fish");
+            assert!(file["attachment"]["url"].is_string());
+            [
+                worktrees["hosts"][0]["worktrees"][0]["made_by"].clone(),
+                shells["hosts"][0]["shells"][0]["session"].clone(),
+                files["attachments"][0]["session"].clone(),
+                file["attachment"]["session"].clone(),
+                pinned.1["attachment"]["session"].clone(),
+            ]
+        };
+        let own = [
+            "worktrees:read",
+            "shells:read",
+            "attachments:read",
+            "attachments:write",
+        ];
+        assert_eq!(lists(json!(own)).await, [(); 5].map(|()| Value::Null));
+        let with_sessions: Vec<&str> = own.into_iter().chain(["sessions:read"]).collect();
+        assert_eq!(
+            lists(json!(with_sessions)).await,
+            [(); 5].map(|()| json!("s1"))
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A viewer that sees every project and holds `codes`.
+    fn viewer(codes: &[Permission]) -> Seen {
+        Seen {
+            sight: Sight::everything(),
+            private: Private::default(),
+            shows: false,
+            until: None,
+            grant: Grant::of(codes.iter().copied()),
+        }
+    }
+
+    /// `update` is sent to a token that reads sessions only when it also
+    /// holds `code`.
+    fn needs(update: Update, code: Permission) {
+        use Permission::SessionsRead;
+        let mut hidden = HashSet::new();
+        let kind = serde_json::to_value(&update).unwrap()["type"].clone();
+        let alone = viewer(&[SessionsRead]);
+        assert!(
+            alone.update(update.clone(), &mut hidden).is_none(),
+            "{kind} without {code}"
+        );
+        // no other reading code stands in for it
+        let others: Vec<Permission> = Preset::ReadOnly
+            .codes()
+            .into_iter()
+            .filter(|p| *p != code)
+            .collect();
+        assert!(
+            viewer(&others)
+                .update(update.clone(), &mut hidden)
+                .is_none(),
+            "{kind} with every reading code but {code}"
+        );
+        let sent = viewer(&[SessionsRead, code]).update(update, &mut hidden);
+        assert_eq!(
+            sent.map(|u| serde_json::to_value(&u).unwrap()["type"].clone()),
+            Some(kind)
+        );
+    }
+
+    /// One test per kind of update that belongs to another code than the
+    /// stream's own.
+    macro_rules! an_update_needs_its_code {
+        ($($name:ident: $update:expr => $code:ident;)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    needs($update, Permission::$code);
+                }
+            )*
+        };
+    }
+
+    an_update_needs_its_code! {
+        notes_reach_only_a_token_that_reads_notes:
+            Update::Notes { workspace: "acme".into() } => NotesRead;
+        worktrees_reach_only_a_token_that_reads_worktrees:
+            Update::Worktrees { host: "desk".into() } => WorktreesRead;
+        shells_reach_only_a_token_that_reads_shells:
+            Update::Terminals { host: "desk".into() } => ShellsRead;
+        settings_reach_only_a_token_that_reads_settings:
+            Update::Settings => SettingsRead;
+        limits_reach_only_a_token_that_reads_analytics:
+            Update::RateLimits { rate_limits: Default::default() } => AnalyticsRead;
+    }
+
+    fn draft(key: &str) -> crate::model::Draft {
+        crate::model::Draft {
+            key: key.into(),
+            text: "half a prompt".into(),
+            updated_at: 1,
+            editing: None,
+            notice: None,
+        }
+    }
+
+    #[test]
+    fn drafts_reach_only_a_token_that_may_reply() {
+        use Permission::{SessionsRead, SessionsReply};
+        let mut hidden = HashSet::new();
+        let update = || Update::Draft {
+            draft: draft("start"),
+        };
+        for reader in [viewer(&[SessionsRead]), viewer(&Preset::ReadOnly.codes())] {
+            assert!(reader.update(update(), &mut hidden).is_none());
+        }
+        assert!(
+            viewer(&[SessionsRead, SessionsReply])
+                .update(update(), &mut hidden)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn what_the_stream_is_for_reaches_a_token_that_reads_sessions_alone() {
+        let alone = viewer(&[Permission::SessionsRead]);
+        let mut hidden = HashSet::new();
+        let launch = crate::model::Launch {
+            id: "l1".into(),
+            host: "desk".into(),
+            workspace: "acme".into(),
+            project: None,
+            resume: None,
+            at: 1,
+            state: crate::model::LaunchState::Pending,
+        };
+        for update in [
+            Update::Removed {
+                host: "desk".into(),
+                id: "s1".into(),
+            },
+            Update::Hosts { hosts: Vec::new() },
+            Update::Launch { launch },
+        ] {
+            let kind = serde_json::to_value(&update).unwrap()["type"].clone();
+            assert!(alone.update(update, &mut hidden).is_some(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_leaves_out_what_belongs_to_a_code_the_token_lacks() {
+        use Permission::{AnalyticsRead, SessionsRead, SessionsReply};
+        let snapshot = || Snapshot {
+            host: "hub".into(),
+            now: 1,
+            workspaces: vec!["acme".into()],
+            hosts: Vec::new(),
+            sessions: Vec::new(),
+            rate_limits: Some(Default::default()),
+            hub: None,
+            drafts: vec![draft("start"), draft("session:s1")],
+        };
+        let (alone, _) = viewer(&[SessionsRead]).snapshot(snapshot());
+        assert_eq!((alone.rate_limits, alone.drafts.len()), (None, 0));
+        assert_eq!(alone.workspaces, ["acme"]);
+        let (reads, _) = viewer(&Preset::ReadOnly.codes()).snapshot(snapshot());
+        assert!(reads.rate_limits.is_some() && reads.drafts.is_empty());
+        let (writes, _) = viewer(&[SessionsRead, SessionsReply]).snapshot(snapshot());
+        assert!(writes.rate_limits.is_none() && writes.drafts.len() == 2);
+        let (both, _) = viewer(&[SessionsRead, SessionsReply, AnalyticsRead]).snapshot(snapshot());
+        assert!(both.rate_limits.is_some() && both.drafts.len() == 2);
+    }
+
+    /// What `bearer`'s stream sends until it ends or `wait` is over: the
+    /// events as (name, data), and whether the hub ended it.
+    async fn stream_of(
+        addr: std::net::SocketAddr,
+        bearer: &str,
+        wait: Duration,
+    ) -> (Vec<(String, Value)>, bool) {
+        use std::io::Read;
+
+        let (url, bearer) = (format!("http://{addr}/api/v1/stream"), bearer.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(wait))
+                .build()
+                .into();
+            let response = agent
+                .get(url)
+                .header("Authorization", format!("Bearer {bearer}"))
+                .call()
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let mut reader = response.into_body().into_reader();
+            let (mut text, mut piece) = (Vec::new(), [0u8; 4096]);
+            // NOTE: a read that runs into the timeout is the stream still open
+            let ended = loop {
+                match reader.read(&mut piece) {
+                    Ok(0) => break true,
+                    Ok(n) => text.extend_from_slice(&piece[..n]),
+                    Err(_) => break false,
+                }
+            };
+            let events = String::from_utf8_lossy(&text)
+                .split("\n\n")
+                .filter_map(|event| {
+                    let line = |name: &str| {
+                        event
+                            .lines()
+                            .find_map(|l| l.strip_prefix(name))
+                            .map(str::trim)
+                    };
+                    Some((
+                        line("event:")?.to_owned(),
+                        serde_json::from_str(line("data:")?).unwrap_or_default(),
+                    ))
+                })
+                .collect();
+            (events, ended)
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_stream_carries_only_what_its_token_s_codes_cover() {
+        let (addr, store, dir) = hub("stream").await;
+        let (_, alone) = key_of(addr, "Alone", json!({ "codes": ["sessions:read"] })).await;
+        let (_, reads) = key_of(addr, "Reads", json!({ "preset": "read-only" })).await;
+        let put = |path: &'static str, body: Value| async move {
+            let (status, answer) = call(addr, &Method::PUT, path, Some("boot"), Some(body)).await;
+            assert_eq!(status, 200, "{path}: {answer}");
+        };
+        put("/api/v1/drafts/start", json!({ "text": "before" })).await;
+
+        let wait = Duration::from_millis(1500);
+        let streams = [alone.as_str(), reads.as_str(), "boot"].map(|bearer| {
+            let bearer = bearer.to_owned();
+            tokio::spawn(async move { stream_of(addr, &bearer, wait).await })
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        put("/api/v1/settings/composer.vim", json!({ "value": "on" })).await;
+        put("/api/v1/drafts/start", json!({ "text": "after" })).await;
+
+        let mut seen = Vec::new();
+        for stream in streams {
+            let (events, ended) = stream.await.unwrap();
+            assert!(!ended, "a stream ended by itself");
+            let (first, snapshot) = &events[0];
+            assert_eq!(first, "snapshot");
+            let kinds: Vec<String> = events[1..]
+                .iter()
+                .filter(|(name, _)| name == "update")
+                .map(|(_, update)| update["type"].as_str().unwrap().to_owned())
+                .collect();
+            seen.push((snapshot["drafts"].as_array().unwrap().len(), kinds));
+        }
+        let has = |kinds: &[String], kind: &str| kinds.iter().any(|k| k == kind);
+        // sessions:read alone: neither the draft there was, nor either update
+        let (drafts, kinds) = &seen[0];
+        assert_eq!(*drafts, 0);
+        assert!(!has(kinds, "settings") && !has(kinds, "draft"), "{kinds:?}");
+        // every reading code: the settings' word, still no draft
+        let (drafts, kinds) = &seen[1];
+        assert_eq!(*drafts, 0);
+        assert!(has(kinds, "settings") && !has(kinds, "draft"), "{kinds:?}");
+        // an owner: all of it, as before
+        let (drafts, kinds) = &seen[2];
+        assert_eq!(*drafts, 1);
+        assert!(has(kinds, "settings") && has(kinds, "draft"), "{kinds:?}");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_stream_ends_when_its_token_s_grant_or_life_changes() {
+        let (addr, store, dir) = hub("regrant").await;
+        let wait = Duration::from_secs(20);
+        let open = |bearer: &str| {
+            let bearer = bearer.to_owned();
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let (events, ended) = stream_of(addr, &bearer, wait).await;
+                (events.len(), ended, started.elapsed())
+            })
+        };
+        let (regranted_id, regranted) =
+            key_of(addr, "Regranted", json!({ "preset": "read-only" })).await;
+        let (renamed_id, renamed) = key_of(addr, "Renamed", json!({ "preset": "read-only" })).await;
+        let (renewed_id, renewed) = key_of(addr, "Renewed", json!({ "preset": "read-only" })).await;
+        let (_, ending) = key_of(addr, "Ending", json!({ "preset": "read-only" })).await;
+        let streams = [&regranted, &renewed, &ending].map(|bearer| open(bearer));
+        let kept = tokio::spawn({
+            let renamed = renamed.clone();
+            async move {
+                stream_of(addr, &renamed, Duration::from_millis(2500))
+                    .await
+                    .1
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &format!("/{regranted_id}"),
+            "boot",
+            Some(json!({ "codes": ["sessions:read"] })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _) = tokens_call(
+            addr,
+            Method::PATCH,
+            &format!("/{renamed_id}"),
+            "boot",
+            Some(json!({ "label": "Another name" })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _) = tokens_call(
+            addr,
+            Method::POST,
+            &format!("/{renewed_id}/renew"),
+            "boot",
+            Some(json!({ "expires_in_days": 1 })),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (status, _) = call(addr, &Method::DELETE, "/api/v1/me", Some(&ending), None).await;
+        assert_eq!(status, 200);
+
+        for (stream, what) in streams.into_iter().zip(["regranted", "renewed", "ended"]) {
+            let (events, ended, took) = stream.await.unwrap();
+            assert!(events >= 1, "{what}: no snapshot");
+            assert!(ended && took < Duration::from_secs(10), "{what}: {took:?}");
+        }
+        // a new name is no reason to end a stream
+        assert!(!kept.await.unwrap());
+        // the regranted key comes back with what it holds now
+        let (events, _) = stream_of(addr, &regranted, Duration::from_millis(300)).await;
+        assert_eq!(events[0].0, "snapshot");
+        let (status, _) = call(addr, &Method::GET, "/api/v1/tokens", Some(&regranted), None).await;
+        assert_eq!(status, 403);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

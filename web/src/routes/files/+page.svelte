@@ -207,8 +207,12 @@
 					<div class="mt-auto flex items-center gap-1 border-t px-1.5 py-1">
 						{#if confirming === a.id}
 							<span class="px-1 text-xs">Delete it for good?</span>
-							<Button variant="destructive" size="xs" class="ml-auto" onclick={() => remove(a)}
-								>Delete</Button
+							<Button
+								variant="destructive"
+								size="xs"
+								class="ml-auto"
+								needs="attachments:write"
+								onclick={() => remove(a)}>Delete</Button
 							>
 							<Button variant="ghost" size="xs" onclick={() => (confirming = null)}>Keep</Button>
 						{:else}
@@ -219,6 +223,7 @@
 								title={a.pinned
 									? 'Let the hub drop it when its time comes'
 									: 'Keep it past its time and the quota'}
+								needs="attachments:write"
 								onclick={() => act(() => pinAttachment(a.id, !a.pinned))}
 							>
 								{#if a.pinned}<PinOffIcon /> Unkeep{:else}<PinIcon /> Keep{/if}
@@ -232,6 +237,7 @@
 								class="ml-auto text-critical"
 								aria-label="Delete {a.name}"
 								title="Delete"
+								needs="attachments:write"
 								onclick={() => (confirming = a.id)}
 							>
 								<Trash2Icon />

@@ -17,6 +17,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { needs } from '#lib/access.svelte.js';
 	import { newNoteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
@@ -97,7 +98,13 @@
 				aria-label="Search notes"
 				class="max-w-md"
 			/>
-			<Button variant="outline" size="sm" class="ml-auto" onclick={() => newProject()}>
+			<Button
+				variant="outline"
+				size="sm"
+				class="ml-auto"
+				needs="projects:manage"
+				onclick={() => newProject()}
+			>
 				<PlusIcon /> New project
 			</Button>
 		</div>
@@ -178,19 +185,21 @@
 							{/snippet}
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item onSelect={() => newProject(w.name)}>Project</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={() => newProject(w.name)} {...needs('projects:manage')}
+								>Project</DropdownMenu.Item
+							>
 							<DropdownMenu.Separator />
-							<DropdownMenu.Item>
+							<DropdownMenu.Item {...needs('notes:write')}>
 								{#snippet child({ props })}
 									<a href={newNoteHref(w.name, 'issue')} {...props}>Issue</a>
 								{/snippet}
 							</DropdownMenu.Item>
-							<DropdownMenu.Item>
+							<DropdownMenu.Item {...needs('notes:write')}>
 								{#snippet child({ props })}
 									<a href={newNoteHref(w.name, 'memory')} {...props}>Memory</a>
 								{/snippet}
 							</DropdownMenu.Item>
-							<DropdownMenu.Item>
+							<DropdownMenu.Item {...needs('notes:write')}>
 								{#snippet child({ props })}
 									<a href={newNoteHref(w.name, 'doc')} {...props}>Document</a>
 								{/snippet}

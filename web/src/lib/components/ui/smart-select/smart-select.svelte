@@ -6,6 +6,8 @@
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
+	import { needs as offWithout } from '#lib/access.svelte.js';
+	import type { Permission } from '#lib/api/types.js';
 	import { cn } from '#lib/utils.js';
 	import { matches, type Choice } from './choice.js';
 
@@ -22,6 +24,7 @@
 		empty = 'Nothing matches.',
 		custom,
 		disabled = false,
+		needs,
 		class: className,
 		onchange
 	}: {
@@ -40,6 +43,9 @@
 		/** A row for a typed value that is not listed; null for none. */
 		custom?: (query: string) => Choice | null;
 		disabled?: boolean;
+		/** The permission a pick needs: a token without it gets the select
+		 * switched off, with why as its tooltip (`lib/access.svelte.ts`). */
+		needs?: Permission;
 		/** Classes of the trigger. */
 		class?: string;
 		/** Called after a pick changed the value. */
@@ -131,6 +137,7 @@
 			'flex h-8 w-full min-w-0 items-center justify-between gap-1 rounded-lg border border-input bg-transparent px-2 text-left text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30',
 			className
 		)}
+		{...needs ? offWithout(needs) : {}}
 	>
 		<span class={cn('truncate', !picked && !value && 'text-muted-foreground')}>
 			{picked?.label ?? (value || placeholder)}

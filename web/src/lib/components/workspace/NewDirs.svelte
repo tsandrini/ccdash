@@ -50,18 +50,30 @@
 			</span>
 		</div>
 		{#if d.state !== 'ignored' && d.state !== 'unsyncable'}
-			<Button size="xs" disabled={busy !== null} onclick={() => act(d, 'include')}
+			<Button
+				size="xs"
+				disabled={busy !== null}
+				needs="workspace:manage"
+				onclick={() => act(d, 'include')}
 				>{d.state === 'removed' ? 'Bring it back' : 'Include'}</Button
 			>
 		{/if}
 		{#if d.state === 'waiting'}
-			<Button variant="ghost" size="xs" disabled={busy !== null} onclick={() => act(d, 'ignore')}
-				>Ignore</Button
+			<Button
+				variant="ghost"
+				size="xs"
+				disabled={busy !== null}
+				needs="workspace:manage"
+				onclick={() => act(d, 'ignore')}>Ignore</Button
 			>
 		{/if}
 		{#if d.state === 'ignored'}
-			<Button variant="outline" size="xs" disabled={busy !== null} onclick={() => act(d, 'include')}
-				>Include after all</Button
+			<Button
+				variant="outline"
+				size="xs"
+				disabled={busy !== null}
+				needs="workspace:manage"
+				onclick={() => act(d, 'include')}>Include after all</Button
 			>
 		{/if}
 	</li>

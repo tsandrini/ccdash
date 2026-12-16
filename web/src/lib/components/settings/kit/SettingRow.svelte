@@ -23,6 +23,7 @@
 		resetTitle,
 		origin,
 		error = '',
+		locked,
 		id,
 		name,
 		note,
@@ -46,6 +47,10 @@
 		origin?: { text: string; own: boolean; title: string };
 		/** Why the last change was not taken. */
 		error?: string;
+		/** Why this token cannot change the setting (a missing permission):
+		 * the tooltip over its control, and Reset is off. The control itself
+		 * is switched off by whoever draws it. */
+		locked?: string;
 		/** Names the row for tests and for a link to it (`#<id>`). */
 		id?: string;
 		/** The setting's identifier, shown beside its name: its key in the
@@ -96,13 +101,17 @@
 					data-own={origin.own}>{origin.text}</span
 				>
 			{/if}
-			{#if changed && onreset}<ResetLink {onreset} title={resetTitle} />{/if}
+			{#if changed && onreset}<ResetLink {onreset} title={resetTitle} {locked} />{/if}
 		</div>
 		{#if help}<p class="mt-0.5 text-sm text-muted-foreground">{help}</p>{/if}
 		{#if note}<div class="mt-1 text-xs text-muted-foreground">{@render note()}</div>{/if}
 		{#if error}<p class="mt-1 text-xs text-destructive" role="alert">{error}</p>{/if}
 	</div>
-	<div class={cn('min-w-0', wide ? 'w-full' : small ? 'shrink-0' : 'sm:max-w-[55%] sm:shrink-0')}>
+	<div
+		class={cn('min-w-0', wide ? 'w-full' : small ? 'shrink-0' : 'sm:max-w-[55%] sm:shrink-0')}
+		title={locked}
+		data-denied={locked === undefined ? undefined : ''}
+	>
 		{@render children()}
 	</div>
 </div>

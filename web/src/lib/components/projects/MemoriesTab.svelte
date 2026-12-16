@@ -78,6 +78,7 @@
 									variant="ghost"
 									size="xs"
 									disabled={busy === c.slug}
+									needs="notes:write"
 									onclick={() => verify(c)}
 									title="It is still true">Verify</Button
 								>
@@ -85,6 +86,7 @@
 									variant="ghost"
 									size="xs"
 									disabled={busy === c.slug}
+									needs="notes:write"
 									onclick={() => archive(c)}>Archive</Button
 								>
 							</span>

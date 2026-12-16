@@ -46,9 +46,15 @@
 							{h.held.tracked} tracked · {fmtStamp(h.held.at)}
 						</span>
 					</div>
-					<Button size="xs" disabled={busy} onclick={() => act(h, 'apply')}>Apply</Button>
-					<Button variant="outline" size="xs" disabled={busy} onclick={() => (dropping = h)}
-						>Drop</Button
+					<Button size="xs" disabled={busy} needs="workspace:manage" onclick={() => act(h, 'apply')}
+						>Apply</Button
+					>
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={busy}
+						needs="workspace:manage"
+						onclick={() => (dropping = h)}>Drop</Button
 					>
 				</li>
 			{/each}
@@ -79,6 +85,7 @@
 			<Button
 				variant="destructive"
 				disabled={busy}
+				needs="workspace:manage"
 				onclick={() => dropping && act(dropping, 'drop')}>Drop</Button
 			>
 		</Dialog.Footer>

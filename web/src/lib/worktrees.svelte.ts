@@ -2,6 +2,7 @@
 // Worktrees area, a session's header, the cards in its chat and the side
 // pane read the same list, loaded again when a machine reports a change.
 
+import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
 import { fetchWorkspace, fetchWorktrees, type WorkspaceView } from './api/index';
 import type { HostWorktrees } from './api/types';
@@ -48,7 +49,8 @@ export const worktrees = new Worktrees();
 export function useWorktrees(): Worktrees {
 	$effect(() => {
 		const n = live.worktrees.n;
-		if (live.ready) worktrees.refresh(n);
+		// NOTE: read on a session's page too: nothing for a token without worktrees
+		if (live.ready && access.can('worktrees:read')) worktrees.refresh(n);
 	});
 	return worktrees;
 }
@@ -77,7 +79,9 @@ export function useSyncView(): { readonly view: WorkspaceView | null } {
 			if (e instanceof Unauthorized) live.needToken = true;
 		}
 	};
-	const on = $derived(live.ready && Boolean(live.hub?.features.worktree_sync));
+	const on = $derived(
+		live.ready && Boolean(live.hub?.features.worktree_sync) && access.can('workspace:read')
+	);
 	$effect(() => {
 		void live.worktrees.n;
 		if (on) load();
