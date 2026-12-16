@@ -114,7 +114,7 @@ panel-live *args: _node-modules
   cd web
   exec npm run dev -- "$@"
 
-# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES]
+# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES] [--do STEP]… [--scene FILE[/SCENE]]…, scenes
 [positional-arguments]
 rig *args: _node-modules
   @scripts/rig.sh "$@"

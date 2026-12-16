@@ -453,11 +453,14 @@ from a real hub.
 `web/scripts/viewports.mjs` opens the main pages of a running demo at the
 sizes the panel is used at (two phones, a phone on its side, a tablet, a
 laptop, a 4K desktop at 150 %), writes a screenshot of each and fails
-when a page is wider than its screen, a button runs off the edge, the
-composer's buttons take more than one row, the chat keeps under 40 % of a
-session page, or a page throws. Run it after any change to the layout,
-the composer or the sizes, and look at the phone screenshots: the checks
-catch what overflows, not what merely looks crowded.
+when a page is wider than its screen or scrolls sideways, a button runs
+off the edge, the composer's buttons take more than one row, the chat
+keeps under 40 % of a session page, or a page throws. What is open over
+a page (a dialog, a menu) is checked the same way: its box within the
+screen, nothing in it scrolling sideways or cut off; taller than the
+screen is fine where its middle scrolls. Run it after any change to the
+layout, the composer or the sizes, and look at the phone screenshots:
+the checks catch what overflows, not what merely looks crowded.
 
 ```sh
 just rig up                                # the demo's data and the built panel: §5
@@ -467,10 +470,12 @@ just rig shot /projects /settings/devices  # these pages instead of the main one
 just rig shot --full /settings/composer    # the whole page, however far it scrolls
 just rig shot --as read-only /sessions     # as a key of that preset sees it (`-as-read-only` in the file's name)
 just rig shot --as sessions:read /         # or of those permissions, commas between
+just rig shot --scene devices              # what opens on a click: the kept scenes of an area (§5)
 ```
 
 Without the rig, on a demo already running (`cargo run -- demo`, after
-`npm run build`):
+`npm run build`); pages only, since [steps and scenes](#what-opens-on-a-click-steps-and-scenes)
+click and so run on the rig alone:
 
 ```sh
 export PLAYWRIGHT_CORE=$(nix build nixpkgs#playwright-driver --no-link --print-out-paths)
@@ -515,6 +520,7 @@ just rig status                  # the address, the processes, the logs
 just rig emit                    # the scenarios there are
 just rig emit start              # play one: a session starts and works
 just rig shot /sessions          # screenshots at the standard viewports → target/rig/shots
+just rig shot --scene devices    # the same of what opens on a click: an area's kept scenes
 just rig restart                 # after a change to the Rust code
 just rig down
 ```
@@ -588,6 +594,9 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
   while a key that may not reply types into a session's composer. Each
   page's line counts the controls that are off for the key, by
   permission: run it as `read-only` after adding a control that writes.
+  With `--do` and `--scene` it clicks before the picture:
+  [steps and scenes](#what-opens-on-a-click-steps-and-scenes), below.
+- **`just rig scenes`** lists the kept scenes.
 - **`just rig where`** prints the running rig's address and token, a
   line each: what `just panel-live` reads.
 
@@ -595,3 +604,118 @@ A rig on a backup shows real sessions and notes on loopback with a
 well-known token: keep it on this machine, and `just rig down` when done.
 Its machines are the real ones' records: by the code, Wake on one of
 them sends real wake-on-LAN packets to that machine.
+
+### What opens on a click: steps and scenes
+
+A dialog, a menu or a sheet is not on the page a route opens, so the
+sweep alone never sees it. `just rig shot` takes steps before its
+picture: a click, a field filled, a key pressed, a check that something
+is there. Given on the command line they are a one-off (the first line
+below opens New key and takes its picture; the second takes two, the
+dialog and the page after Escape); kept in a file they are a scene, run
+by its name.
+
+```sh
+just rig shot /settings/devices --only phone --do 'click data-testid=key-new'   # New key, opened
+just rig shot /settings/devices --do 'click data-testid=key-new' --do 'shot open' --do 'press Escape' --do 'gone role=dialog'
+just rig scenes                                 # the kept scenes
+just rig shot --scene devices                   # every scene of web/scenes/devices.scenes
+just rig shot --scene devices/new-key --only phone --full
+```
+
+A step is a line: its word, then a selector as
+[Playwright](https://playwright.dev/docs/other-locators) reads it
+(`data-testid=key-new`, `role=button[name="New key"]`, `text=Done`, CSS;
+`>>` between a part and what is looked for inside it).
+
+| Step               | What it does                                                                |
+| ------------------ | --------------------------------------------------------------------------- |
+| `click SEL`        | clicks it                                                                   |
+| `fill SEL "text"`  | types the text into the field, in the place of what it held                 |
+| `press KEY`        | presses a key where the focus is: `Escape`, `Enter`, `Control+K`            |
+| `hover SEL`        | moves the pointer over it (a tooltip)                                       |
+| `wait SEL`         | waits for it, up to 15 s: for what a slow answer brings                     |
+| `see SEL ["text"]` | the check: it is there, with the text in it; brought into the next picture  |
+| `gone SEL`         | the other check: it is not there, or no longer (a dialog that should close) |
+| `shot NAME`        | a picture here, with every check of the sweep                               |
+
+- A text is in double quotes as JSON writes them, after a space. `see`
+  finds it by its letters, capitals as written, with whatever white space
+  the page has between the words.
+- A step acts on what is shown: `click`, `fill` and `hover` want their
+  selector to show one thing and say how many it shows otherwise
+  (`>> nth=0` picks one). Each has 4 s for it.
+- A step that cannot be done ends its sequence: the line names the
+  viewport, the scene, the step and why (`nothing matches it`, `it is
+there, but says "…"`, `it is switched off: <the reason>`), the page as it
+  was is kept as `…-<n>-failed.png`, and the sweep goes on with the next
+  scene and exits 1.
+- Every picture gets the sweep's checks, of the page and of what is open
+  over it, and with steps also: no error on the console, no request the
+  hub refuses (403). A sequence that does not end in a `shot` gets one of
+  its end. `--full` with a dialog open makes the window taller by what
+  the dialog's own middle scrolls (a dialog with a height of its own, as
+  on a wide screen, shows no more that way and is taken as it is).
+- The files are `<viewport>-<file>-<scene>-<n>-<name>.png` for a scene
+  and `<viewport>-<route>-<n>-<name>.png` for `--do`, in
+  `target/rig/shots`: look at them. A scene that runs is not yet a scene
+  that shows the right thing.
+
+**Scenes** are in `web/scenes/<area>.scenes`: a line a statement, `#` for
+a comment, the same step lines as `--do`. They are plain text beside the
+panel they click through, where the panel's tests read every one of them
+(`tests/scenes.test.ts`, also in the sandbox of `just verify`): a file
+that no longer reads fails `just web`, not the next person's sweep.
+
+```text
+# Settings › Devices: the dialogs that make, change, renew and revoke a token
+as owner
+viewports phone,laptop
+
+# Renew: a key that has ended works again.
+scene renew /settings/devices
+  key "Old script" read-only ended 2d
+  click [data-testid=device]:has-text("Old script") >> data-testid=device-renew
+  see data-testid=token-renew "Renew Old script?"
+  shot open
+  click data-testid=renew-save
+  gone data-testid=token-renew
+  see [data-testid=device]:has-text("Old script") >> data-testid=device-status "works"
+  shot renewed
+```
+
+- The first comment line says what the file is about (`just rig scenes`
+  prints it). `as PRESET|CODES` is the key the panel is signed in with,
+  for the file or, inside a scene, for that scene; without one it is the
+  rig's own token. `viewports` names the sizes the file's scenes are for;
+  `--only` on the command line goes before it, `--as` before `as`.
+- `scene NAME ROUTE` starts a scene; its rows come first, then its steps.
+- A **row** is a token the scene wants in the list before the page
+  opens, made through the rig's API: `key LABEL PRESET|CODES [<N>d]` (a
+  key, living N days: `3d` is one in its last week), `key … ended <N>d` (a
+  key whose end was N days ago, 1 to 6: made, then its end moved back in
+  the rig's database, since the hub makes no key that has ended) and
+  `link LABEL PRESET|CODES` (a pairing link nobody opened). A token that
+  holds more than the caller is a row with more than the scene's `as`.
+- Every scene has a browser context, a key and rows of its own at every
+  viewport, so scenes do not see each other's rows, and the tokens it
+  made (its key, its rows, what its page made) are revoked when it ends:
+  the list is as it was. Whatever else a scene writes (a setting, a note)
+  stays until `just rig restart`: say so in the scene's comment.
+
+Steps click, so they run on this checkout's rig and nowhere else: `just
+rig shot` takes no address, the script behind it asks the rig's own
+files for one (`--rig`), refuses steps and scenes without it and refuses
+an address with it, and a page with steps that asks for anything outside
+the rig is stopped and reported. With no rig up it says so and starts
+nothing.
+
+**When to add a scene.** A feature that opens on a click gets one: a
+dialog, a menu, a sheet, a popover. A picture of it opened in the state
+it starts in, one of each state its controls lead to (filled, warned,
+saved, cancelled), `see` for the words that matter and `gone` where it
+must close, at the widths it is used at (a phone and a laptop unless it
+is for one of them). Give what a scene clicks a `data-testid` rather
+than its wording, and check totals that follow the catalogue (`28
+permissions`) loosely, so that a new permission does not fail a scene. A
+page a route opens needs no scene: the sweep takes it.

@@ -1,0 +1,157 @@
+# Settings › Devices: the dialogs that make, change, renew and revoke a token
+as owner
+viewports phone,laptop
+
+# New key: read-only to start with, a box ticked makes it a set of its own,
+# the secret is shown once and only Done closes it.
+scene new-key /settings/devices
+	click data-testid=key-new
+	see data-testid=token-new "New key"
+	see data-testid=grant-field >> input[value="read-only"]:checked
+	see data-testid=grant-count "picked"
+	shot open
+	click [data-code="sessions:stop"]
+	see [data-code="sessions:stop"][aria-checked="true"]
+	see data-testid=grant-field >> input[value="own"]:checked
+	shot ticked
+	fill data-testid=token-label "CI script"
+	click data-testid=token-make
+	see data-testid=token-new "The new key"
+	see data-testid=key-secret "ccd_"
+	press Escape
+	see data-testid=key-secret
+	shot made
+	click data-testid=token-done
+	gone data-testid=token-new
+	see [data-testid=device]:has-text("CI script") >> data-testid=device-grant "permissions"
+	shot done
+
+# New link: an owner's to start with; made, the QR code and the link.
+scene new-link /settings/devices
+	click data-testid=link-new
+	see data-testid=token-new "New link"
+	see data-testid=grant-field >> input[value="owner"]:checked
+	shot open
+	fill data-testid=token-label "Tablet"
+	click data-testid=token-make
+	see data-testid=token-new "The new link"
+	see img[alt="QR code of the link below"]
+	see data-testid=pair-link "#token="
+	shot made
+	click data-testid=token-done
+	gone data-testid=token-new
+	see [data-testid=device]:has-text("Tablet") >> data-testid=device-status "link not opened"
+	shot done
+
+# A row's grant: a click lists what the token may do, to read.
+scene grant-list /settings/devices
+	key "Wall display" read-only 30d
+	click [data-testid=device]:has-text("Wall display") >> data-testid=device-grant
+	see data-testid=token-grant-list "What Wall display may do"
+	see data-testid=token-grant-list "The preset Read-only"
+	see data-testid=grant-list "sessions"
+	shot open
+	fill [aria-label="Search these permissions"] "notes"
+	see data-testid=grant-list "notes"
+	gone data-testid=grant-list >> text=sessions:read
+	shot search
+	click role=button[name="Close"] >> nth=0
+	gone data-testid=token-grant-list
+
+# Change what a key may do: the marks of what is not saved yet, then saved.
+scene regrant /settings/devices
+	key "Nightly backup" read-only 30d
+	click [data-testid=device]:has-text("Nightly backup") >> data-testid=device-regrant
+	see data-testid=token-grant "What Nightly backup may do"
+	see data-testid=grant-field >> input[value="read-only"]:checked
+	shot open
+	click [data-code="sessions:stop"]
+	click [data-code="sessions:read"]
+	see data-testid=token-grant "Not saved yet"
+	see data-testid=grant-count >> xpath=.. >> data-testid=grant-diff "+1"
+	see data-testid=grant-count >> xpath=.. >> data-testid=grant-diff "−1"
+	shot changed
+	click data-testid=grant-save
+	gone data-testid=token-grant
+	see [data-testid=device]:has-text("Nightly backup") >> data-testid=device-grant "permissions"
+	shot saved
+
+# The same on the token this panel itself uses: the warning, and not saved.
+scene regrant-own /settings/devices
+	click [data-testid=device]:has-text("this key") >> data-testid=device-regrant
+	see data-testid=token-grant "The token this key itself uses"
+	shot open
+	click [data-code="projects:manage"]
+	see data-testid=grant-own-warning "This lowers what this key itself may do, by 1 permission"
+	see data-testid=grant-save "Lower it and save"
+	shot warned
+	click data-testid=token-grant >> role=button[name="Cancel"]
+	gone data-testid=token-grant
+	see [data-testid=device]:has-text("this key") >> data-testid=device-grant "owner"
+
+# Renew: a key that has ended works again; one in its last week says so.
+scene renew /settings/devices
+	key "Old script" read-only ended 2d
+	key "Weekly report" read-only 3d
+	see [data-testid=device]:has-text("Old script") >> data-testid=device-status "ended"
+	see [data-testid=device]:has-text("Weekly report") >> data-testid=device-status "ends in 3 days"
+	shot rows
+	click [data-testid=device]:has-text("Old script") >> data-testid=device-renew
+	see data-testid=token-renew "Renew Old script?"
+	see data-testid=token-renew "It has ended and works again once renewed"
+	shot open
+	click data-testid=renew-save
+	gone data-testid=token-renew
+	see [data-testid=device]:has-text("Old script") >> data-testid=device-status "works"
+	shot renewed
+
+# Revoke: the question, for a link nobody opened and for a key that has ended; cancelled.
+scene revoke /settings/devices
+	link "Tablet" owner
+	key "Old script" read-only ended 2d
+	click [data-testid=device]:has-text("Tablet") >> data-testid=device-revoke
+	see role=dialog "Revoke Tablet?"
+	shot question
+	click role=dialog >> role=button[name="Cancel"]
+	gone role=dialog
+	click [data-testid=device]:has-text("Old script") >> data-testid=device-revoke
+	see role=dialog "The key has ended already"
+	shot ended
+	click role=dialog >> role=button[name="Cancel"]
+	gone role=dialog
+	see [data-testid=device]:has-text("Tablet")
+	see [data-testid=device]:has-text("Old script")
+
+# The picker: the cards per resource, and a search that Escape empties.
+scene picker /settings/devices
+	click data-testid=key-new
+	click role=tab[name="Grouped"]
+	see role=tab[name="Grouped"][selected]
+	see data-testid=grant-groups
+	shot grouped
+	fill [aria-label="Search the permissions"] "shell"
+	see data-testid=grant-picker >> role=status "2 found"
+	shot search
+	press Escape
+	see [aria-label="Search the permissions"]:placeholder-shown
+	see data-testid=token-new
+	shot emptied
+	click role=tab[name="Tree"]
+	fill [aria-label="Search the permissions"] "shell"
+	see data-testid=grant-tree "shells"
+	gone data-testid=grant-tree >> text=sessions
+	shot tree-search
+
+# As a key that holds three permissions: it hands out only those, and
+# changes no token that holds more.
+scene limited /settings/devices
+	as devices:manage,devices:read,sessions:read
+	key "Deploy script" owner
+	see [data-testid=device]:has-text("Deploy script") >> [data-testid=device-regrant][data-off]:disabled
+	see [data-testid=device]:has-text("Deploy script") >> [data-testid=device-revoke][data-off]:disabled
+	shot rows
+	click data-testid=key-new
+	see data-testid=grant-preset-off >> nth=0 "This key may not grant this: missing"
+	see data-testid=grant-field >> input[value="own"]:checked
+	see data-testid=grant-closed "This key holds 3 of the"
+	shot open

@@ -7,6 +7,9 @@
 #   rig.sh where                       the running rig's address and token, a line each (`just panel-live`)
 #   rig.sh emit [SCENARIO [SESSION]]   play recorded hook payloads into it
 #   rig.sh shot [ROUTE…] [--only VIEWPORTS] [--full] [--as PRESET|CODES] [--out DIR]   screenshots at the standard viewports
+#   rig.sh shot ROUTE --do STEP [--do STEP]…   with steps before the picture: 'click data-testid=key-new'
+#   rig.sh shot --scene FILE[/SCENE]…          the kept scenes of web/scenes (rows, steps, pictures)
+#   rig.sh scenes                              lists them
 #
 # Environment:
 #   CCDASH_RIG_SLOT        the number of a rig about to start: its port is 7850 + slot.
@@ -445,6 +448,7 @@ playwright() {
 	export PLAYWRIGHT_CORE=${paths%%$'\n'*} PLAYWRIGHT_BROWSERS_PATH=${paths##*$'\n'}
 }
 
+# NOTE: no address goes to the script: with --rig it asks `where`, so steps click on this rig and nothing else
 shot() {
 	local args=() out=$dir/shots
 	slot_of
@@ -470,16 +474,25 @@ shot() {
 			args+=(--as "$2")
 			shift 2
 			;;
+		--do)
+			[ $# -ge 2 ] || die "--do takes a step: 'click data-testid=key-new' (docs/development.md §5 has them)"
+			args+=(--do "$2")
+			shift 2
+			;;
+		--scene)
+			[ $# -ge 2 ] || die "--scene takes a file of web/scenes, or one of its scenes (devices/new-key): just rig scenes lists them"
+			args+=(--scene "$2")
+			shift 2
+			;;
 		/*)
 			args+=(--route "$1")
 			shift
 			;;
-		*) die "shot takes routes (/projects), --only VIEWPORTS, --full, --as PRESET|CODES and --out DIR, not '$1'" ;;
+		*) die "shot takes routes (/projects), --do STEP, --scene FILE[/SCENE], --only VIEWPORTS, --full, --as PRESET|CODES and --out DIR, not '$1'" ;;
 		esac
 	done
 	playwright
-	node "$root/web/scripts/viewports.mjs" --base "$url" --token "$(cat "$dir/token")" \
-		--out "$out" "${args[@]}"
+	node "$root/web/scripts/viewports.mjs" --rig "$dir" --out "$out" "${args[@]}"
 }
 
 cmd=${1:-}
@@ -499,5 +512,6 @@ status) status ;;
 where) where ;;
 emit) emit "$@" ;;
 shot) shot "$@" ;;
-*) die "up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO [SESSION]] or shot [ROUTE…]" ;;
+scenes) node "$root/web/scripts/viewports.mjs" --scenes ;;
+*) die "up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO [SESSION]], shot [ROUTE…] [--do STEP]… [--scene FILE[/SCENE]]… or scenes" ;;
 esac
