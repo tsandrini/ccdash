@@ -1,13 +1,16 @@
 <script lang="ts">
-	// What a token of Settings › Devices may do, to read: opened from the
-	// grant on its row. Changing it is the row's "Change what it may do".
+	// What a token of Settings › Devices may do and sees, to read: opened
+	// from the grant on its row. Changing it is the row's "Change what it
+	// may do".
 	import { untrack } from 'svelte';
 	import type { Token } from '#lib/api/index.js';
 	import SheetDialog from '#lib/components/app/SheetDialog.svelte';
 	import PermissionList from '#lib/components/permissions/PermissionList.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { plural } from '#lib/format.js';
+	import { access } from '#lib/access.svelte.js';
 	import { PERMISSIONS, PRESETS } from '#lib/permissions.js';
+	import { seesTitle } from '#lib/permissions/sight.js';
 
 	let {
 		token,
@@ -35,6 +38,7 @@
 <SheetDialog
 	title="What {shown?.label ?? 'it'} may do"
 	data-testid="token-grant-list"
+	tall
 	bind:open={
 		() => token !== null,
 		(open) => {
@@ -49,6 +53,7 @@
 		{:else}
 			A set of its own: {plural(permissions.length, 'permission')}, as picked.
 		{/if}
+		{#if shown}<span data-testid="grant-list-sees">{seesTitle(shown, access.who)}.</span>{/if}
 	{/snippet}
 
 	<PermissionList {permissions} emptyText="It holds no permission." />

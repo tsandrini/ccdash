@@ -84,33 +84,33 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     }
     let token = Arc::new(http::load_token(&cfg)?);
     let public_url = cfg.public_url();
-    let push = cfg
+    let push_keys = cfg
         .push
         .enabled
-        .then(|| {
-            push::Keys::load_or_create(&cfg.push_key_file())
-                .map(|keys| push::Push::new(keys, store.clone(), &cfg.push, &public_url))
-        })
+        .then(|| push::Keys::load_or_create(&cfg.push_key_file()))
         .transpose()
         .context("web push")?;
-    let notes = push.as_ref().map(|push| {
-        let web_url = cfg
-            .notify
-            .web_url
-            .clone()
-            .unwrap_or_else(|| public_url.clone());
-        let (tx, rx) = watch::channel(Vec::new());
-        // NOTE: what notifies and after how long are shared settings: the core sets both
-        // from them at its start and whenever one changes
-        let delays = Delays::new(cfg.notify.delay_secs, cfg.notify.focused_delay_secs);
-        info!("web push on, linking to {web_url}");
-        tokio::spawn(notify::run(delays.clone(), rx, push.clone()));
-        Notes {
-            composer: Composer::new(web_url, now_ms()),
-            delays,
-            tx,
+    // NOTE: what notifies and after how long are shared settings: the core sets both
+    // from them at its start and whenever one changes
+    let delays = Delays::new(cfg.notify.delay_secs, cfg.notify.focused_delay_secs);
+    let (notes, due) = match &push_keys {
+        Some(_) => {
+            let web_url = cfg
+                .notify
+                .web_url
+                .clone()
+                .unwrap_or_else(|| public_url.clone());
+            let (tx, rx) = watch::channel(Vec::new());
+            info!("web push on, linking to {web_url}");
+            let notes = Notes {
+                composer: Composer::new(web_url, now_ms()),
+                delays: delays.clone(),
+                tx,
+            };
+            (Some(notes), Some(rx))
         }
-    });
+        None => (None, None),
+    };
     // NOTE: worktrees travel without the workspace too, through the same repositories
     let repos = if cfg.workspace.enable || cfg.worktrees.sync {
         let root = cfg.sync_dir().join("workspace");
@@ -139,6 +139,21 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     );
     if !cfg.unknown.is_empty() {
         hub.send(Cmd::HubUnknownKeys(cfg.unknown.clone())).await?;
+    }
+    // NOTE: after the hub: a notice goes by what each device's token sees, which takes the
+    // hub's private projects and its workspaces
+    let push = push_keys.map(|keys| {
+        push::Push::new(
+            keys,
+            store.clone(),
+            &cfg.push,
+            &public_url,
+            hub.private_changes(),
+            workspaces.clone(),
+        )
+    });
+    if let (Some(push), Some(due)) = (&push, due) {
+        tokio::spawn(notify::run(delays, due, push.clone()));
     }
     let git = repos.map(|repos| crate::workspace::hub::GitState {
         repos,

@@ -3,9 +3,14 @@
 	// with their match counts, the never-travelling names with what they
 	// keep home), the limits, the conflict shape, the per-bundle thresholds;
 	// then Coverage: what every machine's root holds, what travels, what
-	// stays home and why. A draft is previewed by the hub as you type.
+	// stays home and why. A draft is previewed by the hub as you type. A
+	// token held to some workspaces reads its part of the rules and does
+	// not replace them (they are every workspace's): the form is off and
+	// says so; a unit of its own it still includes or ignores.
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import XIcon from '@lucide/svelte/icons/x';
+	import { offBecause } from '#lib/access.js';
+	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchWorkspaceCoverage,
@@ -58,6 +63,10 @@
 		'all'
 	);
 	let acting = $state<string | null>(null);
+	/** Why this token does not save the rules, though it may manage the sync. */
+	const held = $derived(
+		access.held("replace the workspace sync's configuration, which is every workspace's")
+	);
 
 	const bundles = $derived(
 		[
@@ -320,158 +329,174 @@
 			>
 			{#if previewError}<span class="text-xs text-critical">{previewError}</span>{/if}
 		</div>
-		<div class="grid gap-4 sm:grid-cols-2">
-			<div class="flex flex-col gap-1.5 text-xs">
-				<span class="font-medium">Include</span>
-				<span class="text-muted-foreground"
-					>Globs on unit ids (<code class="font-mono">bundle/repo</code>;
-					<code class="font-mono">*</code>
-					spans <code class="font-mono">/</code>); none means every directory.</span
-				>
-				{@render globRows(include, false, 'bundle/*')}
-			</div>
-			<div class="flex flex-col gap-1.5 text-xs">
-				<span class="font-medium">Exclude</span>
-				<span class="text-muted-foreground">Wins over include.</span>
-				{@render globRows(exclude, true, 'bundle/repo or *_bkp')}
-			</div>
-			<div class="flex flex-col gap-1.5 text-xs">
-				<span class="font-medium">Never travels</span>
-				<span class="text-muted-foreground"
-					>Directory names, wherever they appear; what each keeps home is measured every six hours.</span
-				>
-				<ul class="flex flex-col gap-1">
-					{#each always as name, i (i)}
-						{@const k = keepsHome(name)}
-						<li class="flex items-center gap-1.5">
-							<Input
-								bind:value={always[i]}
-								oninput={touched}
-								class="h-7 font-mono text-xs"
-								placeholder="node_modules"
-								aria-label="Never-travelling directory name"
-							/>
-							<span class="w-32 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
-								{#if k}{fmtBytes(k.bytes)} in {plural(
-										k.units,
-										'unit'
-									)}{:else if always[i].trim()}nothing found{/if}
-							</span>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label="Remove"
-								onclick={() => {
-									always.splice(i, 1);
-									touched();
-								}}><XIcon /></Button
-							>
-						</li>
-					{/each}
-				</ul>
-				<Button
-					variant="ghost"
-					size="xs"
-					class="self-start"
-					onclick={() => {
-						always.push('');
-						touched();
-					}}><PlusIcon /> Add</Button
-				>
-			</div>
-			<div class="flex flex-col gap-1.5 text-xs">
-				<span class="font-medium">Travels although ignored</span>
-				<span class="text-muted-foreground"
-					>Gitignored paths carried anyway; a quiescent one moves only while no local process holds
-					it open (state directories under <code class="font-mono">.devenv/state</code> always are).</span
-				>
-				<ul class="flex flex-col gap-1">
-					{#each ignored as entry, i (i)}
-						<li class="flex items-center gap-1.5">
-							<Input
-								bind:value={entry.pattern}
-								oninput={touched}
-								class="h-7 font-mono text-xs"
-								placeholder=".env"
-								aria-label="Ignored path that travels"
-							/>
-							<label class="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-								<Checkbox
-									bind:checked={entry.quiescent}
-									onCheckedChange={touched}
-									aria-label="Quiescent"
+		{#if held}
+			<p class="text-xs text-muted-foreground" data-testid="ws-config-held">
+				{held}. Its part of the rules is shown.
+			</p>
+		{/if}
+		<!-- NOTE: a disabled fieldset switches off every control in it -->
+		<fieldset class="contents" disabled={held !== undefined}>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<div class="flex flex-col gap-1.5 text-xs">
+					<span class="font-medium">Include</span>
+					<span class="text-muted-foreground"
+						>Globs on unit ids (<code class="font-mono">bundle/repo</code>;
+						<code class="font-mono">*</code>
+						spans <code class="font-mono">/</code>); none means every directory.</span
+					>
+					{@render globRows(include, false, 'bundle/*')}
+				</div>
+				<div class="flex flex-col gap-1.5 text-xs">
+					<span class="font-medium">Exclude</span>
+					<span class="text-muted-foreground">Wins over include.</span>
+					{@render globRows(exclude, true, 'bundle/repo or *_bkp')}
+				</div>
+				<div class="flex flex-col gap-1.5 text-xs">
+					<span class="font-medium">Never travels</span>
+					<span class="text-muted-foreground"
+						>Directory names, wherever they appear; what each keeps home is measured every six
+						hours.</span
+					>
+					<ul class="flex flex-col gap-1">
+						{#each always as name, i (i)}
+							{@const k = keepsHome(name)}
+							<li class="flex items-center gap-1.5">
+								<Input
+									bind:value={always[i]}
+									oninput={touched}
+									class="h-7 font-mono text-xs"
+									placeholder="node_modules"
+									aria-label="Never-travelling directory name"
 								/>
-								quiescent
-							</label>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label="Remove"
-								onclick={() => {
-									ignored.splice(i, 1);
-									touched();
-								}}><XIcon /></Button
-							>
-						</li>
-					{/each}
-				</ul>
-				<Button
-					variant="ghost"
-					size="xs"
-					class="self-start"
-					onclick={() => {
-						ignored.push({ pattern: '', quiescent: false });
-						touched();
-					}}><PlusIcon /> Add</Button
-				>
-			</div>
-		</div>
-		<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-			<label class="flex flex-col gap-1 text-xs">
-				<span class="font-medium">Unit depth</span>
-				<Input type="number" min={1} max={6} bind:value={depth} oninput={touched} class="h-8" />
-			</label>
-			<label class="flex flex-col gap-1 text-xs">
-				<span class="font-medium">Skip untracked files above (MB)</span>
-				<Input type="number" min={1} bind:value={maxFile} oninput={touched} class="h-8" />
-			</label>
-			<label class="flex flex-col gap-1 text-xs">
-				<span class="font-medium">Include new directories under (MB)</span>
-				<Input type="number" min={0} bind:value={autoInclude} oninput={touched} class="h-8" />
-			</label>
-			<label class="flex flex-col gap-1 text-xs">
-				<span class="font-medium">Text conflicts</span>
-				<select
-					bind:value={conflicts}
-					onchange={touched}
-					class="h-8 rounded-md border bg-background px-2 text-xs"
-				>
-					<option value="markers">markers in the file</option>
-					<option value="set_aside">keep local, other side on the hub</option>
-				</select>
-			</label>
-		</div>
-		{#if bundles.length}
-			<div class="flex flex-col gap-1 text-xs">
-				<span class="font-medium">Auto-include threshold per bundle (MB, empty = default)</span>
-				<div class="flex flex-wrap gap-2">
-					{#each bundles as b (b)}
-						<label class="flex items-center gap-1">
-							<span class="font-mono">{b}</span>
-							<Input
-								bind:value={perBundle[b]}
-								oninput={touched}
-								class="h-7 w-20 text-xs"
-								placeholder={String(autoInclude)}
-							/>
-						</label>
-					{/each}
+								<span
+									class="w-32 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums"
+								>
+									{#if k}{fmtBytes(k.bytes)} in {plural(
+											k.units,
+											'unit'
+										)}{:else if always[i].trim()}nothing found{/if}
+								</span>
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									aria-label="Remove"
+									onclick={() => {
+										always.splice(i, 1);
+										touched();
+									}}><XIcon /></Button
+								>
+							</li>
+						{/each}
+					</ul>
+					<Button
+						variant="ghost"
+						size="xs"
+						class="self-start"
+						onclick={() => {
+							always.push('');
+							touched();
+						}}><PlusIcon /> Add</Button
+					>
+				</div>
+				<div class="flex flex-col gap-1.5 text-xs">
+					<span class="font-medium">Travels although ignored</span>
+					<span class="text-muted-foreground"
+						>Gitignored paths carried anyway; a quiescent one moves only while no local process
+						holds it open (state directories under <code class="font-mono">.devenv/state</code> always
+						are).</span
+					>
+					<ul class="flex flex-col gap-1">
+						{#each ignored as entry, i (i)}
+							<li class="flex items-center gap-1.5">
+								<Input
+									bind:value={entry.pattern}
+									oninput={touched}
+									class="h-7 font-mono text-xs"
+									placeholder=".env"
+									aria-label="Ignored path that travels"
+								/>
+								<label class="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+									<Checkbox
+										bind:checked={entry.quiescent}
+										onCheckedChange={touched}
+										aria-label="Quiescent"
+									/>
+									quiescent
+								</label>
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									aria-label="Remove"
+									onclick={() => {
+										ignored.splice(i, 1);
+										touched();
+									}}><XIcon /></Button
+								>
+							</li>
+						{/each}
+					</ul>
+					<Button
+						variant="ghost"
+						size="xs"
+						class="self-start"
+						onclick={() => {
+							ignored.push({ pattern: '', quiescent: false });
+							touched();
+						}}><PlusIcon /> Add</Button
+					>
 				</div>
 			</div>
-		{/if}
+			<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+				<label class="flex flex-col gap-1 text-xs">
+					<span class="font-medium">Unit depth</span>
+					<Input type="number" min={1} max={6} bind:value={depth} oninput={touched} class="h-8" />
+				</label>
+				<label class="flex flex-col gap-1 text-xs">
+					<span class="font-medium">Skip untracked files above (MB)</span>
+					<Input type="number" min={1} bind:value={maxFile} oninput={touched} class="h-8" />
+				</label>
+				<label class="flex flex-col gap-1 text-xs">
+					<span class="font-medium">Include new directories under (MB)</span>
+					<Input type="number" min={0} bind:value={autoInclude} oninput={touched} class="h-8" />
+				</label>
+				<label class="flex flex-col gap-1 text-xs">
+					<span class="font-medium">Text conflicts</span>
+					<select
+						bind:value={conflicts}
+						onchange={touched}
+						class="h-8 rounded-md border bg-background px-2 text-xs"
+					>
+						<option value="markers">markers in the file</option>
+						<option value="set_aside">keep local, other side on the hub</option>
+					</select>
+				</label>
+			</div>
+			{#if bundles.length}
+				<div class="flex flex-col gap-1 text-xs">
+					<span class="font-medium">Auto-include threshold per bundle (MB, empty = default)</span>
+					<div class="flex flex-wrap gap-2">
+						{#each bundles as b (b)}
+							<label class="flex items-center gap-1">
+								<span class="font-mono">{b}</span>
+								<Input
+									bind:value={perBundle[b]}
+									oninput={touched}
+									class="h-7 w-20 text-xs"
+									placeholder={String(autoInclude)}
+								/>
+							</label>
+						{/each}
+					</div>
+				</div>
+			{/if}
+		</fieldset>
 		<div class="flex flex-wrap items-center gap-2">
-			<Button type="submit" size="sm" needs="workspace:manage" disabled={busy || !dirty}
-				>Save</Button
+			<Button
+				type="submit"
+				size="sm"
+				needs="workspace:manage"
+				disabled={busy || !dirty}
+				{...offBecause(held)}>Save</Button
 			>
 			{#if dirty}
 				<Button type="button" variant="ghost" size="sm" disabled={busy} onclick={discard}

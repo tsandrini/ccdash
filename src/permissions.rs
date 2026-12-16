@@ -132,8 +132,8 @@ permissions! {
         "Change the shared settings, also which projects are private";
     PrivateView = "private:view", SENSITIVE,
         "Show private projects on this device";
-    PushManage = "push:manage", ESCALATION,
-        "Get notifications on this device; their buttons answer permission prompts";
+    PushManage = "push:manage", None,
+        "Get notifications on this device: of what it sees, with the buttons its other permissions allow";
 }
 
 impl Permission {
@@ -164,17 +164,21 @@ pub enum Preset {
     Owner,
     /// Every permission that only reads.
     ReadOnly,
+    /// Every permission that only reads, and notifications: it looks, it
+    /// is told, it answers nothing.
+    Observer,
 }
 
 impl Preset {
     /// Every preset, in the order the panel offers them.
-    pub const ALL: [Preset; 2] = [Self::Owner, Self::ReadOnly];
+    pub const ALL: [Preset; 3] = [Self::Owner, Self::Observer, Self::ReadOnly];
 
     /// The name the store and the API use.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Owner => "owner",
             Self::ReadOnly => "read-only",
+            Self::Observer => "observer",
         }
     }
 
@@ -188,6 +192,7 @@ impl Preset {
         match self {
             Self::Owner => true,
             Self::ReadOnly => permission.reads(),
+            Self::Observer => permission.reads() || permission == Permission::PushManage,
         }
     }
 
@@ -209,6 +214,7 @@ impl Preset {
         match self {
             Self::Owner => "Owner",
             Self::ReadOnly => "Read-only",
+            Self::Observer => "Observer",
         }
     }
 
@@ -218,6 +224,9 @@ impl Preset {
             Self::Owner => "Everything, also what is added later",
             Self::ReadOnly => {
                 "Sees what the panel shows and changes nothing; no private projects, no notifications"
+            }
+            Self::Observer => {
+                "Sees what the panel shows and gets notifications; answers no prompt, changes nothing, no private projects"
             }
         }
     }
@@ -374,6 +383,27 @@ mod tests {
         ] {
             assert!(!Preset::ReadOnly.holds(p), "{p}");
         }
+        // an observer is a read-only token that is told: the reads and the notifications,
+        // and nothing a notification's button could do
+        let observer = Preset::Observer.codes();
+        for p in Permission::ALL {
+            assert_eq!(
+                observer.contains(p),
+                p.reads() || *p == Permission::PushManage,
+                "{p}"
+            );
+        }
+        for p in [
+            Permission::SessionsAnswer,
+            Permission::SessionsReply,
+            Permission::SessionsStop,
+            Permission::PrivateView,
+            Permission::DevicesManage,
+        ] {
+            assert!(!Preset::Observer.holds(p), "{p}");
+        }
+        // NOTE: no observer could be trusted with notifications if they came to more
+        assert_eq!(Permission::PushManage.hint(), None);
         for preset in Preset::ALL {
             assert_eq!(Preset::parse(preset.name()), Some(preset));
             assert_eq!(

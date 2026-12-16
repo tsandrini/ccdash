@@ -1667,7 +1667,7 @@ export type Power = { "state": "asleep", since: number, } | { "state": "waking",
  * A set of permissions defined here, so it follows the codes as they are
  * added.
  */
-export type Preset = "owner" | "read-only";
+export type Preset = "owner" | "read-only" | "observer";
 
 /**
  * `POST /api/v1/workspace/config/preview`: what a configuration would
@@ -2198,7 +2198,13 @@ help: string, kind: SettingKind, default: unknown,
 /**
  * Where it can be set.
  */
-scopes: Array<SettingScope>, };
+scopes: Array<SettingScope>, 
+/**
+ * Its value is a list of workspace names: a token limited to some
+ * workspaces reads it without the others, and does not write it (the
+ * panel shows it read-only to such a token).
+ */
+workspaces: boolean, };
 
 /**
  * A setting's value in effect at a scope, for the panel.

@@ -25,6 +25,25 @@ export function whyNot(me: Me | null, code: Permission): string | undefined {
 	return `${whoIs(me)} may not do this: missing ${code}`;
 }
 
+/**
+ * Why a token held to some workspaces is kept from what belongs to the
+ * hub as a whole, in the hub's words for that refusal (a 403 that names
+ * no permission: none is missing).
+ *
+ * @param me - What the hub last said the token is; null until it answered.
+ * @param what - What it would do, as the sentence goes on after "may not".
+ * @returns Nothing for a token that sees every workspace, and until the
+ *   hub has answered (`whyNot` says that).
+ *
+ * @example
+ * whyHeld(acmeKey, 'change a setting that lists workspaces')
+ * // 'This key may not change a setting that lists workspaces: it sees only some workspaces'
+ */
+export function whyHeld(me: Me | null, what: string): string | undefined {
+	if (!me || me.workspaces === null) return undefined;
+	return `${whoIs(me)} may not ${what}: it sees only some workspaces`;
+}
+
 /** What switches a control off, with why as its tooltip. */
 export type Off = {
 	disabled: true;

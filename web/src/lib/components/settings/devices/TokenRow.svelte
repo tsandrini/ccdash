@@ -1,9 +1,10 @@
 <script lang="ts">
 	// A device or a key in the list of Settings › Devices: its name (renamed
-	// in place), its kind, what it may do (a click lists it), whether it
-	// works, and what can be done to it. An action the hub would refuse is
-	// off with the reason: without `devices:manage` all of them, and for
-	// what the token is the ones `whyOff` names.
+	// in place), its kind, what it may do (a click lists it), the
+	// workspaces it is held to, whether it works, and what can be done to
+	// it. An action the hub would refuse is off with the reason: without
+	// `devices:manage` all of them, and for what the token is the ones
+	// `whyOff` names.
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -14,6 +15,7 @@
 	import { fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { grantLabel } from '#lib/permissions.js';
+	import { seesLabel, seesTitle } from '#lib/permissions/sight.js';
 	import {
 		statusLabel,
 		tokenStatus,
@@ -57,6 +59,7 @@
 	let error = $state('');
 
 	const status = $derived(tokenStatus(t, live.now));
+	const sees = $derived(seesLabel(t, onlooker.who));
 	const off = (action: RowAction) => offBecause(whyOff(action, t, onlooker));
 	const tones = {
 		works: 'text-muted-foreground',
@@ -66,8 +69,10 @@
 	};
 
 	/** What holds the token: the browser by its name; for a key the
-	 * program's own word for itself when it is no browser. */
+	 * program's own word for itself when it is no browser; nothing yet for
+	 * a link nobody opened. */
 	const holder = $derived.by(() => {
+		if (status.state === 'unopened') return 'no device yet';
 		const browser = deviceName(t.user_agent);
 		if (t.kind !== 'key' || browser !== 'unknown device') return browser;
 		return t.user_agent?.split(' ')[0] || 'A key';
@@ -166,6 +171,11 @@
 				data-testid="device-grant"
 				onclick={() => onaction('list')}>{grantLabel(t).toLowerCase()}</button
 			>
+			{#if sees}
+				<Badge variant="outline" title={seesTitle(t, onlooker.who)} data-testid="device-sees"
+					>{sees}</Badge
+				>
+			{/if}
 			<Badge
 				variant="outline"
 				class={tones[status.state]}
@@ -185,8 +195,11 @@
 			{#if t.kind === 'key' && t.expires_at}
 				{#if status.state === 'ended'}
 					· ended {fmtDuration(live.now - t.expires_at)} ago; the hub keeps it a week from its end
+				{:else if status.state === 'ending'}
+					<!-- NOTE: the badge counts the days: here the moment, not a second count -->
+					· ends {fmtStamp(t.expires_at)}
 				{:else}
-					· expires in {fmtDuration(t.expires_at - live.now)}
+					· ends in {fmtDuration(t.expires_at - live.now)}
 				{/if}
 			{/if}
 			{#if pushOn}· push on{/if}

@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
 	grantOf,
+	grantWord,
+	isHeld,
 	isRow,
 	parseDo,
 	parseLine,
@@ -56,6 +58,7 @@ test('a step is its word and a selector as Playwright reads it', () => {
 		line: 'press Control+K'
 	});
 	assert.deepEqual(parseLine('shot open-2'), { kind: 'shot', name: 'open-2', line: 'shot open-2' });
+	assert.deepEqual(parseLine('pause'), { kind: 'pause', line: 'pause' });
 });
 
 test('fill ends in its text, see may: in double quotes, as JSON writes them', () => {
@@ -101,6 +104,7 @@ test('a line that is no step says what it should have been', () => {
 	assert.match(refusal('see'), /see takes a selector/);
 	assert.match(refusal('press'), /press takes one key/);
 	assert.match(refusal('press Control K'), /press takes one key/);
+	assert.match(refusal('pause 3'), /pause takes nothing/);
 	assert.match(refusal('shot New Key'), /shot takes a name .* not 'New Key'/);
 	assert.match(refusal('shot ../../etc'), /shot takes a name/);
 	assert.match(refusal('fill data-testid=token-label'), /fill takes a selector and the text/);
@@ -137,8 +141,51 @@ test('a row is a key or a link, with what it is granted and how long it lives', 
 	assert.deepEqual(grantOf('devices:read'), { codes: ['devices:read'] });
 });
 
+test('a grant is held to workspaces after an @', () => {
+	assert.deepEqual(grantOf('observer@acme'), { preset: 'observer', workspaces: ['acme'] });
+	assert.deepEqual(grantOf('devices:manage,devices:read@acme,personal'), {
+		codes: ['devices:manage', 'devices:read'],
+		workspaces: ['acme', 'personal']
+	});
+	// NOTE: without an @ the body names no workspaces: the token sees what its maker sees
+	assert.ok(!('workspaces' in grantOf('owner')));
+	assert.deepEqual([isHeld('owner@acme'), isHeld('owner')], [true, false]);
+	assert.deepEqual([grantWord('owner@acme'), grantWord('read-only')], ['owner', 'read-only']);
+	assert.deepEqual(parseLine('key "Tablet" observer@acme 30d'), {
+		kind: 'key',
+		label: 'Tablet',
+		grant: { preset: 'observer', workspaces: ['acme'] },
+		days: 30,
+		line: 'key "Tablet" observer@acme 30d'
+	});
+	assert.deepEqual(parseLine('link "Work phone" owner@acme,personal'), {
+		kind: 'link',
+		label: 'Work phone',
+		grant: { preset: 'owner', workspaces: ['acme', 'personal'] },
+		line: 'link "Work phone" owner@acme,personal'
+	});
+	for (const wrong of ['owner@', '@acme', 'owner@acme@personal', 'owner@acme,,personal', 'owner@,'])
+		assert.throws(() => grantOf(wrong), Refused, wrong);
+	assert.match(refusal('key ci owner@ 3d'), /'owner@' is no grant: .* \(owner@acme\)/);
+	// a scene's own key, and the file's
+	const file = parseScenes(
+		'as owner@acme\nscene a /a\n\tshot open\nscene b /b\n\tas observer@personal\n\tshot open',
+		'x.scenes'
+	);
+	assert.deepEqual(
+		file.scenes.map((scene) => scene.as),
+		['owner@acme', 'observer@personal']
+	);
+	assert.throws(() => parseScenes('as owner@\nscene a /a\n\tshot open', 'x.scenes'), {
+		message: /^x\.scenes:1: 'owner@' is no grant/
+	});
+});
+
 test('a row the hub would not keep is refused before anything starts', () => {
-	assert.match(refusal('key'), /a row is `key LABEL PRESET\|CODES \[<N>d \| ended <N>d\]`/);
+	assert.match(
+		refusal('key'),
+		/a row is `key LABEL PRESET\|CODES\[@WORKSPACES\] \[<N>d \| ended <N>d\]`/
+	);
 	assert.match(refusal('key "Old script"'), /a row is `key LABEL/);
 	assert.match(refusal('link "Tablet" owner 3d'), /a link lives an hour/);
 	assert.match(refusal('key ci read-only 0d'), /a key's life is a number of days from 1 to 3650/);

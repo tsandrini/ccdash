@@ -42,6 +42,7 @@ use crate::{
     protocol::{
         self, Call, Injection, MIN_COLLECTOR, Reply, TelemetryRecord, ToCollector, VERSION, Who,
     },
+    push::Press,
     settings::{Effective, Scope},
     state::{AgentEntry, Effects, NiriEvent, PREVIEW_LEN, ProcPoll, RanOn, State, StoreMsg},
     store::{self, Store},
@@ -144,10 +145,11 @@ pub enum Cmd {
         answer: Answer,
         reply: oneshot::Sender<Result<Session, String>>,
     },
-    /// A notification button: `action` on the ask with button key `key`.
+    /// A notification button pressed on a device: its action on the ask
+    /// its key was made for, when the device's token may and sees the
+    /// session.
     Button {
-        key: String,
-        action: String,
+        press: Box<Press>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// A collector link came up; `conn` tells its connections apart.
@@ -822,7 +824,8 @@ struct Slot {
 struct Pending {
     host: String,
     session: String,
-    /// Secret in the notification buttons' links.
+    /// The ask's own secret: each device's button key is made from it
+    /// (`push::act_key`), and it never leaves the hub.
     key: String,
     input: Value,
     updates: Vec<Value>,
@@ -1155,11 +1158,15 @@ impl Hub {
         rx.await.context("hub stopped")
     }
 
-    pub async fn button(&self, key: &str, action: &str) -> Result<Result<(), String>> {
+    /// Answers the prompt the pressed button's key was made for. The inner
+    /// error says why not (for the log; the device is told nothing of it):
+    /// no open prompt has that key, the device's token does not see the
+    /// session or lacks the button's permission, or the prompt does not
+    /// take that button.
+    pub async fn button(&self, press: Press) -> Result<Result<(), String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Button {
-            key: key.to_owned(),
-            action: action.to_owned(),
+            press: Box::new(press),
             reply,
         })
         .await?;
@@ -1705,8 +1712,8 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             } => {
                 let _ = reply.send(core.answer_session(&key, &ask, &answer, "web"));
             }
-            Cmd::Button { key, action, reply } => {
-                let _ = reply.send(core.button(&key, &action));
+            Cmd::Button { press, reply } => {
+                let _ = reply.send(core.button(&press));
             }
             Cmd::CollectorOpen {
                 host,
@@ -3021,6 +3028,9 @@ impl Core {
                     seq,
                     opened_at: at,
                     focused: false,
+                    // NOTE: as a request reads a unit for a token held to some workspaces: by
+                    // where the machines keep it
+                    place: self.workspaces.locate_unit(unit),
                     // NOTE: a unit is `<workspace>/<repository>`, the repository a project
                     private: unit
                         .split_once('/')
@@ -3030,7 +3040,7 @@ impl Core {
                         body,
                         session: String::new(),
                         url: format!("{page}/{unit}"),
-                        key: None,
+                        secret: None,
                         buttons: Vec::new(),
                         more: false,
                         urgent: true,
@@ -5596,19 +5606,29 @@ impl Core {
         Ok(())
     }
 
-    fn button(&mut self, key: &str, action: &str) -> Result<(), String> {
+    /// Answers the ask the pressed button's key was made for: one of this
+    /// device's own, checked now against what its token holds and sees.
+    fn button(&mut self, press: &Press) -> Result<(), String> {
         let (id, host, session) = self
             .pending
             .iter()
-            .find(|(_, p)| util::constant_time_eq(p.key.as_bytes(), key.as_bytes()))
+            .find(|(_, p)| press.fits(&p.key))
             .map(|(id, p)| (id.clone(), p.host.clone(), p.session.clone()))
-            .ok_or(GONE)?;
-        let ask = self
-            .states
-            .get(&host)
-            .and_then(|s| s.ask(&session, &id))
-            .ok_or(GONE)?;
-        let answer = Answer::from_button(&ask.kind, action).ok_or("unknown button")?;
+            .ok_or("no open prompt has this key")?;
+        let state = self.states.get(&host).ok_or(GONE)?;
+        let placed = state.session(&session).ok_or(GONE)?;
+        if !press
+            .device
+            .sees(placed.workspace.as_deref(), placed.project.as_deref())
+        {
+            return Err("its token does not see the session".into());
+        }
+        let code = notify::button_code(&press.action).ok_or("unknown button")?;
+        if !press.device.grant.holds(code) {
+            return Err(format!("its token lacks {code}"));
+        }
+        let ask = state.ask(&session, &id).ok_or(GONE)?;
+        let answer = Answer::from_button(&ask.kind, &press.action).ok_or("unknown button")?;
         self.answer(&host, &session, &id, &answer, "notification")
     }
 

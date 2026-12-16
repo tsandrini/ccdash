@@ -4,7 +4,9 @@
 // `noteDraft` on every change (the hub after a short pause), and adopts
 // what the hub says through `remoteDraft` when it did not type meanwhile.
 // A token that may not reply (`sessions:reply`) keeps its text on the
-// device alone: nothing of it is sent.
+// device alone: nothing of it is sent. So does a token held to some
+// workspaces with the start sheet's drafts, which stand in no workspace
+// (the hub has none of them for it: 404).
 
 import { access } from './access.svelte';
 import { Unauthorized } from './api/client';
@@ -17,6 +19,15 @@ export const DRAFT_DEBOUNCE_MS = 800;
 
 /** The draft key of a session's composer. */
 export const sessionDraft = (id: string) => `session:${id}`;
+
+/** Whether a draft is a session's (its composer's, or the prompt it is
+ * resumed with), as against the start sheet's, which is no session's. */
+export const ofSession = (key: string) => /^(session|resume):/.test(key);
+
+/** Whether this token keeps the draft `key` on the hub; else the text
+ * stays on this device. */
+export const onHub = (key: string) =>
+	access.can('sessions:reply') && (ofSession(key) || !access.limited);
 
 /** The machine "Edit in the editor" opens it on: the one Settings names,
  * else the machine this device sits on (`live.here`), else `preferred`
@@ -51,7 +62,7 @@ export function initialDraft(key: string): string {
  * pause (an empty text drops the draft). */
 export function noteDraft(key: string, text: string) {
 	prefs.setDraft(key, text);
-	if (!access.can('sessions:reply')) return;
+	if (!onHub(key)) return;
 	if (text === synced[key] || (text === '' && synced[key] === undefined)) {
 		clearTimeout(timers[key]);
 		delete pending[key];
@@ -68,7 +79,7 @@ export async function flushDraft(key: string): Promise<void> {
 	const text = pending[key];
 	if (text === undefined) return;
 	delete pending[key];
-	if (live.drafts.get(key)?.editing || !access.can('sessions:reply')) return;
+	if (live.drafts.get(key)?.editing || !onHub(key)) return;
 	try {
 		const { draft } = await putDraft(key, text);
 		synced[key] = draft.text;
@@ -85,7 +96,7 @@ export function clearDraft(key: string) {
 	clearTimeout(timers[key]);
 	delete pending[key];
 	prefs.setDraft(key, '');
-	if (synced[key] && access.can('sessions:reply')) {
+	if (synced[key] && onHub(key)) {
 		synced[key] = '';
 		putDraft(key, '')
 			.then(({ draft }) => live.putDraft(draft))

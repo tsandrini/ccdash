@@ -86,20 +86,23 @@ export type Onlooker = {
  * @param onlooker - The caller.
  * @returns Nothing when the hub would do it for a caller that may manage
  *   devices. Otherwise the reason, as the hub would refuse it: a token
- *   that holds more than the caller is out of its reach; an ended key is
- *   only renewed or revoked; only a key is renewed; and the dev server's
- *   key is not ended through the dev server.
+ *   that holds more than the caller, or sees more workspaces than it, is
+ *   out of its reach; an ended key is only renewed or revoked; only a key
+ *   is renewed; and the dev server's key is not ended through the dev
+ *   server.
  *
  * @example
  * whyOff('rename', endedKey, owner) // 'It has ended: renew it first'
  */
 export function whyOff(
 	action: RowAction,
-	token: Pick<Token, 'kind' | 'codes' | 'current' | 'ended'>,
+	token: Pick<Token, 'kind' | 'codes' | 'current' | 'ended' | 'sees_more'>,
 	onlooker: Onlooker
 ): string | undefined {
 	if (token.codes.some((code) => !onlooker.held.has(code)))
 		return `${onlooker.who} may not change a token that holds more than its own`;
+	if (token.sees_more)
+		return `${onlooker.who} may not change a token that sees more workspaces than its own`;
 	if (action === 'renew' && token.kind !== 'key') return 'Only a key is renewed';
 	if (token.ended && (action === 'rename' || action === 'grant'))
 		return 'It has ended: renew it first';

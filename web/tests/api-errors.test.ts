@@ -22,6 +22,25 @@ test('a 403 is shown as what it is, naming the missing permission', () => {
 	);
 });
 
+test("a 403 for what reaches past the token's workspaces names no permission", () => {
+	const error = refusal(
+		403,
+		JSON.stringify({
+			message: 'This key may not hand out every workspace: it sees only some workspaces',
+			required: [],
+			missing: []
+		}),
+		'403 Forbidden'
+	);
+	assert.ok(error instanceof Forbidden);
+	// the hub's sentence is what is shown: nothing is put together from the codes
+	assert.equal(
+		error.message,
+		'This key may not hand out every workspace: it sees only some workspaces'
+	);
+	assert.deepEqual([error.missing, error.required], [[], []]);
+});
+
 test("any other refusal gives the hub's reason, or what a proxy said", () => {
 	const conflict = refusal(409, '{"error":"navi is not connected"}', '409 Conflict');
 	assert.ok(!(conflict instanceof Forbidden));

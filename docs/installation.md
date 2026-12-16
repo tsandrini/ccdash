@@ -216,6 +216,14 @@ workspaces: revoke the tokens that are first, since the older hub shows
 each of them every workspace
 ([security](security.md#43-what-a-limit-is-not)).
 
+Going back to a release from before a notification was its device's own
+(and before the `observer` preset): turn notifications off on, or
+revoke, every device whose token may not answer prompts or is held to
+some workspaces, since the older hub sends each subscribed device every
+session's notice with buttons that answer. A token on `observer` is
+refused everything by the older hub until the newer one is back
+([security](security.md#3-what-a-token-may-do)).
+
 A release that changes only the panel leaves the `ccdash` package as it
 was: the hub's machine alone has something to switch to (the link at
 `/etc/ccdash/web`), and neither the hub nor a collector restarts. Reload

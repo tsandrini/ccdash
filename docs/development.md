@@ -40,7 +40,12 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
   route is read without being listed; one with a parameter needs its ids
   in `World::asks` (`src/hub/http/leak_tests.rs`), one that names nothing
   of a workspace a line in `NAMELESS` there and in security's section
-  4.2, and a new kind of data its seed in `world`.
+  4.2, and a new kind of data its seed in `world`. The same world has
+  devices that get notifications, with a sink that records what each is
+  sent in the place of the push service: a notice is read like an answer
+  (nothing of the other workspace, of what stands in none, or beyond the
+  device's permissions), and a new kind of notice or of button gets its
+  lines in `a_device_is_notified_of_nothing_its_key_does_not_see`.
 
 ## 2. The panel
 
@@ -113,7 +118,14 @@ What is decided once and then the same everywhere:
   key that has ended is not renamed), says so the same way under a mark
   of its own: `{...offBecause(why)}` (`lib/access.ts`). `data-denied`
   stays what a missing permission switched off, which
-  `just rig shot --as` counts.
+  `just rig shot --as` counts. What a token held to some workspaces is
+  kept from although it holds the permission (the hub's 403 that names
+  no code: a setting that lists workspaces, the workspace sync's rules)
+  is off that way too, with the hub's sentence:
+  `{...offBecause(access.held('change a setting that lists workspaces'))}`.
+  What stands in no workspace such a token keeps on the device or does
+  not start (the start sheet's draft, a file attached before there is a
+  session): the hub would answer 404, and the panel does not ask.
 - **What a token may do is picked with `GrantField`**
   (`components/permissions/`): the choice between a preset and a set of
   its own, and under it the `PermissionsPicker` (a tree and cards per
@@ -481,6 +493,7 @@ just rig shot /projects /settings/devices  # these pages instead of the main one
 just rig shot --full /settings/composer    # the whole page, however far it scrolls
 just rig shot --as read-only /sessions     # as a key of that preset sees it (`-as-read-only` in the file's name)
 just rig shot --as sessions:read /         # or of those permissions, commas between
+just rig shot --as owner@acme              # held to a workspace: nothing the hub does not take is asked for
 just rig shot --scene devices              # what opens on a click: the kept scenes of an area (§5)
 ```
 
@@ -597,14 +610,21 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
   takes each page whole: the page scrolls inside the panel's frame, so
   the window is made as tall as the page for the picture, and the checks
   are made before, at the viewport's own size. `--as` signs the panel in
-  with a key of that preset (`owner`, `read-only`) or of those
-  permissions, made on the rig for the sweep and revoked after it. A
-  request the hub then refuses for a missing permission is a problem (the
-  panel must not ask for what its token may not do), and so is an error
-  on the console, a control switched off for an owner, and anything sent
-  while a key that may not reply types into a session's composer. Each
-  page's line counts the controls that are off for the key, by
-  permission: run it as `read-only` after adding a control that writes.
+  with a key of that preset (`owner`, `observer`, `read-only`) or of
+  those permissions, made on the rig for the sweep and revoked after it;
+  after an `@` come the workspaces the key is held to (`owner@acme`,
+  `observer@acme,personal`). A request the hub then refuses for a missing
+  permission is a problem (the panel must not ask for what its token may
+  not do), and so is an error on the console, a control switched off for
+  an owner, and anything sent while a key that may not reply types into
+  a session's composer. For a key held to some workspaces every request
+  of the API the hub does not take is a problem, a 404 too (out of its
+  sight is "not there", and the panel must not ask for it), unless the
+  rig's own token gets the same answer; the main page of a session it
+  does not see is left out, with a line that says so. Each page's line
+  counts the controls that are off for the key, by permission: run it as
+  `read-only` after adding a control that writes, and as `owner@acme`
+  after adding a request that names a workspace, a session or a unit.
   With `--do` and `--scene` it clicks before the picture:
   [steps and scenes](#what-opens-on-a-click-steps-and-scenes), below.
 - **`just rig scenes`** lists the kept scenes.
@@ -646,6 +666,7 @@ A step is a line: its word, then a selector as
 | `press KEY`        | presses a key where the focus is: `Escape`, `Enter`, `Control+K`            |
 | `hover SEL`        | moves the pointer over it (a tooltip)                                       |
 | `wait SEL`         | waits for it, up to 15 s: for what a slow answer brings                     |
+| `pause`            | waits 1.5 s, longer than a draft is held back: what the page sends late     |
 | `see SEL ["text"]` | the check: it is there, with the text in it; brought into the next picture  |
 | `gone SEL`         | the other check: it is not there, or no longer (a dialog that should close) |
 | `shot NAME`        | a picture here, with every check of the sweep                               |
@@ -696,18 +717,22 @@ scene renew /settings/devices
 ```
 
 - The first comment line says what the file is about (`just rig scenes`
-  prints it). `as PRESET|CODES` is the key the panel is signed in with,
-  for the file or, inside a scene, for that scene; without one it is the
-  rig's own token. `viewports` names the sizes the file's scenes are for;
-  `--only` on the command line goes before it, `--as` before `as`.
+  prints it). `as PRESET|CODES[@WORKSPACES]` is the key the panel is
+  signed in with, for the file or, inside a scene, for that scene (`as
+owner@acme`: an owner's key held to the workspace `acme`); without one
+  it is the rig's own token. `viewports` names the sizes the file's
+  scenes are for; `--only` on the command line goes before it, `--as`
+  before `as`.
 - `scene NAME ROUTE` starts a scene; its rows come first, then its steps.
 - A **row** is a token the scene wants in the list before the page
   opens, made through the rig's API: `key LABEL PRESET|CODES [<N>d]` (a
   key, living N days: `3d` is one in its last week), `key … ended <N>d` (a
   key whose end was N days ago, 1 to 6: made, then its end moved back in
   the rig's database, since the hub makes no key that has ended) and
-  `link LABEL PRESET|CODES` (a pairing link nobody opened). A token that
-  holds more than the caller is a row with more than the scene's `as`.
+  `link LABEL PRESET|CODES` (a pairing link nobody opened). After the
+  grant, `@acme,personal` holds the row's token to those workspaces. A
+  token that holds or sees more than the caller is a row with more than
+  the scene's `as`.
 - Every scene has a browser context, a key and rows of its own at every
   viewport, so scenes do not see each other's rows, and the tokens it
   made (its key, its rows, what its page made) are revoked when it ends:

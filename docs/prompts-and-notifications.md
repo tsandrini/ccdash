@@ -47,9 +47,16 @@ Settings › Notifications → **Turn on**, then **Send a test**.
 - The hub generates its VAPID key pair on first start; messages are
   encrypted for the device (RFC 8291), so the push service sees only
   ciphertext. Devices the service reports gone are forgotten.
-- A button calls `POST /act/<key>/<action>` with a random key that belongs
-  to that one prompt and dies with it; the access token never goes into a
-  notification. The phone has to reach the hub (LAN or VPN).
+- A button calls `POST /act/<key>/<action>` with a key that belongs to
+  that one prompt on that one device and dies with the prompt; the access
+  token never goes into a notification. The phone has to reach the hub
+  (LAN or VPN).
+- A notification is its device's own: a device is notified of what its
+  token sees, with the buttons its token may press (Allow and Deny need
+  `sessions:answer`; the "Observer" preset is notified and answers
+  nothing), and a button stops working once the token is revoked, may no
+  longer answer or no longer sees the session
+  ([security](security.md#31-notifications)).
 - Every notification has a kind: permission prompts, questions, plans,
   finished turns, and the workspace sync's held snapshots, conflicts, new
   directories over the threshold and failing units. Settings › Notifications

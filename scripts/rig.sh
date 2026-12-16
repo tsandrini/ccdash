@@ -470,7 +470,7 @@ shot() {
 			shift
 			;;
 		--as)
-			[ $# -ge 2 ] || die "--as takes a preset (owner, read-only) or permissions (sessions:read,notes:read)"
+			[ $# -ge 2 ] || die "--as takes a preset (owner, observer, read-only) or permissions (sessions:read,notes:read), and after an @ the workspaces the key is held to (owner@acme)"
 			args+=(--as "$2")
 			shift 2
 			;;

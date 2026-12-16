@@ -33,6 +33,7 @@
 		walkTree
 	} from '#lib/permissions/groups.js';
 	import { hintWords } from '#lib/permissions/hints.js';
+	import { cn } from '#lib/utils.js';
 	import HintBadge from './HintBadge.svelte';
 	import PermissionsGrouped from './PermissionsGrouped.svelte';
 	import PermissionsTree from './PermissionsTree.svelte';
@@ -132,15 +133,15 @@
 	data-testid="grant-picker"
 >
 	<div class="flex flex-wrap items-center gap-2 border-b pb-3">
-		<div class="relative min-w-48 flex-1 sm:max-w-sm">
+		<div class="relative min-w-36 flex-1 sm:max-w-sm">
 			<SearchIcon
 				class="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
 			/>
 			<!-- NOTE: Escape empties the search first, and only then is the dialog's to close it -->
 			<Input
 				type="search"
-				class="ps-8"
-				placeholder="Search the permissions"
+				class={cn('ps-8', words.length > 0 && 'pe-24')}
+				placeholder="Search"
 				aria-label="Search the permissions"
 				autocomplete="off"
 				spellcheck={false}
@@ -152,10 +153,14 @@
 					query = '';
 				}}
 			/>
+			<!-- NOTE: inside the field: the toolbar keeps one layout with a count and without -->
+			<span
+				class="pointer-events-none absolute end-9 top-1/2 -translate-y-1/2 text-xs text-muted-foreground"
+				role="status"
+			>
+				{#if words.length}{matches.size} found{/if}
+			</span>
 		</div>
-		<span class="text-sm text-muted-foreground" role="status">
-			{#if words.length}{matches.size} found{/if}
-		</span>
 		<div class="ms-auto flex items-center gap-1">
 			<!-- NOTE: a search shows what it found open, whatever is folded -->
 			<Button

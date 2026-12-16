@@ -8,9 +8,11 @@
 // attributes to spread last on the control, and the `ui/` button takes
 // the code as its `needs` prop. An area is given its read code in
 // `nav.ts`; the shell says in one line that it is missing instead of
-// loading the area. The words and the attributes are in `access.ts`.
+// loading the area. What a token held to some workspaces is kept from,
+// whatever it may do, is off the same way with `offBecause(access.held(…))`.
+// The words and the attributes are in `access.ts`.
 
-import { offFor, whoIs, whyNot, type Off } from './access';
+import { offFor, whoIs, whyHeld, whyNot, type Off } from './access';
 import { getJson, onForbidden, signedByDevKey, Unauthorized } from './api/client';
 import type { Me, Permission } from './api/types';
 
@@ -42,6 +44,17 @@ class Access {
 	/** Why what needs `code` is off (`whyNot`); nothing when the token holds it. */
 	why(code: Permission): string | undefined {
 		return whyNot(this.me, code);
+	}
+
+	/** Whether this token is held to some workspaces; false until the hub has said. */
+	get limited(): boolean {
+		return this.me !== null && this.me.workspaces !== null;
+	}
+
+	/** Why a token held to some workspaces does not do `what`, which is the
+	 * whole hub's (`whyHeld`); nothing for one that sees every workspace. */
+	held(what: string): string | undefined {
+		return whyHeld(this.me, what);
 	}
 
 	/**

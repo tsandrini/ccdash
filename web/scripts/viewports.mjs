@@ -3,7 +3,7 @@
 // breaks first on a small screen, and writes a screenshot of every page.
 //
 //   node web/scripts/viewports.mjs [--base http://127.0.0.1:7840] [--out DIR] [--only phone-small,laptop]
-//                                  [--route /projects]… [--full] [--as read-only|sessions:read,…]
+//                                  [--route /projects]… [--full] [--as read-only|sessions:read,…[@acme,…]]
 //   node web/scripts/viewports.mjs --rig DIR [the same, without --base] [--do STEP]… [--scene NAME]…
 //   node web/scripts/viewports.mjs --scenes
 //
@@ -12,13 +12,18 @@
 // `--full` a screenshot is of the whole page, however far it scrolls (a
 // settings page is longer than a screen); the checks are still made at
 // the viewport's own size. With `--as` the panel is signed in with a key
-// of that preset (`owner`, `read-only`) or of those permissions (codes
-// with commas between), made for the sweep with `--token` and revoked
-// after it: the pages as such a key sees them. A request the
-// hub refuses for a missing permission and an error on the console are
+// of that preset (`owner`, `read-only`, `observer`) or of those
+// permissions (codes with commas between), made for the sweep with
+// `--token` and revoked after it: the pages as such a key sees them. After
+// an `@` come the workspaces the key is held to (`owner@acme`). A request
+// the hub refuses for a missing permission and an error on the console are
 // problems then (the panel must not ask for what its token may not do),
 // so is a control switched off for an owner, and a key that may not reply
-// types into a session's composer, which must send nothing. Each page's
+// types into a session's composer, which must send nothing. For a key
+// held to some workspaces every request of the API the hub does not take
+// is a problem (a 404 too: the panel must not ask for what its token does
+// not see), unless the hub's own token gets the same answer; a main page
+// of a session the key does not see is left out, with a line. Each page's
 // line says how many controls are off for the key, and for which codes.
 //
 // With `--do` (repeatable) the routes get steps before their picture: a
@@ -46,6 +51,8 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
 	grantOf,
+	grantWord,
+	isHeld,
 	parseDo,
 	parseScenes,
 	pickScenes,
@@ -395,8 +402,46 @@ async function mintKey(as) {
 		{ label: `shots as ${as}`, kind: 'key', expires_in_days: 1, ...grantOf(as) },
 		`${as} key`
 	);
-	const owner = as === 'owner';
-	return { id: token.id, secret, owner, replies: owner || as.includes('sessions:reply') };
+	const owner = grantWord(as) === 'owner';
+	return {
+		id: token.id,
+		secret,
+		owner,
+		replies: owner || as.includes('sessions:reply'),
+		held: isHeld(as)
+	};
+}
+
+/**
+ * Whether a key held to some workspaces sees the session a page is of:
+ * asked of the hub as that key. A page out of its sight is left out of
+ * the sweep, since the panel gives such a key no link to it.
+ */
+async function inSight(key, path) {
+	const id = path.match(/^\/sessions\/([0-9a-f-]{36})/)?.[1];
+	if (!id || !key?.held) return true;
+	key.sees ??= fetch(`${base}/api/v1/snapshot`, {
+		headers: { Authorization: `Bearer ${key.secret}` }
+	})
+		.then((res) => res.json())
+		.then((snap) => new Set(snap.sessions.map((session) => session.id)));
+	return (await key.sees).has(id);
+}
+
+/**
+ * Notes an answer of 400 or more that a key held to some workspaces got,
+ * unless the rig's own token gets the same for the question (a `GET`
+ * asked again as that token): then it is the rig's, not the limit's
+ * (the workspace sync is off there).
+ */
+async function notTaken(s, res) {
+	const req = res.request();
+	const { pathname, search } = new URL(res.url());
+	if (req.method() === 'GET') {
+		const own = await api(pathname.replace(/^\/api\/v1\//, '') + search).catch(() => null);
+		if (own?.status === res.status()) return;
+	}
+	s.errors.push(`not taken (${res.status()}): ${req.method()} ${pathname}`);
 }
 
 /** Makes a row a scene asked for; the token's id. */
@@ -436,7 +481,9 @@ async function open(name, job) {
 		/** While a key that may not reply types into the composer. */
 		typing: false,
 		tokens: [],
-		reading: []
+		reading: [],
+		/** The answers a held key got that are being asked of the rig's own token. */
+		comparing: []
 	};
 	try {
 		if (job.as && job.own) {
@@ -468,6 +515,9 @@ async function open(name, job) {
 			page.on('response', (res) => {
 				const path = new URL(res.url()).pathname;
 				if (res.status() === 403) s.errors.push(`refused (403): ${res.request().method()} ${path}`);
+				// NOTE: out of a held key's sight is "not there": the panel must not ask for it either
+				else if (s.key?.held && res.status() >= 400 && path.startsWith('/api/'))
+					s.comparing.push(notTaken(s, res));
 				if (job.own && res.ok() && res.request().method() === 'POST' && path === '/api/v1/tokens')
 					s.reading.push(res.json().then((made) => s.tokens.push(made.token.id)));
 			});
@@ -565,6 +615,7 @@ async function act(page, step) {
 		else if (step.kind === 'hover') await at.hover({ timeout });
 		else if (step.kind === 'fill') await at.fill(step.text, { timeout });
 		else if (step.kind === 'press') await page.keyboard.press(step.key);
+		else if (step.kind === 'pause') await page.waitForTimeout(DRAFT_WAIT_MS);
 		else if (step.kind === 'wait') await at.first().waitFor({ timeout: WAIT_MS });
 		else if (step.kind === 'gone') await at.first().waitFor({ state: 'hidden', timeout });
 		else if (step.kind === 'see') {
@@ -626,6 +677,7 @@ async function shot(s, job, part, last) {
 			s.typing = false;
 		}
 	}
+	await Promise.allSettled(s.comparing.splice(0));
 	found.push(...s.errors.splice(0));
 	report(s, job, part ? `  ${part.n} ${part.name}` : '', found, off);
 }
@@ -633,6 +685,12 @@ async function shot(s, job, part, last) {
 /** Opens a job's page, does its steps and takes its pictures. */
 async function visit(s, job) {
 	const { page } = s;
+	if (!(await inSight(s.key, job.path))) {
+		console.log(
+			`skip ${s.name} ${s.width}×${s.height} ${job.name}  its session is in no workspace of ${job.as}`
+		);
+		return;
+	}
 	// NOTE: a picture of a step that failed last time would outlive the mistake
 	const stale = new RegExp(`^${s.name}-${job.label}-\\d+-failed${job.suffix}\\.png$`);
 	for (const file of readdirSync(args.out)) if (stale.test(file)) rmSync(join(args.out, file));
@@ -654,6 +712,7 @@ async function visit(s, job) {
 			shotFile(s.name, job.label, { n: shots + 1, name: 'failed' }, job.suffix)
 		);
 		await page.screenshot({ path: file });
+		await Promise.allSettled(s.comparing.splice(0));
 		report(s, job, `  step ${at + 1} of ${job.steps.length}, \`${step.line}\``, [
 			`${wrong}; the page as it was: ${file}`,
 			...s.errors.splice(0)

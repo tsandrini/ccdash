@@ -139,7 +139,9 @@ test('a search finds a code or a description, whatever the case and the order of
 	assert.deepEqual(found(catalogue, 'notes graph of'), ['notes:graph:read']);
 	assert.deepEqual(found(catalogue, 'nothing such'), []);
 	assert.deepEqual(found(PERMISSIONS, 'shells'), ['shells:read', 'shells:use']);
-	assert.deepEqual(found(PERMISSIONS, 'prompts answer'), ['sessions:answer', 'push:manage']);
+	// NOTE: only the permission itself: notifications answer nothing by themselves
+	assert.deepEqual(found(PERMISSIONS, 'prompts answer'), ['sessions:answer']);
+	assert.deepEqual(found(PERMISSIONS, 'notifications buttons'), ['push:manage']);
 });
 
 test('a code names its resource and its scope', () => {

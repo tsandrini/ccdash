@@ -6,19 +6,34 @@
 //! `/act/{key}/{action}`; a `close` message takes it down when the prompt
 //! ends. Subscriptions the push service reports gone (404, 410) are
 //! dropped.
+//!
+//! A notification is its device's own ([`Device`]): it goes to a
+//! subscription only when the token it was registered with still works,
+//! holds `push:manage` and the permission that reads what the notice is
+//! about, and sees it (the workspaces the token is held to, the private
+//! projects its device shows). It carries the buttons the token may press,
+//! and their link is made for that one subscription ([`act_key`]): at the
+//! click the hub checks the token again ([`Press`]).
 
-use std::{fs::OpenOptions, io::Write, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::OpenOptions,
+    io::Write,
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ring::{
-    aead, agreement, digest, hkdf,
+    aead, agreement, digest, hkdf, hmac,
     rand::{SecureRandom, SystemRandom},
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tracing::{info, warn};
 use ts_rs::TS;
 
@@ -26,8 +41,12 @@ use crate::{
     config,
     fsx::ModeExt,
     notify::{Category, Note, Sink},
+    permissions::{Grant, Permission},
     store::Store,
-    util::{now_ms, truncate},
+    tokens,
+    util::{self, now_ms, truncate},
+    visibility::{Private, Sight, Viewer},
+    workspace::Workspaces,
 };
 
 pub const SCHEMA: &str = "
@@ -346,20 +365,226 @@ pub fn subscriptions(conn: &Connection) -> Result<Vec<Subscription>> {
     Ok(rows)
 }
 
-/// The subscriptions a message goes to at `now`: not those of a token
-/// that is revoked or past its expiry. What a notification carries (the
-/// buttons that answer a prompt) is for a token that still works.
-fn receiving(conn: &Connection, now: i64) -> Result<Vec<Subscription>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM push_subscriptions p WHERE p.token_id IS NULL OR EXISTS
-            (SELECT 1 FROM ui_tokens t WHERE t.id = p.token_id AND t.revoked_at IS NULL
-                AND (t.expires_at IS NULL OR t.expires_at > ?1))
-            ORDER BY id"
-    ))?;
-    let rows = stmt
-        .query_map([now], row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(rows)
+// --- devices ----------------------------------------------------------------
+
+/// What the device behind a subscription may be told and may answer: what
+/// the token it was registered with holds and sees. A subscription made on
+/// the hub's configured token has no token of its own: it holds
+/// everything, sees every workspace and never shows private projects.
+#[derive(Debug, Clone)]
+pub struct Device {
+    /// What its token may do.
+    pub grant: Grant,
+    /// What its token sees: the workspaces it is held to, and the private
+    /// projects unless its device shows them.
+    sight: Sight,
+    /// Its device shows private projects (its setting, or a reveal that is on).
+    shows: bool,
+    /// How the log names it (`key 7 "phone"`): never a secret.
+    pub named: String,
+}
+
+/// How much of a note a device is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    /// All of it, with the buttons its token may press.
+    Full,
+    /// That a private session waits or is done, and no more
+    /// ([`crate::notify::Content::private`]).
+    Plain,
+    Nothing,
+}
+
+impl Device {
+    /// The device of `token` (none: the hub's configured token) at `now`,
+    /// on a hub that has the workspaces `known` and the private projects
+    /// `private`. Its sight is the one a request of that token gets
+    /// ([`Viewer::token`]).
+    fn of(token: Option<&tokens::Token>, known: &[String], private: &Private, now: i64) -> Self {
+        let shows = token.is_some_and(|t| t.shows_private(now));
+        let limit = token.and_then(|t| t.workspaces.as_deref());
+        Self {
+            grant: token.map_or(Grant::OWNER, tokens::Token::grant),
+            sight: Viewer::token(shows, limit, known).sight(private),
+            shows,
+            named: token.map_or_else(
+                || "the hub's token".to_owned(),
+                // NOTE: a label is the owner's text: quoted, so it cannot break a log line
+                |t| format!("{} {} {:?}", t.kind.name(), t.id, t.label),
+            ),
+        }
+    }
+
+    /// Whether a session of `workspace`/`project` is in the device's
+    /// sight: as a request of its token would see it (one in no workspace
+    /// only when the token sees all of them).
+    pub fn sees(&self, workspace: Option<&str>, project: Option<&str>) -> bool {
+        self.sight.sees_placed(workspace.map(|ws| (ws, project)))
+    }
+
+    /// How much of `note` the device is sent: nothing without
+    /// `push:manage` or the permission that reads what the note is about,
+    /// and nothing of a workspace its token is not held to, or of what
+    /// stands in none for a token held to some.
+    fn told(&self, note: &Note) -> Told {
+        let reads = note.content.category.reads();
+        if !self.grant.holds(Permission::PushManage) || !self.grant.holds(reads) {
+            return Told::Nothing;
+        }
+        let within = match &note.place {
+            Some((workspace, _)) => self.sight.sees_workspace(workspace),
+            None => !self.sight.limited(),
+        };
+        if !within {
+            Told::Nothing
+        } else if note.private && !self.shows {
+            Told::Plain
+        } else {
+            Told::Full
+        }
+    }
+}
+
+/// The device of `sub` at `now`; none when its token is revoked or past
+/// its expiry: nothing goes to it, and no button of it is taken.
+fn device_of(
+    conn: &Connection,
+    sub: &Subscription,
+    known: &[String],
+    private: &Private,
+    now: i64,
+) -> Result<Option<Device>> {
+    Ok(match sub.token_id {
+        None => Some(Device::of(None, known, private, now)),
+        Some(id) => tokens::kept(conn, id)?
+            .filter(|token| token.live(now))
+            .map(|token| Device::of(Some(&token), known, private, now)),
+    })
+}
+
+/// The subscriptions a message may go to at `now`, each with its device:
+/// not those of a token that is revoked or past its expiry.
+fn devices(
+    conn: &Connection,
+    known: &[String],
+    private: &Private,
+    now: i64,
+) -> Result<Vec<(Subscription, Device)>> {
+    let mut out = Vec::new();
+    for sub in subscriptions(conn)? {
+        if let Some(device) = device_of(conn, &sub, known, private, now)? {
+            out.push((sub, device));
+        }
+    }
+    Ok(out)
+}
+
+// --- buttons ----------------------------------------------------------------
+
+/// Hex characters of a button key's proof: 16 bytes of the HMAC.
+const MAC_LEN: usize = 32;
+
+/// The proof in a button's key: an HMAC-SHA256 of the subscription (its id
+/// and its endpoint, which no other subscription ever has) under the
+/// prompt's own secret, cut to 16 bytes.
+fn act_mac(secret: &str, id: i64, endpoint: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = hmac::sign(&key, format!("{id}\n{endpoint}").as_bytes());
+    tag.as_ref()[..MAC_LEN / 2]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The key in the links of one prompt's buttons on one device
+/// (`/act/{key}/{action}`): `<subscription>.<proof>`. It is that
+/// subscription's alone, cannot be made without the prompt's secret
+/// (`secret`, which never leaves the hub), and dies with the prompt.
+///
+/// # Examples
+///
+/// ```ignore
+/// let key = act_key("0f3a…", &subscription); // "12.5b1c…" (32 hex characters)
+/// ```
+pub fn act_key(secret: &str, sub: &Subscription) -> String {
+    format!("{}.{}", sub.id, act_mac(secret, sub.id, &sub.endpoint))
+}
+
+/// A notification button pressed: what `/act/{key}/{action}` was asked
+/// with, and the device whose key it is as it stands now.
+#[derive(Debug)]
+pub struct Press {
+    sub: i64,
+    endpoint: String,
+    mac: String,
+    /// `allow`, `deny`, `always`, `o<n>`.
+    pub action: String,
+    /// The device behind the subscription the key names.
+    pub device: Device,
+}
+
+impl Press {
+    /// The subscription a button's key names and the key's proof. None for
+    /// what is no such key: a link from before a device had its own (the
+    /// prompt's one secret, which is taken no more), anything made up.
+    pub fn parse(key: &str) -> Option<(i64, &str)> {
+        let (id, mac) = key.split_once('.')?;
+        let digits = !id.is_empty() && id.len() <= 18 && id.bytes().all(|b| b.is_ascii_digit());
+        let hex = mac.len() == MAC_LEN && mac.bytes().all(|b| b.is_ascii_hexdigit());
+        (digits && hex)
+            .then(|| id.parse().ok())
+            .flatten()
+            .map(|id| (id, mac))
+    }
+
+    /// The press of `action` with `key`, at `now`: the subscription the
+    /// key names, with its device. None when the key is none
+    /// ([`Press::parse`]), no subscription has that id, or its token is
+    /// revoked or past its expiry. Whether the key is a prompt's is the
+    /// hub's to check ([`Press::fits`]).
+    pub fn read(
+        conn: &Connection,
+        key: &str,
+        action: &str,
+        known: &[String],
+        private: &Private,
+        now: i64,
+    ) -> Result<Option<Self>> {
+        let Some((id, mac)) = Self::parse(key) else {
+            return Ok(None);
+        };
+        let sub = conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM push_subscriptions WHERE id = ?1"),
+                [id],
+                row,
+            )
+            .optional()?;
+        let Some(sub) = sub else {
+            return Ok(None);
+        };
+        Ok(
+            device_of(conn, &sub, known, private, now)?.map(|device| Self {
+                sub: sub.id,
+                endpoint: sub.endpoint,
+                mac: mac.to_owned(),
+                action: action.to_owned(),
+                device,
+            }),
+        )
+    }
+
+    /// Whether the key was made for this subscription from `secret`, a
+    /// prompt's own. Compared in constant time.
+    pub fn fits(&self, secret: &str) -> bool {
+        let made = act_mac(secret, self.sub, &self.endpoint);
+        util::constant_time_eq(made.as_bytes(), self.mac.as_bytes())
+    }
+
+    /// The subscription's id, for the log.
+    pub fn subscription(&self) -> i64 {
+        self.sub
+    }
 }
 
 /// Adds the subscription, or refreshes the keys (and the device token) of
@@ -437,57 +662,150 @@ pub enum Outcome {
     },
 }
 
-/// Sends messages to every stored subscription.
+/// A message as it was handed to the push service's stand-in (tests).
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub struct Sent {
+    /// The subscription's endpoint: which device.
+    pub endpoint: String,
+    /// The payload before it is encrypted for the device.
+    pub payload: Value,
+}
+
+/// Keeps every message instead of posting it (tests): what each device
+/// would have been sent.
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+pub struct Recorder(Arc<Mutex<Vec<Sent>>>);
+
+#[cfg(test)]
+impl Recorder {
+    /// Every message so far, in the order they were sent.
+    pub fn sent(&self) -> Vec<Sent> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Sends messages to the stored subscriptions, each as its device may be
+/// told.
 pub struct Push {
     keys: Keys,
     store: Store,
     subject: String,
     ttl_secs: u64,
+    /// The private projects as the hub's settings say them, and the
+    /// workspaces the hub has: what a device's token sees is worked out
+    /// from both at every message.
+    private: watch::Receiver<Private>,
+    workspaces: Workspaces,
+    /// The subscriptions each shown note went to (their endpoints), by
+    /// the note's `seq`: its `close` goes to those and to no other.
+    shown: Mutex<HashMap<String, HashSet<String>>>,
+    /// Set in tests: messages are kept there and nothing is posted.
+    #[cfg(test)]
+    recorder: Option<Recorder>,
 }
 
 impl Push {
-    pub fn new(keys: Keys, store: Store, cfg: &config::Push, public_url: &str) -> Arc<Self> {
+    /// The sender. `private` follows the hub's private projects
+    /// (`Hub::private_changes`), `workspaces` is the hub's table.
+    pub fn new(
+        keys: Keys,
+        store: Store,
+        cfg: &config::Push,
+        public_url: &str,
+        private: watch::Receiver<Private>,
+        workspaces: Workspaces,
+    ) -> Arc<Self> {
         Arc::new(Self {
             keys,
             store,
             subject: cfg.subject.clone().unwrap_or_else(|| public_url.to_owned()),
             ttl_secs: cfg.ttl_secs,
+            private,
+            workspaces,
+            shown: Mutex::default(),
+            #[cfg(test)]
+            recorder: None,
         })
+    }
+
+    /// A sender that posts nothing and keeps every message in the
+    /// recorder it comes with: what each device would have been sent.
+    #[cfg(test)]
+    pub fn recording(
+        dir: &Path,
+        store: Store,
+        private: watch::Receiver<Private>,
+        workspaces: Workspaces,
+    ) -> (Arc<Self>, Recorder) {
+        let recorder = Recorder::default();
+        let push = Self {
+            keys: Keys::load_or_create(&dir.join("vapid.p8")).expect("a VAPID key pair"),
+            store,
+            subject: "mailto:test@example.org".into(),
+            ttl_secs: 60,
+            private,
+            workspaces,
+            shown: Mutex::default(),
+            recorder: Some(recorder.clone()),
+        };
+        (Arc::new(push), recorder)
     }
 
     pub fn public_key(&self) -> String {
         self.keys.public_key()
     }
 
-    /// Sends `payload` to every subscription and records how it went; a
-    /// later message with the same `topic` replaces an undelivered one.
+    /// The subscriptions a message may go to now, each with its device.
+    async fn devices(self: &Arc<Self>) -> Result<Vec<(Subscription, Device)>> {
+        let store = self.store.clone();
+        let private = self.private.borrow().clone();
+        let known = self.workspaces.names();
+        let now = now_ms();
+        tokio::task::spawn_blocking(move || devices(&store.reader()?, &known, &private, now))
+            .await?
+    }
+
+    /// Sends `payload` to every subscription whose token still works and
+    /// holds `push:manage`, and records how it went; a later message with
+    /// the same `topic` replaces an undelivered one. For a message that
+    /// tells nothing of a session or a workspace (the test message).
     pub async fn send_all(
         self: &Arc<Self>,
         payload: &Value,
         urgent: bool,
         topic: &str,
     ) -> Result<Vec<(Subscription, Outcome)>> {
-        self.send_where(payload, urgent, topic, |_| true).await
+        let to = self
+            .devices()
+            .await?
+            .into_iter()
+            .filter(|(_, device)| device.grant.holds(Permission::PushManage))
+            .map(|(sub, _)| (sub, payload.clone()))
+            .collect();
+        self.deliver(to, urgent, topic).await
     }
 
-    /// `send_all` to the subscriptions `wanted` picks, of those whose token
-    /// still works.
-    pub async fn send_where(
+    /// Sends each subscription of `to` its own payload and records how it
+    /// went.
+    async fn deliver(
         self: &Arc<Self>,
-        payload: &Value,
+        to: Vec<(Subscription, Value)>,
         urgent: bool,
         topic: &str,
-        wanted: impl Fn(&Subscription) -> bool,
     ) -> Result<Vec<(Subscription, Outcome)>> {
-        let store = self.store.clone();
-        let now = now_ms();
-        let subs = tokio::task::spawn_blocking(move || receiving(&store.reader()?, now)).await??;
-        let subs: Vec<Subscription> = subs.into_iter().filter(|s| wanted(s)).collect();
-        let body = payload.to_string();
-        let mut out = Vec::with_capacity(subs.len());
-        for sub in subs {
-            let (this, s, body, topic) =
-                (self.clone(), sub.clone(), body.clone(), topic.to_owned());
+        let mut out = Vec::with_capacity(to.len());
+        for (sub, payload) in to {
+            let (this, s, body, topic) = (
+                self.clone(),
+                sub.clone(),
+                payload.to_string(),
+                topic.to_owned(),
+            );
             let outcome =
                 tokio::task::spawn_blocking(move || this.send(&s, body.as_bytes(), urgent, &topic))
                     .await?;
@@ -508,6 +826,19 @@ impl Push {
     }
 
     fn send(&self, sub: &Subscription, plaintext: &[u8], urgent: bool, topic: &str) -> Outcome {
+        #[cfg(test)]
+        if let Some(recorder) = &self.recorder {
+            let sent = Sent {
+                endpoint: sub.endpoint.clone(),
+                payload: serde_json::from_slice(plaintext).unwrap_or_default(),
+            };
+            recorder
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(sent);
+            return Outcome::Sent;
+        }
         match self.post(sub, plaintext, urgent, topic) {
             Ok((status, _)) if (200..300).contains(&status) => Outcome::Sent,
             Ok((status @ (404 | 410), _)) => Outcome::Dropped { status },
@@ -574,62 +905,71 @@ fn summarize(results: &[(Subscription, Outcome)]) -> Result<()> {
     }
 }
 
+/// What `device` is sent of `note` through `sub`: the service worker's
+/// `show` message, or nothing. A private project's note is told in full
+/// only to a device that shows private projects; the buttons are those the
+/// device's token may press, and their key is this subscription's own.
+fn shaped(note: &Note, sub: &Subscription, device: &Device) -> Result<Option<Value>> {
+    let content = match device.told(note) {
+        Told::Nothing => return Ok(None),
+        // NOTE: a device that does not show private projects learns only that one waits
+        Told::Plain => note.content.private(panel_origin(&note.content.url)),
+        Told::Full => note.content.granted(&device.grant),
+    };
+    let mut payload = serde_json::to_value(&content)?;
+    payload["type"] = "show".into();
+    payload["tag"] = note.seq.clone().into();
+    payload["at"] = note.opened_at.into();
+    if let Some(secret) = &content.secret {
+        payload["key"] = act_key(secret, sub).into();
+    }
+    Ok(Some(payload))
+}
+
 impl Sink for Arc<Push> {
     const NAME: &'static str = "push";
 
     async fn publish(&self, note: &Note) -> Result<()> {
-        let shaped = |content: &crate::notify::Content| -> Result<Value> {
-            let mut payload = serde_json::to_value(content)?;
-            payload["type"] = "show".into();
-            payload["tag"] = note.seq.clone().into();
-            payload["at"] = note.opened_at.into();
-            Ok(payload)
-        };
         let category = note.content.category;
-        let (urgent, topic) = (note.content.urgent, topic(&note.seq));
-        if !note.private {
-            let payload = shaped(&note.content)?;
-            return summarize(
-                &self
-                    .send_where(&payload, urgent, &topic, |s| s.wants(category))
-                    .await?,
-            );
+        let mut to = Vec::new();
+        for (sub, device) in self.devices().await? {
+            if !sub.wants(category) {
+                continue;
+            }
+            if let Some(payload) = shaped(note, &sub, &device)? {
+                to.push((sub, payload));
+            }
         }
-        // NOTE: a device that does not show private projects learns only that one waits
-        let store = self.store.clone();
-        let now = now_ms();
-        let showing =
-            tokio::task::spawn_blocking(move || showing_private(&store.reader()?, now)).await??;
-        let shows = |s: &Subscription| s.token_id.is_some_and(|t| showing.contains(&t));
-        let full = shaped(&note.content)?;
-        let mut results = self
-            .send_where(&full, urgent, &topic, |s| s.wants(category) && shows(s))
-            .await?;
-        let plain = shaped(&note.content.private(panel_origin(&note.content.url)))?;
-        results.extend(
-            self.send_where(&plain, urgent, &topic, |s| s.wants(category) && !shows(s))
+        let told = to.iter().map(|(sub, _)| sub.endpoint.clone()).collect();
+        self.shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(note.seq.clone(), told);
+        summarize(
+            &self
+                .deliver(to, note.content.urgent, &topic(&note.seq))
                 .await?,
-        );
-        summarize(&results)
+        )
     }
 
     async fn delete(&self, seq: &str) -> Result<()> {
+        // NOTE: a `close` names its note: it goes only where the note went
+        let told = self
+            .shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(seq)
+            .unwrap_or_default();
         let payload = json!({ "type": "close", "tag": seq });
-        summarize(&self.send_all(&payload, false, &topic(seq)).await?)
+        let to = self
+            .devices()
+            .await?
+            .into_iter()
+            .filter(|(sub, _)| told.contains(&sub.endpoint))
+            .map(|(sub, _)| (sub, payload.clone()))
+            .collect();
+        summarize(&self.deliver(to, false, &topic(seq)).await?)
     }
-}
-
-/// The device tokens that show private projects at `now` (their setting,
-/// or a reveal).
-fn showing_private(conn: &Connection, now: i64) -> Result<std::collections::HashSet<i64>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id FROM ui_tokens WHERE revoked_at IS NULL
-            AND (show_private = 1 OR reveal_until > ?1)",
-    )?;
-    let ids = stmt
-        .query_map([now], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(ids)
 }
 
 /// `scheme://host` of a link into the panel.
@@ -846,7 +1186,15 @@ mod tests {
             ttl_secs: 60,
             ..config::Push::default()
         };
-        let push = Push::new(keys, store.clone(), &cfg, "http://hub");
+        let (_private, private) = watch::channel(Private::default());
+        let push = Push::new(
+            keys,
+            store.clone(),
+            &cfg,
+            "http://hub",
+            private,
+            Workspaces::configured(&[]),
+        );
         let (url, server) = capture("201 Created");
         let sub = Subscribe {
             endpoint: url,
@@ -945,10 +1293,10 @@ mod tests {
         .unwrap();
         subscribe(&conn, &sub("https://p/key"), None, Some(key.id), 2_000).unwrap();
         let to = |now: i64| -> Vec<String> {
-            receiving(&conn, now)
+            devices(&conn, &[], &Private::default(), now)
                 .unwrap()
                 .into_iter()
-                .map(|s| s.endpoint)
+                .map(|(s, _)| s.endpoint)
                 .collect()
         };
         assert_eq!(
@@ -964,6 +1312,235 @@ mod tests {
         )
         .unwrap();
         assert_eq!(to(6_000), ["https://p/shared"]);
+    }
+
+    const P256DH: &str =
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+
+    fn subscription(endpoint: &str) -> Subscribe {
+        Subscribe {
+            endpoint: endpoint.into(),
+            keys: SubscribeKeys {
+                p256dh: P256DH.into(),
+                auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
+            },
+        }
+    }
+
+    /// A prompt's note about a session of `place`, with the buttons of a
+    /// permission prompt.
+    fn prompt(place: Option<(&str, Option<&str>)>, private: bool) -> Note {
+        use crate::notify::{Button, Content};
+        let button = |label: &str, action: &str| Button {
+            label: label.into(),
+            action: action.into(),
+        };
+        Note {
+            seq: "ask-a1".into(),
+            opened_at: 5,
+            focused: false,
+            place: place.map(|(ws, p)| (ws.to_owned(), p.map(str::to_owned))),
+            private,
+            content: Content {
+                title: "web: allow Bash?".into(),
+                body: "cargo test".into(),
+                session: "s1".into(),
+                url: "http://hub/sessions/s1".into(),
+                secret: Some("5ec7e7".into()),
+                buttons: vec![button("Allow", "allow"), button("Deny", "deny")],
+                more: false,
+                urgent: true,
+                category: Category::Permission,
+            },
+        }
+    }
+
+    #[test]
+    fn a_note_is_its_device_s_own() {
+        use crate::permissions::Preset;
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(tokens::SCHEMA).unwrap();
+        let known = ["acme".to_owned(), "personal".to_owned()];
+        let private = Private::listed(&[("acme", "payroll")]);
+        let names =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|n| (*n).to_owned()).collect() };
+        let mut made = 0;
+        let mut device = |grant: Grant, limit: Option<&[&str]>, shows: bool| {
+            made += 1;
+            let limit = limit.map(names);
+            let terms = tokens::Terms {
+                grant: &grant,
+                workspaces: limit.as_deref(),
+            };
+            let (token, _) = tokens::mint_key(&conn, "Phone", terms, None, 1_000).unwrap();
+            tokens::set_show_private(&conn, token.id, shows).unwrap();
+            let endpoint = format!("https://p/{made}");
+            let sub =
+                subscribe(&conn, &subscription(&endpoint), None, Some(token.id), 2_000).unwrap();
+            let device = device_of(&conn, &sub, &known, &private, 3_000)
+                .unwrap()
+                .unwrap();
+            (sub, device)
+        };
+        let observer = Grant::Preset(Preset::Observer);
+        let (owner_sub, owner) = device(Grant::OWNER, None, true);
+        let (held_sub, held) = device(Grant::OWNER, Some(&["personal"]), true);
+        let (_, stale) = device(Grant::OWNER, Some(&["gone"]), true);
+        let (watch_sub, watcher) = device(observer.clone(), Some(&["acme"]), false);
+        let (_, reader) = device(Grant::Preset(Preset::ReadOnly), None, true);
+        let (_, blind) = device(
+            Grant::of([Permission::PushManage, Permission::NotesRead]),
+            None,
+            true,
+        );
+
+        let acme = prompt(Some(("acme", Some("web"))), false);
+        let secret = prompt(Some(("acme", Some("payroll"))), true);
+        let nowhere = prompt(None, false);
+        // what each is told of a prompt in acme, in a private project of it, and in no workspace
+        let told = |d: &Device| [d.told(&acme), d.told(&secret), d.told(&nowhere)];
+        assert_eq!(told(&owner), [Told::Full, Told::Full, Told::Full]);
+        assert_eq!(told(&held), [Told::Nothing, Told::Nothing, Told::Nothing]);
+        assert_eq!(told(&stale), [Told::Nothing, Told::Nothing, Told::Nothing]);
+        assert_eq!(told(&watcher), [Told::Full, Told::Plain, Told::Nothing]);
+        // no `push:manage`, no `sessions:read`: no notice of a session at all
+        assert_eq!(told(&reader), [Told::Nothing, Told::Nothing, Told::Nothing]);
+        assert_eq!(told(&blind), [Told::Nothing, Told::Nothing, Told::Nothing]);
+        // a workspace sync's notice goes by `workspace:read`
+        let mut unit = acme.clone();
+        unit.content.category = Category::WsHeld;
+        assert_eq!(blind.told(&unit), Told::Nothing);
+        assert_eq!(watcher.told(&unit), Told::Full);
+        assert_eq!(held.told(&unit), Told::Nothing);
+        // the hub's configured token: all of it, a private project in plain
+        let shared =
+            subscribe(&conn, &subscription("https://p/shared"), None, None, 2_000).unwrap();
+        let bootstrap = device_of(&conn, &shared, &known, &private, 3_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(told(&bootstrap), [Told::Full, Told::Plain, Told::Full]);
+        assert!(bootstrap.grant.holds(Permission::SessionsAnswer));
+        // what a request of the same token would see of the session
+        assert!(held.sees(Some("personal"), None) && !held.sees(Some("acme"), Some("web")));
+        assert!(!held.sees(None, None) && owner.sees(None, None));
+        assert!(watcher.sees(Some("acme"), Some("web")));
+        assert!(
+            !watcher.sees(Some("acme"), Some("payroll")),
+            "it does not show them"
+        );
+
+        // the payload: the owner's with its buttons and its own key, the observer's without
+        let full = shaped(&acme, &owner_sub, &owner).unwrap().unwrap();
+        assert_eq!(
+            (&full["type"], &full["tag"], &full["at"], &full["session"]),
+            (&json!("show"), &json!("ask-a1"), &json!(5), &json!("s1"))
+        );
+        assert_eq!(
+            full["buttons"][0],
+            json!({ "label": "Allow", "action": "allow" })
+        );
+        assert_eq!(full["key"], json!(act_key("5ec7e7", &owner_sub)));
+        assert!(
+            !full.to_string().contains("5ec7e7"),
+            "never the prompt's own secret"
+        );
+        let seen = shaped(&acme, &watch_sub, &watcher).unwrap().unwrap();
+        assert_eq!(
+            (&seen["title"], &seen["body"]),
+            (&full["title"], &full["body"])
+        );
+        assert_eq!((&seen["buttons"], seen.get("key")), (&json!([]), None));
+        let plain = shaped(&secret, &watch_sub, &watcher).unwrap().unwrap();
+        assert_eq!(
+            (
+                &plain["title"],
+                &plain["body"],
+                &plain["session"],
+                plain.get("key")
+            ),
+            (
+                &json!("A private session needs you"),
+                &json!(""),
+                &json!(""),
+                None
+            )
+        );
+        assert_eq!(plain["url"], json!("http://hub"));
+        assert_eq!(shaped(&acme, &held_sub, &held).unwrap(), None);
+    }
+
+    #[test]
+    fn a_button_s_key_is_one_subscription_s_and_one_prompt_s() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(tokens::SCHEMA).unwrap();
+        let (token, _) =
+            tokens::mint_key(&conn, "Phone", &Grant::OWNER, Some(9_000), 1_000).unwrap();
+        let phone = subscribe(
+            &conn,
+            &subscription("https://p/phone"),
+            None,
+            Some(token.id),
+            2_000,
+        )
+        .unwrap();
+        let tablet =
+            subscribe(&conn, &subscription("https://p/tablet"), None, None, 2_000).unwrap();
+        let key = act_key("5ec7e7", &phone);
+        assert_eq!(key, format!("{}.{}", phone.id, &key[key.len() - MAC_LEN..]));
+        assert_ne!(
+            key,
+            act_key("5ec7e7", &tablet),
+            "another device's is another"
+        );
+        assert_ne!(key, act_key("0th3r", &phone), "another prompt's is another");
+        assert_eq!(Press::parse(&key).map(|(id, _)| id), Some(phone.id));
+
+        let read = |key: &str, now: i64| {
+            Press::read(&conn, key, "allow", &[], &Private::default(), now).unwrap()
+        };
+        let press = read(&key, 3_000).unwrap();
+        assert_eq!(
+            (press.subscription(), press.action.as_str()),
+            (phone.id, "allow")
+        );
+        assert!(press.fits("5ec7e7") && !press.fits("0th3r") && !press.fits(""));
+        // the other device's key on this subscription's id fits nothing
+        let swapped = format!("{}.{}", phone.id, &act_key("5ec7e7", &tablet)[2..]);
+        assert!(read(&swapped, 3_000).is_none_or(|p| !p.fits("5ec7e7")));
+
+        // what is no key: the prompt's secret itself (a link from before), anything made up
+        for none in [
+            "5ec7e7",
+            "0123456789abcdef0123456789abcdef",
+            "",
+            ".",
+            "1.",
+            ".0123456789abcdef0123456789abcdef",
+            "x.0123456789abcdef0123456789abcdef",
+            "-1.0123456789abcdef0123456789abcdef",
+            "1.0123456789abcdef0123456789abcdeg",
+            "1.0123456789abcdef",
+            "99999999999999999999999.0123456789abcdef0123456789abcdef",
+        ] {
+            assert_eq!(Press::parse(none), None, "{none:?}");
+            assert!(read(none, 3_000).is_none(), "{none:?}");
+        }
+        // no such subscription; a token past its expiry; a revoked one (its subscription goes)
+        assert!(read(&format!("77.{}", &key[key.len() - MAC_LEN..]), 3_000).is_none());
+        assert!(read(&key, 9_000).is_none(), "the key's token has ended");
+        // the same endpoint under a new row: the id is taken again, the old key fits no more
+        tokens::revoke(&conn, token.id, 4_000).unwrap();
+        assert!(
+            read(&key, 5_000).is_none(),
+            "its subscription went with the token"
+        );
+        conn.execute("DELETE FROM push_subscriptions", []).unwrap();
+        let other = subscribe(&conn, &subscription("https://p/other"), None, None, 6_000).unwrap();
+        assert_eq!(other.id, phone.id, "the id is used again");
+        assert!(!read(&key, 7_000).unwrap().fits("5ec7e7"));
     }
 
     #[test]

@@ -7,9 +7,9 @@ them. They can also lock or suspend the machines that allow it
 machine that keeps shells (`shells.enable`) they have a shell as your user
 ([terminal](terminal.md#8-security)). Treat a token like an SSH key and
 keep the hub on your LAN or VPN. That is a token that may do everything,
-as every paired device's is; a key can be given less
-([what a token may do](#3-what-a-token-may-do)) and held to some
-workspaces ([what a token sees](#4-what-a-token-sees)).
+as a paired device's is unless its link said otherwise; a device or a
+key can be given less ([what a token may do](#3-what-a-token-may-do))
+and held to some workspaces ([what a token sees](#4-what-a-token-sees)).
 
 1. [Tokens](#1-tokens)
 2. [Pairing a device](#2-pairing-a-device)
@@ -23,16 +23,16 @@ lock: any device can turn showing on for itself.
 
 ## 1. Tokens
 
-| Token            | Held by                         | Checked as                                                                                                |
-| ---------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| bootstrap        | `tokenFile` on the hub          | compared in constant time                                                                                 |
-| device           | each paired browser             | random, stored as SHA-256, revocable                                                                      |
-| key              | a program (a script, a server)  | `ccd_` and random bytes, shown once, stored as SHA-256, revocable, with an expiry when given one          |
-| collector        | each workstation (`collectors`) | names the machine; only `/collect`, `/sync/`, `/git/`, the report upload and the attachment fetch take it |
-| notification key | one prompt's buttons            | random, dies with the prompt                                                                              |
-| view link        | one report's frame              | HMAC-signed, an hour, key drawn at start ([reports](reports.md#6-security))                               |
-| attachment link  | one attached file               | HMAC-signed, six hours, key drawn at start                                                                |
-| terminal ticket  | one terminal's socket           | HMAC-signed, thirty seconds, taken once, key drawn at start                                               |
+| Token            | Held by                             | Checked as                                                                                                |
+| ---------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| bootstrap        | `tokenFile` on the hub              | compared in constant time                                                                                 |
+| device           | each paired browser                 | random, stored as SHA-256, revocable                                                                      |
+| key              | a program (a script, a server)      | `ccd_` and random bytes, shown once, stored as SHA-256, revocable, with an expiry when given one          |
+| collector        | each workstation (`collectors`)     | names the machine; only `/collect`, `/sync/`, `/git/`, the report upload and the attachment fetch take it |
+| notification key | one prompt's buttons, on one device | made for that device from the prompt's own secret (HMAC), checked against its token at every press        |
+| view link        | one report's frame                  | HMAC-signed, an hour, key drawn at start ([reports](reports.md#6-security))                               |
+| attachment link  | one attached file                   | HMAC-signed, six hours, key drawn at start                                                                |
+| terminal ticket  | one terminal's socket               | HMAC-signed, thirty seconds, taken once, key drawn at start                                               |
 
 Rotating `tokenFile` (and restarting the hub) signs out only the devices
 still on the bootstrap token.
@@ -44,26 +44,28 @@ sudo -u ccdash ccdash url --hub --config /etc/ccdash/hub.toml --qr
 ```
 
 or Settings › Devices › New link on a paired browser: a name for the
-device and what it may do (everything, unless picked otherwise; section
-3). Every link carries a token minted for that one device: good for an
-hour until the link is opened, then for as long as the device keeps it.
-The link and its QR code are shown once.
+device, what it may do (everything, unless picked otherwise; section 3)
+and the workspaces it sees (all of them, unless picked otherwise;
+section 4). Every link carries a token minted for that one device: good
+for an hour until the link is opened, then for as long as the device
+keeps it. The link and its QR code are shown once.
 
 Settings › Devices lists them with their browser and last use, what each
-may do and whether it works; rename one with its pencil, change what it
-may do, or revoke it to sign it out at its next request and end its push
-notifications. A device still on the bootstrap token sees "shared token"
-there and can take one of its own.
+may do, what it sees and whether it works; rename one with its pencil,
+change what it may do and sees, or revoke it to sign it out at its next
+request and end its push notifications. A device still on the bootstrap
+token sees "shared token" there and can take one of its own.
 
 ## 3. What a token may do
 
 Every route of the API names one permission, and a token passes only
 with it. A token holds a preset or a set of permissions of its own:
 
-| Preset      | Holds                                                             |
-| ----------- | ----------------------------------------------------------------- |
-| `owner`     | everything, also what is added later                              |
-| `read-only` | every permission ending in `:read`: it looks, and changes nothing |
+| Preset      | Holds                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------- |
+| `owner`     | everything, also what is added later                                                                 |
+| `observer`  | every permission ending in `:read`, and `push:manage`: it looks and is notified, and changes nothing |
+| `read-only` | every permission ending in `:read`: it looks, and changes nothing                                    |
 
 The bootstrap token is an owner, and so is a paired device unless its
 link was made with less. A **key** is for a program rather than a
@@ -72,18 +74,19 @@ browser: Settings › Devices › New key gives it a name, what it may do
 until it is revoked), and shows it once; the hub keeps its hash.
 
 **What a token may do is a choice the dialog shows**: "Owner",
-"Read-only" or "A set of its own", with every permission listed under it
-(as a tree or grouped by what it is about, searchable; the marks of the
-table below beside what reaches further). A preset follows the
+"Observer", "Read-only" or "A set of its own", with every permission
+listed under it (as a tree or grouped by what it is about, searchable;
+the marks of the table below beside what reaches further). A preset follows the
 catalogue: a permission added to it later is the token's too. A set of
 its own stays as picked. A permission the one who makes the token does
 not hold is shown and cannot be picked, and a preset it does not hold in
 full cannot be chosen: a token hands out only what it holds.
 
-A token's row shows its grant (a click lists it) and whether it works:
-"ends in N days" from a week before a key's end, "ended" for a key past
-its expiry, "link not opened" for a device whose link waits. "Change what
-it may do" opens the same choice, with what would be added and taken
+A token's row shows its grant (a click lists it), the workspaces it is
+held to ("sees only acme") and whether it works: "ends in N days" from a
+week before a key's end, "ended" for a key past its expiry, "link not
+opened" for a device whose link waits. "Change what it may do" opens the
+same choice and the workspaces, with what would be added and taken
 away counted against what is saved; "Renew" gives a key a new life from
 now. A key past its expiry stays on the list for a week, to be renewed
 (it works again, with the secret it has) or revoked; then the hub drops
@@ -133,12 +136,12 @@ token is not ended there (409): it is the one in `http.token_file`.
 | `settings:read`     | Read the shared settings                                                                        |      |
 | `settings:write`    | Change the shared settings, also which projects are private                                     | care |
 | `private:view`      | Show private projects on this device                                                            | care |
-| `push:manage`       | Get notifications on this device; their buttons answer permission prompts                       | more |
+| `push:manage`       | Get notifications on this device: of what it sees, with the buttons its other permissions allow |      |
 
 - **more**: with it a token reaches further than the line says. A prompt
   or an answer makes a session run what it likes, a shell is your user,
-  a notification's buttons answer permission prompts, and whoever makes
-  tokens or changes what is synced widens what there is to hold.
+  and whoever makes tokens or changes what is synced widens what there
+  is to hold.
 - **care**: it reads or changes what not every holder should: what is
   put into every session, the settings, the private projects.
 - A refused request answers 403 with what is missing
@@ -162,9 +165,12 @@ token is not ended there (409): it is the one in `http.token_file`.
 - What is opened by a link rather than with the token is handed out
   under a permission: a report's frame under `notes:read`, an attached
   file under `attachments:read` (and to whoever just uploaded it), a
-  terminal's ticket under `shells:use`, a notification's buttons to the
-  devices subscribed under `push:manage`. A revoked token or a key past
+  terminal's ticket under `shells:use`. A revoked token or a key past
   its expiry gets no more notifications, and its live stream ends.
+- **A notification is its device's own**
+  ([section 3.1](#31-notifications)): `push:manage` alone answers no
+  prompt and shows nothing its token would not read in the panel, which
+  is why it carries no mark.
 - A token can be held to some workspaces
   ([section 4](#4-what-a-token-sees)), not to some projects of one (a
   [private project](private.md) aside).
@@ -220,6 +226,59 @@ key's expiry (to that hub an expiry is the hour a pairing link is good
 for). Rolled forward again, such a key is read-only once more, but it no
 longer expires.
 
+A preset a hub does not know holds nothing there: a token on `observer`
+is refused everything by a hub from before that preset until the hub is
+rolled forward again, and none of them takes it for an owner (but for
+the hub from before there were permissions, as above).
+
+**Before going back to a hub from before a notification was its
+device's own**, turn notifications off on (or revoke) every device whose
+token may not answer prompts or is held to some workspaces. The older
+hub sends every subscribed device every session's notice, with buttons
+that answer whatever the device's token holds: nothing is checked at the
+press there.
+
+### 3.1 Notifications
+
+A device gets notifications when it subscribes (`push:manage`), and each
+one is made for that device from what its token holds and sees at that
+moment:
+
+- **Whether it is sent.** To a subscription whose token still works
+  (not revoked, not past its expiry), holds `push:manage` and the
+  permission that reads what the notice is about (`sessions:read` for a
+  prompt, a question, a plan or a finished turn; `workspace:read` for
+  the workspace sync's notices), and sees it: the session's workspace is
+  one the token is held to ([section 4](#4-what-a-token-sees)). A
+  session or a unit in no workspace notifies only the devices that see
+  every workspace. A [private project](private.md)'s session is told in
+  full only to a device that shows private projects; any other device
+  that would get the notice gets "A private session needs you", with no
+  name and no button.
+- **What it carries.** Allow, Deny and a question's options only for a
+  token with `sessions:answer`; without it the notice still arrives and
+  a tap opens the panel, where the token reads the prompt and cannot
+  answer it. (No notice has a button that replies or stops yet: every
+  button answers a prompt. One added later is given its own permission
+  the same way, `sessions:reply` or `sessions:stop`; a button the hub
+  does not know is neither sent nor taken.)
+- **What a button does.** It calls `POST /act/<key>/<action>` with a key
+  of that one device for that one prompt: the hub makes it from the
+  prompt's own secret and the device's subscription (HMAC-SHA256), and
+  the secret itself never leaves the hub. At the press the hub checks
+  the device again: its token works, holds the action's permission and
+  sees the session. Anything else answers **410 with the same words**:
+  a revoked token, a lowered grant, a limit that puts the session out of
+  sight, a prompt already answered, a made-up key, and a key in the
+  format of an older hub. The hub's log says which, at `info`, with the
+  subscription and the token's label and never the key.
+- **When it is taken down.** The closing message of a prompt answered
+  elsewhere goes only to the devices that were shown it.
+- A subscription made on the bootstrap token has no token of its own to
+  go by: it is an owner's and sees everything, as that token does.
+- `POST /api/v1/push/test` reaches the devices whose token works and
+  holds `push:manage`, whatever they see: it says nothing of a session.
+
 ## 4. What a token sees
 
 A permission says what a token may do, not to which data. A token is
@@ -232,8 +291,17 @@ otherwise) or a list of them by name.
 list is refused (422). A new token whose request leaves the field out
 gets its maker's own limit; a changed one keeps the limit it has.
 `GET /api/v1/me` gives the caller's `"workspaces"` and
-`GET /api/v1/tokens` each token's (`null`: all of them). The dialogs of
-Settings › Devices do not set a limit: it is made through the API.
+`GET /api/v1/tokens` each token's (`null`: all of them).
+
+The dialogs of Settings › Devices set it under "What it sees": "All
+workspaces", or "Only these" with the hub's workspaces to tick (New key,
+New link, Change what it may do). A token held to some workspaces is
+offered its own and cannot choose "All workspaces"; a token that sees
+more than the one looking has its buttons off, with why. A row says what
+its token is held to ("sees only acme"). When a token held to some
+workspaces is given a permission marked **more**, the dialog says so in
+one line before it is made: "Sees only acme, but may start sessions on a
+machine: that reaches beyond it." ([section 4.3](#43-what-a-limit-is-not)).
 
 To a token held to some workspaces:
 
@@ -256,6 +324,9 @@ To a token held to some workspaces:
   letters find one depends on the sessions out of sight.
 - **A workspace the hub does not have shows nothing**: a token keeps the
   name of one that was removed or renamed, and sees nothing for it.
+- **Its device is notified of its workspaces' sessions only**, and a
+  notification's button answers only a prompt of a session it sees
+  ([section 3.1](#31-notifications)).
 - When a token's limit changes, its live stream ends as at a revoke, and
   the panel asks again what it sees.
 
@@ -303,6 +374,7 @@ the answer for what is not there.
 | `/workspace/stats`                                                     | transfers, pushes, conflicts and sizes per unit                             | those of its units: the counts and the size in all are theirs                                                                                                |
 | `/workspace/history/…`, `/units/…`, `/held/…`, `/conflicts/{id}`       | one unit, one conflict                                                      | 404 out of sight                                                                                                                                             |
 | `PUT /workspace/config`                                                | the configuration of every workspace's sync                                 | refused (403): it read it in part and would write it back so                                                                                                 |
+| Web Push, `/act/{key}/{action}`                                        | a session's name and project, its prompt; a unit of the workspace sync      | sent for sessions and units of its workspaces only, none for what stands in no workspace; a button for a session out of sight is 410, as for a made-up key   |
 | `/tokens`                                                              | each token's workspaces                                                     | as said above                                                                                                                                                |
 
 ### 4.2 What a limit leaves as it is
@@ -347,16 +419,12 @@ whatever that user reads, the other workspaces too (the same is true of
 a [private project](private.md)). The hub does not refuse such a
 permission to a token held to some workspaces: what the token is told
 stays within them, what it starts does not. A token that must not reach
-the rest holds no permission marked **more** in section 3.
+the rest holds no permission marked **more** in section 3; the dialogs
+of Settings › Devices say so when such a token is given one.
 
 **A session in sight is read with what it did.** Its conversation holds
 whatever it read and ran, in another workspace's directories too: a
 limit goes by where a session works, not by what it touched.
-
-**Notifications are not held to it.** A device that gets notifications
-(`push:manage`) gets them for every workspace's sessions, with the
-session's name and its question, and its buttons answer them. Give a
-token held to some workspaces no `push:manage`.
 
 What the permissions that act on a machine or on the hub as a whole
 still do for a token held to some workspaces:
@@ -377,7 +445,10 @@ every token held to some workspaces (`GET /api/v1/tokens`: those whose
 `"workspaces"` is a list). The older hub does not know the limit: on the
 same database such a token reads and writes every workspace, and a token
 it makes there sees every workspace for good. Rolled forward again, the
-token itself is held to its workspaces as before.
+token itself is held to its workspaces as before. (A hub that knows the
+limit but is from before a notification was its device's own still
+notifies such a token's device of every workspace: the lines at the end
+of [section 3](#3-what-a-token-may-do).)
 
 ## 5. What reaches the hub
 
@@ -385,8 +456,10 @@ token itself is held to its workspaces as before.
   each route the permission it names
   ([section 3](#3-what-a-token-may-do)); a token held to some workspaces
   is answered with theirs only ([section 4](#4-what-a-token-sees)).
-- `/act/<key>/<action>` takes a notification button's one-time key; the
-  access token never goes into a notification.
+- `/act/<key>/<action>` takes a notification button's key: one device's,
+  for one prompt, checked against that device's token at the press
+  ([section 3.1](#31-notifications)); anything else is 410. The access
+  token never goes into a notification, nor does the prompt's secret.
 - `/collect` and `/sync/` take a collector's token; `/sync/` paths are
   checked to stay inside the synced directories.
 - `/terminals/-/ws` takes a ticket: asked for through the API, signed,

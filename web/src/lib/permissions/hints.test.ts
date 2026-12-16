@@ -27,6 +27,12 @@ test("every mark of the hub's catalogue has a word and a meaning", () => {
 	}
 });
 
+test('notifications carry no mark: a button on one needs its own permission', () => {
+	const push = PERMISSIONS.find((p) => p.code === 'push:manage')!;
+	assert.equal(push.hint, null);
+	assert.ok(!spoken(push).includes('(more)'));
+});
+
 test('a permission is said with its code, its mark and what it allows', () => {
 	const of = (code: string) => PERMISSIONS.find((p) => p.code === code)!;
 	assert.equal(spoken(of('sessions:stop')), 'sessions:stop: Stop and interrupt sessions');

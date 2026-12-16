@@ -3,7 +3,9 @@
 //! it ends. Prompt notifications carry buttons that answer through
 //! `/act/{key}/{action}` on the hub, so the phone (or a watch mirroring it)
 //! answers without opening anything. The [`Composer`] turns the live state
-//! into notes; a [`Sink`] delivers them (Web Push, in `push`).
+//! into notes; a [`Sink`] delivers them (Web Push, in `push`), each to the
+//! devices that see what it is about, with the buttons each may press
+//! ([`button_code`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,6 +25,7 @@ use ts_rs::TS;
 
 use crate::{
     model::{Activity, Ask, AskKind, Session},
+    permissions::{Grant, Permission},
     settings::{Effective, Scope},
     state::State,
     util::{now_ms, truncate},
@@ -42,6 +45,11 @@ pub struct Note {
     pub opened_at: i64,
     /// The session's window has keyboard focus.
     pub focused: bool,
+    /// The workspace and the project of what it is about (a session, a
+    /// unit of the workspace sync); none for what stands in no workspace.
+    /// A device whose token is held to some workspaces is sent it only for
+    /// one of those, so never for what stands in none.
+    pub place: Option<(String, Option<String>)>,
     /// About a private project: a device that does not show them gets
     /// [`Content::private`] instead.
     pub private: bool,
@@ -102,6 +110,31 @@ impl Category {
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
     }
+
+    /// The permission that reads what a notification of this kind tells:
+    /// a device whose token lacks it is not sent one.
+    pub fn reads(self) -> Permission {
+        match self {
+            Self::Permission | Self::Question | Self::Plan | Self::Turn => Permission::SessionsRead,
+            Self::WsHeld | Self::WsConflict | Self::WsNew | Self::WsFailing => {
+                Permission::WorkspaceRead
+            }
+        }
+    }
+}
+
+/// The permission the button `action` needs: a device is sent the button
+/// only when its token holds it, and `/act` takes its press only then.
+/// Every button answers a prompt today (`allow`, `deny`, `always`,
+/// `o<n>`); one that replies or stops a session gets its own code here.
+/// None for what is no button.
+pub fn button_code(action: &str) -> Option<Permission> {
+    let option = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    match action {
+        "allow" | "deny" | "always" => Some(Permission::SessionsAnswer),
+        _ if action.strip_prefix('o').is_some_and(option) => Some(Permission::SessionsAnswer),
+        _ => None,
+    }
 }
 
 /// What every backend shows.
@@ -113,9 +146,11 @@ pub struct Content {
     pub session: String,
     /// Deep link into the panel: the session's page.
     pub url: String,
-    /// The ask's button key, when the prompt answers from a button.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
+    /// The ask's own secret, when the prompt answers from a button. It
+    /// never leaves the hub: each device's link is made from it and from
+    /// the device's subscription (`push::act_key`).
+    #[serde(skip)]
+    pub secret: Option<String>,
     pub buttons: Vec<Button>,
     /// More answers than buttons: offer opening the panel.
     pub more: bool,
@@ -138,11 +173,30 @@ impl Content {
             body: String::new(),
             session: String::new(),
             url: web_url.to_owned(),
-            key: None,
+            secret: None,
             buttons: Vec::new(),
             more: false,
             urgent: self.urgent,
             category: self.category,
+        }
+    }
+
+    /// What a device whose token is granted `grant` gets: without the
+    /// buttons the token may not press ([`button_code`]), and without the
+    /// offer to answer in the panel when it may answer nothing. The notice
+    /// itself stays: it opens the panel.
+    pub fn granted(&self, grant: &Grant) -> Self {
+        let buttons: Vec<Button> = self
+            .buttons
+            .iter()
+            .filter(|b| button_code(&b.action).is_some_and(|code| grant.holds(code)))
+            .cloned()
+            .collect();
+        Self {
+            secret: self.secret.clone().filter(|_| !buttons.is_empty()),
+            more: self.more && grant.holds(Permission::SessionsAnswer),
+            buttons,
+            ..self.clone()
         }
     }
 }
@@ -181,7 +235,7 @@ impl Composer {
     }
 
     /// Candidates for every open ask and finished turn; `keys` maps ask ids
-    /// to their button keys.
+    /// to their secrets, which the buttons' links are made from.
     pub fn notes(&self, state: &State, keys: &HashMap<&str, &str>, now: i64) -> Vec<Note> {
         let mut out = Vec::new();
         let only: Vec<String> = self.settings.get("notify.workspaces", &Scope::everywhere());
@@ -191,6 +245,7 @@ impl Composer {
             if s.activity == Activity::Gone || !covered {
                 continue;
             }
+            let place = s.workspace.clone().map(|ws| (ws, s.project.clone()));
             let private = s
                 .workspace
                 .as_deref()
@@ -207,6 +262,7 @@ impl Composer {
                     seq: format!("ask-{}", ask.id),
                     opened_at: ask.at,
                     focused,
+                    place: place.clone(),
                     private,
                     content: self.ask_content(s, ask, key),
                 });
@@ -224,6 +280,7 @@ impl Composer {
                     seq: format!("turn-{}-{}", s.id, s.activity_since),
                     opened_at: s.activity_since,
                     focused,
+                    place,
                     private,
                     content: self.turn_content(s),
                 });
@@ -328,7 +385,7 @@ impl Composer {
             body: truncate(&body, BODY_LEN),
             session: s.id.clone(),
             url: self.click(s),
-            key: key.map(str::to_owned),
+            secret: key.map(str::to_owned),
             buttons,
             more,
             urgent: true,
@@ -357,7 +414,7 @@ impl Composer {
             body: truncate(&body, BODY_LEN),
             session: s.id.clone(),
             url: self.click(s),
-            key: None,
+            secret: None,
             buttons: Vec::new(),
             more: false,
             urgent: false,
@@ -581,24 +638,31 @@ mod tests {
         assert_eq!(c.title, "repo: allow Bash?");
         assert_eq!(c.body, "List files\nls");
         assert_eq!(c.url, format!("http://10.0.0.2:7837/sessions/{SID}"));
-        assert_eq!((c.session.as_str(), c.key.as_deref()), (SID, Some("k3y")));
+        assert_eq!(
+            (c.session.as_str(), c.secret.as_deref()),
+            (SID, Some("k3y"))
+        );
+        assert_eq!(note.place, None, "a session in no workspace");
         assert!(c.urgent && !c.more);
         assert_eq!(c.category, Category::Permission);
         assert_eq!(payload_category(c), "permission");
         let actions: Vec<&str> = c.buttons.iter().map(|b| b.action.as_str()).collect();
         assert_eq!(actions, ["allow", "deny", "always"]);
 
-        // The push payload carries them for the service worker to lay out.
+        // The push payload carries them for the service worker to lay out, and never
+        // the ask's own secret: the sink puts each device's link there.
         let payload = serde_json::to_value(c).unwrap();
-        assert_eq!(payload["key"], "k3y");
+        assert_eq!(payload.get("key"), None);
+        assert_eq!(payload.get("secret"), None);
+        assert!(!payload.to_string().contains("k3y"));
         assert_eq!(
             payload["buttons"][1],
             json!({"label": "Deny", "action": "deny"})
         );
 
-        // Without a key there is nothing to press.
+        // Without a secret there is nothing to press.
         let notes = composer().notes(&st, &HashMap::new(), 3_000);
-        assert!(notes[0].content.buttons.is_empty() && notes[0].content.key.is_none());
+        assert!(notes[0].content.buttons.is_empty() && notes[0].content.secret.is_none());
 
         // Nothing from before the daemon started; nothing for turned-off kinds.
         let late = Composer::new("http://x".into(), 5_000);
@@ -613,6 +677,61 @@ mod tests {
         assert!(live.notes(&st, &keys, 3_000).is_empty());
         live.prefer(Arc::default());
         assert_eq!(live.notes(&st, &keys, 3_000).len(), 1);
+    }
+
+    #[test]
+    fn a_device_gets_the_buttons_its_token_may_press() {
+        use crate::permissions::Preset;
+
+        let mut st = state_with_prompt(2_000);
+        assert!(st.add_ask(SID, tool_ask(2_000), &mut Effects::default()));
+        let notes = composer().notes(&st, &HashMap::from([("a1", "k3y")]), 3_000);
+        let full = &notes[0].content;
+        let actions =
+            |c: &Content| -> Vec<String> { c.buttons.iter().map(|b| b.action.clone()).collect() };
+        // an owner's device: as composed
+        assert_eq!(&full.granted(&Grant::OWNER), full);
+        // one that answers nothing: the notice without a button and without the secret
+        for grant in [
+            Grant::Preset(Preset::ReadOnly),
+            Grant::of([Permission::SessionsRead, Permission::PushManage]),
+            Grant::of([Permission::SessionsReply, Permission::SessionsStop]),
+        ] {
+            let seen = full.granted(&grant);
+            assert!(
+                actions(&seen).is_empty() && seen.secret.is_none(),
+                "{grant:?}"
+            );
+            assert_eq!(
+                (&seen.title, &seen.body, &seen.url),
+                (&full.title, &full.body, &full.url)
+            );
+        }
+        let answers = Grant::of([Permission::SessionsAnswer]);
+        assert_eq!(
+            actions(&full.granted(&answers)),
+            ["allow", "deny", "always"]
+        );
+        assert_eq!(full.granted(&answers).secret.as_deref(), Some("k3y"));
+        // "Answer" (open the panel for the rest) only where the device may answer there
+        let mut more = full.clone();
+        more.more = true;
+        assert!(more.granted(&answers).more);
+        assert!(!more.granted(&Grant::Preset(Preset::ReadOnly)).more);
+
+        for action in ["allow", "deny", "always", "o0", "o12"] {
+            assert_eq!(
+                button_code(action),
+                Some(Permission::SessionsAnswer),
+                "{action}"
+            );
+        }
+        for action in ["", "o", "ox", "o-1", "open", "stop", "reply", "Allow"] {
+            assert_eq!(button_code(action), None, "{action}");
+        }
+        assert_eq!(Category::Permission.reads(), Permission::SessionsRead);
+        assert_eq!(Category::Turn.reads(), Permission::SessionsRead);
+        assert_eq!(Category::WsHeld.reads(), Permission::WorkspaceRead);
     }
 
     #[test]
@@ -723,6 +842,9 @@ mod tests {
             (session.workspace.as_deref(), session.project.as_deref()),
             (Some("w"), Some("repo"))
         );
+        // a note says where what it is about stands: a device held to other workspaces is not sent it
+        let placed = Composer::new("http://x".into(), 0).notes(&st, &HashMap::new(), 3_000);
+        assert_eq!(placed[0].place, Some(("w".into(), Some("repo".into()))));
         let notes = |values: &[(&str, Scope, serde_json::Value)]| {
             let mut composer = Composer::new("http://x".into(), 0);
             composer.prefer(Arc::new(Effective::of(values)));

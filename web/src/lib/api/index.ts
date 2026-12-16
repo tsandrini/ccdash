@@ -62,6 +62,7 @@ import type {
 	Skill
 } from './types';
 import type { GrantBody } from '../permissions/grant';
+import type { LimitBody } from '../permissions/sight';
 
 export type { Unauthorized } from './client';
 export * from './types';
@@ -376,11 +377,14 @@ export type Pairing = { token: Token; url: string; svg: string };
  *
  * @param label - The device's name.
  * @param grant - What it may do (`grantBody`); an owner's when left out.
+ * @param limit - The workspaces it sees (`limitBody`); what this token
+ *   sees itself when left out.
  * @returns The token with its link and QR code. Refused (403) for a
- *   grant with what this token lacks itself.
+ *   grant with what this token lacks itself, and for workspaces it does
+ *   not see itself (that refusal names no permission).
  */
-export const mintToken = (label: string, grant?: GrantBody) =>
-	postJson<Pairing>('tokens', { label, ...grant } satisfies NewToken);
+export const mintToken = (label: string, grant?: GrantBody, limit?: LimitBody) =>
+	postJson<Pairing>('tokens', { label, ...grant, ...limit } satisfies NewToken);
 
 /** A fresh key: its secret, shown this once. */
 export type MintedKey = { token: Token; secret: string };
@@ -391,14 +395,18 @@ export type MintedKey = { token: Token; secret: string };
  * @param label - What uses it.
  * @param grant - What it may do (`grantBody`).
  * @param days - Its life; 0 is a key that lives until it is revoked.
+ * @param limit - The workspaces it sees (`limitBody`); what this token
+ *   sees itself when left out.
  * @returns The key with its secret. Refused (403) for a grant with what
- *   this token lacks itself.
+ *   this token lacks itself, and for workspaces it does not see itself
+ *   (that refusal names no permission).
  */
-export const mintKey = (label: string, grant: GrantBody, days: number) =>
+export const mintKey = (label: string, grant: GrantBody, days: number, limit?: LimitBody) =>
 	postJson<MintedKey>('tokens', {
 		label,
 		kind: 'key',
 		...grant,
+		...limit,
 		...(days > 0 ? { expires_in_days: days } : {})
 	} satisfies NewToken);
 
@@ -406,15 +414,20 @@ export const relabelToken = (id: number, label: string) =>
 	patchJson<{ token: Token }>(`tokens/${id}`, { label } satisfies TokenChange);
 
 /**
- * Changes what a token may do; a stream it holds open ends.
+ * Changes what a token may do, what it sees, or both; a stream it holds
+ * open ends.
  *
  * @param id - The token.
- * @param grant - What it holds from now on (`grantBody`).
+ * @param change - What it holds from now on (`grantBody`) and the
+ *   workspaces it sees (`limitChange`: null lifts the limit); what is left
+ *   out stays as it is. One of the two at least.
  * @returns The token as it is now. Refused (403) for a grant with what
- *   this token lacks itself, and for a token that holds more than it.
+ *   this token lacks itself, for workspaces it does not see itself, and
+ *   for a token that holds or sees more than it (the refusals about
+ *   workspaces name no permission).
  */
-export const regrantToken = (id: number, grant: GrantBody) =>
-	patchJson<{ token: Token }>(`tokens/${id}`, grant satisfies TokenChange);
+export const regrantToken = (id: number, change: Partial<GrantBody> & Partial<LimitBody>) =>
+	patchJson<{ token: Token }>(`tokens/${id}`, change satisfies TokenChange);
 
 /**
  * Gives a key a new life, counted from now; also one past its expiry

@@ -24,6 +24,7 @@
 		origin,
 		error = '',
 		locked,
+		held,
 		id,
 		name,
 		note,
@@ -51,6 +52,10 @@
 		 * the tooltip over its control, and Reset is off. The control itself
 		 * is switched off by whoever draws it. */
 		locked?: string;
+		/** Why it cannot though it holds the permission: the value is every
+		 * workspace's and the token is held to some. As `locked`, under the
+		 * mark of what is off for what it acts on (`offBecause`). */
+		held?: string;
 		/** Names the row for tests and for a link to it (`#<id>`). */
 		id?: string;
 		/** The setting's identifier, shown beside its name: its key in the
@@ -101,7 +106,7 @@
 					data-own={origin.own}>{origin.text}</span
 				>
 			{/if}
-			{#if changed && onreset}<ResetLink {onreset} title={resetTitle} {locked} />{/if}
+			{#if changed && onreset}<ResetLink {onreset} title={resetTitle} {locked} {held} />{/if}
 		</div>
 		{#if help}<p class="mt-0.5 text-sm text-muted-foreground">{help}</p>{/if}
 		{#if note}<div class="mt-1 text-xs text-muted-foreground">{@render note()}</div>{/if}
@@ -109,8 +114,9 @@
 	</div>
 	<div
 		class={cn('min-w-0', wide ? 'w-full' : small ? 'shrink-0' : 'sm:max-w-[55%] sm:shrink-0')}
-		title={locked}
+		title={locked ?? held}
 		data-denied={locked === undefined ? undefined : ''}
+		data-off={locked === undefined && held !== undefined ? '' : undefined}
 	>
 		{@render children()}
 	</div>

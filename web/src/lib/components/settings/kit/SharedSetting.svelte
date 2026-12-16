@@ -5,7 +5,9 @@
 	// where its value comes from, a change sets it there, and Reset gives
 	// it back to the place above. A setting with an editor of its own gives
 	// it as the row's content. For a token without `settings:write` the row
-	// is read-only and says why (an editor of its own switches itself off).
+	// is read-only and says why (an editor of its own switches itself off);
+	// so is a list of workspaces for a token held to some, which reads it
+	// without the others and would write it back without them.
 	import type { Snippet } from 'svelte';
 	import { access } from '#lib/access.svelte.js';
 	import { definitionOf } from '#lib/settings.svelte.js';
@@ -36,6 +38,9 @@
 	const place = $derived(here());
 	const locked = $derived(access.why('settings:write'));
 	const def = $derived(definitionOf(key));
+	const held = $derived(
+		def.workspaces ? access.held('change a setting that lists workspaces') : undefined
+	);
 	const kind = $derived(def.kind);
 	const under = $derived(
 		wide ??
@@ -71,7 +76,8 @@
 	{origin}
 	error={place.errors[key] ?? ''}
 	{locked}
-	note={lowerHere || note ? notes : undefined}
+	{held}
+	note={lowerHere || note || held ? notes : undefined}
 >
 	{#if children}
 		{@render children()}
@@ -80,7 +86,7 @@
 			{kind}
 			value={place.get(key)}
 			label={def.label}
-			disabled={disabled || locked !== undefined}
+			disabled={disabled || locked !== undefined || held !== undefined}
 			onchange={(value) => place.set(key, value)}
 		/>
 	{/if}
@@ -88,5 +94,8 @@
 
 {#snippet notes()}
 	{@render note?.()}
+	{#if held}
+		<p data-testid="setting-held">{held}. The list is shown without the others.</p>
+	{/if}
 	{#if lowerHere}<LowerPlaces {key} {place} />{/if}
 {/snippet}

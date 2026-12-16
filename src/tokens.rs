@@ -757,9 +757,14 @@ mod tests {
             Some(r#"["notes:read","sessions:read","sessions:stop"]"#)
         );
 
-        // what this version does not know grants nothing
+        // what this version does not know grants nothing: so a hub from before a preset
+        // reads a token that has it (`observer`, to one from before there was one)
         let nothing = Grant::of([]);
-        assert_eq!(stored_grant(Some("observer"), None), nothing);
+        assert_eq!(stored_grant(Some("auditor"), None), nothing);
+        assert_eq!(
+            stored_grant(Some("observer"), None),
+            Grant::Preset(Preset::Observer)
+        );
         assert_eq!(stored_grant(None, None), nothing);
         assert_eq!(stored_grant(None, Some("not json")), nothing);
         assert_eq!(

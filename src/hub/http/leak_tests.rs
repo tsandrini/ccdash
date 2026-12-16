@@ -16,23 +16,26 @@
 //! workspace in fails until the seed puts something there or it is listed
 //! in [`NAMELESS`] (and in `docs/security.md`, which says why it stays).
 //!
-//! Not read here, and not held to a token's workspaces: what leaves the
-//! hub outside `/api/v1`, the Web Push notices and their buttons
-//! (`src/push.rs`, `/act`). `docs/security.md` says so ("What a limit is
-//! not").
+//! What leaves the hub outside `/api/v1` is held to a token's workspaces
+//! too: the Web Push notices and their buttons (`src/push.rs`, `/act`).
+//! The seed's hub notifies through a sender that keeps every message
+//! instead of posting it, and the last test reads what the device of each
+//! key was sent and presses its buttons.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::Method;
+use tokio::sync::watch;
 
 use super::{
     super::routes::{call, read},
     *,
 };
 use crate::{
-    hub::core::Input,
+    hub::core::{Input, Notes},
     knowledge::Upsert,
     model::{HostFeatures, Skill, SkillScope},
+    notify::{self, Composer, Delays, Note},
     protocol::ToCollector,
     wire::{Envelope, Source},
     workspace::{Place, SeenUnit, UnitKind, UnitState, UnitStatus, WorkspaceStatus},
@@ -59,6 +62,9 @@ const THEIRS_LIVE: &str = "b1111111-1111-4111-8111-111111111111";
 const THEIRS_PAST: &str = "b2222222-2222-4222-8222-222222222222";
 const NOWHERE_LIVE: &str = "c1111111-1111-4111-8111-111111111111";
 const GHOST_SESSION: &str = "d1111111-1111-4111-8111-111111111111";
+/// A session in the first workspace's private project: only the last
+/// test starts it.
+const SECRET_LIVE: &str = "e1111111-1111-4111-8111-111111111111";
 
 const MINE_FILE: &str = "aaaaaaaaaaaaaaaaaaaaaaaa";
 const THEIRS_FILE: &str = "bbbbbbbbbbbbbbbbbbbbbbbb";
@@ -208,6 +214,11 @@ struct World {
     forbidden: Vec<String>,
     /// The notes' slugs, the launches' and the conflicts' ids, per marker.
     ids: BTreeMap<(&'static str, &'static str), String>,
+    /// Every notification the hub would have sent, per device.
+    sent: push::Recorder,
+    /// The notifications that wait or are shown, with each prompt's own
+    /// secret: what no device is ever sent.
+    notes: watch::Receiver<Vec<Note>>,
 }
 
 impl World {
@@ -494,17 +505,31 @@ async fn world(name: &str) -> World {
     let workspaces = Workspaces::configured(&[MINE.into(), THEIRS.into()]);
     let repos =
         Arc::new(wshub::Repos::open(&dir.join("workspace"), wshub::Travels::UNITS).unwrap());
+    // NOTE: the composer started long ago: what the seed opens notifies
+    let (notes_tx, notes) = watch::channel(Vec::new());
+    let delays = Delays::new(15, 120);
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
         workspaces.clone(),
         store.clone(),
-        None,
+        Some(Notes {
+            composer: Composer::new("http://hub".into(), 0),
+            delays: delays.clone(),
+            tx: notes_tx,
+        }),
         0,
         Some(repos.clone()),
         BTreeMap::new(),
         true,
     );
+    let (push, sent) = push::Push::recording(
+        &dir,
+        store.clone(),
+        hub.private_changes(),
+        workspaces.clone(),
+    );
+    tokio::spawn(notify::run(delays, notes.clone(), push.clone()));
     let mirror = sync::hub::Mirror::open(store.clone(), &dir.join("sync"), hub.clone()).unwrap();
     let tree = mirror.tree.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -520,7 +545,7 @@ async fn world(name: &str) -> World {
         workspaces,
         Tokens::new(BTreeMap::new()),
         "http://hub".into(),
-        None,
+        Some(push),
         dir.join("web"),
         mirror,
         Some(wshub::GitState {
@@ -859,6 +884,8 @@ async fn world(name: &str) -> World {
         .map(str::to_owned)
         .to_vec(),
         ids,
+        sent,
+        notes,
     };
 
     // --- through the API, as the owner: notes, settings, drafts, launches, the sync's rules
@@ -1971,6 +1998,411 @@ async fn a_limited_key_s_figures_are_those_of_its_workspaces() {
     let (_, all) = world.get(&world.owner, "/workspace/stats").await;
     assert_eq!(counts(&limited), (1, 700, 1, 1), "{limited}");
     assert_eq!(counts(&all), (2, 1400, 2, 2), "{all}");
+    drop(world.store);
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+// --- notifications ----------------------------------------------------------
+
+/// Where the stand-in push service has the device named `name`.
+fn endpoint(name: &str) -> String {
+    format!("https://push.example/{name}")
+}
+
+/// Opens a permission prompt in `session` under the collector's id `id`:
+/// its notice has the buttons Allow and Deny.
+async fn prompt(hub: &Hub, id: &str, session: &str, cwd: &str) {
+    let payload = json!({
+        "session_id": session,
+        "cwd": cwd,
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": { "command": format!("ls {cwd}"), "description": "List the files" },
+    });
+    hub.send(Cmd::Ask {
+        host: HOST.into(),
+        id: id.into(),
+        envelope: Box::new(envelope(Source::Hook, now_ms(), payload)),
+    })
+    .await
+    .unwrap();
+}
+
+impl World {
+    /// Registers a device for notifications as `key`; its subscription.
+    async fn subscribes(&self, key: &str, name: &str) -> push::Subscription {
+        let body = json!({
+            "endpoint": endpoint(name),
+            "keys": {
+                "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+            },
+        });
+        let (status, answer) = self
+            .send(key, Method::POST, "/push/subscriptions", body)
+            .await;
+        assert_eq!(status, 200, "subscribing {name}: {answer}");
+        let all = self
+            .store
+            .exec(|conn| push::subscriptions(conn))
+            .await
+            .unwrap()
+            .unwrap();
+        let found = all.into_iter().find(|s| s.endpoint == endpoint(name));
+        found.unwrap_or_else(|| panic!("{name} is not subscribed"))
+    }
+
+    /// What the device `name` was sent so far of the kind `kind` (`show`,
+    /// `close`): each message's tag and the message.
+    fn told(&self, name: &str, kind: &str) -> Vec<(String, Value)> {
+        let sent = self.sent.sent().into_iter();
+        sent.filter(|m| m.endpoint == endpoint(name) && m.payload["type"] == kind)
+            .map(|m| (m.payload["tag"].as_str().unwrap().to_owned(), m.payload))
+            .collect()
+    }
+
+    /// Waits until the device `name` was sent a message of `kind` for
+    /// each of `tags`. With the device that subscribed last, every device
+    /// before it has been sent its own by then.
+    async fn waits(&self, name: &str, kind: &str, tags: &[&str]) {
+        for tries in 0.. {
+            let told = self.told(name, kind);
+            let missing: Vec<&&str> = tags
+                .iter()
+                .filter(|tag| !told.iter().any(|(t, _)| t == **tag))
+                .collect();
+            if missing.is_empty() {
+                return;
+            }
+            assert!(
+                tries < 400,
+                "{name} was never sent the {kind} of {missing:?}; it has {:?}",
+                told.iter().map(|(tag, _)| tag).collect::<Vec<_>>()
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// The notice of `tag` the device `name` was sent.
+    fn notice(&self, name: &str, tag: &str) -> Value {
+        let told = self.told(name, "show");
+        let found = told.into_iter().find(|(t, _)| t == tag);
+        found
+            .unwrap_or_else(|| panic!("{name} was not sent {tag}"))
+            .1
+    }
+
+    /// The key in the links of the buttons `name` was sent with `tag`.
+    fn key(&self, name: &str, tag: &str) -> String {
+        let notice = self.notice(name, tag);
+        let key = notice["key"].as_str();
+        key.unwrap_or_else(|| panic!("{name}'s notice of {tag} has no key: {notice}"))
+            .to_owned()
+    }
+
+    /// The own secret of the prompt behind the notice `tag`: what the hub
+    /// keeps to itself.
+    fn secret(&self, tag: &str) -> String {
+        let notes = self.notes.borrow();
+        let note = notes.iter().find(|n| n.seq == tag);
+        let secret = note.and_then(|n| n.content.secret.clone());
+        secret.unwrap_or_else(|| panic!("no prompt waits behind {tag}"))
+    }
+
+    /// A press of the button `action` with `key`, as a service worker
+    /// sends it: no token, the key alone.
+    async fn press(&self, key: &str, action: &str) -> (u16, String) {
+        let path = format!("/act/{key}/{action}");
+        read(self.addr, &Method::POST, &path, None, None).await
+    }
+
+    /// The owner's change of the limited key's token: it must work.
+    async fn owner_changes(&self, body: Value) {
+        self.owner_puts(Method::PATCH, &format!("/tokens/{}", self.limited_id), body)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
+    let world = world("push").await;
+    // --- the devices: each key's own, and the hub's configured token's last
+    let minted = world
+        .owner_puts(
+            Method::POST,
+            "/tokens",
+            json!({ "label": "observer", "kind": "key", "preset": "observer", "workspaces": [MINE] }),
+        )
+        .await;
+    let observer = minted["secret"].as_str().unwrap().to_owned();
+    let owner_sub = world.subscribes(&world.owner, "owner").await;
+    let limited_sub = world.subscribes(&world.limited, "limited").await;
+    let observer_sub = world.subscribes(&observer, "observer").await;
+    let witness_sub = world.subscribes("boot", "witness").await;
+    assert_eq!(limited_sub.token_id, Some(world.limited_id));
+    assert_eq!(witness_sub.token_id, None, "the hub's own token has no row");
+    // --- every session notifies, and at once
+    world
+        .owner_puts(
+            Method::PUT,
+            "/settings/notify.workspaces",
+            json!({ "value": [] }),
+        )
+        .await;
+    world
+        .owner_puts(
+            Method::PUT,
+            "/settings/notify.delay_secs",
+            json!({ "value": 0 }),
+        )
+        .await;
+    let secret_cwd = format!("{ROOT}/{MINE}/{MINE}-secret");
+    session(
+        &world.hub,
+        SECRET_LIVE,
+        MINE,
+        &secret_cwd,
+        now_ms() - 30_000,
+    )
+    .await;
+    let nowhere = format!("/tmp/{NOWHERE}");
+    let mine = ["ask-m1", "ask-m2", "ask-m3", "ask-m4"];
+    for (id, session, cwd) in [
+        ("m1", MINE_LIVE, cwd(MINE)),
+        ("m2", MINE_LIVE, cwd(MINE)),
+        ("m3", MINE_LIVE, cwd(MINE)),
+        ("m4", MINE_LIVE, cwd(MINE)),
+        ("t1", THEIRS_LIVE, cwd(THEIRS)),
+        ("n1", NOWHERE_LIVE, nowhere),
+        ("s1", SECRET_LIVE, secret_cwd.clone()),
+    ] {
+        prompt(&world.hub, id, session, &cwd).await;
+    }
+    let conflict = |ws: &str| format!("ws-conflict-{HOST}-{}-src/{ws}.rs", unit(ws));
+    let (mine_conflict, their_conflict) = (conflict(MINE), conflict(THEIRS));
+    let mut everything = mine.to_vec();
+    everything.extend([
+        "ask-t1",
+        "ask-n1",
+        "ask-s1",
+        &mine_conflict,
+        &their_conflict,
+    ]);
+    world.waits("witness", "show", &everything).await;
+
+    // --- the seed tells: a device that sees everything is sent the other workspace's
+    // prompt, the one in no workspace and the other workspace's conflict
+    let tags = |name: &str| -> BTreeSet<String> {
+        world
+            .told(name, "show")
+            .into_iter()
+            .map(|(tag, _)| tag)
+            .collect()
+    };
+    let all: BTreeSet<String> = everything.iter().map(|tag| (*tag).to_owned()).collect();
+    assert_eq!(tags("owner"), all);
+    assert_eq!(tags("witness"), all);
+    for (tag, marker) in [
+        ("ask-t1", THEIRS),
+        ("ask-n1", NOWHERE),
+        (their_conflict.as_str(), THEIRS),
+    ] {
+        let notice = world.notice("owner", tag).to_string();
+        assert!(
+            notice.contains(marker),
+            "the seed's notice {tag} names no {marker}: the test proves nothing: {notice}"
+        );
+    }
+    // --- and a key held to the first workspace is sent nothing of the rest
+    let within: BTreeSet<String> = mine
+        .iter()
+        .copied()
+        .chain(["ask-s1", mine_conflict.as_str()])
+        .map(str::to_owned)
+        .collect();
+    for name in ["limited", "observer"] {
+        assert_eq!(tags(name), within, "what {name}'s device was sent");
+        for sent in world.sent.sent() {
+            if sent.endpoint != endpoint(name) {
+                continue;
+            }
+            if let Some(found) = world.leak(&sent.payload.to_string()) {
+                panic!(
+                    "LEAK in a notification: {name}'s device is sent {found:?}: {}",
+                    sent.payload
+                );
+            }
+        }
+    }
+    // --- the buttons follow the key: an observer's notice opens the panel and answers nothing
+    let buttons = |name: &str, tag: &str| world.notice(name, tag)["buttons"].clone();
+    let both = json!([
+        { "label": "Allow", "action": "allow" },
+        { "label": "Deny", "action": "deny" },
+    ]);
+    assert_eq!(buttons("limited", "ask-m1"), both);
+    assert_eq!(buttons("owner", "ask-t1"), both);
+    let seen = world.notice("observer", "ask-m1");
+    assert_eq!((&seen["buttons"], seen.get("key")), (&json!([]), None));
+    let full = world.notice("limited", "ask-m1");
+    assert_eq!(
+        (
+            &seen["title"],
+            &seen["body"],
+            &seen["url"],
+            &seen["session"]
+        ),
+        (
+            &full["title"],
+            &full["body"],
+            &full["url"],
+            &full["session"]
+        ),
+        "the notice itself is the same"
+    );
+    // a private project's prompt: in full for the key that shows them, in plain for the others
+    assert_eq!(
+        world.notice("limited", "ask-s1")["session"],
+        json!(SECRET_LIVE)
+    );
+    for name in ["observer", "witness"] {
+        let plain = world.notice(name, "ask-s1");
+        assert_eq!(
+            (
+                &plain["title"],
+                &plain["session"],
+                &plain["buttons"],
+                plain.get("key")
+            ),
+            (
+                &json!("A private session needs you"),
+                &json!(""),
+                &json!([]),
+                None
+            ),
+            "{name}"
+        );
+    }
+    // --- a link is its device's own, and no message holds a prompt's own secret
+    let keys: BTreeSet<String> = ["owner", "limited", "witness"]
+        .map(|name| world.key(name, "ask-m1"))
+        .into();
+    assert_eq!(keys.len(), 3, "one key per device");
+    assert_ne!(
+        world.key("limited", "ask-m1"),
+        world.key("limited", "ask-m2")
+    );
+    let whole: String = world
+        .sent
+        .sent()
+        .iter()
+        .map(|m| m.payload.to_string())
+        .collect();
+    for tag in ["ask-m1", "ask-t1", "ask-n1", "ask-s1"] {
+        assert!(
+            !whole.contains(&world.secret(tag)),
+            "{tag}'s secret was sent"
+        );
+    }
+
+    // --- at the click: the key's token must still work, hold the code and see the session
+    let done = (200, "done".to_owned());
+    assert_eq!(
+        world.press(&world.key("limited", "ask-m1"), "allow").await,
+        done
+    );
+    // every refusal is the same answer, whatever its reason: first, a prompt that is closed
+    let gone = world.press(&world.key("limited", "ask-m1"), "allow").await;
+    assert_eq!(gone.0, 410, "{}", gone.1);
+    assert!(
+        world.leak(&gone.1).is_none() && !gone.1.contains("sessions:"),
+        "{}",
+        gone.1
+    );
+    // what the link was before a device had its own: the prompt's secret
+    assert_eq!(world.press(&world.secret("ask-m2"), "allow").await, gone);
+    // a made-up key, one of the right form, another subscription's proof
+    let m2 = world.key("limited", "ask-m2");
+    let proof = m2.split_once('.').unwrap().1;
+    for made_up in [
+        "nonsense".to_owned(),
+        format!("{}.{}", limited_sub.id, "0".repeat(32)),
+        format!("{}.{proof}", owner_sub.id),
+        format!("987654.{proof}"),
+    ] {
+        assert_eq!(world.press(&made_up, "allow").await, gone, "{made_up}");
+    }
+    // a button the notice never had
+    assert_eq!(world.press(&m2, "stop").await, gone);
+    // a key made for the observer's device from the secret: its token answers no prompt
+    let forged = push::act_key(&world.secret("ask-m2"), &observer_sub);
+    assert_eq!(world.press(&forged, "allow").await, gone);
+    // one made for the limited key's device, for what its token does not see
+    for tag in ["ask-t1", "ask-n1"] {
+        let forged = push::act_key(&world.secret(tag), &limited_sub);
+        assert_eq!(world.press(&forged, "allow").await, gone, "{tag}");
+    }
+    // a lowered grant
+    world
+        .owner_changes(json!({ "codes": ["sessions:read", "push:manage"] }))
+        .await;
+    assert_eq!(world.press(&m2, "allow").await, gone);
+    world.owner_changes(json!({ "preset": "owner" })).await;
+    // a limit that puts the session out of sight
+    world.owner_changes(json!({ "workspaces": [THEIRS] })).await;
+    assert_eq!(world.press(&m2, "allow").await, gone);
+    world.owner_changes(json!({ "workspaces": [MINE] })).await;
+    // it was the grant and the limit alone: the same link works again
+    // NOTE: allowed, not denied: a denial ends the turn and the session's other prompts
+    assert_eq!(world.press(&m2, "allow").await, done);
+    // a revoked token
+    let m3 = world.key("limited", "ask-m3");
+    let (status, answer) = world
+        .send(
+            &world.owner,
+            Method::DELETE,
+            &format!("/tokens/{}", world.limited_id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(world.press(&m3, "allow").await, gone);
+    // NOTE: the prompts were open all along: a device that may answers them
+    assert_eq!(
+        world.press(&world.key("owner", "ask-m3"), "allow").await,
+        done
+    );
+    assert_eq!(
+        world.press(&world.key("owner", "ask-t1"), "allow").await,
+        done
+    );
+    assert_eq!(
+        world.press(&world.key("witness", "ask-n1"), "deny").await,
+        done
+    );
+
+    // --- a notice is taken down only where it was shown
+    world
+        .waits(
+            "witness",
+            "close",
+            &["ask-m1", "ask-m2", "ask-m3", "ask-t1", "ask-n1"],
+        )
+        .await;
+    for name in ["limited", "observer"] {
+        for (tag, close) in world.told(name, "close") {
+            assert!(
+                within.contains(&tag),
+                "{name}'s device is told that {tag} ended: {close}"
+            );
+        }
+    }
+    let closed: Vec<String> = world
+        .told("observer", "close")
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert!(closed.contains(&"ask-m1".to_owned()), "{closed:?}");
     drop(world.store);
     let _ = std::fs::remove_dir_all(&world.dir);
 }

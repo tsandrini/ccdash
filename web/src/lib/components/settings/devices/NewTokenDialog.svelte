@@ -1,8 +1,9 @@
 <script lang="ts">
 	// "New key" and "New link" of Settings › Devices: a name, what the
-	// token may do, and for a key how long it lives. What is made is shown
-	// this one time (a key's secret; a device's link with its QR code), and
-	// the dialog then closes by its button alone.
+	// token may do, which workspaces it sees, and for a key how long it
+	// lives. What is made is shown this one time (a key's secret; a
+	// device's link with its QR code), and the dialog then closes by its
+	// button alone.
 	import { untrack } from 'svelte';
 	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -16,6 +17,7 @@
 	} from '#lib/api/index.js';
 	import SheetDialog from '#lib/components/app/SheetDialog.svelte';
 	import GrantField from '#lib/components/permissions/GrantField.svelte';
+	import WorkspacesField from '#lib/components/permissions/WorkspacesField.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
@@ -29,6 +31,13 @@
 		startingGrant,
 		type Grant
 	} from '#lib/permissions/grant.js';
+	import {
+		limitBody,
+		limitProblem,
+		seesLabel,
+		startingLimit,
+		type Limit
+	} from '#lib/permissions/sight.js';
 
 	let {
 		open = $bindable(false),
@@ -47,6 +56,7 @@
 
 	let label = $state('');
 	let grant = $state<Grant>({ choice: OWN_SET, codes: [] });
+	let limit = $state<Limit>(null);
 	let days = $state('30');
 	let busy = $state(false);
 	let error = $state('');
@@ -55,16 +65,18 @@
 	let copied = $state(false);
 
 	const made = $derived(key ?? link);
-	const problem = $derived(grantProblem(grant));
+	const problem = $derived(grantProblem(grant) ?? limitProblem(limit));
 
-	/** Every opening starts afresh: a key reads only, a device is the owner's. */
+	/** Every opening starts afresh: a key reads only, a device is the
+	 * owner's, and both see what their maker sees. */
 	function start() {
-		label = isKey ? '' : 'Phone';
+		label = '';
 		grant = startingGrant(
 			isKey ? 'read-only' : 'owner',
 			PRESETS,
 			new Set<Permission>(access.me?.codes)
 		);
+		limit = startingLimit(access.me?.workspaces);
 		days = '30';
 		busy = false;
 		error = '';
@@ -88,9 +100,9 @@
 		busy = true;
 		error = '';
 		try {
-			const body = grantBody(grant);
-			if (isKey) key = await mintKey(label.trim() || 'New key', body, Number(days));
-			else link = await mintToken(label.trim() || 'New device', body);
+			const [body, sees] = [grantBody(grant), limitBody(limit)];
+			if (isKey) key = await mintKey(label.trim() || 'New key', body, Number(days), sees);
+			else link = await mintToken(label.trim() || 'New device', body, sees);
 			await onmade();
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
@@ -106,13 +118,19 @@
 	}
 
 	const ends = (at: number | null) => (at ? `in ${fmtDuration(at - live.now)}` : 'never');
+	/** What the made token may do and sees, in a few words. */
+	const terms = $derived.by(() => {
+		if (!made) return '';
+		const sees = seesLabel(made.token, access.who, Infinity);
+		return grantLabel(made.token).toLowerCase() + (sees ? `, ${sees}` : '');
+	});
 </script>
 
 <SheetDialog
 	bind:open
 	title={made ? (isKey ? 'The new key' : 'The new link') : isKey ? 'New key' : 'New link'}
 	stays={made !== null}
-	tall
+	tall={made === null}
 	onclosed={forget}
 	data-testid="token-new"
 >
@@ -136,9 +154,8 @@
 					>{copied ? 'Copied' : 'Copy key'}</Button
 				>
 				<span class="text-xs text-muted-foreground">
-					For "{key.token.label}" ({grantLabel(key.token).toLowerCase()}); it expires {ends(
-						key.token.expires_at
-					)}. Copy it now: it is not shown again.
+					For "{key.token.label}" ({terms}); it ends {ends(key.token.expires_at)}. Copy it now: it
+					is not shown again.
 				</span>
 			</div>
 		</div>
@@ -157,7 +174,7 @@
 					>{copied ? 'Copied' : 'Copy link'}</Button
 				>
 				<span class="text-xs text-muted-foreground">
-					For "{link.token.label}" ({grantLabel(link.token).toLowerCase()}); unopened, it expires {ends(
+					For "{link.token.label}" ({terms}); unopened, it stops working {ends(
 						link.token.expires_at
 					)}. Scan it with the device's camera while it is on the same network or VPN.
 				</span>
@@ -197,6 +214,7 @@
 					</label>
 				{/if}
 			</div>
+			<WorkspacesField bind:limit codes={grant.codes} disabled={busy} />
 			<GrantField bind:grant disabled={busy} />
 		</div>
 	{/if}

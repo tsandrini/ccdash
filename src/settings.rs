@@ -234,9 +234,8 @@ pub struct Definition {
     #[ts(skip)]
     pub check: Option<fn(Value) -> Result<Value, String>>,
     /// Its value is a list of workspace names: a token limited to some
-    /// workspaces reads it without the others, and does not write it.
-    #[serde(skip)]
-    #[ts(skip)]
+    /// workspaces reads it without the others, and does not write it (the
+    /// panel shows it read-only to such a token).
     pub workspaces: bool,
 }
 

@@ -103,6 +103,27 @@ test('a token that holds more than the caller is out of its reach', () => {
 	assert.equal(whyOff('renew', token({ ended: true }), limited), why);
 });
 
+test('a token that sees more workspaces than the caller is out of its reach', () => {
+	const why = 'This key may not change a token that sees more workspaces than its own';
+	const held: Onlooker = { ...owner, who: 'This key' };
+	// NOTE: the hub says so (`sees_more`): the caller does not know the other names
+	assert.deepEqual(off(token({ sees_more: true }), held), {
+		rename: why,
+		grant: why,
+		renew: why,
+		revoke: why
+	});
+	assert.deepEqual(off(token({ workspaces: ['acme'], sees_more: true }), held).revoke, why);
+	// one held to what the caller sees is within its reach
+	assert.deepEqual(off(token({ workspaces: ['acme'] }), held), {});
+	// what it holds is said first: that is the refusal the hub gives first
+	const less: Onlooker = { ...held, held: new Set(['devices:manage']) };
+	assert.equal(
+		whyOff('revoke', token({ sees_more: true }), less),
+		'This key may not change a token that holds more than its own'
+	);
+});
+
 test('an ended key is only renewed or revoked', () => {
 	const ended = token({ expires_at: NOW - DAY, ended: true });
 	assert.deepEqual(off(ended), {

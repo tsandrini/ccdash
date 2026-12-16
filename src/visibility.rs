@@ -118,6 +118,25 @@ impl Viewer {
         Self::Screen { shows, only: None }
     }
 
+    /// The screen of a token: `shows` when its device shows private
+    /// projects, `limit` the workspaces the token is limited to as it
+    /// names them (none: all of them), `known` the workspaces the hub has.
+    /// A name the hub does not know shows nothing. The one place a
+    /// token's limit becomes what it sees: a request, a notification and
+    /// a notification's button go by the same sight.
+    pub fn token(shows: bool, limit: Option<&[String]>, known: &[String]) -> Self {
+        Self::Screen {
+            shows,
+            only: limit.map(|names| {
+                names
+                    .iter()
+                    .filter(|name| known.contains(name))
+                    .cloned()
+                    .collect()
+            }),
+        }
+    }
+
     /// What this viewer does not see of `private`, and of the workspaces.
     pub fn sight(&self, private: &Private) -> Sight {
         let only = match self {
@@ -334,6 +353,22 @@ mod tests {
         assert!(!none.sees("w", None) && !none.sees_placed(None));
         // NOTE: a session is never limited
         assert!(!Viewer::session("w", None).sight(&private()).limited());
+    }
+
+    #[test]
+    fn a_token_s_screen_drops_the_names_the_hub_does_not_know() {
+        let known = ["w".to_owned(), "other".to_owned()];
+        let names =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|n| (*n).to_owned()).collect() };
+        let all = Viewer::token(true, None, &known).sight(&private());
+        assert!(all.is_clear() && all.sees_placed(None));
+        let held = Viewer::token(true, Some(&names(&["w", "gone"])), &known).sight(&private());
+        assert!(held.sees("w", None) && !held.sees("other", None) && !held.sees("gone", None));
+        // NOTE: a limit to a workspace that is no more is a limit to nothing, not to all
+        let stale = Viewer::token(true, Some(&names(&["gone"])), &known).sight(&private());
+        assert!(stale.limited() && !stale.sees("w", None) && !stale.sees_placed(None));
+        let hidden = Viewer::token(false, Some(&names(&["w"])), &known).sight(&private());
+        assert!(!hidden.sees("w", Some("secret")) && hidden.sees("w", Some("blog")));
     }
 
     #[test]

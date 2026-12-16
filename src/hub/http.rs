@@ -10,8 +10,9 @@
 //! `crate::permissions`): 403 names what the token lacks. What in an
 //! answer or on the stream belongs to another code than its route's is
 //! left out for a token without that code (`Seen::may`). `/act/{key}/…`
-//! takes the one-time key of a notification button instead, `/collect`
-//! and `/sync/` a collector's token (see `super::collect`,
+//! takes the key of a notification's buttons instead, one device's own for
+//! one prompt, and checks that device's token at the click; `/collect`
+//! and `/sync/` take a collector's token (see `super::collect`,
 //! `crate::sync::hub`).
 
 use std::{
@@ -1096,24 +1097,15 @@ impl axum::extract::FromRequestParts<App> for Seen {
         // held and nothing seen
         let caller = parts.extensions.get::<Caller>();
         let grant = caller.map_or_else(|| Grant::of([]), |caller| caller.grant.clone());
-        let only = match caller {
-            None => Some(BTreeSet::new()),
-            // NOTE: a name the hub does not know shows nothing
-            Some(caller) => caller.limit().map(|names| {
-                let known = app.workspaces.names();
-                names
-                    .iter()
-                    .filter(|name| known.contains(name))
-                    .cloned()
-                    .collect()
-            }),
+        let viewer = match caller {
+            None => Viewer::Screen {
+                shows: screen.shows,
+                only: Some(BTreeSet::new()),
+            },
+            Some(caller) => Viewer::token(screen.shows, caller.limit(), &app.workspaces.names()),
         };
         Ok(Self {
-            sight: Viewer::Screen {
-                shows: screen.shows,
-                only,
-            }
-            .sight(&private),
+            sight: viewer.sight(&private),
             private,
             shows: screen.shows,
             until: screen.until,
@@ -2371,17 +2363,45 @@ async fn prompts(
     Ok(Json(json!({ "prompts": prompts })))
 }
 
+/// What `/act` answers a button it does not take, whatever the reason: the
+/// key is none, the prompt is closed, the device's token is revoked, has
+/// ended, lacks the button's permission or no longer sees the session.
+const BUTTON_GONE: &str = "this button no longer works";
+
 /// A notification button, sent by the panel's service worker: the key in
-/// the link is the ask's own secret, valid until the prompt closes.
+/// the link is that device's own for that prompt (`push::act_key`), valid
+/// until the prompt closes. The token behind the device is checked now:
+/// it must still work, hold the button's permission and see the session.
+/// Anything else is 410, the same for every reason; the reason is in the
+/// log, with the token's id and label.
 async fn button(
     State(app): State<App>,
     Path((key, action)): Path<(String, String)>,
 ) -> Result<&'static str, ApiError> {
-    app.hub
-        .button(&key, &action)
-        .await?
-        .map_err(|e| ApiError(StatusCode::GONE, e))?;
-    Ok("done")
+    let gone = || ApiError(StatusCode::GONE, BUTTON_GONE.into());
+    let (store, known, private) = (app.store.clone(), app.workspaces.names(), app.hub.private());
+    let now = now_ms();
+    let press = tokio::task::spawn_blocking(move || {
+        push::Press::read(&store.reader()?, &key, &action, &known, &private, now)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    let Some(press) = press else {
+        info!("act: a button was refused: its key names no device that gets notifications");
+        return Err(gone());
+    };
+    let (who, subscription, action) = (
+        press.device.named.clone(),
+        press.subscription(),
+        press.action.clone(),
+    );
+    match app.hub.button(press).await? {
+        Ok(()) => Ok("done"),
+        Err(why) => {
+            info!("act: {action:?} from subscription {subscription} ({who}) was refused: {why}");
+            Err(gone())
+        }
+    }
 }
 
 // --- devices ----------------------------------------------------------------

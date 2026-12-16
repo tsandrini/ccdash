@@ -2,11 +2,13 @@
 as owner
 viewports phone,laptop
 
-# New key: read-only to start with, a box ticked makes it a set of its own,
-# the secret is shown once and only Done closes it.
+# New key: read-only and every workspace to start with, a box ticked makes
+# it a set of its own, the secret is shown once (in a box no taller than
+# what it holds) and only Done closes it.
 scene new-key /settings/devices
 	click data-testid=key-new
 	see data-testid=token-new "New key"
+	see data-testid=sight-field >> input[value="all"]:checked
 	see data-testid=grant-field >> input[value="read-only"]:checked
 	see data-testid=grant-count "picked"
 	shot open
@@ -26,10 +28,12 @@ scene new-key /settings/devices
 	see [data-testid=device]:has-text("CI script") >> data-testid=device-grant "permissions"
 	shot done
 
-# New link: an owner's to start with; made, the QR code and the link.
+# New link: an owner's to start with, its name for the one who makes it to
+# give; made, the QR code and the link.
 scene new-link /settings/devices
 	click data-testid=link-new
 	see data-testid=token-new "New link"
+	see [data-testid=token-label][placeholder="New device"]:placeholder-shown
 	see data-testid=grant-field >> input[value="owner"]:checked
 	shot open
 	fill data-testid=token-label "Tablet"
@@ -41,14 +45,17 @@ scene new-link /settings/devices
 	click data-testid=token-done
 	gone data-testid=token-new
 	see [data-testid=device]:has-text("Tablet") >> data-testid=device-status "link not opened"
+	see [data-testid=device]:has-text("Tablet") "no device yet"
 	shot done
 
-# A row's grant: a click lists what the token may do, to read.
+# A row's grant: a click lists what the token may do and sees, to read; the
+# box keeps its height while a search narrows the list.
 scene grant-list /settings/devices
 	key "Wall display" read-only 30d
 	click [data-testid=device]:has-text("Wall display") >> data-testid=device-grant
 	see data-testid=token-grant-list "What Wall display may do"
 	see data-testid=token-grant-list "The preset Read-only"
+	see data-testid=grant-list-sees "It sees every workspace"
 	see data-testid=grant-list "sessions"
 	shot open
 	fill [aria-label="Search these permissions"] "notes"
@@ -58,16 +65,18 @@ scene grant-list /settings/devices
 	click role=button[name="Close"] >> nth=0
 	gone data-testid=token-grant-list
 
-# Change what a key may do: the marks of what is not saved yet, then saved.
+# Change what a key may do: the marks of what is not saved yet (above the
+# buttons on a phone), then saved.
 scene regrant /settings/devices
 	key "Nightly backup" read-only 30d
 	click [data-testid=device]:has-text("Nightly backup") >> data-testid=device-regrant
 	see data-testid=token-grant "What Nightly backup may do"
+	see data-testid=sight-field >> input[value="all"]:checked
 	see data-testid=grant-field >> input[value="read-only"]:checked
 	shot open
 	click [data-code="sessions:stop"]
 	click [data-code="sessions:read"]
-	see data-testid=token-grant "Not saved yet"
+	see data-testid=grant-unsaved "Not saved yet"
 	see data-testid=grant-count >> xpath=.. >> data-testid=grant-diff "+1"
 	see data-testid=grant-count >> xpath=.. >> data-testid=grant-diff "−1"
 	shot changed
@@ -89,12 +98,16 @@ scene regrant-own /settings/devices
 	gone data-testid=token-grant
 	see [data-testid=device]:has-text("this key") >> data-testid=device-grant "owner"
 
-# Renew: a key that has ended works again; one in its last week says so.
+# Renew: a key that has ended works again; one in its last week says so,
+# once in days and once as the moment.
 scene renew /settings/devices
 	key "Old script" read-only ended 2d
 	key "Weekly report" read-only 3d
+	key "Monthly report" read-only 30d
 	see [data-testid=device]:has-text("Old script") >> data-testid=device-status "ended"
 	see [data-testid=device]:has-text("Weekly report") >> data-testid=device-status "ends in 3 days"
+	gone [data-testid=device]:has-text("Weekly report") >> text=expires
+	see [data-testid=device]:has-text("Monthly report") "ends in"
 	shot rows
 	click [data-testid=device]:has-text("Old script") >> data-testid=device-renew
 	see data-testid=token-renew "Renew Old script?"
@@ -111,6 +124,7 @@ scene revoke /settings/devices
 	key "Old script" read-only ended 2d
 	click [data-testid=device]:has-text("Tablet") >> data-testid=device-revoke
 	see role=dialog "Revoke Tablet?"
+	see role=dialog "The link stops working; nothing was paired with it."
 	shot question
 	click role=dialog >> role=button[name="Cancel"]
 	gone role=dialog
@@ -122,7 +136,8 @@ scene revoke /settings/devices
 	see [data-testid=device]:has-text("Tablet")
 	see [data-testid=device]:has-text("Old script")
 
-# The picker: the cards per resource, and a search that Escape empties.
+# The picker: the cards per resource, and a search that Escape empties; what
+# it found is counted in the field, so the toolbar stays as it was.
 scene picker /settings/devices
 	click data-testid=key-new
 	click role=tab[name="Grouped"]
@@ -155,3 +170,104 @@ scene limited /settings/devices
 	see data-testid=grant-field >> input[value="own"]:checked
 	see data-testid=grant-closed "This key holds 3 of the"
 	shot open
+
+# What a new key sees: the hub's workspaces to tick, none of them yet a
+# reason not to make it; with the preset that reads and is told, the key
+# is made and its row says what it is held to.
+scene sight-new /settings/devices
+	click data-testid=key-new
+	click data-testid=sight-field >> input[value="some"]
+	see data-testid=token-new "Pick at least one workspace"
+	see [data-testid=token-make]:disabled
+	shot none
+	click [data-workspace="acme"]
+	see [data-workspace="acme"]:checked
+	gone data-testid=sight-warning
+	click data-testid=grant-field >> input[value="observer"]
+	see data-testid=grant-field >> input[value="observer"]:checked
+	see data-testid=grant-count "11 of 28 picked"
+	shot observer
+	fill data-testid=token-label "Hall display"
+	click data-testid=token-make
+	see data-testid=token-new "observer, sees only acme"
+	shot made
+	click data-testid=token-done
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-grant "observer"
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-sees "sees only acme"
+	shot row
+
+# A limit is no wall for a permission marked "more": the one line that says
+# so, and gone with a grant that only reads and is told.
+scene sight-warning /settings/devices
+	click data-testid=link-new
+	see data-testid=grant-field >> input[value="owner"]:checked
+	click data-testid=sight-field >> input[value="some"]
+	click [data-workspace="acme"]
+	see data-testid=sight-warning "Sees only acme, but may send prompts and messages to sessions"
+	see data-testid=sight-warning "that reaches beyond it."
+	shot warned
+	click [data-workspace="personal"]
+	see data-testid=sight-warning "Sees only acme and personal, but may"
+	see data-testid=sight-warning "that reaches beyond them."
+	click data-testid=grant-field >> input[value="observer"]
+	gone data-testid=sight-warning
+	shot calm
+
+# What a token sees, changed and lifted: the row says it, the dialog opens
+# with it, one more workspace is saved, then "All workspaces" again.
+scene sight-change /settings/devices
+	key "Hall display" observer@acme 30d
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-sees "sees only acme"
+	click [data-testid=device]:has-text("Hall display") >> data-testid=device-grant
+	see data-testid=token-grant-list "The preset Observer"
+	see data-testid=grant-list-sees "It sees only acme"
+	shot listed
+	click role=button[name="Close"] >> nth=0
+	gone data-testid=token-grant-list
+	click [data-testid=device]:has-text("Hall display") >> data-testid=device-regrant
+	see data-testid=sight-field >> input[value="some"]:checked
+	see [data-workspace="acme"]:checked
+	see [data-testid=grant-save]:disabled
+	shot open
+	click [data-workspace="personal"]
+	see data-testid=grant-unsaved "Not saved yet: what it sees"
+	shot changed
+	click data-testid=grant-save
+	gone data-testid=token-grant
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-sees "sees only acme and personal"
+	shot saved
+	click [data-testid=device]:has-text("Hall display") >> data-testid=device-regrant
+	click data-testid=sight-field >> input[value="all"]
+	gone [data-workspace="acme"]
+	click data-testid=grant-save
+	gone data-testid=token-grant
+	gone [data-testid=device]:has-text("Hall display") >> data-testid=device-sees
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-grant "observer"
+	shot lifted
+
+# As a key held to one workspace: a token that sees more is out of its
+# reach, and it hands out no more than it sees ("All workspaces" is off,
+# the other workspace is not offered).
+scene held /settings/devices
+	as owner@acme
+	key "Everything" owner
+	key "Acme reader" read-only@acme
+	see [data-testid=device]:has-text("this key") >> data-testid=device-sees "sees only acme"
+	see [data-testid=device]:has-text("Everything") >> data-testid=device-sees "sees more than this key"
+	see [data-testid=device]:has-text("Everything") >> [data-testid=device-regrant][data-off]:disabled
+	see [data-testid=device]:has-text("Everything") >> [data-testid=device-revoke][data-off]:disabled
+	see [data-testid=device]:has-text("Acme reader") >> [data-testid=device-regrant]:enabled
+	shot rows
+	click data-testid=key-new
+	see data-testid=sight-field >> input[value="all"][data-off]:disabled
+	see data-testid=sight-all-off "This key sees only acme and hands out no more"
+	see data-testid=sight-field >> input[value="some"]:checked
+	see [data-workspace="acme"]:checked
+	gone [data-workspace="personal"]
+	shot open
+	fill data-testid=token-label "Acme script"
+	click data-testid=token-make
+	see data-testid=token-new "read-only, sees only acme"
+	click data-testid=token-done
+	see [data-testid=device]:has-text("Acme script") >> data-testid=device-sees "sees only acme"
+	shot made

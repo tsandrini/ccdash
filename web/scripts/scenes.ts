@@ -31,11 +31,17 @@ export type Step =
 	| { kind: 'gone'; target: string; line: string }
 	/** Presses a key where the focus is: `Escape`, `Enter`, `Control+K`. */
 	| { kind: 'press'; key: string; line: string }
+	/** Waits out what the page sends a moment after a change (a draft):
+	 * the next picture's checks then have what the hub said to it. */
+	| { kind: 'pause'; line: string }
 	/** A picture here, with the checks every picture gets. */
 	| { kind: 'shot'; name: string; line: string };
 
-/** What a token is granted, as `POST /tokens` takes it. */
-export type GrantBody = { preset: string } | { codes: string[] };
+/**
+ * What a token is given, as `POST /tokens` takes it: what it may do, and
+ * the workspaces it is held to (left out: it sees all of them).
+ */
+export type GrantBody = ({ preset: string } | { codes: string[] }) & { workspaces?: string[] };
 
 /** A token a scene wants in the list before its page opens. */
 export type Row = {
@@ -54,7 +60,8 @@ export type Row = {
 export type Scene = {
 	name: string;
 	route: string;
-	/** The key the panel is signed in with: a preset or codes; none: the rig's own token. */
+	/** The key the panel is signed in with: a preset or codes, held to
+	 * workspaces with `@` ({@link grantOf}); none: the rig's own token. */
 	as?: string;
 	rows: Row[];
 	steps: Step[];
@@ -75,7 +82,7 @@ export type SceneFile = {
  */
 export class Refused extends Error {}
 
-const STEPS = ['click', 'fill', 'press', 'hover', 'wait', 'see', 'gone', 'shot'];
+const STEPS = ['click', 'fill', 'press', 'hover', 'wait', 'pause', 'see', 'gone', 'shot'];
 const ROWS = ['key', 'link'];
 /** What may be part of a file's name: a scene's name, a picture's. */
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -96,19 +103,36 @@ function quoted(json: string): string {
 }
 
 /**
- * What a token is granted, from one word.
+ * What a token is given, from one word.
  *
- * @param word - A preset's name, or permissions with commas between.
+ * @param word - A preset's name, or permissions with commas between;
+ *   after an `@`, the workspaces the token is held to, with commas
+ *   between.
  * @returns The body's part for `POST /tokens`: a code has a colon, a
- *   preset has none.
+ *   preset has none; without an `@` the token sees every workspace.
+ * @throws Refused for an `@` with nothing before or after it, and for two.
  *
  * @example
  * grantOf('read-only') // { preset: 'read-only' }
  * grantOf('devices:read,sessions:read') // { codes: ['devices:read', 'sessions:read'] }
+ * grantOf('observer@acme,personal') // { preset: 'observer', workspaces: ['acme', 'personal'] }
  */
 export function grantOf(word: string): GrantBody {
-	return word.includes(':') ? { codes: word.split(',') } : { preset: word };
+	const [grant, held, ...more] = word.split('@');
+	const names = held?.split(',') ?? [];
+	if (!grant || more.length || (held !== undefined && names.some((name) => !name)))
+		throw new Refused(
+			`'${word}' is no grant: a preset or permissions, and after an @ the workspaces it is held to (owner@acme)`
+		);
+	const body = grant.includes(':') ? { codes: grant.split(',') } : { preset: grant };
+	return held === undefined ? body : { ...body, workspaces: names };
 }
+
+/** Whether the grant `word` holds its token to some workspaces (`owner@acme`). */
+export const isHeld = (word: string): boolean => word.includes('@');
+
+/** The grant `word` without the workspaces it is held to: `owner@acme` is `owner`. */
+export const grantWord = (word: string): string => word.split('@')[0];
 
 /** `3d` as a number of days from 1 to `most`. */
 function days(word: string | undefined, most: number, what: string): number {
@@ -120,7 +144,9 @@ function days(word: string | undefined, most: number, what: string): number {
 
 function row(kind: Row['kind'], rest: string, line: string): Row {
 	const shape =
-		kind === 'key' ? 'key LABEL PRESET|CODES [<N>d | ended <N>d]' : 'link LABEL PRESET|CODES';
+		kind === 'key'
+			? 'key LABEL PRESET|CODES[@WORKSPACES] [<N>d | ended <N>d]'
+			: 'link LABEL PRESET|CODES[@WORKSPACES]';
 	const named = TEXT_FIRST.exec(rest);
 	const [label, ...words] = named
 		? [quoted(named[1]), ...(named[2] ?? '').split(/\s+/).filter(Boolean)]
@@ -146,6 +172,9 @@ function step(kind: string, rest: string, line: string): Step {
 		case 'press':
 			if (!rest || /\s/.test(rest)) throw new Refused('press takes one key: Escape, Control+K');
 			return { kind, key: rest, line };
+		case 'pause':
+			if (rest) throw new Refused('pause takes nothing: it waits as long as a draft is held back');
+			return { kind, line };
 		case 'shot':
 			if (!NAME.test(rest))
 				throw new Refused(
@@ -183,10 +212,12 @@ function step(kind: string, rest: string, line: string): Step {
  * in the text to type and `see` may end in a text to find, in double
  * quotes as JSON writes them, after a space; so a selector that itself
  * ends in such a text is written the other way (`text="Done"`, not
- * `>> "Done"`). `press` takes a key, `shot` the picture's name.
+ * `>> "Done"`). `press` takes a key, `shot` the picture's name, `pause`
+ * nothing.
  *
- * A row is `key LABEL PRESET|CODES [<N>d | ended <N>d]` or `link LABEL
- * PRESET|CODES`, the label one word or in double quotes.
+ * A row is `key LABEL PRESET|CODES[@WORKSPACES] [<N>d | ended <N>d]` or
+ * `link LABEL PRESET|CODES[@WORKSPACES]`, the label one word or in double
+ * quotes; after the `@`, the workspaces the token is held to.
  *
  * @param line - The line, without what is around it.
  * @returns The step or the row.
@@ -197,6 +228,7 @@ function step(kind: string, rest: string, line: string): Step {
  * parseLine('fill data-testid=token-label "CI script"')
  * parseLine('see data-testid=grant-count "9 of 28 picked"')
  * parseLine('key "Old script" read-only ended 2d')
+ * parseLine('key "Tablet" observer@acme 30d')
  */
 export function parseLine(line: string): Step | Row {
 	const text = line.trim();
@@ -241,7 +273,8 @@ export function parseDo(lines: readonly string[]): { rows: Row[]; steps: Step[] 
  *
  * A line a statement, `#` for a comment, indentation as one likes. The
  * first comment line says what the file is about. Before the first
- * scene, `as PRESET|CODES` and `viewports NAME,…` hold for all of them.
+ * scene, `as PRESET|CODES[@WORKSPACES]` and `viewports NAME,…` hold for
+ * all of them.
  * `scene NAME ROUTE` starts a scene; in it `as` (its own key), then its
  * rows, then its steps ({@link parseLine}).
  *
@@ -274,7 +307,11 @@ export function parseScenes(text: string, file: string): SceneFile {
 				out.scenes.push(scene);
 			} else if (word === 'as') {
 				if (words.length !== 1)
-					throw new Refused('as takes a preset (owner) or permissions with commas between');
+					throw new Refused(
+						'as takes a preset (owner) or permissions with commas between, and after an @ the workspaces the key is held to (owner@acme)'
+					);
+				// NOTE: read here, so that a wrong one is refused with its line
+				grantOf(words[0]);
 				if (!scene) whom = words[0];
 				else if (scene.rows.length || scene.steps.length)
 					throw new Refused("a scene's `as` goes before its rows and steps");

@@ -137,8 +137,8 @@
 		},
 		{
 			"code": "push:manage",
-			"description": "Get notifications on this device; their buttons answer permission prompts",
-			"hint": "escalation"
+			"description": "Get notifications on this device: of what it sees, with the buttons its other permissions allow",
+			"hint": null
 		}
 	],
 	"presets": [
@@ -176,6 +176,24 @@
 			"description": "Everything, also what is added later",
 			"label": "Owner",
 			"name": "owner"
+		},
+		{
+			"codes": [
+				"sessions:read",
+				"shells:read",
+				"worktrees:read",
+				"notes:read",
+				"attachments:read",
+				"analytics:read",
+				"sync:read",
+				"workspace:read",
+				"devices:read",
+				"settings:read",
+				"push:manage"
+			],
+			"description": "Sees what the panel shows and gets notifications; answers no prompt, changes nothing, no private projects",
+			"label": "Observer",
+			"name": "observer"
 		},
 		{
 			"codes": [

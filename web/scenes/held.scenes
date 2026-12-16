@@ -1,0 +1,38 @@
+# A panel on a key held to some workspaces: what it is offered, what stays on the device, what it only reads
+as owner@acme
+viewports phone,laptop
+
+# The workspace menu names the workspaces the key is held to and no other.
+scene menu /
+	click role=button[name="All workspaces"]
+	see role=menuitemcheckbox[name="acme"]
+	gone role=menuitemcheckbox[name="personal"]
+	shot open
+
+# The start sheet: its draft stays on this device (the hub has no start
+# draft for such a key, and is asked for none), and nothing is attached,
+# dictated or handed to an editor before there is a session, with why.
+scene start /
+	click role=button[name="Start a session"]
+	see role=dialog "the draft stays on this device"
+	fill role=dialog >> .cm-content "Tidy the billing tests"
+	pause
+	click role=button[name="Add to the prompt"]
+	see [role=menuitem][title*="may not attach a file before the session is there"] "in a session only"
+	see [role=menuitem][data-off]:has-text("Edit in your editor") "not this draft"
+	see [role=menuitem][data-off]:has-text("Dictate") "in a session only"
+	shot menu
+	press Escape
+	click role=dialog >> [data-slot=dialog-close]
+	gone role=dialog
+	click role=button[name="Start a session"]
+	see role=dialog >> .cm-content "Tidy the billing tests"
+	shot kept
+
+# A setting that lists workspaces is every workspace's: read without the
+# others, and not changed, with why; the settings beside it are its own.
+scene lists /settings/notifications
+	see [id="notify.workspaces"] >> data-testid=setting-held "may not change a setting that lists workspaces"
+	see [id="notify.workspaces"] >> [data-off]
+	gone [id="notify.turns"] >> [data-off]
+	shot off

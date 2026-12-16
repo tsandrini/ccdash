@@ -61,6 +61,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { marked } from 'marked';
 	import { access, needs } from '#lib/access.svelte.js';
+	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchSkills, type Editing, type Prompt } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -93,6 +94,7 @@
 		expandable = true,
 		editing = null,
 		editHost = null,
+		editOff,
 		tray = null,
 		notice = null,
 		onsubmit,
@@ -126,6 +128,9 @@
 		editing?: Editing | null;
 		/** The machine `onedit` opens the editor on; null when none can. */
 		editHost?: string | null;
+		/** Why the editor is off for this field's draft, whichever machine
+		 * could open one. */
+		editOff?: string;
 		/** The files the prompt carries; null where attaching is off (the hub
 		 * or the session's machine does not do it). */
 		tray?: Tray | null;
@@ -175,6 +180,19 @@
 	onDestroy(() => dictation.destroy());
 	/** The machine that would put a recording into words; null: none can. */
 	const dictateHost = $derived(dictationHostFor(host));
+	/** Why a token held to some workspaces records and attaches nothing
+	 * before there is a session: the file would be in no workspace, so out
+	 * of its own sight (the hub has it, and answers 404 for it). */
+	const dictateOff = $derived(
+		session
+			? undefined
+			: access.held('dictate before the session is there (the recording would be in no workspace)')
+	);
+	const nowhere = $derived(
+		session
+			? undefined
+			: access.held('attach a file before the session is there (it would be in no workspace)')
+	);
 	const clock = (seconds: number) =>
 		`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 	let history = $state<Prompt[]>([]);
@@ -397,7 +415,7 @@
 				return true;
 			}
 			if (event.code === 'KeyD') {
-				if (!dictateHost) return false;
+				if (!dictateHost || dictateOff) return false;
 				if (dictation.state === 'recording') dictation.done();
 				else if (!locked) dictation.start();
 				return true;
@@ -414,7 +432,7 @@
 			format(key === 'b' ? 'bold' : 'italic');
 		} else if (key === 'p') preview = !preview;
 		else if (key === 'g') {
-			if (!onedit || !editHost || locked) return false;
+			if (!onedit || !editHost || locked || editOff) return false;
 			onedit();
 		} else if (key === 'r') openHistory();
 		else if (key === 'j') {
@@ -517,6 +535,7 @@
 	/** Why attaching is off, for the menu's disabled entry. */
 	const attachOff = $derived(
 		access.why('attachments:write') ??
+			nowhere ??
 			(live.hub?.features.attachments
 				? host
 					? `${host}'s collector does not fetch attachments ([attachments] enable, hub.token_file)`
@@ -680,12 +699,13 @@
 								? undefined
 								: 'No connected machine opens an editor: set [edit] command in its collector'}
 							onSelect={onedit}
+							{...offBecause(editOff)}
 							{...needs('sessions:reply')}
 						>
 							<SquareTerminalIcon />
 							Edit in your editor
 							<span class="ml-auto pl-2 text-xs text-muted-foreground"
-								>{editHost ? `on ${editHost}` : 'no machine can'}</span
+								>{editOff ? 'not this draft' : editHost ? `on ${editHost}` : 'no machine can'}</span
 							>
 						</DropdownMenu.Item>
 					{/if}
@@ -713,7 +733,9 @@
 					{:else}
 						<DropdownMenu.Item disabled title={attachOff}>
 							<PaperclipIcon /> Photo or file
-							<span class="ml-auto pl-2 text-xs text-muted-foreground">off here</span>
+							<span class="ml-auto pl-2 text-xs text-muted-foreground"
+								>{nowhere ? 'in a session only' : 'off here'}</span
+							>
 						</DropdownMenu.Item>
 					{/if}
 					<DropdownMenu.Item
@@ -722,11 +744,16 @@
 							? undefined
 							: 'No connected machine puts recordings into words: set [transcribe] command in its collector'}
 						onSelect={() => dictation.start()}
+						{...offBecause(dictateOff)}
 						{...needs('attachments:write')}
 					>
 						<MicIcon /> Dictate
 						<span class="ml-auto pl-2 text-xs text-muted-foreground"
-							>{dictateHost ? `words by ${dictateHost}` : 'no machine can'}</span
+							>{dictateOff
+								? 'in a session only'
+								: dictateHost
+									? `words by ${dictateHost}`
+									: 'no machine can'}</span
 						>
 					</DropdownMenu.Item>
 					{#if dictateHost && expandable && !fill}
@@ -776,6 +803,7 @@
 					disabled={locked}
 					needs="attachments:write"
 					onclick={() => dictation.start()}
+					{...offBecause(dictateOff)}
 				>
 					<MicIcon />
 				</Button>

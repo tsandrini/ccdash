@@ -358,6 +358,9 @@
 					The key has ended already: revoked, it is off the list and cannot be renewed any more.
 				{:else if revoking?.kind === 'key'}
 					The key stops working at once: whatever uses it is refused at its next request.
+				{:else if revoking?.expires_at}
+					<!-- NOTE: a device's expiry is its link's hour: nobody opened it yet -->
+					The link stops working; nothing was paired with it.
 				{:else}
 					The device loses access at its next request and its push notifications end.
 				{/if}

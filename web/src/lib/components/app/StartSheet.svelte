@@ -39,6 +39,7 @@
 		initialDraft,
 		markSynced,
 		noteDraft,
+		onHub,
 		remoteDraft
 	} from '#lib/drafts.js';
 	import { fmtBytes, place, plural } from '#lib/format.js';
@@ -104,12 +105,24 @@
 	const stopped = $derived(Boolean(switching) && (!target || target.activity === 'gone'));
 	/** The files the first prompt carries. */
 	const tray = new Tray();
-	/** The hub keeps attachments and the picked machine fetches them. */
+	/** The hub keeps attachments and the picked machine fetches them. NOTE:
+	 * a file attached here is no session's yet, so in no workspace: a token
+	 * held to some would not see its own file again (`PromptField` says so). */
 	const canAttach = $derived(
 		Boolean(live.hub?.features.attachments) &&
 			Boolean(host) &&
 			live.features(host).attachments &&
-			access.can('attachments:write')
+			access.can('attachments:write') &&
+			!access.limited
+	);
+	/** The hub keeps the draft; else it stays on this device (`onHub`). */
+	const draftOnHub = $derived(onHub(draftKey));
+	/** Why the draft does not go to an editor: the hub has none of a held
+	 * token's start drafts. */
+	const editOff = $derived(
+		access.can('sessions:reply') && !draftOnHub
+			? access.held("open the start sheet's draft in an editor (it is in no workspace)")
+			: undefined
 	);
 	const ready = $derived(
 		Boolean(
@@ -331,7 +344,7 @@
 	}
 
 	async function edit() {
-		if (!editHost || !access.can('sessions:reply')) return;
+		if (!editHost || !draftOnHub) return;
 		error = '';
 		try {
 			const sent = text;
@@ -385,8 +398,8 @@
 				{:else}
 					Runs <code class="font-mono">claude --bg</code> on the host at the workspace's root{#if wsDir}
 						, <code class="font-mono">{wsDir}</code>{/if} (its harness and direnv), placed under the project.
-					Its questions and approvals reach this device; the draft stays on the hub until the session
-					starts.
+					Its questions and approvals reach this device; the draft stays
+					{draftOnHub ? 'on the hub' : 'on this device'} until the session starts.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -552,6 +565,7 @@
 					editing={draft?.editing ?? null}
 					tray={canAttach ? tray : null}
 					{editHost}
+					{editOff}
 					notice={draft?.notice ?? null}
 					onsubmit={start}
 					onedit={edit}
