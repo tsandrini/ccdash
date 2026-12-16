@@ -1290,7 +1290,7 @@ pub fn view(
     if !sight.sees(workspace, note.project.as_deref()) {
         return Ok(None);
     }
-    let hidden = sight.hidden_json();
+    let hidden = sight.sql();
     // NOTE: a link to a hidden note is left out, not shown as "no such note yet"
     let links = conn
         .prepare_cached(
@@ -1299,7 +1299,7 @@ pub fn view(
                 LEFT JOIN notes n ON n.workspace = s.workspace AND n.slug = l.dst
                 WHERE s.workspace = ?1 AND s.slug = ?2
                 AND (n.project IS NULL OR n.workspace || '/' || n.project
-                    NOT IN (SELECT value FROM json_each(?3)))
+                    NOT IN (SELECT value FROM json_each(?3, '$.hidden')))
                 ORDER BY l.pos, l.dst",
         )?
         .query_map(params![workspace, slug, hidden], link_ref)?
@@ -1310,7 +1310,7 @@ pub fn view(
                 FROM links l JOIN notes s ON s.id = l.src
                 WHERE s.workspace = ?1 AND l.dst = ?2
                 AND (s.project IS NULL OR s.workspace || '/' || s.project
-                    NOT IN (SELECT value FROM json_each(?3)))
+                    NOT IN (SELECT value FROM json_each(?3, '$.hidden')))
                 ORDER BY s.updated_at DESC",
         )?
         .query_map(params![workspace, slug, hidden], link_ref)?
@@ -1366,7 +1366,7 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
                 ":kinds": kinds,
                 ":statuses": statuses,
                 ":project": filter.project,
-                ":hidden": filter.sight.hidden_json(),
+                ":sight": filter.sight.sql(),
                 ":limit": if filter.limit == 0 { 10_000 } else { filter.limit as i64 },
             },
             row_note,
@@ -1477,7 +1477,7 @@ pub fn search_all(
             ":statuses": statuses,
             ":kinds": kinds,
             ":project": query.project,
-            ":hidden": sight.hidden_json(),
+            ":sight": sight.sql(),
             ":limit": limit,
         },
         |r| Ok((row_note(r)?, r.get::<_, String>(19)?)),
@@ -1744,12 +1744,12 @@ pub fn recent_edits(
                 WHERE e.kind = 'tool' AND e.ts > ?2 AND e.session != ?1
                 AND (s.workspace IS NULL OR s.workspace = ?5)
                 AND (s.place IS NULL OR s.workspace || '/' || s.place
-                    NOT IN (SELECT value FROM json_each(?6)))
+                    NOT IN (SELECT value FROM json_each(?6, '$.hidden')))
                 AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             WHERE file = ?3 OR file = ?4 OR file LIKE '%/.claude/worktrees/%'
             ORDER BY ts DESC",
     )?;
-    let hidden = sight.hidden_json();
+    let hidden = sight.sql();
     let rows = stmt.query_map(
         params![session, now - DAY_MS, path, base, workspace, hidden],
         |r| {

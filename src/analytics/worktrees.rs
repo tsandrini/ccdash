@@ -445,6 +445,7 @@ mod tests {
             until,
             now: until,
             dirs: None,
+            except: Vec::new(),
             host: host.map(str::to_owned),
         };
         let clock = Clock::spanning(since, until, 0);

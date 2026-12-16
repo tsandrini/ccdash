@@ -458,6 +458,7 @@ mod tests {
             until: now,
             now,
             dirs,
+            except: Vec::new(),
             host: None,
         };
         let rows = |dirs| {
@@ -510,6 +511,7 @@ mod tests {
             until: now,
             now,
             dirs: None,
+            except: Vec::new(),
             host: None,
         };
         let l = limits(&conn, &scope, Some(&live), &Workspaces::default()).unwrap();

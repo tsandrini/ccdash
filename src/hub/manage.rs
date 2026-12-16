@@ -72,9 +72,11 @@ fn refuse(status: StatusCode, why: impl Into<String>) -> ApiError {
     ApiError(status, why.into())
 }
 
-/// A project of a workspace the hub has, out of no viewer's sight.
+/// A project of a workspace the hub has, out of no viewer's sight. A
+/// workspace out of the caller's sight is answered as one the hub does
+/// not have.
 fn checked(app: &App, seen: &Seen, workspace: &str, name: &str) -> Result<(), ApiError> {
-    if app.workspaces.dir(workspace).is_none() {
+    if app.workspaces.dir(workspace).is_none() || !seen.sight.sees_workspace(workspace) {
         return Err(refuse(
             StatusCode::NOT_FOUND,
             format!("unknown workspace {workspace:?}"),
@@ -103,9 +105,11 @@ pub(crate) struct NewProject {
 
 /// Makes a project: its directory with an empty git repository on one
 /// machine. A name some machine has as a directory, or that notes carry,
-/// is refused.
+/// is refused; a workspace out of the caller's sight as one the hub does
+/// not have.
 async fn create(
     State(app): State<App>,
+    seen: Seen,
     Json(body): Json<NewProject>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let NewProject {
@@ -114,7 +118,7 @@ async fn create(
         host,
         private,
     } = body;
-    if app.workspaces.dir(&workspace).is_none() {
+    if app.workspaces.dir(&workspace).is_none() || !seen.sight.sees_workspace(&workspace) {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("unknown workspace {workspace:?}"),

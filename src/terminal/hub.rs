@@ -357,24 +357,59 @@ fn who(auth: Auth) -> String {
 }
 
 /// `GET /terminals`: every machine's shells as last reported; none in a
-/// private project the device does not show. The session a shell was
-/// opened from is named only to a token that reads sessions.
+/// private project the device does not show, and for a token limited to
+/// some workspaces none outside them (one in no workspace included). The
+/// session a shell was opened from is named only to a token that reads
+/// sessions, and to a limited one only while that session is in its sight.
 async fn list(State(app): State<App>, seen: Seen) -> Result<Json<Value>, ApiError> {
     let mut hosts = app.hub.terminals().await?;
     let sessions = seen.may(Permission::SessionsRead);
+    let shown: Option<std::collections::HashSet<String>> = if sessions && seen.limited() {
+        let live = app.hub.snapshot().await?.sessions;
+        Some(
+            live.into_iter()
+                .filter(|s| seen.session(s.workspace.as_deref(), s.project.as_deref()))
+                .map(|s| s.id)
+                .collect(),
+        )
+    } else {
+        None
+    };
     for host in &mut hosts {
         host.shells
-            .retain(|shell| match app.workspaces.locate(&shell.cwd) {
-                Some((ws, project)) => seen.sight.sees(&ws, project.as_deref()),
-                None => true,
-            });
-        if !sessions {
-            for shell in &mut host.shells {
+            .retain(|shell| seen.path(&app.workspaces, &shell.cwd));
+        for shell in &mut host.shells {
+            if !sessions
+                || shown
+                    .as_ref()
+                    .is_some_and(|ids| shell.session.as_ref().is_some_and(|s| !ids.contains(s)))
+            {
                 shell.session = None;
             }
         }
     }
     Ok(Json(json!({ "hosts": hosts })))
+}
+
+/// Refuses the shell `id` on `host` as if there were none when it runs out
+/// of the caller's sight; for a token limited to some workspaces also
+/// when the machine has not reported it: a limit denies what it cannot
+/// place.
+async fn in_sight(app: &App, seen: &Seen, host: &str, id: &str) -> Result<(), ApiError> {
+    let hosts = app.hub.terminals().await?;
+    let shell = hosts
+        .iter()
+        .filter(|h| h.host == host)
+        .flat_map(|h| &h.shells)
+        .find(|shell| shell.id == id);
+    let hidden = match shell {
+        Some(shell) => !seen.path(&app.workspaces, &shell.cwd),
+        None => seen.limited(),
+    };
+    if hidden {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such shell".into()));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -407,12 +442,18 @@ fn ticket(auth: Auth, id: String, host: String, size: (u16, u16)) -> Result<Tick
     })
 }
 
-/// `POST /terminals`: a ticket for a new shell on `host` in `cwd`.
+/// `POST /terminals`: a ticket for a new shell on `host` in `cwd`; 404
+/// for a directory out of the caller's sight. What is typed there runs as
+/// the machine's user, whatever the token sees (`docs/security.md`).
 async fn open(
     State(app): State<App>,
     Extension(auth): Extension<Auth>,
+    seen: Seen,
     Json(body): Json<Open>,
 ) -> Result<Json<Value>, ApiError> {
+    if !seen.path(&app.workspaces, &body.cwd) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such directory".into()));
+    }
     app.hub.terminal_host(&body.host).await?.map_err(conflict)?;
     let id = util::random_hex(6).map_err(|e| anyhow!("{e}"))?;
     let ticket = Ticket {
@@ -452,10 +493,12 @@ fn known(id: &str) -> Result<(), ApiError> {
 async fn attach(
     State(app): State<App>,
     Extension(auth): Extension<Auth>,
+    seen: Seen,
     Path(id): Path<String>,
     Json(body): Json<Attach>,
 ) -> Result<Json<Value>, ApiError> {
     known(&id)?;
+    in_sight(&app, &seen, &body.host, &id).await?;
     app.hub.terminal_host(&body.host).await?.map_err(conflict)?;
     let ticket = ticket(auth, id, body.host, (body.cols, body.rows))?;
     Ok(Json(json!({ "ticket": app.terminals.mint(&ticket) })))
@@ -484,10 +527,12 @@ struct OnHost {
 async fn kill(
     State(app): State<App>,
     Extension(auth): Extension<Auth>,
+    seen: Seen,
     Path(id): Path<String>,
     Query(at): Query<OnHost>,
 ) -> Result<Json<Value>, ApiError> {
     known(&id)?;
+    in_sight(&app, &seen, &at.host, &id).await?;
     ask(&app, &at.host, &id, TerminalAsk::Kill).await?;
     info!("terminal {id}: ended on {} by {}", at.host, who(auth));
     Ok(Json(json!({ "ended": id })))
@@ -502,10 +547,12 @@ struct Rename {
 /// `POST /terminals/{id}/title`: names the shell.
 async fn rename(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<String>,
     Json(body): Json<Rename>,
 ) -> Result<Json<Value>, ApiError> {
     known(&id)?;
+    in_sight(&app, &seen, &body.host, &id).await?;
     let title = util::truncate(body.title.trim(), 80);
     ask(&app, &body.host, &id, TerminalAsk::Rename { title }).await?;
     Ok(Json(json!({ "renamed": id })))

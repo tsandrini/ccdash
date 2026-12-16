@@ -233,6 +233,11 @@ pub struct Definition {
     #[serde(skip)]
     #[ts(skip)]
     pub check: Option<fn(Value) -> Result<Value, String>>,
+    /// Its value is a list of workspace names: a token limited to some
+    /// workspaces reads it without the others, and does not write it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub workspaces: bool,
 }
 
 impl Definition {
@@ -705,6 +710,7 @@ mod tests {
             default,
             scopes,
             check: None,
+            workspaces: false,
         }
     }
 

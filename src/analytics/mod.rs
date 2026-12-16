@@ -99,17 +99,29 @@ impl Analytics {
     /// Leaves out the details of the sessions in `hidden` and of the
     /// private projects out of `sight`: who, where and what was said. The
     /// totals (buckets, the heatmap, costs, models, machines) keep counting
-    /// them.
+    /// the private projects. A workspace out of `sight` is in no total:
+    /// the scope the figures were made over leaves it out already
+    /// (`Scope::except`), and here its share of the limit goes, with what
+    /// every workspace out of the scope shares.
     pub fn hide(
         &mut self,
         hidden: &std::collections::HashSet<String>,
         sight: &crate::visibility::Sight,
         workspaces: &Workspaces,
     ) {
-        let seen_cwd = |cwd: &str| match workspaces.locate(cwd) {
-            Some((ws, project)) => sight.sees(&ws, project.as_deref()),
-            None => true,
+        let seen_cwd = |cwd: &str| {
+            let placed = workspaces.locate(cwd);
+            sight.sees_placed(placed.as_ref().map(|(ws, p)| (ws.as_str(), p.as_deref())))
         };
+        if sight.limited() {
+            self.limits.shares.retain(|share| {
+                !share.other
+                    && share
+                        .workspace
+                        .as_deref()
+                        .is_some_and(|ws| sight.sees_workspace(ws))
+            });
+        }
         self.projects.retain(|p| seen_cwd(&p.cwd));
         self.context.sessions.retain(|s| !hidden.contains(&s.id));
         self.anatomy
@@ -898,6 +910,7 @@ mod tests {
             until: sunday + 31 * WEEK_MS,
             now: sunday + 31 * WEEK_MS,
             dirs: None,
+            except: Vec::new(),
             host: None,
         };
         let year = analytics(&conn, &scope, tz, &[], None, &Workspaces::default()).unwrap();
@@ -941,6 +954,7 @@ mod tests {
             until: t0 + 4 * DAY_MS,
             now: t0 + 4 * DAY_MS,
             dirs: dir.map(|d| vec![d.to_owned()]),
+            except: Vec::new(),
             host: None,
         };
         let all = analytics(&conn, &scope(None), 0, &[], None, &Workspaces::default()).unwrap();
@@ -1023,6 +1037,7 @@ mod tests {
             until: t0 + 300_000,
             now: t0 + 300_000,
             dirs: None,
+            except: Vec::new(),
             host: None,
         };
         let a = analytics(&conn, &scope, 0, &[], None, &Workspaces::default()).unwrap();

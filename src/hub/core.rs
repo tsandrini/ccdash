@@ -517,6 +517,9 @@ pub enum Cmd {
         host: String,
         action: PowerAction,
         force: bool,
+        /// Whether a refusal for the sessions working there may name
+        /// them: not to a caller that does not see every session.
+        names: bool,
         reply: oneshot::Sender<Result<HostStatus, String>>,
     },
     /// What came of power action `id` on `host`.
@@ -2035,9 +2038,10 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 host,
                 action,
                 force,
+                names,
                 reply,
             } => {
-                if let Err(e) = core.power(&host, action, force, reply) {
+                if let Err(e) = core.power(&host, action, force, names, reply) {
                     info!("no {} of {host}: {e}", action.name());
                 }
             }
@@ -5264,15 +5268,17 @@ impl Core {
     /// Asks `host` to suspend or lock; the reply waits for its answer (or,
     /// for a suspend, for the link to drop, which the freeze does). Refused
     /// for a machine that is offline or has not opted in, and a suspend
-    /// while sessions there work or wait on a prompt, unless `force`.
+    /// while sessions there work or wait on a prompt, unless `force`: that
+    /// refusal names them only with `names`.
     fn power(
         &mut self,
         host: &str,
         action: PowerAction,
         force: bool,
+        names: bool,
         reply: oneshot::Sender<Result<HostStatus, String>>,
     ) -> Result<(), String> {
-        if let Some(why) = self.power_refusal(host, action, force) {
+        if let Some(why) = self.power_refusal(host, action, force, names) {
             let _ = reply.send(Err(why.clone()));
             return Err(why);
         }
@@ -5321,7 +5327,13 @@ impl Core {
         self.tell(host, ToCollector::Transcribe { id, attachment });
     }
 
-    fn power_refusal(&self, host: &str, action: PowerAction, force: bool) -> Option<String> {
+    fn power_refusal(
+        &self,
+        host: &str,
+        action: PowerAction,
+        force: bool,
+        names: bool,
+    ) -> Option<String> {
         let Some(status) = self.hosts.get(host) else {
             return Some(format!("no machine called {host}"));
         };
@@ -5359,13 +5371,17 @@ impl Core {
             .unwrap_or_default();
         (!busy.is_empty()).then(|| {
             format!(
-                "{} on {host}: {}; suspend anyway to pause {}",
+                "{} on {host}{}; suspend anyway to pause {}",
                 if busy.len() == 1 {
                     "a session is working".to_owned()
                 } else {
                     format!("{} sessions are working", busy.len())
                 },
-                busy.join(", "),
+                if names {
+                    format!(": {}", busy.join(", "))
+                } else {
+                    String::new()
+                },
                 if busy.len() == 1 { "it" } else { "them" },
             )
         })
@@ -8209,6 +8225,7 @@ mod tests {
                 host: "navi".into(),
                 action: PowerAction::Suspend,
                 force,
+                names: true,
                 reply,
             }
         };
@@ -8253,6 +8270,7 @@ mod tests {
             host: "navi".into(),
             action: PowerAction::Lock,
             force: false,
+            names: true,
             reply,
         })
         .await

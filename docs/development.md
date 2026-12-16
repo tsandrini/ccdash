@@ -30,6 +30,17 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
   answer or the stream holds of another permission than its route's is
   left out for a token without it (`Seen::may`, `Seen::update` in
   `src/hub/http.rs`), with a line in security's table and a test.
+- What an answer or the stream names of a workspace is left out for a
+  token held to other workspaces
+  ([security](security.md#4-what-a-token-sees)): a handler takes `Seen`
+  and asks it (`Seen::check`, `path`, `unit`, its `sight`). The leak test
+  (`just test leak_tests`) reads every `GET` of the route table and the
+  stream with such a key, on a hub seeded with two workspaces whose every
+  name carries a marker, and fails on the other workspace's marker. A new
+  route is read without being listed; one with a parameter needs its ids
+  in `World::asks` (`src/hub/http/leak_tests.rs`), one that names nothing
+  of a workspace a line in `NAMELESS` there and in security's section
+  4.2, and a new kind of data its seed in `world`.
 
 ## 2. The panel
 

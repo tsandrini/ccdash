@@ -220,6 +220,35 @@ pub(crate) async fn call(
     bearer: Option<&str>,
     body: Option<serde_json::Value>,
 ) -> (u16, serde_json::Value) {
+    let (status, text) = fetch(addr, method, path, bearer, body, true).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// One request to a test's server: the status and the body as text,
+/// whatever its kind (bytes that are no text read lossy), up to 4 MiB.
+/// Not for a stream that never ends.
+#[cfg(test)]
+pub(crate) async fn read(
+    addr: std::net::SocketAddr,
+    method: &Method,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> (u16, String) {
+    fetch(addr, method, path, bearer, body, false).await
+}
+
+/// The request behind [`call`] and [`read`]: with `json_only`, a body of
+/// another kind is not read.
+#[cfg(test)]
+async fn fetch(
+    addr: std::net::SocketAddr,
+    method: &Method,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<serde_json::Value>,
+    json_only: bool,
+) -> (u16, String) {
     use std::io::Read;
 
     let (method, url) = (method.clone(), format!("http://{addr}{path}"));
@@ -252,15 +281,15 @@ pub(crate) async fn call(
             .headers()
             .get("content-type")
             .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
-        let mut text = String::new();
-        if json {
+        let mut bytes = Vec::new();
+        if json || !json_only {
             let _ = response
                 .into_body()
                 .into_reader()
-                .take(1 << 20)
-                .read_to_string(&mut text);
+                .take(4 << 20)
+                .read_to_end(&mut bytes);
         }
-        (status, serde_json::from_str(&text).unwrap_or_default())
+        (status, String::from_utf8_lossy(&bytes).into_owned())
     })
     .await
     .unwrap()

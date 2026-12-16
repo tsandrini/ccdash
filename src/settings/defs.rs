@@ -55,6 +55,7 @@ fn setting(key: &'static str, label: &'static str, help: &'static str, kind: Kin
         default: Value::Null,
         scopes: EVERYWHERE,
         check: None,
+        workspaces: false,
     }
 }
 
@@ -73,6 +74,12 @@ impl Definition {
     /// sessions working there, never for how the panel looks or behaves.
     fn per_project(mut self) -> Self {
         self.scopes = ANYWHERE;
+        self
+    }
+
+    /// Its value lists workspaces by name ([`Definition::workspaces`]).
+    fn names_workspaces(mut self) -> Self {
+        self.workspaces = true;
         self
     }
 
@@ -350,7 +357,8 @@ pub fn all() -> Vec<Definition> {
                 max: 100,
             },
         )
-        .with_default(json!([])),
+        .with_default(json!([]))
+        .names_workspaces(),
         // --- Knowledge: the memories, issues and documents of the workspaces.
         setting(
             "knowledge.worktrees",

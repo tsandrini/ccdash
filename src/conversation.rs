@@ -647,7 +647,7 @@ pub fn prompts(
             ":words": words,
             ":dirs": dirs,
             ":host": Option::<String>::None,
-            ":hidden": sight.hidden_json(),
+            ":sight": sight.sql(),
             ":scan": scan,
         },
         |r| {
@@ -1347,15 +1347,8 @@ mod tests {
         );
         let mine = prompts(&conn, Some("s"), None, None, &Sight::everything(), 10).unwrap();
         assert_eq!(mine.len(), 2);
-        let scoped = prompts(
-            &conn,
-            None,
-            Some(r#"["/work"]"#),
-            None,
-            &Sight::everything(),
-            10,
-        )
-        .unwrap();
+        let dirs = crate::workspace::dirs_param(&["/work".to_owned()], &[]);
+        let scoped = prompts(&conn, None, Some(&dirs), None, &Sight::everything(), 10).unwrap();
         assert_eq!(scoped.len(), 2);
         assert_eq!(
             prompts(&conn, None, None, None, &Sight::everything(), 1)

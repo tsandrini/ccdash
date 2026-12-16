@@ -435,7 +435,7 @@ fn notes(
             rusqlite::named_params! {
                 ":ws": workspace,
                 ":statuses": statuses,
-                ":hidden": sight.hidden_json(),
+                ":sight": sight.sql(),
             },
             row_note,
         )?

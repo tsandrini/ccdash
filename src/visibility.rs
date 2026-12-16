@@ -1,4 +1,5 @@
-//! Private projects: who may see what.
+//! Who may see what: private projects, and the workspaces a token is
+//! limited to.
 //!
 //! A project marked private (the `private.project` setting, at a project)
 //! is kept from everyone who is not in it: other projects' sessions never
@@ -7,14 +8,20 @@
 //! projects. A private project's own sessions still read the rest of the
 //! workspace, but whatever they write stays in the project.
 //!
+//! A token of the panel may be limited to some workspaces
+//! (`tokens::Token::workspaces`): nothing of another workspace is in its
+//! sight, whatever the project, and neither is what stands in no
+//! workspace at all (a session started outside every one of them).
+//!
 //! Everything that hands out notes, sessions or history takes a [`Sight`]:
-//! the private projects the one asking does not see. A sight comes only
-//! from a [`Viewer`], so a path that reads for someone has to say who.
-//! Something outside a viewer's sight looks exactly like something that
-//! does not exist.
+//! the private projects the one asking does not see, and the workspaces it
+//! is held to. A sight comes only from a [`Viewer`], so a path that reads
+//! for someone has to say who. Something outside a viewer's sight looks
+//! exactly like something that does not exist.
 //!
 //! This keeps ccdash's own channels closed. It is no wall: every session
-//! runs as the same user and can read the files themselves.
+//! runs as the same user and can read the files themselves, and a token
+//! that may make code run reaches past its workspaces (`docs/security.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,8 +96,12 @@ pub enum Viewer {
         project: Option<String>,
     },
     /// A device of the panel, or a machine's desktop: `shows` when it
-    /// shows private projects (its setting, or a reveal that is on).
-    Screen { shows: bool },
+    /// shows private projects (its setting, or a reveal that is on), `only`
+    /// the workspaces its token is limited to (none: all of them).
+    Screen {
+        shows: bool,
+        only: Option<BTreeSet<String>>,
+    },
 }
 
 impl Viewer {
@@ -101,11 +112,22 @@ impl Viewer {
         }
     }
 
-    /// What this viewer does not see of `private`.
+    /// A screen that sees every workspace.
+    #[cfg(test)]
+    pub fn screen(shows: bool) -> Self {
+        Self::Screen { shows, only: None }
+    }
+
+    /// What this viewer does not see of `private`, and of the workspaces.
     pub fn sight(&self, private: &Private) -> Sight {
+        let only = match self {
+            Self::Screen { only, .. } => only.clone(),
+            // NOTE: a session reads its own workspace only, by what it asks for
+            Self::Session { .. } => None,
+        };
         let (hidden, confined) = match self {
-            Self::Screen { shows: true } => (BTreeSet::new(), None),
-            Self::Screen { shows: false } => (Self::pairs(private.all()), None),
+            Self::Screen { shows: true, .. } => (BTreeSet::new(), None),
+            Self::Screen { shows: false, .. } => (Self::pairs(private.all()), None),
             Self::Session { workspace, project } => {
                 let own = |ws: &str, p: &str| ws == workspace && Some(p) == project.as_deref();
                 let hidden = Self::pairs(private.all().filter(|(ws, p)| !own(ws, p)));
@@ -116,7 +138,11 @@ impl Viewer {
                 (hidden, confined)
             }
         };
-        Sight { hidden, confined }
+        Sight {
+            hidden,
+            confined,
+            only,
+        }
     }
 
     fn pairs<'a>(it: impl Iterator<Item = (&'a str, &'a str)>) -> BTreeSet<(String, String)> {
@@ -132,6 +158,9 @@ pub struct Sight {
     /// A session of a private project: its workspace and project, which
     /// everything it writes has to stay in.
     confined: Option<(String, String)>,
+    /// The workspaces in sight; none: all of them, and what is in no
+    /// workspace too.
+    only: Option<BTreeSet<String>>,
 }
 
 impl Sight {
@@ -143,12 +172,35 @@ impl Sight {
 
     /// Whether something of `project` in `workspace` is in sight.
     pub fn sees(&self, workspace: &str, project: Option<&str>) -> bool {
-        project.is_none_or(|p| !self.hidden.contains(&(workspace.to_owned(), p.to_owned())))
+        self.sees_workspace(workspace)
+            && project.is_none_or(|p| !self.hidden.contains(&(workspace.to_owned(), p.to_owned())))
+    }
+
+    /// Whether `workspace` is one this viewer is not limited away from.
+    pub fn sees_workspace(&self, workspace: &str) -> bool {
+        self.only
+            .as_ref()
+            .is_none_or(|only| only.contains(workspace))
+    }
+
+    /// As [`Sight::sees`] for something that may stand in no workspace (a
+    /// session started outside all of them, a shell anywhere): that is in
+    /// sight only of a viewer that sees every workspace.
+    pub fn sees_placed(&self, placed: Option<(&str, Option<&str>)>) -> bool {
+        match placed {
+            Some((workspace, project)) => self.sees(workspace, project),
+            None => self.only.is_none(),
+        }
+    }
+
+    /// Whether the viewer is held to some workspaces.
+    pub fn limited(&self) -> bool {
+        self.only.is_some()
     }
 
     /// Whether nothing is out of sight: a filter can be skipped.
     pub fn is_clear(&self) -> bool {
-        self.hidden.is_empty()
+        self.hidden.is_empty() && self.only.is_none()
     }
 
     /// The project everything written must stay in, when the viewer is a
@@ -166,28 +218,36 @@ impl Sight {
         }
     }
 
-    /// The hidden projects as a JSON list of `workspace/project`, for
-    /// [`SQL_NOTE_SEEN`] and its kin.
-    pub fn hidden_json(&self) -> String {
-        serde_json::to_string(
-            &self
+    /// The sight as the JSON [`SQL_NOTE_SEEN`] and its kin take as
+    /// `:sight`: `hidden`, the private projects out of sight as
+    /// `workspace/project`, and `only`, the workspaces in sight (null: all).
+    pub fn sql(&self) -> String {
+        serde_json::json!({
+            "hidden": self
                 .hidden
                 .iter()
                 .map(|(ws, p)| format!("{ws}/{p}"))
                 .collect::<Vec<_>>(),
-        )
-        .unwrap_or_else(|_| "[]".into())
+            "only": self.only,
+        })
+        .to_string()
     }
 }
 
-/// A note (`notes`) in sight, given the hidden list as `:hidden`.
-pub const SQL_NOTE_SEEN: &str = "(notes.project IS NULL OR notes.workspace || '/' || notes.project \
-    NOT IN (SELECT value FROM json_each(:hidden)))";
+/// A note (`notes`) in sight, given [`Sight::sql`] as `:sight`.
+pub const SQL_NOTE_SEEN: &str = "((:sight ->> '$.only' IS NULL \
+    OR notes.workspace IN (SELECT value FROM json_each(:sight, '$.only'))) \
+    AND (notes.project IS NULL OR notes.workspace || '/' || notes.project \
+    NOT IN (SELECT value FROM json_each(:sight, '$.hidden'))))";
 
 /// A session (`sessions` aliased `x`, with its `workspace` and `place`)
-/// in sight, given the hidden list as `:hidden`.
-pub const SQL_SESSION_SEEN: &str = "(x.place IS NULL OR x.workspace IS NULL \
-    OR x.workspace || '/' || x.place NOT IN (SELECT value FROM json_each(:hidden)))";
+/// in sight, given [`Sight::sql`] as `:sight`. A session in no workspace
+/// (`''`), or not placed yet, is out of a limited viewer's sight.
+pub const SQL_SESSION_SEEN: &str = "((:sight ->> '$.only' IS NULL \
+    OR (x.workspace IS NOT NULL \
+    AND x.workspace IN (SELECT value FROM json_each(:sight, '$.only')))) \
+    AND (x.place IS NULL OR x.workspace IS NULL \
+    OR x.workspace || '/' || x.place NOT IN (SELECT value FROM json_each(:sight, '$.hidden'))))";
 
 #[cfg(test)]
 mod tests {
@@ -235,46 +295,100 @@ mod tests {
     #[test]
     fn screens_see_all_or_none() {
         let p = private();
-        assert!(Viewer::Screen { shows: true }.sight(&p).is_clear());
-        let hidden = Viewer::Screen { shows: false }.sight(&p);
+        assert!(Viewer::screen(true).sight(&p).is_clear());
+        let hidden = Viewer::screen(false).sight(&p);
         assert!(!hidden.sees("w", Some("secret")));
         assert!(!hidden.sees("other", Some("diary")));
         assert!(hidden.sees("w", Some("blog")));
-        assert_eq!(hidden.hidden_json(), r#"["other/diary","w/secret"]"#);
+        assert_eq!(
+            hidden.sql(),
+            r#"{"hidden":["other/diary","w/secret"],"only":null}"#
+        );
+    }
+
+    fn limited(shows: bool, only: &[&str]) -> Sight {
+        Viewer::Screen {
+            shows,
+            only: Some(only.iter().map(|w| (*w).to_owned()).collect()),
+        }
+        .sight(&private())
+    }
+
+    #[test]
+    fn a_limit_shows_its_workspaces_and_nothing_else() {
+        let sight = limited(true, &["w"]);
+        assert!(!sight.is_clear() && sight.limited());
+        assert!(sight.sees("w", None) && sight.sees("w", Some("secret")));
+        assert!(!sight.sees("other", None), "whatever the project");
+        assert!(!sight.sees("other", Some("blog")));
+        assert!(!sight.may_write("other", None));
+        assert!(sight.sees_placed(Some(("w", Some("blog")))));
+        assert!(!sight.sees_placed(Some(("other", None))));
+        assert!(!sight.sees_placed(None), "what is in no workspace is out");
+        assert!(Viewer::screen(true).sight(&private()).sees_placed(None));
+        // NOTE: private projects stay hidden inside the limit
+        let both = limited(false, &["w"]);
+        assert!(!both.sees("w", Some("secret")) && both.sees("w", Some("blog")));
+        // NOTE: a limit to nothing shows nothing
+        let none = limited(true, &[]);
+        assert!(!none.sees("w", None) && !none.sees_placed(None));
+        // NOTE: a session is never limited
+        assert!(!Viewer::session("w", None).sight(&private()).limited());
     }
 
     #[test]
     fn nothing_private_is_clear() {
         let none = Private::default();
         assert!(none.is_empty());
-        assert!(Viewer::Screen { shows: false }.sight(&none).is_clear());
+        assert!(Viewer::screen(false).sight(&none).is_clear());
         assert!(!none.holds("w", Some("x")));
         assert!(!private().holds("w", None));
     }
 
     #[test]
-    fn the_sql_filter_matches_sees() {
+    fn the_sql_filters_match_sees() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE notes (workspace TEXT, project TEXT, slug TEXT);
             INSERT INTO notes VALUES ('w', 'secret', 'a'), ('w', NULL, 'b'), ('w', 'blog', 'c'),
-                ('x', 'secret', 'd');",
+                ('x', 'secret', 'd'), ('other', NULL, 'e');
+            CREATE TABLE sessions (id TEXT, workspace TEXT, place TEXT);
+            INSERT INTO sessions VALUES ('a', 'w', 'secret'), ('b', 'w', NULL), ('c', 'w', 'blog'),
+                ('d', 'x', 'secret'), ('e', 'other', NULL), ('f', '', NULL), ('g', NULL, NULL);",
         )
         .unwrap();
-        let sight = Viewer::session("w", Some("blog")).sight(&private());
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT slug FROM notes WHERE {SQL_NOTE_SEEN} ORDER BY slug"
-            ))
-            .unwrap();
-        let seen: Vec<String> = stmt
-            .query_map(
-                rusqlite::named_params! { ":hidden": sight.hidden_json() },
-                |r| r.get(0),
+        let read = |sql: String, sight: &Sight| -> Vec<String> {
+            conn.prepare(&sql)
+                .unwrap()
+                .query_map(rusqlite::named_params! { ":sight": sight.sql() }, |r| {
+                    r.get(0)
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let notes = |s: &Sight| {
+            read(
+                format!("SELECT slug FROM notes WHERE {SQL_NOTE_SEEN} ORDER BY slug"),
+                s,
             )
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(seen, ["b", "c", "d"]);
+        };
+        let sessions = |s: &Sight| {
+            read(
+                format!("SELECT id FROM sessions x WHERE {SQL_SESSION_SEEN} ORDER BY id"),
+                s,
+            )
+        };
+        let beside = Viewer::session("w", Some("blog")).sight(&private());
+        assert_eq!(notes(&beside), ["b", "c", "d", "e"]);
+        assert_eq!(sessions(&beside), ["b", "c", "d", "e", "f", "g"]);
+        let held = limited(false, &["w", "x"]);
+        assert_eq!(notes(&held), ["b", "c", "d"]);
+        assert_eq!(sessions(&held), ["b", "c", "d"], "none of no workspace");
+        let shown = limited(true, &["w"]);
+        assert_eq!(notes(&shown), ["a", "b", "c"]);
+        assert_eq!(sessions(&shown), ["a", "b", "c"]);
+        let none = limited(true, &[]);
+        assert!(notes(&none).is_empty() && sessions(&none).is_empty());
     }
 }

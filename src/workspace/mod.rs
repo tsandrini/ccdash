@@ -598,6 +598,34 @@ impl Workspaces {
         self.read().matching(cwd).map(|d| d.dir.clone())
     }
 
+    /// Where the workspace sync's `unit` sits (a path below a machine's
+    /// workspace root, `/` separated): its workspace and project, as
+    /// [`Self::locate`] gives them for the unit's directory on the machines
+    /// that say where their root is. None when no machine places it in a
+    /// workspace, or when two of them place it in different ones.
+    pub fn locate_unit(&self, unit: &str) -> Option<(String, Option<String>)> {
+        let dirs: Vec<String> = {
+            let table = self.read();
+            table
+                .places
+                .values()
+                .filter_map(|place| Place::base(place.root.as_deref()))
+                .map(|root| join(&root, unit))
+                .collect()
+        };
+        let mut found = None;
+        for dir in dirs {
+            let Some(placed) = self.locate(&dir) else {
+                continue;
+            };
+            if found.as_ref().is_some_and(|known| *known != placed) {
+                return None;
+            }
+            found = Some(placed);
+        }
+        found
+    }
+
     /// The workspace holding `cwd` and the project inside it: the first
     /// path component below the workspace directory (a repo clone), None
     /// at the workspace root itself.
@@ -661,6 +689,11 @@ pub struct Scope {
     /// Workspace directories; sessions outside all of them are left out.
     /// None covers everything, sessions outside every workspace included.
     pub dirs: Option<Vec<String>>,
+    /// Directories left out even where they lie below one of `dirs`:
+    /// those of the workspaces out of the asker's sight, one of which may
+    /// sit inside a workspace in it. A session belongs to the nearest of
+    /// all these directories above it. Read only with `dirs`.
+    pub except: Vec<String>,
     /// One machine's sessions only; None covers every host.
     pub host: Option<String>,
 }
@@ -669,18 +702,19 @@ impl Scope {
     /// What the scope covers, for one session after another: the
     /// directories' keys worked out once.
     pub fn matcher(&self) -> Matcher<'_> {
+        let keys = |dirs: &[String]| dirs.iter().map(|dir| path_key(dir).into_owned()).collect();
         Matcher {
             host: self.host.as_deref(),
-            keys: self
-                .dirs
-                .as_ref()
-                .map(|dirs| dirs.iter().map(|dir| path_key(dir).into_owned()).collect()),
+            keys: self.dirs.as_deref().map(keys),
+            except: keys(&self.except),
         }
     }
 
     /// The directories for [`IN_SCOPE`]'s `:dirs`.
     pub fn dirs_param(&self) -> Option<String> {
-        self.dirs.as_deref().map(dirs_param)
+        self.dirs
+            .as_deref()
+            .map(|dirs| dirs_param(dirs, &self.except))
     }
 }
 
@@ -688,34 +722,52 @@ impl Scope {
 pub struct Matcher<'a> {
     host: Option<&'a str>,
     keys: Option<Vec<String>>,
+    except: Vec<String>,
 }
 
 impl Matcher<'_> {
     /// Whether a session on `host` running in `cwd` is in scope.
     pub fn covers(&self, host: &str, cwd: &str) -> bool {
         let cwd = path_key(cwd);
+        let nearest = |keys: &[String]| {
+            keys.iter()
+                .filter(|key| within(&cwd, key))
+                .map(String::len)
+                .max()
+        };
         self.host.is_none_or(|h| h == host)
-            && self
-                .keys
-                .as_ref()
-                .is_none_or(|keys| keys.iter().any(|key| within(&cwd, key)))
+            && self.keys.as_ref().is_none_or(|keys| {
+                nearest(keys)
+                    .is_some_and(|inside| nearest(&self.except).is_none_or(|out| inside > out))
+            })
     }
 }
 
-/// `dirs`' [`path_key`]s as a JSON array, for [`IN_SCOPE`]'s `:dirs`.
-pub fn dirs_param(dirs: &[String]) -> String {
-    let keys: Vec<Cow<'_, str>> = dirs.iter().map(|dir| path_key(dir)).collect();
-    serde_json::to_string(&keys).unwrap_or_default()
+/// `dirs`' [`path_key`]s and those of the directories left out below them
+/// (`except`, [`Scope::except`]), for [`IN_SCOPE`]'s `:dirs`: JSON, `in`
+/// and `out`.
+pub fn dirs_param(dirs: &[String], except: &[String]) -> String {
+    let keys = |dirs: &[String]| -> Vec<String> {
+        dirs.iter().map(|d| path_key(d).into_owned()).collect()
+    };
+    serde_json::json!({ "in": keys(dirs), "out": keys(except) }).to_string()
 }
 
 /// SQL condition on a `sessions` row aliased `x`, bound to `:dirs`
 /// ([`Scope::dirs_param`]) and `:host` ([`Scope::host`]): its `cwd_key`
-/// ([`path_key`], stored once per session) against each directory's.
+/// ([`path_key`], stored once per session) against each directory's. The
+/// row is in scope when the nearest directory above it is one of `in`,
+/// none of `out`.
 pub const IN_SCOPE: &str = "((:host IS NULL OR x.host = :host)
-    AND (:dirs IS NULL OR EXISTS (SELECT 1 FROM (SELECT COALESCE(x.cwd_key, x.cwd) AS k) c,
-        json_each(:dirs) d
-    WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
-        OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value))))";
+    AND (:dirs IS NULL OR
+        COALESCE((SELECT MAX(length(d.value)) FROM (SELECT COALESCE(x.cwd_key, x.cwd) AS k) c,
+            json_each(:dirs, '$.in') d
+        WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
+            OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value)), -1)
+        > COALESCE((SELECT MAX(length(d.value)) FROM (SELECT COALESCE(x.cwd_key, x.cwd) AS k) c,
+            json_each(:dirs, '$.out') d
+        WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
+            OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value)), -1)))";
 
 /// A host's chain of snapshots in a unit's repository on the hub:
 /// `<prefix>/<host>`, written only by that host. A unit's repository on a
@@ -1935,12 +1987,15 @@ mod tests {
     #[test]
     fn sql_scope_matches_rust() {
         let conn = Connection::open_in_memory().unwrap();
-        let hit = |cwd: &str, dirs: Option<&[&str]>| -> bool {
+        let list =
+            |dirs: &[&str]| -> Vec<String> { dirs.iter().map(|d| (*d).to_owned()).collect() };
+        let within = |cwd: &str, dirs: Option<&[&str]>, except: &[&str]| -> bool {
             let scope = Scope {
                 since: 0,
                 until: 0,
                 now: 0,
-                dirs: dirs.map(|d| d.iter().map(|d| (*d).to_owned()).collect()),
+                dirs: dirs.map(list),
+                except: list(except),
                 host: None,
             };
             let sql: bool = conn
@@ -1957,9 +2012,14 @@ mod tests {
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert_eq!(sql, scope.matcher().covers("h", cwd), "{cwd} in {dirs:?}");
+            assert_eq!(
+                sql,
+                scope.matcher().covers("h", cwd),
+                "{cwd} in {dirs:?} except {except:?}"
+            );
             sql
         };
+        let hit = |cwd: &str, dirs: Option<&[&str]>| within(cwd, dirs, &[]);
         assert!(hit("/a/b_c/d", Some(&["/a/b_c"])));
         assert!(!hit("/a/bxc/d", Some(&["/a/b_c"])));
         assert!(!hit("/a/b_cd", Some(&["/a/b_c"])));
@@ -1979,12 +2039,31 @@ mod tests {
         assert!(hit(r"c:\", Some(&["C:/"])));
         assert!(!hit(r"D:\x", Some(&["C:/"])));
         assert!(hit("/a", Some(&["/"])));
+        // NOTE: a directory left out below one that is in: the nearest above counts
+        assert!(within("/a/x", Some(&["/a"]), &["/a/in", "/b"]));
+        assert!(!within("/a/in", Some(&["/a"]), &["/a/in", "/b"]));
+        assert!(!within("/a/in/x", Some(&["/a"]), &["/a/in"]));
+        assert!(within("/a/inx", Some(&["/a"]), &["/a/in"]));
+        assert!(within("/a/in/x", Some(&["/a/in"]), &["/a"]));
+        assert!(!within("/a/x", Some(&["/a/in"]), &["/a"]));
+        assert!(
+            !within("/a/x", Some(&["/a"]), &["/a"]),
+            "left out wins a tie"
+        );
+        assert!(!within("/b/x", Some(&["/a"]), &["/b"]));
+        assert!(within(r"c:\pb\w\x", Some(&["C:/PB/w"]), &["C:/PB"]));
+        assert!(!within(
+            r"c:\pb\w\in\x",
+            Some(&["C:/PB/w"]),
+            &["C:/PB/W/In"]
+        ));
 
         let one = Scope {
             since: 0,
             until: 0,
             now: 0,
             dirs: None,
+            except: Vec::new(),
             host: Some("h".into()),
         };
         let on = |host: &str| -> bool {

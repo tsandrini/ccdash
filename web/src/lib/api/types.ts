@@ -1241,7 +1241,12 @@ codes: Array<Permission>,
 /**
  * When a key ends (ms); null for one that does not, and for a device.
  */
-expires_at: number | null, };
+expires_at: number | null, 
+/**
+ * The workspaces it is limited to, as its token names them; null: it
+ * sees all of them. One the hub no longer has shows nothing.
+ */
+workspaces: Array<string> | null, };
 
 /**
  * Bytes.
@@ -1329,7 +1334,12 @@ codes?: Array<Permission>,
 /**
  * A key's life in days; without it the key works until it is revoked.
  */
-expires_in_days?: number, };
+expires_in_days?: number, 
+/**
+ * The workspaces it sees, by name; null for all of them. Left out,
+ * it sees what the caller sees.
+ */
+workspaces?: Array<string> | null, };
 
 export type Nic = { name: string, mac: string, 
 /**
@@ -2627,6 +2637,18 @@ preset: Preset | null,
  */
 codes: Array<Permission>, 
 /**
+ * The workspaces it is limited to, by name; null: it sees all of
+ * them. Nothing of another workspace is in its answers, and neither
+ * is what stands in no workspace; a name the hub does not know shows
+ * nothing.
+ */
+workspaces: Array<string> | null, 
+/**
+ * It sees workspaces the one asking does not: their names are left
+ * out of `workspaces`. Only the list of tokens says so.
+ */
+sees_more: boolean, 
+/**
  * The token of the request that listed it.
  */
 current: boolean, 
@@ -2647,7 +2669,7 @@ reveal_until: number | null, };
 
 /**
  * `PATCH /tokens/{id}`: a token's new label, its new grant (a preset or
- * codes), or both.
+ * codes), the workspaces it sees, or several of these.
  */
 export type TokenChange = { label?: string, 
 /**
@@ -2657,7 +2679,12 @@ preset?: Preset,
 /**
  * A set of its own instead of a preset.
  */
-codes?: Array<Permission>, };
+codes?: Array<Permission>, 
+/**
+ * The workspaces it sees from now on, by name; null lifts the limit
+ * (it sees all of them again). Left out, the limit stays as it is.
+ */
+workspaces?: Array<string> | null, };
 
 /**
  * How a token came to whoever holds it.

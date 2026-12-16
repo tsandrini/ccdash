@@ -437,11 +437,6 @@ impl Repos {
         Ok(out.stdout)
     }
 
-    /// Bytes the repositories take.
-    pub fn bytes(&self) -> u64 {
-        self.sizes().iter().map(|r| r.bytes).sum()
-    }
-
     /// Every repository with its size, largest first; measured at most
     /// every `SIZES_TTL`.
     pub fn sizes(&self) -> Vec<RepoSize> {
@@ -1803,17 +1798,36 @@ pub fn dismiss_conflict(conn: &Connection, id: i64, now: i64) -> Result<bool> {
     )? > 0)
 }
 
-/// `workspace_events` of the last `days` days as (day, bytes) pairs.
-pub fn growth(conn: &Connection, days: i64) -> Result<Vec<(String, i64)>> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT date(at / 1000, 'unixepoch', 'localtime') AS day, SUM(bytes)
-            FROM workspace_events WHERE at > ?1 GROUP BY day ORDER BY day",
-        )?
-        .query_map([now_ms() - days * 86_400_000], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+/// `workspace_events` of the last `days` days as (day, bytes) pairs, over
+/// the units `seen` takes.
+pub fn growth(
+    conn: &Connection,
+    days: i64,
+    seen: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT date(at / 1000, 'unixepoch', 'localtime') AS day, unit, SUM(bytes)
+            FROM workspace_events WHERE at > ?1 GROUP BY day, unit ORDER BY day",
+    )?;
+    let rows = stmt.query_map([now_ms() - days * 86_400_000], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut days: Vec<(String, i64)> = Vec::new();
+    for row in rows {
+        let (day, unit, bytes) = row?;
+        if !seen(&unit) {
+            continue;
+        }
+        match days.last_mut() {
+            Some((last, sum)) if *last == day => *sum += bytes,
+            _ => days.push((day, bytes)),
+        }
+    }
+    Ok(days)
 }
 
 /// What a host reported last, kept by the core.
@@ -1986,13 +2000,17 @@ fn bucket_sql(col: &str, daily: bool) -> String {
 }
 
 /// Traffic, cost, transfers, pushes and conflicts between `since` and
-/// `until` (clamped to a year, hourly buckets up to three days).
+/// `until` (clamped to a year, hourly buckets up to three days). The
+/// transfers, pushes, conflicts and repositories are those of the units
+/// `seen` takes, the counts too; traffic and cost are counted per machine
+/// and name no unit. `hub_bytes` is the size of all of `repos`.
 pub fn stats(
     conn: &Connection,
     since: i64,
     until: i64,
     repos: Vec<RepoSize>,
     now: i64,
+    seen: &dyn Fn(&str) -> bool,
 ) -> Result<WorkspaceStats> {
     let until = until.min(now);
     let since = since.clamp(until - 366 * DAY_MS, until - HOUR_MS);
@@ -2047,7 +2065,7 @@ pub fn stats(
         })?
         .collect::<rusqlite::Result<_>>()?;
     let transfers = conn
-        .prepare("SELECT host, unit, kind, bytes, ms, at FROM workspace_transfers WHERE at >= ?1 AND at < ?2 ORDER BY at DESC LIMIT 100")?
+        .prepare("SELECT host, unit, kind, bytes, ms, at FROM workspace_transfers WHERE at >= ?1 AND at < ?2 ORDER BY at DESC")?
         .query_map([since, until], |r| {
             Ok(Transfer {
                 host: r.get(0)?,
@@ -2058,28 +2076,66 @@ pub fn stats(
                 at: r.get(5)?,
             })
         })?
+        .filter(|t| t.as_ref().map_or(true, |t| seen(&t.unit)))
+        .take(100)
         .collect::<rusqlite::Result<_>>()?;
     let event_bucket = bucket_sql("at", daily);
-    let pushes = conn
-        .prepare(&format!(
-            "SELECT host, {event_bucket} AS b, COUNT(*), SUM(bytes) FROM workspace_events
-            WHERE at >= ?1 AND at < ?2 GROUP BY host, b ORDER BY b, host"
-        ))?
-        .query_map([since, until], |r| {
-            Ok(PushRow {
-                host: r.get(0)?,
-                at: r.get(1)?,
-                pushes: r.get::<_, i64>(2)? as u64,
-                bytes: r.get::<_, i64>(3)? as u64,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let conflicts = conn
-        .prepare(&format!(
-            "SELECT {event_bucket} AS b, COUNT(*) FROM workspace_conflicts WHERE at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
-        ))?
-        .query_map([since, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as u64)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut pushes: Vec<PushRow> = Vec::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT host, {event_bucket} AS b, unit, COUNT(*), SUM(bytes) FROM workspace_events
+            WHERE at >= ?1 AND at < ?2 GROUP BY host, b, unit ORDER BY b, host"
+    ))?;
+    let rows = stmt.query_map([since, until], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)? as u64,
+            r.get::<_, i64>(4)? as u64,
+        ))
+    })?;
+    for row in rows {
+        let (host, at, unit, count, bytes) = row?;
+        if !seen(&unit) {
+            continue;
+        }
+        match pushes.last_mut() {
+            Some(last) if last.host == host && last.at == at => {
+                last.pushes += count;
+                last.bytes += bytes;
+            }
+            _ => pushes.push(PushRow {
+                host,
+                at,
+                pushes: count,
+                bytes,
+            }),
+        }
+    }
+    let mut conflicts: Vec<(i64, u64)> = Vec::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {event_bucket} AS b, unit, COUNT(*) FROM workspace_conflicts
+            WHERE at >= ?1 AND at < ?2 GROUP BY b, unit ORDER BY b"
+    ))?;
+    let rows = stmt.query_map([since, until], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)? as u64,
+        ))
+    })?;
+    for row in rows {
+        let (at, unit, count) = row?;
+        if !seen(&unit) {
+            continue;
+        }
+        match conflicts.last_mut() {
+            Some(last) if last.0 == at => last.1 += count,
+            _ => conflicts.push((at, count)),
+        }
+    }
+    let hub_bytes = repos.iter().map(|r| r.bytes).sum();
+    let repos: Vec<RepoSize> = repos.into_iter().filter(|r| seen(&r.unit)).collect();
     Ok(WorkspaceStats {
         since,
         until,
@@ -2089,7 +2145,7 @@ pub fn stats(
         transfers,
         pushes,
         conflicts,
-        hub_bytes: repos.iter().map(|r| r.bytes).sum(),
+        hub_bytes,
         repos,
     })
 }
@@ -2174,14 +2230,17 @@ fn decide(rows: &[SeenRow], config: &WorkspaceConfig) -> Vec<CoverageUnit> {
 }
 
 /// What travels and what stays home, from what every host sees and what
-/// the travelling units' collectors report as ignored directories.
+/// the travelling units' collectors report as ignored directories, over
+/// the units `seen` takes: the others are in no row and no total.
 pub fn coverage(
     conn: &Connection,
     config: &WorkspaceConfig,
     reports: &HashMap<String, HashMap<String, UnitStatus>>,
     hub_bytes: u64,
+    seen: &dyn Fn(&str) -> bool,
 ) -> Result<Coverage> {
-    let rows = seen_rows(conn)?;
+    let mut rows = seen_rows(conn)?;
+    rows.retain(|r| seen(&r.unit));
     let units = decide(&rows, config);
     let travels: BTreeSet<&str> = units
         .iter()
@@ -2219,7 +2278,7 @@ pub fn coverage(
     // gitignored directories inside travelling units, as reported live
     let mut home: BTreeMap<(String, String), HomeDir> = BTreeMap::new();
     for (host, units) in reports {
-        for (unit, status) in units {
+        for (unit, status) in units.iter().filter(|(unit, _)| seen(unit)) {
             for d in &status.ignored {
                 let e = home
                     .entry((unit.clone(), d.path.clone()))
@@ -2253,8 +2312,13 @@ pub fn coverage(
 
 /// What a proposed configuration would decide for every directory the
 /// hub knows, and how many units each glob matches.
-pub fn preview(conn: &Connection, config: &WorkspaceConfig) -> Result<Preview> {
-    let rows = seen_rows(conn)?;
+pub fn preview(
+    conn: &Connection,
+    config: &WorkspaceConfig,
+    seen: &dyn Fn(&str) -> bool,
+) -> Result<Preview> {
+    let mut rows = seen_rows(conn)?;
+    rows.retain(|r| seen(&r.unit));
     let units = decide(&rows, config);
     let ids: BTreeSet<&str> = units.iter().map(|u| u.unit.as_str()).collect();
     let count = |pattern: &str| -> u64 {
@@ -2490,7 +2554,7 @@ mod tests {
         let (moved, v3) = set_refs(&mut c, "ts/small", &refs1, "flat", 10, now + 2).unwrap();
         assert!(moved.is_empty() && v3 == 3);
         assert_eq!(refs(&c).unwrap()["ts/small"]["flat"], "b".repeat(40));
-        assert_eq!(growth(&c, 1).unwrap().len(), 1);
+        assert_eq!(growth(&c, 1, &|_| true).unwrap().len(), 1);
         assert!(hosts(&c).unwrap().contains("flat"));
 
         // conflicts follow the host's reports and the panel's choices
@@ -2598,7 +2662,10 @@ mod tests {
         other.unsyncable = Some("a linked worktree of /r/ts/main".into());
         assert!(!seen(&mut c, "flat", &[other], 5, Travels::UNITS).unwrap());
         assert!(units(&c).unwrap().iter().all(|u| u.state == "unsyncable"));
-        let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0).unwrap();
+        let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0, &|_| {
+            true
+        })
+        .unwrap();
         assert!(cov.units.iter().all(|u| u.status == "unsyncable"));
     }
 
@@ -2785,7 +2852,10 @@ mod tests {
             "{:?}",
             listed[0].reason
         );
-        let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0).unwrap();
+        let cov = coverage(&c, &WorkspaceConfig::default(), &HashMap::new(), 0, &|_| {
+            true
+        })
+        .unwrap();
         assert_eq!(cov.units[0].status, "removed");
 
         // a conflict open in it goes with it
@@ -3125,6 +3195,7 @@ mod tests {
                 bytes: 42,
             }],
             now,
+            &|_| true,
         )
         .unwrap();
         assert_eq!((s.bucket_ms, s.hub_bytes, s.repos.len()), (HOUR_MS, 42, 1));
@@ -3156,8 +3227,58 @@ mod tests {
         );
         assert_eq!(s.transfers.len(), 1);
         assert_eq!((s.transfers[0].bytes, s.transfers[0].ms), (5 << 20, 500));
+        // pushes and conflicts are counted over the units in sight
+        for (unit, at) in [
+            ("ts/u", hour + 2),
+            ("ts/u", hour + 3),
+            ("other/x", hour + 4),
+        ] {
+            c.execute(
+                "INSERT INTO workspace_events (unit, host, kind, files, bytes, at)
+                    VALUES (?1, 'desk', 'push', 1, 10, ?2)",
+                params![unit, at],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO workspace_conflicts
+                    (unit, host, path, kind, ours, theirs, other_host, at)
+                    VALUES (?1, 'desk', 'a', 'both', 'x', 'y', 'laptop', ?2)",
+                params![unit, at],
+            )
+            .unwrap();
+        }
+        let repos = || {
+            vec![
+                RepoSize {
+                    unit: "ts/u".into(),
+                    bytes: 42,
+                },
+                RepoSize {
+                    unit: "other/x".into(),
+                    bytes: 7,
+                },
+            ]
+        };
+        let counts = |s: &WorkspaceStats| {
+            (
+                s.pushes
+                    .iter()
+                    .map(|p| (p.pushes, p.bytes))
+                    .collect::<Vec<_>>(),
+                s.conflicts.iter().map(|c| c.1).collect::<Vec<_>>(),
+                s.transfers.len(),
+                s.repos.len(),
+            )
+        };
+        let all = stats(&c, now - DAY_MS, now, repos(), now, &|_| true).unwrap();
+        assert_eq!(counts(&all), (vec![(3, 30)], vec![3], 1, 2));
+        let some = stats(&c, now - DAY_MS, now, repos(), now, &|u| u == "ts/u").unwrap();
+        assert_eq!(counts(&some), (vec![(2, 20)], vec![2], 1, 1));
+        let other = stats(&c, now - DAY_MS, now, repos(), now, &|u| u == "other/x").unwrap();
+        assert_eq!(counts(&other), (vec![(1, 10)], vec![1], 0, 1));
+        assert_eq!(other.traffic.len(), all.traffic.len(), "the machines' own");
         // daily buckets beyond three days land on a local midnight
-        let week = stats(&c, now - 7 * DAY_MS, now, Vec::new(), now).unwrap();
+        let week = stats(&c, now - 7 * DAY_MS, now, Vec::new(), now, &|_| true).unwrap();
         assert_eq!(week.bucket_ms, DAY_MS);
         assert_eq!(week.traffic.len(), 2);
         assert!(
@@ -3168,7 +3289,15 @@ mod tests {
         // old rows go
         add_traffic(&c, "navi", hour + STATS_KEEP_MS + HOUR_MS, "push", &d).unwrap();
         let later_now = hour + STATS_KEEP_MS + 2 * HOUR_MS;
-        let later = stats(&c, later_now - DAY_MS, later_now, Vec::new(), later_now).unwrap();
+        let later = stats(
+            &c,
+            later_now - DAY_MS,
+            later_now,
+            Vec::new(),
+            later_now,
+            &|_| true,
+        )
+        .unwrap();
         assert_eq!(later.traffic.len(), 1);
         let old: i64 = c
             .query_row(
@@ -3234,7 +3363,7 @@ mod tests {
                 }],
             },
         );
-        let cov = coverage(&c, &cfg, &reports, 77).unwrap();
+        let cov = coverage(&c, &cfg, &reports, 77, &|_| true).unwrap();
         assert_eq!(cov.hub_bytes, 77);
         let by: BTreeMap<&str, &CoverageUnit> =
             cov.units.iter().map(|u| (u.unit.as_str(), u)).collect();
@@ -3279,7 +3408,7 @@ mod tests {
             exclude: Vec::new(),
             ..cfg.clone()
         };
-        let p = preview(&c, &draft).unwrap();
+        let p = preview(&c, &draft, &|_| true).unwrap();
         let by: BTreeMap<&str, &CoverageUnit> =
             p.units.iter().map(|u| (u.unit.as_str(), u)).collect();
         assert_eq!(
@@ -3300,11 +3429,32 @@ mod tests {
             .map(|g| (g.pattern.as_str(), g.exclude, g.matches))
             .collect();
         assert_eq!(counts, [("ts/*", false, 3), ("other/*", false, 1)]);
-        let p2 = preview(&c, &cfg).unwrap();
+        let p2 = preview(&c, &cfg, &|_| true).unwrap();
         assert!(
             p2.globs
                 .iter()
                 .any(|g| g.pattern == "*_bkp" && g.exclude && g.matches == 1)
+        );
+
+        // over the units in sight only: the others are in no row, count or total
+        let ts = |unit: &str| unit.starts_with("ts/");
+        let cov = coverage(&c, &cfg, &reports, 77, &ts).unwrap();
+        assert!(cov.units.iter().all(|u| ts(&u.unit)));
+        let navi = cov.hosts.iter().find(|h| h.host == "navi").unwrap();
+        assert_eq!((navi.units, navi.bytes), (3, 100 + 5000 + (5 << 20) + 300));
+        let p = preview(&c, &draft, &ts).unwrap();
+        assert!(p.units.iter().all(|u| ts(&u.unit)));
+        let counts: Vec<(&str, u64)> = p
+            .globs
+            .iter()
+            .map(|g| (g.pattern.as_str(), g.matches))
+            .collect();
+        assert_eq!(counts, [("ts/*", 3), ("other/*", 0)]);
+        assert!(
+            coverage(&c, &cfg, &reports, 0, &|_| false)
+                .unwrap()
+                .home
+                .is_empty()
         );
     }
 

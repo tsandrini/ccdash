@@ -25,6 +25,8 @@ const token = (over: Partial<Token>): Token => ({
 	kind: 'key',
 	preset: null,
 	codes: ['sessions:read'],
+	workspaces: null,
+	sees_more: false,
 	current: false,
 	ended: false,
 	show_private: false,

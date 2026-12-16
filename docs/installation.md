@@ -211,6 +211,11 @@ revoke the keys and the tokens that hold less than everything first,
 since the older hub takes each of them for a token that may do
 everything ([security](security.md#3-what-a-token-may-do)).
 
+Going back to a release from before a token could be held to some
+workspaces: revoke the tokens that are first, since the older hub shows
+each of them every workspace
+([security](security.md#43-what-a-limit-is-not)).
+
 A release that changes only the panel leaves the `ccdash` package as it
 was: the hub's machine alone has something to switch to (the link at
 `/etc/ccdash/web`), and neither the hub nor a collector restarts. Reload

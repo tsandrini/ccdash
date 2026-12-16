@@ -15,8 +15,13 @@
 //! `crate::sync::hub`).
 
 use std::{
-    collections::HashSet, convert::Infallible, fs::OpenOptions, io::Write, path::PathBuf,
-    sync::Arc, time::Duration,
+    collections::{BTreeSet, HashSet},
+    convert::Infallible,
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
@@ -242,6 +247,40 @@ impl Caller {
     /// may hand it out, or change and revoke a token that has it.
     fn lacks_of(&self, grant: &Grant) -> Vec<Permission> {
         self.grant.lacks_of(grant)
+    }
+
+    /// The workspaces its token is limited to, as the token names them;
+    /// none when it sees all of them, as the hub's own token does.
+    fn limit(&self) -> Option<&[String]> {
+        self.token.as_deref().and_then(|t| t.workspaces.as_deref())
+    }
+
+    /// Whether a token limited to `workspaces` (none: it sees all) sees
+    /// nothing the caller does not: one the caller may make, change or
+    /// revoke as far as the workspaces go.
+    fn sees_all_of(&self, workspaces: Option<&[String]>) -> bool {
+        match (self.limit(), workspaces) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(own), Some(theirs)) => theirs.iter().all(|name| own.contains(name)),
+        }
+    }
+
+    /// The refusal of something that reaches past the workspaces the
+    /// caller sees (`what`: "hand out a workspace it does not see"): a
+    /// 403 in the shape of the others, with no code missing and no
+    /// workspace named. It is logged as the routes' own refusals are.
+    fn beyond(&self, what: &str) -> Denied {
+        let denied = Denied {
+            message: format!(
+                "{} may not {what}: it sees only some workspaces",
+                self.who()
+            ),
+            required: Vec::new(),
+            missing: Vec::new(),
+        };
+        info!("api: {} refused: {}", self.named(), denied.message);
+        denied
     }
 }
 
@@ -601,8 +640,9 @@ pub(crate) struct Screen {
 }
 
 /// What the device behind a request does not see: the private projects,
-/// unless it shows them. A handler that hands out sessions, notes or
-/// history takes one.
+/// unless it shows them, and every workspace its token is not limited to.
+/// A handler that hands out sessions, notes, history, units or paths
+/// takes one.
 pub(crate) struct Seen {
     pub sight: Sight,
     pub private: Private,
@@ -614,10 +654,59 @@ pub(crate) struct Seen {
     grant: Grant,
 }
 
+/// What a stream has sent of the sessions, to follow each update with.
+#[derive(Default)]
+pub(crate) struct Told {
+    /// The sessions sent: a removal is told only of one of these.
+    shown: HashSet<String>,
+    /// The sessions left out: their drafts are too.
+    hidden: HashSet<String>,
+}
+
 impl Seen {
-    /// Whether a session of `workspace`/`project` is in sight.
+    /// Whether a session of `workspace`/`project` is in sight; one in no
+    /// workspace is, unless the token is limited to some.
     pub fn session(&self, workspace: Option<&str>, project: Option<&str>) -> bool {
-        workspace.is_none_or(|ws| self.sight.sees(ws, project))
+        self.sight.sees_placed(workspace.map(|ws| (ws, project)))
+    }
+
+    /// Whether `path` on a machine is in sight, by the workspace and the
+    /// project it lies in; one outside every workspace is, unless the
+    /// token is limited to some.
+    pub fn path(&self, workspaces: &Workspaces, path: &str) -> bool {
+        let placed = workspaces.locate(path);
+        self.sight
+            .sees_placed(placed.as_ref().map(|(ws, p)| (ws.as_str(), p.as_deref())))
+    }
+
+    /// Whether a worktree a machine reported is in sight: by the workspace
+    /// and project the machine names, and by where its path lies.
+    fn worktree(&self, workspaces: &Workspaces, w: &crate::worktrees::Worktree) -> bool {
+        self.sight.sees(&w.workspace, w.project.as_deref()) && self.path(workspaces, &w.path)
+    }
+
+    /// Refuses a write to a note of a workspace out of sight as if there
+    /// were no such note (404): for a token limited to some workspaces,
+    /// a workspace the hub does not have answers the same.
+    fn note_workspace(&self, workspace: &str) -> Result<(), ApiError> {
+        if self.sight.sees_workspace(workspace) {
+            Ok(())
+        } else {
+            Err(ApiError(StatusCode::NOT_FOUND, "no such note".into()))
+        }
+    }
+
+    /// Whether the token is limited to some workspaces.
+    pub fn limited(&self) -> bool {
+        self.sight.limited()
+    }
+
+    /// The workspaces of `names` in sight, in their order.
+    pub fn workspaces(&self, names: Vec<String>) -> Vec<String> {
+        names
+            .into_iter()
+            .filter(|name| self.sight.sees_workspace(name))
+            .collect()
     }
 
     /// Whether the request's token holds `permission`. A route's own code
@@ -631,10 +720,13 @@ impl Seen {
         self.session(s.workspace.as_deref(), s.project.as_deref())
     }
 
-    /// `snap` without the sessions out of sight and their drafts, and
-    /// without what belongs to a code the token lacks (the limits, the
-    /// drafts); the ids left out, for a stream that follows it.
-    fn snapshot(&self, mut snap: Snapshot) -> (Snapshot, HashSet<String>) {
+    /// `snap` without the sessions out of sight and their drafts, without
+    /// the workspaces out of sight, and without what belongs to a code
+    /// the token lacks (the limits, the drafts); with the sessions sent
+    /// and left out, for a stream that follows it. A token limited to some
+    /// workspaces is left only the drafts of the sessions the snapshot
+    /// shows it ([`Seen::drafts`] adds those of its other sessions).
+    fn snapshot(&self, mut snap: Snapshot) -> (Snapshot, Told) {
         let hidden: HashSet<String> = snap
             .sessions
             .iter()
@@ -646,13 +738,22 @@ impl Seen {
             snap.drafts
                 .retain(|d| draft_session(&d.key).is_none_or(|id| !hidden.contains(id)));
         }
+        if self.limited() {
+            snap.workspaces = self.workspaces(snap.workspaces);
+            // NOTE: a draft of the start sheet, or of a session not shown, stands in no
+            // workspace this token is known to see
+            let shown: HashSet<&str> = snap.sessions.iter().map(|s| s.id.as_str()).collect();
+            snap.drafts
+                .retain(|d| draft_session(&d.key).is_some_and(|id| shown.contains(id)));
+        }
         if !self.may(Permission::AnalyticsRead) {
             snap.rate_limits = None;
         }
         if !self.may(Permission::SessionsReply) {
             snap.drafts.clear();
         }
-        (snap, hidden)
+        let shown = snap.sessions.iter().map(|s| s.id.clone()).collect();
+        (snap, Told { shown, hidden })
     }
 
     /// The code an update belongs to when that is not the stream's own
@@ -674,27 +775,39 @@ impl Seen {
         }
     }
 
-    /// What a stream that left out `hidden` sends for `update`: nothing
+    /// What a stream that has `told` so much sends for `update`: nothing
     /// for what is out of sight or belongs to a code the token lacks, a
-    /// removal for a session that just went out of sight.
-    fn update(&self, update: Update, hidden: &mut HashSet<String>) -> Option<Update> {
+    /// removal for a session it showed that just went out of sight. A
+    /// draft is the stream's to place first ([`Seen::draft`]) for a token
+    /// limited to some workspaces.
+    fn update(&self, update: Update, told: &mut Told) -> Option<Update> {
         if Self::code_of(&update).is_some_and(|code| !self.may(code)) {
             return None;
         }
         match update {
+            Update::Removed { host, id } => {
+                told.hidden.remove(&id);
+                // NOTE: a removal names its session: told only of one this stream showed
+                told.shown
+                    .remove(&id)
+                    .then_some(Update::Removed { host, id })
+            }
+            Update::Notes { workspace } if !self.sight.sees_workspace(&workspace) => None,
             Update::Session { session } if !self.sees(&session) => {
-                // NOTE: a session that turned private leaves the screen
-                hidden.insert(session.id.clone()).then(|| Update::Removed {
+                told.hidden.insert(session.id.clone());
+                // NOTE: a session that turned private, or left the workspace, leaves the screen
+                told.shown.remove(&session.id).then(|| Update::Removed {
                     host: session.host.clone(),
                     id: session.id.clone(),
                 })
             }
             Update::Session { session } => {
-                hidden.remove(&session.id);
+                told.hidden.remove(&session.id);
+                told.shown.insert(session.id.clone());
                 Some(Update::Session { session })
             }
             Update::Draft { draft }
-                if draft_session(&draft.key).is_some_and(|id| hidden.contains(id)) =>
+                if draft_session(&draft.key).is_some_and(|id| told.hidden.contains(id)) =>
             {
                 None
             }
@@ -712,10 +825,75 @@ impl Seen {
 
 impl Seen {
     /// Whether a unit of the workspace sync (`<bundle>/<repo>`, the
-    /// repository a project) is in sight.
-    fn unit(&self, unit: &str) -> bool {
-        unit.split_once('/')
-            .is_none_or(|(ws, repo)| self.sight.sees(ws, repo.split('/').next()))
+    /// repository a project) is in sight. For a token limited to some
+    /// workspaces, by where the machines keep it
+    /// ([`Workspaces::locate_unit`]): one no machine places in a
+    /// workspace is out of sight.
+    fn unit(&self, workspaces: &Workspaces, unit: &str) -> bool {
+        if !self.limited() {
+            return unit
+                .split_once('/')
+                .is_none_or(|(ws, repo)| self.sight.sees(ws, repo.split('/').next()));
+        }
+        workspaces
+            .locate_unit(unit)
+            .is_some_and(|(ws, project)| self.sight.sees(&ws, project.as_deref()))
+    }
+
+    /// Refuses a unit out of sight as if the hub had none of that name.
+    fn check_unit(&self, workspaces: &Workspaces, unit: &str) -> Result<(), ApiError> {
+        if self.unit(workspaces, unit) {
+            Ok(())
+        } else {
+            Err(ApiError(StatusCode::NOT_FOUND, "no such unit".into()))
+        }
+    }
+
+    /// Whether a glob of the workspace sync's configuration names only
+    /// what is in sight: for a token limited to some workspaces, one whose
+    /// first component is a name, of a workspace in sight.
+    fn glob(&self, workspaces: &Workspaces, pattern: &str) -> bool {
+        if !self.limited() {
+            return true;
+        }
+        let named: Vec<&str> = pattern
+            .split('/')
+            .take_while(|part| !part.contains(['*', '?']))
+            .filter(|part| !part.is_empty())
+            .collect();
+        !named.is_empty() && self.unit(workspaces, &named.join("/"))
+    }
+
+    /// The workspace sync's configuration as this token reads it: for one
+    /// limited to some workspaces, without the globs, bundles and units
+    /// that name anything else, and without the patterns that hold a path.
+    fn config(
+        &self,
+        workspaces: &Workspaces,
+        mut config: ws::WorkspaceConfig,
+    ) -> ws::WorkspaceConfig {
+        if self.limited() {
+            config.include.retain(|g| self.glob(workspaces, g));
+            config.exclude.retain(|g| self.glob(workspaces, g));
+            config.always_exclude.retain(|p| !p.contains('/'));
+            config.sync_ignored.retain(|i| !i.pattern.contains('/'));
+            config.bundles.retain(|b, _| self.unit(workspaces, b));
+            config.units.retain(|u, _| self.unit(workspaces, u));
+        }
+        config
+    }
+
+    /// What a machine said went wrong with a sync, for a token limited to
+    /// some workspaces: that something did, since its words may name a
+    /// file or a unit of another workspace.
+    fn sync_error(&self, error: Option<String>) -> Option<String> {
+        match error {
+            Some(_) if self.limited() => Some(
+                "an error (its words may name another workspace: read it on a token that sees all)"
+                    .into(),
+            ),
+            other => other,
+        }
     }
 
     /// Whether a label `<workspace>/<project>` is in sight.
@@ -725,11 +903,31 @@ impl Seen {
             .is_none_or(|(ws, p)| p.is_empty() || self.sight.sees(ws, Some(p)))
     }
 
-    /// Refuses the draft of a session out of sight.
+    /// Refuses the draft of a session out of sight, and for a token
+    /// limited to some workspaces the start sheet's drafts (`start`,
+    /// `issue:<slug>`), which stand in none.
     async fn draft(&self, app: &App, key: &str) -> Result<(), ApiError> {
         match draft_session(key) {
             Some(id) => self.check(app, id).await,
+            None if self.limited() => Err(ApiError(StatusCode::NOT_FOUND, "no such draft".into())),
             None => Ok(()),
+        }
+    }
+
+    /// The drafts of `all` a token limited to some workspaces sees beyond
+    /// those [`Seen::snapshot`] left in `snap`: the ones of its sessions
+    /// that have ended. Nothing to add for a token that sees every
+    /// workspace, or one without the drafts' code.
+    async fn drafts(&self, app: &App, snap: &mut Snapshot, all: Vec<crate::model::Draft>) {
+        if !self.limited() || !self.may(Permission::SessionsReply) {
+            return;
+        }
+        for draft in all {
+            if !snap.drafts.iter().any(|d| d.key == draft.key)
+                && self.draft(app, &draft.key).await.is_ok()
+            {
+                snap.drafts.push(draft);
+            }
         }
     }
 
@@ -753,7 +951,7 @@ impl Seen {
             crate::visibility::SQL_SESSION_SEEN
         ))?;
         for id in stmt.query_map(
-            rusqlite::named_params! { ":hidden": self.sight.hidden_json() },
+            rusqlite::named_params! { ":sight": self.sight.sql() },
             |r| r.get::<_, String>(0),
         )? {
             hidden.insert(id?);
@@ -761,8 +959,31 @@ impl Seen {
         Ok(hidden)
     }
 
-    /// Refuses a session out of sight as if there were none.
-    async fn check(&self, app: &App, key: &str) -> Result<(), ApiError> {
+    /// Refuses a past session out of sight as if there were none: as
+    /// [`Seen::check`], and by where the catalog has it too, which is the
+    /// newest directory holding a transcript of that id.
+    async fn past(&self, app: &App, id: &str) -> Result<(), ApiError> {
+        self.check(app, id).await?;
+        match past_stub(app, id).await? {
+            Some(s) if !self.sees(&s) => {
+                Err(ApiError(StatusCode::NOT_FOUND, "no such session".into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// `found` for the `key` that asked for it. A token limited to some
+    /// workspaces names a session by its whole id, or its short one:
+    /// whether less of an id finds a session depends on the sessions out
+    /// of its sight, and would tell of them.
+    pub(crate) fn named(&self, key: &str, found: Option<Session>) -> Option<Session> {
+        found.filter(|s| !self.limited() || s.id == key || s.short_id.as_deref() == Some(key))
+    }
+
+    /// Refuses a session out of sight as if there were none. For a token
+    /// limited to some workspaces, one the hub does not find is refused
+    /// the same way: a limit denies what it cannot place.
+    pub(crate) async fn check(&self, app: &App, key: &str) -> Result<(), ApiError> {
         let session = match app.hub.resolve(key).await? {
             Some(s) => Some(s),
             None => match ended(app, key).await? {
@@ -770,12 +991,85 @@ impl Seen {
                 None => past_stub(app, key).await?,
             },
         };
-        match session {
-            Some(s) if !self.sees(&s) => {
-                Err(ApiError(StatusCode::NOT_FOUND, "no such session".into()))
-            }
-            _ => Ok(()),
+        match self.named(key, session) {
+            Some(s) if self.sees(&s) => Ok(()),
+            None if !self.limited() => Ok(()),
+            _ => Err(ApiError(StatusCode::NOT_FOUND, "no such session".into())),
         }
+    }
+}
+
+/// What of Claude Code's state on the hub (the state sync) a token sees:
+/// a file by the session it belongs to, or by the project directory it is
+/// filed under (`projects/<dir>/…`).
+struct StateSight {
+    /// Sessions out of sight.
+    hidden: HashSet<String>,
+    /// For a token limited to some workspaces: the stored sessions in its
+    /// sight, and the project directories that hold sessions in its sight
+    /// and none out of it. Such a token sees nothing it cannot place so.
+    placed: Option<(HashSet<String>, HashSet<String>)>,
+}
+
+impl StateSight {
+    /// Whether the file at `path` (below `~/.claude`), of `session` when
+    /// it belongs to one, is in sight.
+    fn sees(&self, path: &str, session: Option<&str>) -> bool {
+        if session.is_some_and(|s| self.hidden.contains(s)) {
+            return false;
+        }
+        let Some((sessions, dirs)) = &self.placed else {
+            return true;
+        };
+        let dir = path
+            .strip_prefix("projects/")
+            .and_then(|rest| rest.split('/').next());
+        session.is_some_and(|s| sessions.contains(s)) || dir.is_some_and(|d| dirs.contains(d))
+    }
+}
+
+impl Seen {
+    /// What this token sees of Claude Code's state on the hub; `live` are
+    /// the sessions running now.
+    fn state(&self, conn: &rusqlite::Connection, live: &[Session]) -> Result<StateSight> {
+        let hidden = self.hidden_sessions(conn, live)?;
+        if !self.limited() {
+            return Ok(StateSight {
+                hidden,
+                placed: None,
+            });
+        }
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT x.id, x.cwd, {} FROM sessions x",
+            crate::visibility::SQL_SESSION_SEEN
+        ))?;
+        let rows = stmt.query_map(
+            rusqlite::named_params! { ":sight": self.sight.sql() },
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
+        )?;
+        let (mut sessions, mut dirs, mut others) = (HashSet::new(), HashSet::new(), HashSet::new());
+        for row in rows {
+            let (id, cwd, seen) = row?;
+            let dir = sync::hub::dir_name(&cwd);
+            if seen && !hidden.contains(&id) {
+                sessions.insert(id);
+                dirs.insert(dir);
+            } else {
+                others.insert(dir);
+            }
+        }
+        // NOTE: two directories may share a name there: one out of sight hides both
+        dirs.retain(|dir| !others.contains(dir));
+        Ok(StateSight {
+            hidden,
+            placed: Some((sessions, dirs)),
+        })
     }
 }
 
@@ -798,14 +1092,26 @@ impl axum::extract::FromRequestParts<App> for Seen {
             .copied()
             .unwrap_or_default();
         let private = app.hub.private();
-        // NOTE: the token check puts the caller on every request: without one, nothing is held
-        let grant = parts
-            .extensions
-            .get::<Caller>()
-            .map_or_else(|| Grant::of([]), |caller| caller.grant.clone());
+        // NOTE: the token check puts the caller on every request: without one, nothing is
+        // held and nothing seen
+        let caller = parts.extensions.get::<Caller>();
+        let grant = caller.map_or_else(|| Grant::of([]), |caller| caller.grant.clone());
+        let only = match caller {
+            None => Some(BTreeSet::new()),
+            // NOTE: a name the hub does not know shows nothing
+            Some(caller) => caller.limit().map(|names| {
+                let known = app.workspaces.names();
+                names
+                    .iter()
+                    .filter(|name| known.contains(name))
+                    .cloned()
+                    .collect()
+            }),
+        };
         Ok(Self {
             sight: Viewer::Screen {
                 shows: screen.shows,
+                only,
             }
             .sight(&private),
             private,
@@ -857,7 +1163,11 @@ fn user_agent(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn snapshot(State(app): State<App>, seen: Seen) -> Result<Json<Snapshot>, ApiError> {
-    Ok(Json(seen.snapshot(app.hub.snapshot().await?).0))
+    let snap = app.hub.snapshot().await?;
+    let drafts = snap.drafts.clone();
+    let mut snap = seen.snapshot(snap).0;
+    seen.drafts(&app, &mut snap, drafts).await;
+    Ok(Json(snap))
 }
 
 #[derive(Deserialize)]
@@ -876,14 +1186,13 @@ async fn session(
     Query(query): Query<ConversationQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let session = match app.hub.resolve(&id).await? {
-        Some(session) => session,
-        None => ended(&app, &id)
-            .await?
-            .ok_or(ApiError(StatusCode::NOT_FOUND, "no such session".into()))?,
+        Some(session) => Some(session),
+        None => ended(&app, &id).await?,
     };
-    if !seen.sees(&session) {
-        return Err(ApiError(StatusCode::NOT_FOUND, "no such session".into()));
-    }
+    let session = seen
+        .named(&id, session)
+        .filter(|session| seen.sees(session))
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such session".into()))?;
     let store = app.store.clone();
     // NOTE: a private chat's conversation lives in the hub's memory, and goes with it
     let memory = if session.private_chat {
@@ -1181,6 +1490,8 @@ async fn launch(
     let mut restart = None;
     let (cwd, resume) = match &body.resume {
         Some(key) => {
+            // NOTE: before anything is said of it: a session out of sight is none
+            seen.check(&app, key).await?;
             let live = app.hub.resolve(key).await?;
             if let Some(s) = live.as_ref().filter(|s| s.activity != Activity::Gone) {
                 if body.restart != Some(true) {
@@ -1389,11 +1700,11 @@ async fn past(
     Query(query): Query<PastQuery>,
 ) -> Result<Json<catalog::Page>, ApiError> {
     let workspaces = list_param(query.workspace.as_deref());
-    if let Some(unknown) = workspaces.iter().find(|w| app.workspaces.dir(w).is_none()) {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!("unknown workspace {unknown:?}"),
-        ));
+    if let Some(unknown) = workspaces
+        .iter()
+        .find(|w| app.workspaces.dir(w).is_none() || !seen.sight.sees_workspace(w))
+    {
+        return Err(unknown_workspace(unknown));
     }
     let q = catalog::Query {
         text: query.q.filter(|q| !q.trim().is_empty()),
@@ -1437,7 +1748,7 @@ async fn past_session(
     Path(id): Path<String>,
     Query(query): Query<PastSessionQuery>,
 ) -> Result<Json<catalog::PastDetail>, ApiError> {
-    seen.check(&app, &id).await?;
+    seen.past(&app, &id).await?;
     let open = open_ids(&app).await?;
     let (catalog, workspaces) = (app.catalog.clone(), app.workspaces.clone());
     tokio::task::spawn_blocking(move || -> Result<_> {
@@ -1470,7 +1781,7 @@ async fn past_conversation(
     Path(id): Path<String>,
     Query(query): Query<PastConversationQuery>,
 ) -> Result<Json<catalog::Conversation>, ApiError> {
-    seen.check(&app, &id).await?;
+    seen.past(&app, &id).await?;
     let catalog = app.catalog.clone();
     tokio::task::spawn_blocking(move || -> Result<_> {
         catalog::conversation(
@@ -1577,10 +1888,8 @@ async fn worktrees(State(app): State<App>, seen: Seen) -> Result<Json<Value>, Ap
     let mut hosts = app.hub.worktrees().await?;
     let sessions = seen.may(Permission::SessionsRead);
     for host in &mut hosts {
-        host.worktrees.retain(|w| {
-            seen.sight
-                .sees(&w.worktree.workspace, w.worktree.project.as_deref())
-        });
+        host.worktrees
+            .retain(|w| seen.worktree(&app.workspaces, &w.worktree));
         if !sessions {
             for w in &mut host.worktrees {
                 w.sessions.clear();
@@ -1600,31 +1909,29 @@ const WORKTREE_WAIT: Duration = Duration::from_secs(60);
 struct WorktreeAt {
     host: String,
     path: String,
-    /// Set from the request's device, never from the query.
-    #[serde(skip)]
-    shows: bool,
 }
 
 /// The machine's answer about a worktree. 409 with its words when it
-/// refuses, 504 when it does not answer.
+/// refuses, 504 when it does not answer; 404 for one out of sight.
 async fn worktree_ask(
     app: &App,
+    seen: &Seen,
     at: &WorktreeAt,
     what: WorktreeAsk,
 ) -> Result<WorktreeReply, ApiError> {
     // NOTE: the path of a private project's worktree is no worktree to a device that hides it
-    let seen = |w: &crate::worktrees::Worktree| {
-        w.path != at.path || !app.hub.private().holds(&w.workspace, w.project.as_deref())
-    };
-    let hidden = app
-        .hub
-        .worktrees()
-        .await?
+    let listed = app.hub.worktrees().await?;
+    let hidden = listed
         .iter()
         .filter(|h| h.host == at.host)
         .flat_map(|h| &h.worktrees)
-        .any(|w| !seen(&w.worktree));
-    if hidden && !at.shows {
+        .find(|w| w.worktree.path == at.path)
+        .map_or_else(
+            // NOTE: a limit denies what it cannot place
+            || seen.limited(),
+            |w| !seen.worktree(&app.workspaces, &w.worktree),
+        );
+    if hidden {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such worktree".into()));
     }
     let answer = tokio::time::timeout(
@@ -1654,16 +1961,15 @@ struct ChangesQuery {
 async fn worktree_changes(
     State(app): State<App>,
     seen: Seen,
-    Query(mut at): Query<WorktreeAt>,
+    Query(at): Query<WorktreeAt>,
     Query(query): Query<ChangesQuery>,
 ) -> Result<Json<Changes>, ApiError> {
-    at.shows = seen.shows;
     let what = if query.diff == Some(false) {
         WorktreeAsk::Summary
     } else {
         WorktreeAsk::Changes
     };
-    match worktree_ask(&app, &at, what).await? {
+    match worktree_ask(&app, &seen, &at, what).await? {
         WorktreeReply::Changes(changes) => Ok(Json(*changes)),
         WorktreeReply::Done(_) => Err(ApiError(
             StatusCode::BAD_GATEWAY,
@@ -1675,10 +1981,11 @@ async fn worktree_changes(
 /// What a machine did about a worktree, in its words.
 async fn worktree_done(
     app: &App,
+    seen: &Seen,
     at: &WorktreeAt,
     what: WorktreeAsk,
 ) -> Result<Json<Value>, ApiError> {
-    match worktree_ask(app, at, what).await? {
+    match worktree_ask(app, seen, at, what).await? {
         WorktreeReply::Done(done) => Ok(Json(json!({ "message": done }))),
         WorktreeReply::Changes(_) => Err(ApiError(
             StatusCode::BAD_GATEWAY,
@@ -1692,10 +1999,9 @@ async fn worktree_done(
 async fn worktree_remove(
     State(app): State<App>,
     seen: Seen,
-    Json(mut at): Json<WorktreeAt>,
+    Json(at): Json<WorktreeAt>,
 ) -> Result<Json<Value>, ApiError> {
-    at.shows = seen.shows;
-    worktree_done(&app, &at, WorktreeAsk::Remove).await
+    worktree_done(&app, &seen, &at, WorktreeAsk::Remove).await
 }
 
 /// "Try it here": brings a worktree's changes into its repository's base
@@ -1705,10 +2011,9 @@ async fn worktree_remove(
 async fn worktree_try(
     State(app): State<App>,
     seen: Seen,
-    Json(mut at): Json<WorktreeAt>,
+    Json(at): Json<WorktreeAt>,
 ) -> Result<Json<Value>, ApiError> {
-    at.shows = seen.shows;
-    worktree_done(&app, &at, WorktreeAsk::Try).await
+    worktree_done(&app, &seen, &at, WorktreeAsk::Try).await
 }
 
 /// "Put it back": takes a tried worktree's changes out of the base
@@ -1716,10 +2021,9 @@ async fn worktree_try(
 async fn worktree_back(
     State(app): State<App>,
     seen: Seen,
-    Json(mut at): Json<WorktreeAt>,
+    Json(at): Json<WorktreeAt>,
 ) -> Result<Json<Value>, ApiError> {
-    at.shows = seen.shows;
-    worktree_done(&app, &at, WorktreeAsk::Back).await
+    worktree_done(&app, &seen, &at, WorktreeAsk::Back).await
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose
@@ -1738,14 +2042,23 @@ struct SkillsQuery {
 }
 
 /// What `/` offers in a composer writing to a session on `host` in
-/// `workspace`: the host's user and plugin skills plus that workspace's.
+/// `workspace`: the host's user and plugin skills plus that workspace's,
+/// when it is in the caller's sight.
 async fn skills(
     State(app): State<App>,
+    seen: Seen,
     Query(query): Query<SkillsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let all = app.hub.host_skills(&query.host).await?;
     let workspace = query.workspace.as_deref().filter(|w| !w.is_empty());
-    Ok(Json(json!({ "skills": skills_for(all, workspace) })))
+    let mut skills = skills_for(all, workspace);
+    skills.retain(|s| {
+        s.scope != crate::model::SkillScope::Workspace
+            || seen
+                .sight
+                .sees_placed(s.workspace.as_deref().map(|ws| (ws, None)))
+    });
+    Ok(Json(json!({ "skills": skills })))
 }
 
 /// The host's skills for one workspace: other workspaces' drop, the rest
@@ -1764,7 +2077,9 @@ fn skills_for(all: Vec<crate::model::Skill>, workspace: Option<&str>) -> Vec<cra
 
 async fn targets_of(app: &App, sight: &Sight) -> Result<Vec<LaunchTarget>, ApiError> {
     let hosts = app.hub.host_dirs().await?;
-    let (store, names, sight) = (app.store.clone(), app.workspaces.names(), sight.clone());
+    let mut names = app.workspaces.names();
+    names.retain(|name| sight.sees_workspace(name));
+    let (store, sight) = (app.store.clone(), sight.clone());
     let projects = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Vec<String>)>> {
         let conn = store.reader()?;
         let now = now_ms();
@@ -1804,15 +2119,17 @@ fn launch_targets_from(
         .collect()
 }
 
-/// A launch while the hub keeps it (15 minutes).
+/// A launch while the hub keeps it (15 minutes); none out of sight.
 async fn launch_of(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let launch = app
         .hub
         .launch_of(&id)
         .await?
+        .filter(|l| seen.sight.sees(&l.workspace, l.project.as_deref()))
         .ok_or(ApiError(StatusCode::NOT_FOUND, "no such launch".into()))?;
     Ok(Json(json!({ "launch": launch })))
 }
@@ -1911,13 +2228,17 @@ struct SuspendBody {
 }
 
 /// Suspends a machine whose collector allows it (`[power] suspend`) and
-/// answers with its status once it is on its way to sleep.
+/// answers with its status once it is on its way to sleep. Refused while
+/// sessions work there (409): they are named only to a caller that sees
+/// every session, counted to the others.
 async fn suspend_machine(
     State(app): State<App>,
+    seen: Seen,
     Path(host): Path<String>,
     Json(body): Json<SuspendBody>,
 ) -> Result<Json<Value>, ApiError> {
-    power(app, host, PowerAction::Suspend, body.force).await
+    let names = seen.sight.is_clear();
+    power(app, host, PowerAction::Suspend, body.force, names).await
 }
 
 /// Locks the graphical session of a machine whose collector allows it
@@ -1926,7 +2247,7 @@ async fn lock_machine(
     State(app): State<App>,
     Path(host): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    power(app, host, PowerAction::Lock, false).await
+    power(app, host, PowerAction::Lock, false, false).await
 }
 
 async fn power(
@@ -1934,6 +2255,7 @@ async fn power(
     host: String,
     action: PowerAction,
     force: bool,
+    names: bool,
 ) -> Result<Json<Value>, ApiError> {
     let (reply, rx) = oneshot::channel();
     app.hub
@@ -1941,6 +2263,7 @@ async fn power(
             host,
             action,
             force,
+            names,
             reply,
         })
         .await?;
@@ -2020,16 +2343,15 @@ async fn prompts(
     seen: Seen,
     Query(query): Query<PromptsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let dirs = match query.workspace.as_deref().filter(|w| !w.is_empty()) {
-        None => None,
-        Some(names) => Some(crate::workspace::dirs_param(&workspace_dirs(
-            &app.workspaces,
-            names,
-        )?)),
-    };
+    let names = query.workspace.as_deref().filter(|w| !w.is_empty());
+    let (dirs, except) = scope_dirs(&app.workspaces, &seen, names)?;
+    let dirs = dirs.map(|dirs| crate::workspace::dirs_param(&dirs, &except));
     let session = match query.session.filter(|s| !s.is_empty()) {
         None => None,
-        Some(key) => Some(app.hub.resolve(&key).await?.map_or(key, |s| s.id)),
+        Some(key) => {
+            let live = seen.named(&key, app.hub.resolve(&key).await?);
+            Some(live.map_or(key, |s| s.id))
+        }
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let store = app.store.clone();
@@ -2065,7 +2387,7 @@ async fn button(
 // --- devices ----------------------------------------------------------------
 
 /// `PATCH /tokens/{id}`: a token's new label, its new grant (a preset or
-/// codes), or both.
+/// codes), the workspaces it sees, or several of these.
 // NOTE: a field it does not know is refused: a misspelt grant must not pass for a rename
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -2082,6 +2404,69 @@ pub(crate) struct TokenChange {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<Permission>>")]
     codes: Option<Vec<String>>,
+    /// The workspaces it sees from now on, by name; null lifts the limit
+    /// (it sees all of them again). Left out, the limit stays as it is.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Option<Vec<String>>>")]
+    workspaces: Said<Vec<String>>,
+}
+
+/// A field whose `null` says something else than leaving it out: none
+/// when it was not given at all, else what it was given as.
+struct Said<T>(Option<Option<T>>);
+
+impl<T> Default for Said<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Said<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        Option::<T>::deserialize(de).map(|given| Self(Some(given)))
+    }
+}
+
+/// The limit a request names for a token (`asked`: the workspaces, none
+/// for all of them), for a caller that hands out only what it sees
+/// itself: the names once each, or the 403 for more than that. One
+/// refusal covers a workspace that is none and one out of the caller's
+/// sight, and names neither. 422 for an empty list, and for a name the hub
+/// does not know from a caller that sees every workspace.
+fn limit_of(
+    app: &App,
+    caller: &Caller,
+    asked: Option<Vec<String>>,
+) -> Result<Result<Option<Vec<String>>, Denied>, ApiError> {
+    let Some(names) = asked else {
+        return Ok(match caller.limit() {
+            Some(_) => Err(caller.beyond("hand out every workspace")),
+            None => Ok(None),
+        });
+    };
+    if names.is_empty() {
+        return Err(unprocessable(
+            "no workspaces: a limited token sees at least one (null: all of them)",
+        ));
+    }
+    let known = app.workspaces.names();
+    match caller.limit() {
+        Some(own) => {
+            if names
+                .iter()
+                .any(|name| !own.contains(name) || !known.contains(name))
+            {
+                return Ok(Err(caller.beyond("hand out a workspace it does not see")));
+            }
+        }
+        None => {
+            if let Some(unknown) = names.iter().find(|name| !known.contains(name)) {
+                return Err(unprocessable(format!("unknown workspace {unknown:?}")));
+            }
+        }
+    }
+    let names: BTreeSet<String> = names.into_iter().collect();
+    Ok(Ok(Some(names.into_iter().collect())))
 }
 
 /// `POST /tokens/{id}/renew`: a key's new life, counted from now.
@@ -2157,9 +2542,12 @@ pub(crate) struct Me {
     codes: Vec<Permission>,
     /// When a key ends (ms); null for one that does not, and for a device.
     expires_at: Option<i64>,
+    /// The workspaces it is limited to, as its token names them; null: it
+    /// sees all of them. One the hub no longer has shows nothing.
+    workspaces: Option<Vec<String>>,
 }
 
-/// What the caller is and may do: any live token may ask.
+/// What the caller is, may do and sees: any live token may ask.
 async fn me(Extension(caller): Extension<Caller>) -> Json<Me> {
     let token = caller.token.as_deref();
     Json(Me {
@@ -2169,16 +2557,20 @@ async fn me(Extension(caller): Extension<Caller>) -> Json<Me> {
         preset: caller.grant.preset(),
         codes: caller.grant.codes(),
         expires_at: caller.ends_at(),
+        workspaces: caller.limit().map(<[String]>::to_vec),
     })
 }
 
 /// The devices and keys with a token, the caller's flagged `current`, a
 /// key past its expiry flagged `ended` for as long as its row is kept (it
 /// is renewed or revoked from this list); `bootstrap` when the caller is
-/// on the configured token instead.
+/// on the configured token instead. Of a token that sees more than the
+/// caller, only the workspaces the caller sees itself are named
+/// (`sees_more`).
 async fn devices(
     State(app): State<App>,
     Extension(who): Extension<Auth>,
+    Extension(caller): Extension<Caller>,
 ) -> Result<Json<Value>, ApiError> {
     let store = app.store.clone();
     let now = now_ms();
@@ -2187,6 +2579,13 @@ async fn devices(
         .map_err(anyhow::Error::from)??;
     for token in &mut list {
         token.current = who == Auth::Device(token.id);
+        if !caller.sees_all_of(token.workspaces.as_deref()) {
+            token.sees_more = true;
+            let own = caller.limit().unwrap_or_default();
+            if let Some(names) = &mut token.workspaces {
+                names.retain(|name| own.contains(name));
+            }
+        }
     }
     Ok(Json(json!({
         "tokens": list,
@@ -2220,6 +2619,11 @@ pub(crate) struct NewToken {
     #[serde(default)]
     #[ts(optional)]
     expires_in_days: Option<u32>,
+    /// The workspaces it sees, by name; null for all of them. Left out,
+    /// it sees what the caller sees.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Option<Vec<String>>>")]
+    workspaces: Said<Vec<String>>,
 }
 
 impl NewToken {
@@ -2244,7 +2648,8 @@ impl NewToken {
 /// Mints a token. For a new device: the address to open (the token in its
 /// fragment, shown this once) and its QR code; unopened, it dies in an
 /// hour. For a key: the secret, shown this once, and no link. The caller
-/// hands out only what it holds itself: 403 names what it lacks.
+/// hands out only what it holds itself, and only the workspaces it sees
+/// itself: 403 names the codes it lacks, and no workspace.
 async fn mint(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -2259,11 +2664,24 @@ async fn mint(
             .refused("grant that", grant.codes(), lacks)
             .into_response());
     }
+    let workspaces = match body.workspaces.0 {
+        None => caller.limit().map(<[String]>::to_vec),
+        Some(asked) => match limit_of(&app, &caller, asked)? {
+            Ok(limit) => limit,
+            Err(denied) => return Ok(denied.into_response()),
+        },
+    };
     let (token, secret) = app
         .store
-        .exec(move |conn| match kind {
-            tokens::TokenKind::Device => tokens::mint(conn, &label, &grant, now),
-            tokens::TokenKind::Key => tokens::mint_key(conn, &label, &grant, expires_at, now),
+        .exec(move |conn| {
+            let terms = tokens::Terms {
+                grant: &grant,
+                workspaces: workspaces.as_deref(),
+            };
+            match kind {
+                tokens::TokenKind::Device => tokens::mint(conn, &label, terms, now),
+                tokens::TokenKind::Key => tokens::mint_key(conn, &label, terms, expires_at, now),
+            }
         })
         .await??;
     Ok(match kind {
@@ -2353,7 +2771,31 @@ async fn settings_all(
         places.retain(|p| seen.sight.sees(&p.workspace, p.project.as_deref()));
     }
     all.lower.retain(|_, places| !places.is_empty());
+    if seen.limited() {
+        // NOTE: a value that lists workspaces is read without those out of sight
+        for def in settings::definitions().filter(|d| d.workspaces) {
+            if let Some(names) = all
+                .values
+                .get_mut(def.key)
+                .and_then(|held| held.value.as_array_mut())
+            {
+                names.retain(|name| name.as_str().is_some_and(|n| seen.sight.sees_workspace(n)));
+            }
+        }
+    }
     Ok(Json(all))
+}
+
+/// Refuses a token limited to some workspaces the write of a setting whose
+/// value lists workspaces: it reads that list without the others', and
+/// would write it back without them.
+fn whole_list(caller: &Caller, key: &str) -> Option<Response> {
+    let lists = settings::definition(key).is_some_and(|def| def.workspaces);
+    (lists && caller.limit().is_some()).then(|| {
+        caller
+            .beyond("change a setting that lists workspaces")
+            .into_response()
+    })
 }
 
 /// Sets one shared setting; every open panel is told. 400 with the reason
@@ -2361,15 +2803,19 @@ async fn settings_all(
 async fn setting_put(
     State(app): State<App>,
     Extension(who): Extension<Auth>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
     Path(key): Path<String>,
     Json(body): Json<SettingBody>,
-) -> Result<Json<settings::Held>, ApiError> {
+) -> Result<Response, ApiError> {
     let at = SettingsAt {
         workspace: body.workspace,
         project: body.project,
     };
     at.seen_by(&seen)?;
+    if let Some(refused) = whole_list(&caller, &key) {
+        return Ok(refused);
+    }
     let scope = at.scope(&app)?;
     let now = now_ms();
     let held = app
@@ -2378,18 +2824,22 @@ async fn setting_put(
         .await??
         .map_err(setting_refused)?;
     app.hub.settings_changed().await?;
-    Ok(Json(held))
+    Ok(Json(held).into_response())
 }
 
 /// Takes a shared setting's value at a scope away: the next one up, or
 /// the default, is in effect again and is what is answered.
 async fn setting_reset(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
     Path(key): Path<String>,
     Query(at): Query<SettingsAt>,
-) -> Result<Json<settings::Held>, ApiError> {
+) -> Result<Response, ApiError> {
     at.seen_by(&seen)?;
+    if let Some(refused) = whole_list(&caller, &key) {
+        return Ok(refused);
+    }
     let scope = at.scope(&app)?;
     let held = app
         .store
@@ -2397,7 +2847,7 @@ async fn setting_reset(
         .await??
         .map_err(setting_refused)?;
     app.hub.settings_changed().await?;
-    Ok(Json(held))
+    Ok(Json(held).into_response())
 }
 
 /// Why a caller does not get at another token.
@@ -2407,6 +2857,8 @@ enum Unreachable {
     /// It holds what the caller does not: its codes, and those the
     /// caller lacks.
     Above(Vec<Permission>, Vec<Permission>),
+    /// It sees a workspace the caller does not.
+    Beyond,
     /// What was asked is not done to a token of its kind.
     Unfit(&'static str),
 }
@@ -2421,13 +2873,17 @@ impl Unreachable {
             Self::Above(holds, lacks) => caller
                 .refused(&format!("{what} a token that holds more"), holds, lacks)
                 .into_response(),
+            Self::Beyond => caller
+                .beyond(&format!("{what} a token that sees more"))
+                .into_response(),
             Self::Unfit(why) => unprocessable(why).into_response(),
         }
     }
 }
 
 /// The token `id` for a caller that may change or revoke it: one it could
-/// have made itself, so one whose codes are all among its own.
+/// have made itself, so one whose codes are all among its own and that
+/// sees no workspace the caller does not.
 fn reachable(
     conn: &rusqlite::Connection,
     caller: &Caller,
@@ -2437,17 +2893,22 @@ fn reachable(
         return Ok(Err(Unreachable::Missing));
     };
     let lacks = caller.lacks_of(&token.grant());
-    Ok(if lacks.is_empty() {
-        Ok(token)
-    } else {
+    Ok(if !lacks.is_empty() {
         Err(Unreachable::Above(token.codes, lacks))
+    } else if !caller.sees_all_of(token.workspaces.as_deref()) {
+        Err(Unreachable::Beyond)
+    } else {
+        Ok(token)
     })
 }
 
-/// Renames a token, gives it another grant, or both. The caller changes
-/// only a token it could have made itself, and gives it only what it
-/// holds itself: 403 names what it lacks. When the grant changed, a stream
-/// the token holds open ends, so its panel asks again what it may do.
+/// Renames a token, gives it another grant, limits it to other workspaces
+/// or lifts its limit. The caller changes only a token it could have made
+/// itself, gives it only what it holds itself and only the workspaces it
+/// sees itself (so only a caller that sees all lifts a limit): 403 names
+/// the codes it lacks, and no workspace. When the grant or the limit
+/// changed, a stream the token holds open ends, so its panel asks again
+/// what it may do and see.
 async fn change_token(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -2456,9 +2917,9 @@ async fn change_token(
 ) -> Result<Response, ApiError> {
     let label = body.label.as_deref().map(clean_label).transpose()?;
     let grant = grant_of(body.preset.as_deref(), body.codes.as_deref())?;
-    if label.is_none() && grant.is_none() {
+    if label.is_none() && grant.is_none() && body.workspaces.0.is_none() {
         return Err(unprocessable(
-            "nothing to change: a label, a preset or codes",
+            "nothing to change: a label, a preset, codes or workspaces",
         ));
     }
     if let Some(grant) = &grant {
@@ -2469,8 +2930,16 @@ async fn change_token(
                 .into_response());
         }
     }
+    let limit = match body.workspaces.0 {
+        None => None,
+        Some(asked) => match limit_of(&app, &caller, asked)? {
+            Ok(limit) => Some(limit),
+            Err(denied) => return Ok(denied.into_response()),
+        },
+    };
     let now = now_ms();
     let regranted = grant.is_some();
+    let relimited = limit.is_some();
     let who = caller.clone();
     let changed = app
         .store
@@ -2486,6 +2955,9 @@ async fn change_token(
             }
             if let Some(grant) = &grant {
                 token = tokens::regrant(&tx, id, grant, now)?.context("token vanished")?;
+            }
+            if let Some(limit) = &limit {
+                token = tokens::limit(&tx, id, limit.as_deref(), now)?.context("token vanished")?;
             }
             tx.commit()?;
             Ok(Ok(token))
@@ -2508,6 +2980,21 @@ async fn change_token(
                     token.id,
                     token.label,
                 );
+            }
+            if relimited {
+                info!(
+                    "api: {} limited the {} {} {:?} to {}",
+                    caller.named(),
+                    token.kind.name(),
+                    token.id,
+                    token.label,
+                    token
+                        .workspaces
+                        .as_ref()
+                        .map_or_else(|| "every workspace".to_owned(), |names| names.join(", ")),
+                );
+            }
+            if regranted || relimited {
                 let _ = app.revoked.send(id);
             }
             Json(json!({ "token": token })).into_response()
@@ -2637,7 +3124,9 @@ async fn private_view(
         }
         None => None,
     };
-    let pairs = seen.private.pairs();
+    // NOTE: the count too is only of the workspaces in sight
+    let mut pairs = seen.private.pairs();
+    pairs.retain(|(workspace, _)| seen.sight.sees_workspace(workspace));
     Ok(Json(PrivateView {
         show: token.as_ref().is_some_and(|t| t.show_private),
         reveal_until: token
@@ -2773,6 +3262,7 @@ impl RangeQuery {
     fn scope(
         &self,
         workspaces: &Workspaces,
+        seen: &Seen,
         default_ms: i64,
         longest_ms: i64,
     ) -> Result<Scope, ApiError> {
@@ -2782,35 +3272,75 @@ impl RangeQuery {
             .since
             .unwrap_or(until - default_ms)
             .clamp((until - longest_ms).max(0), until - 60_000);
-        let dirs = match &self.workspace {
-            None => None,
-            Some(names) => Some(workspace_dirs(workspaces, names)?),
-        };
+        let (dirs, except) = scope_dirs(workspaces, seen, self.workspace.as_deref())?;
         Ok(Scope {
             since,
             until,
             now,
             dirs,
+            except,
             host: self.host.clone().filter(|h| !h.is_empty()),
         })
     }
 }
 
+/// The directories a request's scope covers and those it leaves out below
+/// them (`Scope::dirs`, `Scope::except`): those of the comma-separated
+/// workspace `names`, or everything without them. For a token limited to
+/// some workspaces, everything is the directories of those, and the
+/// directories of the others are left out wherever they lie.
+fn scope_dirs(
+    workspaces: &Workspaces,
+    seen: &Seen,
+    names: Option<&str>,
+) -> Result<(Option<Vec<String>>, Vec<String>), ApiError> {
+    let of = |names: Vec<String>| -> Vec<String> {
+        names
+            .iter()
+            .flat_map(|name| workspaces.dirs(name))
+            .collect()
+    };
+    let dirs = match names {
+        Some(names) => Some(workspace_dirs(workspaces, seen, names)?),
+        None if seen.limited() => Some(of(seen.workspaces(workspaces.names()))),
+        None => None,
+    };
+    let except = if seen.limited() {
+        let mut out = workspaces.names();
+        out.retain(|name| !seen.sight.sees_workspace(name));
+        of(out)
+    } else {
+        Vec::new()
+    };
+    Ok((dirs, except))
+}
+
 /// Every directory of the comma-separated workspace `names`: a workspace
-/// may list one per machine.
-fn workspace_dirs(workspaces: &Workspaces, names: &str) -> Result<Vec<String>, ApiError> {
+/// may list one per machine. 400 for one the hub does not have, and the
+/// same for one out of the caller's sight.
+fn workspace_dirs(
+    workspaces: &Workspaces,
+    seen: &Seen,
+    names: &str,
+) -> Result<Vec<String>, ApiError> {
     let mut dirs = Vec::new();
     for name in names.split(',') {
         let of = workspaces.dirs(name);
-        if of.is_empty() {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                format!("unknown workspace {name:?}"),
-            ));
+        if of.is_empty() || !seen.sight.sees_workspace(name) {
+            return Err(unknown_workspace(name));
         }
         dirs.extend(of);
     }
     Ok(dirs)
+}
+
+/// What a request naming a workspace the hub does not have is told (400),
+/// and one naming a workspace out of its token's sight just the same.
+fn unknown_workspace(name: &str) -> ApiError {
+    ApiError(
+        StatusCode::BAD_REQUEST,
+        format!("unknown workspace {name:?}"),
+    )
 }
 
 /// Starts `scope` where the history does, at the start of that day for a
@@ -2832,7 +3362,7 @@ async fn history(
     seen: Seen,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<History>, ApiError> {
-    let mut scope = query.scope(&app.workspaces, DAY_MS, HISTORY_SPAN_MS)?;
+    let mut scope = query.scope(&app.workspaces, &seen, DAY_MS, HISTORY_SPAN_MS)?;
     let tz = query.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let live = app.hub.snapshot().await?.sessions;
     let store = app.store.clone();
@@ -2872,7 +3402,7 @@ async fn analytics(
     seen: Seen,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<Analytics>, ApiError> {
-    let mut scope = query.scope(&app.workspaces, 7 * DAY_MS, ANALYTICS_SPAN_MS)?;
+    let mut scope = query.scope(&app.workspaces, &seen, 7 * DAY_MS, ANALYTICS_SPAN_MS)?;
     let tz = query.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let snapshot = app.hub.snapshot().await?;
     let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
@@ -2924,21 +3454,38 @@ async fn stream(
     seen: Seen,
 ) -> impl IntoResponse {
     let updates = BroadcastStream::new(app.hub.subscribe());
-    let (first, mut hidden) = match app.hub.snapshot().await {
+    let (first, mut told) = match app.hub.snapshot().await {
         Ok(snap) => {
-            let (snap, hidden) = seen.snapshot(snap);
+            let drafts = snap.drafts.clone();
+            let (mut snap, told) = seen.snapshot(snap);
+            seen.drafts(&app, &mut snap, drafts).await;
             (
                 Event::default().event("snapshot").json_data(snap).ok(),
-                hidden,
+                told,
             )
         }
-        Err(_) => (None, HashSet::new()),
+        Err(_) => (None, Told::default()),
     };
     // NOTE: a reveal's end, or a key's: whichever comes first ends the stream
     let ends = seen.until.into_iter().chain(caller.ends_at()).min();
-    let updates = updates.filter_map(move |update| match update {
+    let seen = Arc::new(seen);
+    let placing = (seen.clone(), app.clone());
+    // NOTE: a limited token's draft is placed by its session first, which asks the hub
+    let updates = futures_util::StreamExt::then(updates, move |update| {
+        let (seen, app) = placing.clone();
+        async move {
+            if let Ok(Update::Draft { draft }) = &update
+                && seen.limited()
+                && seen.draft(&app, &draft.key).await.is_err()
+            {
+                return None;
+            }
+            Some(update)
+        }
+    });
+    let updates = updates.filter_map(move |update| match update? {
         Ok(update) => seen
-            .update(update, &mut hidden)
+            .update(update, &mut told)
             .and_then(|u| Event::default().event("update").json_data(u).ok()),
         Err(_) => Some(Event::default().event("lagged").data("")),
     });
@@ -3001,16 +3548,18 @@ struct NotesQuery {
 }
 
 impl NotesQuery {
-    fn workspaces(&self, all: &Workspaces) -> Result<Vec<String>, ApiError> {
+    /// The workspaces asked about: those named, or every one in sight. 400
+    /// for one the hub does not have, and the same for one out of sight.
+    fn workspaces(&self, all: &Workspaces, seen: &Seen) -> Result<Vec<String>, ApiError> {
         match self.workspace.as_deref().filter(|w| !w.is_empty()) {
-            None => Ok(all.names()),
+            None => Ok(seen.workspaces(all.names())),
             Some(names) => names
                 .split(',')
                 .map(|name| {
-                    all.dir(name).map(|_| name.to_owned()).ok_or(ApiError(
-                        StatusCode::BAD_REQUEST,
-                        format!("unknown workspace {name:?}"),
-                    ))
+                    all.dir(name)
+                        .filter(|_| seen.sight.sees_workspace(name))
+                        .map(|_| name.to_owned())
+                        .ok_or_else(|| unknown_workspace(name))
                 })
                 .collect(),
         }
@@ -3027,7 +3576,7 @@ async fn projects_view(
     seen: Seen,
     Query(query): Query<NotesQuery>,
 ) -> Result<Json<Projects>, ApiError> {
-    let names = query.workspaces(&app.workspaces)?;
+    let names = query.workspaces(&app.workspaces, &seen)?;
     let (snapshot, _) = seen.snapshot(app.hub.snapshot().await?);
     let sessions = snapshot.sessions;
     let store = app.store.clone();
@@ -3063,10 +3612,10 @@ async fn graph(
     seen: Seen,
     Query(query): Query<GraphQuery>,
 ) -> Result<Json<Graph>, ApiError> {
-    app.workspaces.dir(&query.workspace).ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        format!("unknown workspace {:?}", query.workspace),
-    ))?;
+    app.workspaces
+        .dir(&query.workspace)
+        .filter(|_| seen.sight.sees_workspace(&query.workspace))
+        .ok_or_else(|| unknown_workspace(&query.workspace))?;
     let statuses = parse_statuses(query.status.as_deref())?;
     let store = app.store.clone();
     let graph = tokio::task::spawn_blocking(move || {
@@ -3099,7 +3648,7 @@ async fn notes(
     seen: Seen,
     Query(query): Query<NotesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let names = query.workspaces(&app.workspaces)?;
+    let names = query.workspaces(&app.workspaces, &seen)?;
     let kinds: Vec<NoteKind> = match query.kind.as_deref().filter(|k| !k.is_empty()) {
         None => Vec::new(),
         Some(k) => vec![NoteKind::parse(k).ok_or(ApiError(
@@ -3251,15 +3800,15 @@ async fn put_note(
     Path((workspace, slug)): Path<(String, String)>,
     Json(body): Json<PutNote>,
 ) -> Result<Json<Value>, ApiError> {
-    app.workspaces.dir(&workspace).ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        format!("unknown workspace {workspace:?}"),
-    ))?;
+    seen.note_workspace(&workspace)?;
+    app.workspaces
+        .dir(&workspace)
+        .ok_or_else(|| unknown_workspace(&workspace))?;
     let now = now_ms();
     let (ws, s) = (workspace.clone(), slug.clone());
     let result = app
         .store
-        .exec(move |conn| -> Result<Result<knowledge::Note, String>> {
+        .exec(move |conn| -> Result<Result<knowledge::Note, ApiError>> {
             let old = knowledge::get(conn, &ws, &s)?;
             // NOTE: a note out of sight, or one moved out of it, is no note at all
             let project = body.project.as_deref().filter(|p| !p.is_empty());
@@ -3268,14 +3817,17 @@ async fn put_note(
                 .is_some_and(|o| !seen.sight.sees(&ws, o.project.as_deref()))
                 || !seen.sight.sees(&ws, project)
             {
-                return Ok(Err("no such note".into()));
+                return Ok(Err(ApiError(StatusCode::NOT_FOUND, "no such note".into())));
             }
             if let (Some(old), Some(base)) = (&old, body.base_version)
                 && old.version != base
             {
-                return Ok(Err(format!(
-                    "someone changed this note (version {}, you edited {base}); reload and retry",
-                    old.version
+                return Ok(Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "someone changed this note (version {}, you edited {base}); reload and retry",
+                        old.version
+                    ),
                 )));
             }
             let up = Upsert {
@@ -3302,7 +3854,7 @@ async fn put_note(
             Ok(Ok(knowledge::get(conn, &ws, &s)?.context("note vanished")?))
         })
         .await??;
-    let note = result.map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    let note = result?;
     app.hub.notes_changed(vec![note.clone()]).await?;
     Ok(Json(json!({ "note": note })))
 }
@@ -3315,10 +3867,10 @@ async fn note_op(
     Path((workspace, slug)): Path<(String, String)>,
     Json(mut op): Json<NoteOp>,
 ) -> Result<Json<Value>, ApiError> {
-    app.workspaces.dir(&workspace).ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        format!("unknown workspace {workspace:?}"),
-    ))?;
+    seen.note_workspace(&workspace)?;
+    app.workspaces
+        .dir(&workspace)
+        .ok_or_else(|| unknown_workspace(&workspace))?;
     match &mut op {
         NoteOp::Verify { slug: s }
         | NoteOp::IssueUpdate { slug: s, .. }
@@ -3508,13 +4060,21 @@ async fn sync_view(State(app): State<App>, seen: Seen) -> Result<Json<SyncView>,
     .context("sync view")??;
     let live = app.hub.snapshot().await?.sessions;
     let store = app.store.clone();
-    let hidden = tokio::task::spawn_blocking(move || seen.hidden_sessions(&store.reader()?, &live))
+    let seen = Arc::new(seen);
+    let reading = seen.clone();
+    let state = tokio::task::spawn_blocking(move || reading.state(&store.reader()?, &live))
         .await
         .context("sync view")??;
     let conflicts: Vec<_> = conflicts
         .into_iter()
-        .filter(|c| c.session.as_ref().is_none_or(|s| !hidden.contains(s)))
+        .filter(|c| state.sees(&c.path, c.session.as_deref()))
         .collect();
+    let mut hosts = hosts;
+    for host in &mut hosts {
+        if let Some(status) = &mut host.status {
+            status.error = seen.sync_error(status.error.take());
+        }
+    }
     Ok(Json(SyncView {
         hosts,
         files,
@@ -3545,9 +4105,11 @@ pub(crate) struct Resolve {
 /// shows the resolution as pending until that machine answers.
 async fn sync_resolve(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<i64>,
     Json(body): Json<Resolve>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    seen_state_conflict(&app, seen, id).await?;
     let conflict = app
         .store
         .exec(move |conn| sync::hub::request(conn, id, body.keep))
@@ -3576,7 +4138,33 @@ async fn sync_resolve(
     Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true }))))
 }
 
-/// Sizes and growth of Claude Code's state on the hub.
+/// Refuses the state sync's open conflict `id` as if there were none (404)
+/// when its file is out of sight, or there is none.
+async fn seen_state_conflict(app: &App, seen: Seen, id: i64) -> Result<(), ApiError> {
+    let live = app.hub.snapshot().await?.sessions;
+    let store = app.store.clone();
+    let found = tokio::task::spawn_blocking(move || -> Result<bool> {
+        let conn = store.reader()?;
+        let state = seen.state(&conn, &live)?;
+        Ok(sync::hub::conflicts(&conn)?
+            .iter()
+            .any(|c| c.id == id && state.sees(&c.path, c.session.as_deref())))
+    })
+    .await
+    .context("sync conflict")??;
+    if found {
+        Ok(())
+    } else {
+        Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("no open conflict {id}"),
+        ))
+    }
+}
+
+/// Sizes and growth of Claude Code's state on the hub. The totals (all of
+/// it, by kind of file, per day, the prompt history) are the hub's store
+/// sizes; the projects and the sessions listed are those in sight.
 async fn sync_stats(State(app): State<App>, seen: Seen) -> Result<Json<sync::SyncStats>, ApiError> {
     let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let stats = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -3599,9 +4187,11 @@ async fn sync_stats(State(app): State<App>, seen: Seen) -> Result<Json<sync::Syn
             .map(|w| (sync::hub::dir_name(&w.dir), w.name))
             .collect();
         let mut stats = sync::hub::stats(&conn, &labels, &roots)?;
-        let hidden = seen.hidden_sessions(&conn, &[])?;
-        stats.projects.retain(|g| seen.label(&g.label));
-        stats.sessions.retain(|s| !hidden.contains(&s.session));
+        let state = seen.state(&conn, &[])?;
+        stats
+            .projects
+            .retain(|g| seen.label(&g.label) && state.sees(&format!("{}/", g.key), None));
+        stats.sessions.retain(|s| state.sees("", Some(&s.session)));
         Ok(stats)
     })
     .await
@@ -3611,8 +4201,10 @@ async fn sync_stats(State(app): State<App>, seen: Seen) -> Result<Json<sync::Syn
 
 async fn sync_dismiss(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
+    seen_state_conflict(&app, seen, id).await?;
     let found = app
         .store
         .exec(move |conn| sync::hub::dismiss(conn, id, now_ms()))
@@ -3653,17 +4245,28 @@ async fn workspace_view(
         ));
     };
     let store = app.store.clone();
+    let seen = Arc::new(seen);
+    let (within, workspaces) = (seen.clone(), app.workspaces.clone());
     let (rows, refs, conflicts, new_dirs, bytes, known_hosts, growth) =
         tokio::task::spawn_blocking(move || -> Result<_> {
             let conn = store.reader()?;
+            let in_sight = |unit: &str| !within.limited() || within.unit(&workspaces, unit);
+            // NOTE: a limited token's sizes are of its units only
+            let bytes = git
+                .repos
+                .sizes()
+                .iter()
+                .filter(|r| in_sight(&r.unit))
+                .map(|r| r.bytes)
+                .sum::<u64>();
             Ok((
                 wshub::units(&conn)?,
                 wshub::refs(&conn)?,
                 wshub::conflicts(&conn)?,
                 wshub::new_dirs(&conn, &state.config)?,
-                git.repos.bytes(),
+                bytes,
                 wshub::hosts(&conn)?,
-                wshub::growth(&conn, 30)?,
+                wshub::growth(&conn, 30, &in_sight)?,
             ))
         })
         .await
@@ -3686,6 +4289,11 @@ async fn workspace_view(
         }
     }
     state.hosts.sort_by(|a, b| a.host.cmp(&b.host));
+    for host in &mut state.hosts {
+        if let Some(status) = &mut host.status {
+            status.error = seen.sync_error(status.error.take());
+        }
+    }
     let mut held = Vec::new();
     let mut units: Vec<UnitView> = rows
         .into_iter()
@@ -3721,19 +4329,19 @@ async fn workspace_view(
         .collect();
     units.sort_by(|a, b| a.unit.cmp(&b.unit));
     // NOTE: a unit is a project's repository: out of sight with the project
-    units.retain(|u| seen.unit(&u.unit));
-    held.retain(|h| seen.unit(&h.unit));
+    let workspaces = &app.workspaces;
+    units.retain(|u| seen.unit(workspaces, &u.unit));
+    held.retain(|h| seen.unit(workspaces, &h.unit));
     let new_dirs: Vec<ws::NewDir> = new_dirs
         .into_iter()
-        .filter(|d| seen.unit(&d.unit))
+        .filter(|d| seen.unit(workspaces, &d.unit))
         .collect();
     let conflicts: Vec<_> = conflicts
         .into_iter()
-        .filter(|c| seen.unit(&c.unit))
+        .filter(|c| seen.unit(workspaces, &c.unit))
         .collect();
-    let growth: Vec<_> = growth.into_iter().filter(|(u, _)| seen.unit(u)).collect();
     let mut removed = state.removed;
-    removed.retain(|u, _| seen.unit(u));
+    removed.retain(|u, _| seen.unit(workspaces, u));
     Ok(Json(WorkspaceView {
         enabled: true,
         hosts: state.hosts,
@@ -3742,7 +4350,7 @@ async fn workspace_view(
         removed,
         conflicts,
         held,
-        config: state.config,
+        config: seen.config(workspaces, state.config),
         config_version: state.version,
         bytes,
         growth,
@@ -3760,7 +4368,9 @@ struct StatsQuery {
 }
 
 /// Traffic, cost and growth of the workspace sync over a span (the last
-/// 30 days by default, a year at most).
+/// 30 days by default, a year at most). Transfers, pushes, conflicts and
+/// repositories are those of the units in sight; for a token limited to
+/// some workspaces the repositories' size in all is theirs too.
 async fn workspace_stats(
     State(app): State<App>,
     seen: Seen,
@@ -3777,20 +4387,27 @@ async fn workspace_stats(
             "since must be before until".into(),
         ));
     }
+    let workspaces = app.workspaces.clone();
     let stats = tokio::task::spawn_blocking(move || -> Result<_> {
-        let repos = git.repos.sizes();
-        wshub::stats(&store.reader()?, since, until, repos, now)
+        // NOTE: traffic and cost stay the machines' own: they are counted with no unit
+        let in_sight = |unit: &str| seen.unit(&workspaces, unit);
+        let mut repos = git.repos.sizes();
+        if seen.limited() {
+            repos.retain(|r| in_sight(&r.unit));
+        }
+        wshub::stats(&store.reader()?, since, until, repos, now, &in_sight)
     })
     .await
     .context("workspace stats")??;
-    let mut stats = stats;
-    stats.transfers.retain(|t| seen.unit(&t.unit));
-    stats.repos.retain(|r| seen.unit(&r.unit));
     Ok(Json(stats))
 }
 
-/// What travels and what stays home, per machine and per directory.
-async fn workspace_coverage(State(app): State<App>) -> Result<Json<Coverage>, ApiError> {
+/// What travels and what stays home, per machine and per directory: of
+/// the units in sight, the totals too.
+async fn workspace_coverage(
+    State(app): State<App>,
+    seen: Seen,
+) -> Result<Json<Coverage>, ApiError> {
     let git = app.git()?.clone();
     let Some(state) = app.hub.workspace_state().await? else {
         return Err(ApiError(
@@ -3798,10 +4415,23 @@ async fn workspace_coverage(State(app): State<App>) -> Result<Json<Coverage>, Ap
             "the workspace sync is off".into(),
         ));
     };
-    let store = app.store.clone();
+    let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let coverage = tokio::task::spawn_blocking(move || -> Result<_> {
-        let hub_bytes = git.repos.bytes();
-        wshub::coverage(&store.reader()?, &state.config, &state.reports, hub_bytes)
+        let in_sight = |unit: &str| seen.unit(&workspaces, unit);
+        let hub_bytes = git
+            .repos
+            .sizes()
+            .iter()
+            .filter(|r| !seen.limited() || in_sight(&r.unit))
+            .map(|r| r.bytes)
+            .sum();
+        wshub::coverage(
+            &store.reader()?,
+            &state.config,
+            &state.reports,
+            hub_bytes,
+            &in_sight,
+        )
     })
     .await
     .context("workspace coverage")??;
@@ -3812,12 +4442,16 @@ async fn workspace_coverage(State(app): State<App>) -> Result<Json<Coverage>, Ap
 /// knows: the panel shows it while the owner edits.
 async fn workspace_preview(
     State(app): State<App>,
+    seen: Seen,
     Json(body): Json<WorkspaceConfigBody>,
 ) -> Result<Json<Preview>, ApiError> {
     app.git()?;
-    let store = app.store.clone();
+    let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let preview = tokio::task::spawn_blocking(move || -> Result<_> {
-        wshub::preview(&store.reader()?, &body.config)
+        // NOTE: a glob is counted over the units in sight: no count tells of another
+        wshub::preview(&store.reader()?, &body.config, &|unit| {
+            seen.unit(&workspaces, unit)
+        })
     })
     .await
     .context("workspace preview")??;
@@ -3831,12 +4465,20 @@ pub(crate) struct WorkspaceConfigBody {
     config: ws::WorkspaceConfig,
 }
 
-/// Replaces the configuration; collectors get the new setup at once.
+/// Replaces the configuration; collectors get the new setup at once. It
+/// is the hub's as a whole and a token limited to some workspaces reads
+/// only its part of it: such a token does not replace it (403).
 async fn workspace_config(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     Json(body): Json<WorkspaceConfigBody>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     app.git()?;
+    if caller.limit().is_some() {
+        return Ok(caller
+            .beyond("replace the workspace sync's configuration, which is every workspace's")
+            .into_response());
+    }
     if body.config.depth == 0 || body.config.depth > 6 {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -3848,7 +4490,7 @@ async fn workspace_config(
         .exec(move |conn| wshub::save_config(conn, &body.config, now_ms()))
         .await??;
     app.hub.send(Cmd::WorkspaceSetupChanged).await?;
-    Ok(Json(json!({ "version": version })))
+    Ok(Json(json!({ "version": version })).into_response())
 }
 
 #[derive(Deserialize, TS)]
@@ -3869,6 +4511,7 @@ pub(crate) struct WorkspaceUnitBody {
 /// or make a host adopt its copy.
 async fn workspace_unit(
     State(app): State<App>,
+    seen: Seen,
     Path(unit): Path<String>,
     Json(body): Json<WorkspaceUnitBody>,
 ) -> Result<Json<Value>, ApiError> {
@@ -3879,6 +4522,7 @@ async fn workspace_unit(
             format!("bad unit {unit:?}"),
         ));
     }
+    seen.check_unit(&app.workspaces, &unit)?;
     if body.op == "adopt" {
         let host = body.host.clone().ok_or_else(|| {
             ApiError(
@@ -3914,6 +4558,7 @@ async fn workspace_unit(
 /// The last snapshots of a unit across hosts.
 async fn workspace_history(
     State(app): State<App>,
+    seen: Seen,
     Path(unit): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let git = app.git()?.clone();
@@ -3923,6 +4568,7 @@ async fn workspace_history(
             format!("bad unit {unit:?}"),
         ));
     }
+    seen.check_unit(&app.workspaces, &unit)?;
     let entries = tokio::task::spawn_blocking(move || git.repos.history(&unit))
         .await
         .context("history")??;
@@ -3942,6 +4588,7 @@ pub(crate) struct WorkspaceHeldBody {
 /// Applies or drops a held snapshot on its host.
 async fn workspace_held(
     State(app): State<App>,
+    seen: Seen,
     Path((host, unit)): Path<(String, String)>,
     Json(body): Json<WorkspaceHeldBody>,
 ) -> Result<Json<Value>, ApiError> {
@@ -3952,6 +4599,7 @@ async fn workspace_held(
             format!("bad unit {unit:?}"),
         ));
     }
+    seen.check_unit(&app.workspaces, &unit)?;
     let answer = app
         .hub
         .workspace_held(&host, &unit, body.action, body.commit)
@@ -3983,10 +4631,12 @@ pub(crate) struct WorkspaceConflictBody {
 /// Resolves a conflict on its host (one side wins) or dismisses it.
 async fn workspace_conflict(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<i64>,
     Json(body): Json<WorkspaceConflictBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     app.git()?;
+    seen_conflict(&app, &seen, id).await?;
     let side = match body.action.as_str() {
         "mine" => Side::Mine,
         "theirs" => Side::Theirs,
@@ -4047,17 +4697,25 @@ struct BlobQuery {
 }
 
 /// One side of a conflict, as the hub's repository has it.
+/// The open conflict `id` of the workspace sync; 404 for none, and the
+/// same for one of a unit out of sight.
+async fn seen_conflict(app: &App, seen: &Seen, id: i64) -> Result<ws::WorkspaceConflict, ApiError> {
+    let store = app.store.clone();
+    tokio::task::spawn_blocking(move || wshub::conflict(&store.reader()?, id))
+        .await
+        .context("conflict")??
+        .filter(|c| seen.unit(&app.workspaces, &c.unit))
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no open conflict {id}")))
+}
+
 async fn workspace_blob(
     State(app): State<App>,
+    seen: Seen,
     Path(id): Path<i64>,
     Query(q): Query<BlobQuery>,
 ) -> Result<Response, ApiError> {
     let git = app.git()?.clone();
-    let store = app.store.clone();
-    let conflict = tokio::task::spawn_blocking(move || wshub::conflict(&store.reader()?, id))
-        .await
-        .context("conflict")??
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no open conflict {id}")))?;
+    let conflict = seen_conflict(&app, &seen, id).await?;
     let oid = match q.side {
         Side::Mine => conflict.ours,
         Side::Theirs => conflict.theirs,
@@ -4086,10 +4744,14 @@ pub(crate) struct WorkspaceResyncBody {
 /// Asks a host to fetch and snapshot everything (or one unit) again.
 async fn workspace_resync(
     State(app): State<App>,
+    seen: Seen,
     Path(host): Path<String>,
     Json(body): Json<WorkspaceResyncBody>,
 ) -> Result<Json<Value>, ApiError> {
     app.git()?;
+    if let Some(unit) = &body.unit {
+        seen.check_unit(&app.workspaces, unit)?;
+    }
     app.hub
         .send_to(
             &host,
@@ -5175,7 +5837,7 @@ mod permission_tests {
     /// holds `code`.
     fn needs(update: Update, code: Permission) {
         use Permission::SessionsRead;
-        let mut hidden = HashSet::new();
+        let mut hidden = Told::default();
         let kind = serde_json::to_value(&update).unwrap()["type"].clone();
         let alone = viewer(&[SessionsRead]);
         assert!(
@@ -5240,7 +5902,7 @@ mod permission_tests {
     #[test]
     fn drafts_reach_only_a_token_that_may_reply() {
         use Permission::{SessionsRead, SessionsReply};
-        let mut hidden = HashSet::new();
+        let mut hidden = Told::default();
         let update = || Update::Draft {
             draft: draft("start"),
         };
@@ -5257,7 +5919,11 @@ mod permission_tests {
     #[test]
     fn what_the_stream_is_for_reaches_a_token_that_reads_sessions_alone() {
         let alone = viewer(&[Permission::SessionsRead]);
-        let mut hidden = HashSet::new();
+        // a removal is told of a session the stream showed
+        let mut hidden = Told {
+            shown: HashSet::from(["s1".to_owned()]),
+            hidden: HashSet::new(),
+        };
         let launch = crate::model::Launch {
             id: "l1".into(),
             host: "desk".into(),
@@ -5481,6 +6147,9 @@ mod permission_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod leak_tests;
 
 #[cfg(test)]
 mod skills_tests {

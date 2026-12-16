@@ -468,6 +468,7 @@ mod tests {
             until,
             now: until,
             dirs: None,
+            except: Vec::new(),
             host: None,
         }
     }

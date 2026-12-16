@@ -327,10 +327,15 @@ fn writer(tmp: PathBuf, mut rx: mpsc::Receiver<Bytes>) -> Result<Written> {
 /// `POST /attachments?name=&session=`: the body is the file.
 pub(crate) async fn upload(
     State(app): State<App>,
+    seen: Seen,
     Query(query): Query<UploadQuery>,
     body: Body,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let files = store_of(&app)?;
+    // NOTE: before a byte is read: a session out of sight is none
+    if let Some(key) = query.session.as_deref().filter(|s| !s.is_empty()) {
+        seen.check(&app, key).await?;
+    }
     let now = now_ms();
     let id = new_id()?;
     let path = files.path(&id).context("a fresh id is valid")?;
@@ -491,7 +496,10 @@ pub(crate) async fn list(
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
     let session = match query.session.filter(|s| !s.is_empty()) {
-        Some(key) => Some(app.hub.resolve(&key).await?.map_or(key, |s| s.id)),
+        Some(key) => {
+            let live = seen.named(&key, app.hub.resolve(&key).await?);
+            Some(live.map_or(key, |s| s.id))
+        }
         None => None,
     };
     let store = app.store.clone();
@@ -501,9 +509,19 @@ pub(crate) async fn list(
         let conn = store.reader()?;
         // NOTE: what was attached in a private project stays out of sight with it
         let hidden = seen.hidden_sessions(&conn, &live)?;
+        let in_sight = |a: &Attachment| {
+            a.session.as_ref().is_none_or(|s| !hidden.contains(s)) && placed(&seen, a)
+        };
         let mut all = rows::list(&conn, session.as_deref())?;
-        all.retain(|a| a.session.as_ref().is_none_or(|s| !hidden.contains(s)));
-        Ok((all, rows::total_bytes(&conn)?))
+        all.retain(in_sight);
+        let total = if seen.limited() {
+            // NOTE: the bytes kept, too, are those of what a limited token sees
+            let every = rows::list(&conn, None)?;
+            every.iter().filter(|a| in_sight(a)).map(|a| a.bytes).sum()
+        } else {
+            rows::total_bytes(&conn)?
+        };
+        Ok((all, total))
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -528,7 +546,20 @@ fn told(mut row: Attachment, sessions: bool) -> Attachment {
     row
 }
 
-async fn row_of(app: &App, id: &str) -> Result<Attachment, ApiError> {
+/// Whether a token limited to some workspaces sees `row` by where it was
+/// attached: in a session of a workspace in its sight. One attached
+/// nowhere (the start sheet's) is in no workspace, so out of its sight.
+fn placed(seen: &Seen, row: &Attachment) -> bool {
+    !seen.limited()
+        || row
+            .workspace
+            .as_deref()
+            .is_some_and(|ws| seen.sight.sees_workspace(ws))
+}
+
+/// The row `id`, whoever asks: for a view link (its key is the
+/// credential) and a collector's fetch.
+async fn row(app: &App, id: &str) -> Result<Attachment, ApiError> {
     if !rows::valid_id(id) {
         return Err(gone());
     }
@@ -539,14 +570,32 @@ async fn row_of(app: &App, id: &str) -> Result<Attachment, ApiError> {
         .ok_or_else(gone)
 }
 
+/// The row `id` for a caller that sees it; gone otherwise, as one that
+/// is none: attached in a session out of sight, or for a token limited to
+/// some workspaces in none of its own.
+async fn row_of(app: &App, seen: &Seen, id: &str) -> Result<Attachment, ApiError> {
+    let row = row(app, id).await?;
+    if let Some(session) = &row.session {
+        match seen.check(app, session).await {
+            Err(ApiError(StatusCode::NOT_FOUND, _)) => return Err(gone()),
+            other => other?,
+        }
+    }
+    if !placed(seen, &row) {
+        return Err(gone());
+    }
+    Ok(row)
+}
+
 /// `GET /attachments/<id>`: one row, with a fresh view link.
 pub(crate) async fn one(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
+    seen: Seen,
     AxPath(id): AxPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    let row = files.shown(row_of(&app, &id).await?, now_ms());
+    let row = files.shown(row_of(&app, &seen, &id).await?, now_ms());
     Ok(Json(json!({
         "attachment": told(row, caller.holds(Permission::SessionsRead)),
     })))
@@ -562,16 +611,17 @@ pub(crate) struct Patch {
 pub(crate) async fn patch(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
+    seen: Seen,
     AxPath(id): AxPath<String>,
     Json(body): Json<Patch>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    row_of(&app, &id).await?;
+    row_of(&app, &seen, &id).await?;
     let key = id.clone();
     app.store
         .exec(move |conn| rows::set_pinned(conn, &key, body.pinned))
         .await??;
-    let mut row = files.shown(row_of(&app, &id).await?, now_ms());
+    let mut row = files.shown(row_of(&app, &seen, &id).await?, now_ms());
     if !caller.holds(Permission::AttachmentsRead) {
         row.url = None;
     }
@@ -583,10 +633,11 @@ pub(crate) async fn patch(
 /// `DELETE /attachments/<id>`: the row and the file.
 pub(crate) async fn remove(
     State(app): State<App>,
+    seen: Seen,
     AxPath(id): AxPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    row_of(&app, &id).await?;
+    row_of(&app, &seen, &id).await?;
     let key = id.clone();
     app.store
         .exec(move |conn| rows::remove(conn, &key))
@@ -612,11 +663,12 @@ const TRANSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_secs(600)
 /// `host`; the panel's dictation.
 pub(crate) async fn transcribe(
     State(app): State<App>,
+    seen: Seen,
     AxPath(id): AxPath<String>,
     Json(body): Json<TranscribeBody>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    let row = row_of(&app, &id).await?;
+    let row = row_of(&app, &seen, &id).await?;
     if !matches!(row.kind, Kind::Audio | Kind::Video) {
         return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -771,7 +823,7 @@ pub(crate) async fn view(
         )
             .into_response();
     };
-    match row_of(&app, &id).await {
+    match row(&app, &id).await {
         Ok(row) => serve(files, &row, &headers),
         Err(e) => e.into_response(),
     }
@@ -788,7 +840,7 @@ pub(crate) async fn fetch(
     let Ok(files) = store_of(&app) else {
         return gone().into_response();
     };
-    let row = match row_of(&app, &id).await {
+    let row = match row(&app, &id).await {
         Ok(row) => row,
         Err(e) => return e.into_response(),
     };

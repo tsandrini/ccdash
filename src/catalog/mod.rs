@@ -174,6 +174,13 @@ impl Catalog {
         })
     }
 
+    /// One pass of the indexer over the transcripts under `tree`, at once;
+    /// how many it read.
+    #[cfg(test)]
+    pub(crate) fn pass_now(&self, tree: &Path) -> usize {
+        index::pass_now(self, tree)
+    }
+
     /// A read-only connection with the store attached as `store` (its
     /// `sessions` labels).
     ///

@@ -437,9 +437,8 @@ pub fn list(
     let mut all = lights(conn, workspaces)?;
     // NOTE: out of sight is out of every count and facet too
     all.retain(|l| {
-        l.workspace
-            .as_deref()
-            .is_none_or(|ws| sight.sees(ws, l.project.as_deref()))
+        let placed = l.workspace.as_deref().map(|ws| (ws, l.project.as_deref()));
+        sight.sees_placed(placed)
     });
     let indexed = all.len();
     let terms = q.text.as_deref().map(terms).unwrap_or_default();

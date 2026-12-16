@@ -4,8 +4,9 @@
 //! it lives until its expiry, if it has one, and can be renewed, also
 //! past that expiry while its row is kept (it is listed as ended). Each is
 //! granted a preset or a set of permissions of its own
-//! (`crate::permissions`), which can be changed. Revoking a token drops
-//! its push subscriptions with it. The configured `token_file` stays the
+//! (`crate::permissions`), which can be changed, and sees every workspace
+//! or only those it is limited to ([`Token::workspaces`]). Revoking a token
+//! drops its push subscriptions with it. The configured `token_file` stays the
 //! bootstrap token and is never stored here.
 
 use std::collections::BTreeSet;
@@ -22,8 +23,9 @@ use ts_rs::TS;
 
 use crate::permissions::{Grant, Permission, Preset};
 
-// NOTE: `kind`, `preset` and `permissions` are added to older databases by
+// NOTE: `kind`, `preset`, `permissions` and `workspaces` are added to older databases by
 // `store::ADDED_COLUMNS` with these defaults: a token from before is an owner's device
+// that sees every workspace
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS ui_tokens (
     id INTEGER PRIMARY KEY,
@@ -38,7 +40,8 @@ CREATE TABLE IF NOT EXISTS ui_tokens (
     reveal_until INTEGER,
     kind TEXT NOT NULL DEFAULT 'device',
     preset TEXT DEFAULT 'owner',
-    permissions TEXT
+    permissions TEXT,
+    workspaces TEXT
 );
 ";
 
@@ -103,6 +106,14 @@ pub struct Token {
     pub preset: Option<Preset>,
     /// What it may do now: the preset's permissions, or its own set.
     pub codes: Vec<Permission>,
+    /// The workspaces it is limited to, by name; null: it sees all of
+    /// them. Nothing of another workspace is in its answers, and neither
+    /// is what stands in no workspace; a name the hub does not know shows
+    /// nothing.
+    pub workspaces: Option<Vec<String>>,
+    /// It sees workspaces the one asking does not: their names are left
+    /// out of `workspaces`. Only the list of tokens says so.
+    pub sees_more: bool,
     /// The token of the request that listed it.
     pub current: bool,
     /// A key past its expiry when it was listed: it works again once it
@@ -145,7 +156,7 @@ impl Token {
 pub const REVEAL_MAX_MS: i64 = 60 * 60_000;
 
 const COLUMNS: &str = "id, label, user_agent, created_at, last_seen_at, expires_at, show_private, \
-    reveal_until, kind, preset, permissions";
+    reveal_until, kind, preset, permissions, workspaces";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
     let grant = stored_grant(
@@ -163,6 +174,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
         kind: TokenKind::parse(&r.get::<_, String>(8)?).unwrap_or(TokenKind::Key),
         preset: grant.preset(),
         codes: grant.codes(),
+        workspaces: stored_limit(r.get::<_, Option<String>>(11)?.as_deref()),
+        sees_more: false,
         current: false,
         ended: false,
         show_private: r.get::<_, Option<bool>>(6)?.unwrap_or(false),
@@ -183,6 +196,39 @@ fn stored_grant(preset: Option<&str>, permissions: Option<&str>) -> Grant {
                 .iter()
                 .filter_map(|code| Permission::parse(code)),
         ),
+    }
+}
+
+/// The limit the `workspaces` column holds: none (all of them) when it is
+/// empty, the names otherwise. What is no list of names limits the token
+/// to nothing.
+fn stored_limit(workspaces: Option<&str>) -> Option<Vec<String>> {
+    workspaces.map(|json| serde_json::from_str::<Vec<String>>(json).unwrap_or_default())
+}
+
+/// The `workspaces` column for a limit: its names once each, in order.
+fn limit_column(workspaces: Option<&[String]>) -> Option<String> {
+    workspaces.map(|names| {
+        let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        serde_json::to_string(&names).expect("names are strings")
+    })
+}
+
+/// What a new token is given: what it may do, and the workspaces it is
+/// limited to (none: it sees all of them). A grant alone is a token that
+/// sees every workspace.
+#[derive(Debug, Clone, Copy)]
+pub struct Terms<'a> {
+    pub grant: &'a Grant,
+    pub workspaces: Option<&'a [String]>,
+}
+
+impl<'a> From<&'a Grant> for Terms<'a> {
+    fn from(grant: &'a Grant) -> Self {
+        Self {
+            grant,
+            workspaces: None,
+        }
     }
 }
 
@@ -230,14 +276,15 @@ fn insert(
     kind: TokenKind,
     secret: &str,
     label: &str,
-    grant: &Grant,
+    terms: Terms<'_>,
     expires_at: Option<i64>,
     now: i64,
 ) -> Result<Token> {
-    let (preset, permissions) = grant_columns(grant);
+    let (preset, permissions) = grant_columns(terms.grant);
     conn.execute(
-        "INSERT INTO ui_tokens (token_hash, label, created_at, expires_at, kind, preset, permissions)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO ui_tokens
+            (token_hash, label, created_at, expires_at, kind, preset, permissions, workspaces)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             hash(secret),
             label,
@@ -245,7 +292,8 @@ fn insert(
             expires_at,
             kind.name(),
             preset,
-            permissions
+            permissions,
+            limit_column(terms.workspaces)
         ],
     )?;
     get(conn, conn.last_insert_rowid())?.context("token vanished")
@@ -253,15 +301,21 @@ fn insert(
 
 /// Mints a token for a new device: the row and the secret, which only
 /// this call ever returns. The link is dead in `PAIRING_MS` unless a
-/// request claims it.
-pub fn mint(conn: &Connection, label: &str, grant: &Grant, now: i64) -> Result<(Token, String)> {
+/// request claims it. `terms` is a grant (the device then sees every
+/// workspace) or [`Terms`].
+pub fn mint<'a>(
+    conn: &Connection,
+    label: &str,
+    terms: impl Into<Terms<'a>>,
+    now: i64,
+) -> Result<(Token, String)> {
     let secret = random()?;
     let token = insert(
         conn,
         TokenKind::Device,
         &secret,
         label,
-        grant,
+        terms.into(),
         Some(now + PAIRING_MS),
         now,
     )?;
@@ -270,16 +324,25 @@ pub fn mint(conn: &Connection, label: &str, grant: &Grant, now: i64) -> Result<(
 
 /// Mints a key: the row and the secret (`ccd_…`), which only this call
 /// ever returns. It works at once and until `expires_at` (ms), or until
-/// it is revoked when there is none.
-pub fn mint_key(
+/// it is revoked when there is none. `terms` is a grant (the key then sees
+/// every workspace) or [`Terms`].
+pub fn mint_key<'a>(
     conn: &Connection,
     label: &str,
-    grant: &Grant,
+    terms: impl Into<Terms<'a>>,
     expires_at: Option<i64>,
     now: i64,
 ) -> Result<(Token, String)> {
     let secret = format!("{KEY_PREFIX}{}", random()?);
-    let token = insert(conn, TokenKind::Key, &secret, label, grant, expires_at, now)?;
+    let token = insert(
+        conn,
+        TokenKind::Key,
+        &secret,
+        label,
+        terms.into(),
+        expires_at,
+        now,
+    )?;
     Ok((token, secret))
 }
 
@@ -385,6 +448,25 @@ pub fn regrant(conn: &Connection, id: i64, grant: &Grant, now: i64) -> Result<Op
         "UPDATE ui_tokens SET preset = ?2, permissions = ?3 WHERE id = ?1 AND revoked_at IS NULL
             AND (expires_at IS NULL OR expires_at > ?4)",
         params![id, preset, permissions, now],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    get(conn, id)
+}
+
+/// Limits the token to `workspaces`, or lifts its limit (`None`): what it
+/// sees from its next request on. `None` when no live token has that id.
+pub fn limit(
+    conn: &Connection,
+    id: i64,
+    workspaces: Option<&[String]>,
+    now: i64,
+) -> Result<Option<Token>> {
+    let changed = conn.execute(
+        "UPDATE ui_tokens SET workspaces = ?2 WHERE id = ?1 AND revoked_at IS NULL
+            AND (expires_at IS NULL OR expires_at > ?3)",
+        params![id, limit_column(workspaces), now],
     )?;
     if changed == 0 {
         return Ok(None);
@@ -738,6 +820,57 @@ mod tests {
     }
 
     #[test]
+    fn a_token_sees_every_workspace_or_those_it_is_limited_to() {
+        let conn = db();
+        let names =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|n| (*n).to_owned()).collect() };
+        let (all, _) = mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
+        assert_eq!(all.workspaces, None);
+        let held = names(&["work", "home", "work"]);
+        let terms = Terms {
+            grant: &Grant::Preset(Preset::ReadOnly),
+            workspaces: Some(&held),
+        };
+        let (tablet, _) = mint(&conn, "Tablet", terms, 1_000).unwrap();
+        assert_eq!(tablet.workspaces, Some(names(&["home", "work"])));
+        assert_eq!(tablet.preset, Some(Preset::ReadOnly));
+        let (key, secret) = mint_key(&conn, "Key", terms, None, 1_000).unwrap();
+        assert_eq!(
+            lookup(&conn, &secret, 2_000).unwrap().unwrap().workspaces,
+            Some(names(&["home", "work"]))
+        );
+        assert!(!key.sees_more, "only the list says so");
+
+        // narrowed, then lifted; the grant stays
+        let one = limit(&conn, key.id, Some(&names(&["home"])), 2_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (one.workspaces.clone(), one.preset),
+            (Some(names(&["home"])), Some(Preset::ReadOnly))
+        );
+        let lifted = limit(&conn, key.id, None, 2_000).unwrap().unwrap();
+        assert_eq!(lifted.workspaces, None);
+        assert_eq!(list(&conn, 2_000).unwrap()[1].workspaces, tablet.workspaces);
+
+        // a revoked token is not limited again, nor one that is none
+        revoke(&conn, key.id, 3_000).unwrap();
+        assert_eq!(limit(&conn, key.id, Some(&held), 4_000).unwrap(), None);
+        assert_eq!(limit(&conn, 99, None, 4_000).unwrap(), None);
+
+        // NOTE: what is no list of names shows nothing, never everything
+        for odd in ["nonsense", "{}", "[1]", "\"home\"", ""] {
+            conn.execute(
+                "UPDATE ui_tokens SET workspaces = ?2 WHERE id = ?1",
+                params![tablet.id, odd],
+            )
+            .unwrap();
+            let read = get(&conn, tablet.id).unwrap().unwrap();
+            assert_eq!(read.workspaces, Some(Vec::new()), "{odd}");
+        }
+    }
+
+    #[test]
     fn tokens_from_before_there_were_permissions_are_an_owner_s_devices() {
         let dir = std::env::temp_dir().join(format!("ccdash-tokens-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -783,6 +916,7 @@ mod tests {
                 "{secret}"
             );
             assert_eq!(token.codes, Permission::ALL);
+            assert_eq!(token.workspaces, None, "{secret} sees every workspace");
         }
         assert!(
             lookup(&conn, "paired", 2_000)

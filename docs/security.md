@@ -8,12 +8,14 @@ machine that keeps shells (`shells.enable`) they have a shell as your user
 ([terminal](terminal.md#8-security)). Treat a token like an SSH key and
 keep the hub on your LAN or VPN. That is a token that may do everything,
 as every paired device's is; a key can be given less
-([what a token may do](#3-what-a-token-may-do)).
+([what a token may do](#3-what-a-token-may-do)) and held to some
+workspaces ([what a token sees](#4-what-a-token-sees)).
 
 1. [Tokens](#1-tokens)
 2. [Pairing a device](#2-pairing-a-device)
 3. [What a token may do](#3-what-a-token-may-do)
-4. [What reaches the hub](#4-what-reaches-the-hub)
+4. [What a token sees](#4-what-a-token-sees)
+5. [What reaches the hub](#5-what-reaches-the-hub)
 
 A [private project](private.md) is left out of what the hub sends to a
 device that does not show it; that keeps it off a screen, it is no
@@ -163,9 +165,11 @@ token is not ended there (409): it is the one in `http.token_file`.
   terminal's ticket under `shells:use`, a notification's buttons to the
   devices subscribed under `push:manage`. A revoked token or a key past
   its expiry gets no more notifications, and its live stream ends.
-- Not covered: a token is not held to some workspaces or projects (a
-  [private project](private.md) aside), and a shell that is open stays
-  open after its token is gone, until it is closed.
+- A token can be held to some workspaces
+  ([section 4](#4-what-a-token-sees)), not to some projects of one (a
+  [private project](private.md) aside).
+- Not covered: a shell that is open stays open after its token is gone,
+  until it is closed.
 
 **What an answer holds of another permission** is left out for a token
 without it, so a key with one `:read` reads that and no more:
@@ -216,11 +220,171 @@ key's expiry (to that hub an expiry is the hour a pairing link is good
 for). Rolled forward again, such a key is read-only once more, but it no
 longer expires.
 
-## 4. What reaches the hub
+## 4. What a token sees
+
+A permission says what a token may do, not to which data. A token is
+also **held to some workspaces** or to none: it sees every workspace
+(any token made before there was a limit, and a new one unless told
+otherwise) or a list of them by name.
+
+`POST /api/v1/tokens` and `PATCH /api/v1/tokens/{id}` take
+`"workspaces": ["name", …]`, or `null` for every workspace; an empty
+list is refused (422). A new token whose request leaves the field out
+gets its maker's own limit; a changed one keeps the limit it has.
+`GET /api/v1/me` gives the caller's `"workspaces"` and
+`GET /api/v1/tokens` each token's (`null`: all of them). The dialogs of
+Settings › Devices do not set a limit: it is made through the API.
+
+To a token held to some workspaces:
+
+- **Nothing of another workspace is told**, whatever the project: not in
+  an answer, not in the stream, not in a figure. The table below goes
+  through every answer.
+- **What stands in no workspace is out of sight as well**: a session, a
+  shell or a worktree in a directory outside every workspace, a file
+  attached to no session, a unit of the workspace sync no machine keeps
+  inside a workspace, a prompt written on the start sheet for a session
+  that is not there yet. A limit denies what it cannot place.
+- **What is out of sight is answered as what is not there**: 404 for a
+  session, a note, a report, a file, a shell, a worktree, a unit or a
+  conflict, read or written; where a request names a workspace, what a
+  name the hub does not have gets (400 for a filter, 404 for a note or a
+  setting's scope, 422 for a launch or a new project). The request for
+  something of another workspace and the same request for a made-up name
+  are answered alike, to the letter.
+- **A session is named by its whole id** or its short one: whether fewer
+  letters find one depends on the sessions out of sight.
+- **A workspace the hub does not have shows nothing**: a token keeps the
+  name of one that was removed or renamed, and sees nothing for it.
+- When a token's limit changes, its live stream ends as at a revoke, and
+  the panel asks again what it sees.
+
+**A token hands out only what it sees.** One held to some workspaces
+makes and changes tokens held to those or fewer, never one that sees
+all; it changes, renews and revokes only a token whose workspaces are
+all among its own; and it cannot lift a limit, its own included: only a
+token that sees every workspace does. The refusal is a 403 in the shape
+of a missing permission's, with nothing in `required` and `missing` and
+no workspace named: "this key may not hand out a workspace it does not
+see: it sees only some workspaces", the same for a workspace out of its
+sight and for a name the hub does not have. From a token that sees every
+workspace, a name the hub does not have is a 422 that names it.
+`GET /tokens` lists every device and key for such a caller too (label,
+grant, last use), and of a token that sees more only the workspaces the
+caller sees itself, with `"sees_more": true`.
+
+### 4.1 Every answer
+
+What an answer carries of a workspace, a project, a unit, a path or a
+session, and what a token held to some workspaces gets of it. "404" is
+the answer for what is not there.
+
+| Answer                                                                 | Carries                                                                     | To a token held to some workspaces                                                                                                                           |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/snapshot`, `/stream`                                                 | sessions, the workspaces' names, the prompts being written                  | the sessions of its workspaces, their names, the drafts of sessions it sees                                                                                  |
+| `/stream`, each update                                                 | a session, its removal, a launch, a draft, that a workspace's notes changed | sent when in sight; a removal only for a session this stream showed, so the id of one out of sight is never sent                                             |
+| `/sessions/{id}` and all under it                                      | one session, its conversation, every write to it                            | 404 out of sight                                                                                                                                             |
+| `/drafts/{key}` and under it                                           | a prompt being written                                                      | 404 for a session out of sight, and for a key that is no session's (the start sheet's)                                                                       |
+| `/launches`, `/launches/{id}`, `/launch-targets`                       | workspaces, projects, directories                                           | its workspaces' only; a launch into another is refused as into one the hub does not have (422)                                                               |
+| `/skills`                                                              | a workspace's skills on a machine                                           | none of another workspace; the machine's own user and plugin skills stay                                                                                     |
+| `/past`, `/past/{id}`, `/past/{id}/conversation`, `/prompts`           | past sessions and their words                                               | those of its workspaces; the count of what is indexed is theirs                                                                                              |
+| `/history`, `/analytics`                                               | figures per project, session, machine, day                                  | computed over its workspaces' directories only, less those of another workspace nested in one: no total holds the rest                                       |
+| `/worktrees`, `/worktrees/changes`, `/remove`, `/try`, `/back`         | worktrees by path, unit and session                                         | those under its workspaces; 404 for any other, and for one the machine has not reported                                                                      |
+| `/projects`, `/graph`, `/notes`, `/notes/{workspace}/{slug}` and `/op` | notes, boards, links                                                        | its workspaces' notes; 404 for another's                                                                                                                     |
+| `/notes/export`                                                        | the notes asked for, as one file                                            | 404 as a whole when one of them is out of sight                                                                                                              |
+| `/reports/{workspace}/{slug}/view`, `/file`                            | a report                                                                    | 404 out of sight; no view link is made                                                                                                                       |
+| `/attachments` and under it                                            | files, the session each was attached in, their size in all                  | files attached in sessions it sees, the size theirs; an upload into a session out of sight is 404 before a byte is read; one for no session is answered once |
+| `/terminals` and under it                                              | shells: directory, title, session                                           | shells in a directory of its workspaces; 404 for any other, and for opening one elsewhere                                                                    |
+| `/manage/projects` and under it                                        | a project, its directories, its download                                    | 404 for another workspace's; a new project there is refused as in a workspace the hub does not have (422)                                                    |
+| `/private`                                                             | the private projects' names                                                 | those of its workspaces                                                                                                                                      |
+| `/settings`, `/settings/{key}`                                         | values per workspace and project, the places that set their own             | 404 for a scope out of sight; places of its workspaces; a value that lists workspaces (`notify.workspaces`) without the others, and not written (403)        |
+| `/sync`, `/sync/stats`, `/sync/conflicts/{id}`                         | conflicts by path, sizes per project and session, a machine's error         | conflicts and sizes of what belongs to its workspaces, 404 for another conflict; that a machine reported an error, not its words                             |
+| `/workspace`, `/workspace/coverage`, `/workspace/config/preview`       | units, held files, conflicts, new directories, sizes, the configuration     | the units its workspaces hold, sizes and counts over those; the configuration without what names anything else; that a machine reported an error             |
+| `/workspace/stats`                                                     | transfers, pushes, conflicts and sizes per unit                             | those of its units: the counts and the size in all are theirs                                                                                                |
+| `/workspace/history/…`, `/units/…`, `/held/…`, `/conflicts/{id}`       | one unit, one conflict                                                      | 404 out of sight                                                                                                                                             |
+| `PUT /workspace/config`                                                | the configuration of every workspace's sync                                 | refused (403): it read it in part and would write it back so                                                                                                 |
+| `/tokens`                                                              | each token's workspaces                                                     | as said above                                                                                                                                                |
+
+### 4.2 What a limit leaves as it is
+
+Not a workspace's data, and the same for every token with the route's
+permission:
+
+- **The caller itself** (`/me`) and **the machine a request comes from**
+  (`/here`).
+- **The machines and the hub** (`hosts`, `hub` in `/snapshot` and
+  `/stream`): their names, whether they are there, load and disks, what
+  each does, where a machine keeps its home and its workspaces' common
+  root. That worktrees, shells or a shared setting changed on a machine
+  is told to every stream; what changed is asked for, and filtered then.
+- **The account's limits** (`/limits`, and in `/snapshot`, `/stream` and
+  `/analytics`): one figure for all the work under the account. A
+  workspace's share of it is given for the workspaces in sight.
+- **What the hub keeps, as a whole**: its database (`/store`: the size,
+  since when it keeps history, how many sessions and events), how many
+  transcripts wait to be read into the past sessions (`/past`), and the
+  machines' `~/.claude` as the state sync holds it (`/sync`,
+  `/sync/stats`: files and bytes in all, by kind of file and by day).
+- **The devices and keys** (`/tokens`, `/push`): label, kind, grant, last
+  use, whether one gets notifications.
+- **Shared settings set for everywhere** (`/settings`): they are the
+  hub's, and name no workspace but for the one list above.
+- **What the workspace sync cost each machine** (`/workspace/stats`):
+  requests, bytes and processor time per machine and hour. The machines
+  count them with no unit; pushes, conflicts and transfers are counted
+  per unit, and given for the units in sight.
+- **A view link already handed out** (a report's frame, an attached
+  file) is good until it expires, also after its token was held to
+  fewer workspaces.
+
+### 4.3 What a limit is not
+
+**No wall once a token can make code run.** A limit decides what the hub
+tells a token, not what the token sets off. A prompt, an answered
+permission prompt, a launch, a shell and a worktree brought into its
+checkout run as your user on a workstation, and what runs there reads
+whatever that user reads, the other workspaces too (the same is true of
+a [private project](private.md)). The hub does not refuse such a
+permission to a token held to some workspaces: what the token is told
+stays within them, what it starts does not. A token that must not reach
+the rest holds no permission marked **more** in section 3.
+
+**A session in sight is read with what it did.** Its conversation holds
+whatever it read and ran, in another workspace's directories too: a
+limit goes by where a session works, not by what it touched.
+
+**Notifications are not held to it.** A device that gets notifications
+(`push:manage`) gets them for every workspace's sessions, with the
+session's name and its question, and its buttons answer them. Give a
+token held to some workspaces no `push:manage`.
+
+What the permissions that act on a machine or on the hub as a whole
+still do for a token held to some workspaces:
+
+| Permission         | Still does                                                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machines:power`   | suspends, locks and wakes any machine, whatever works there; a suspend refused for sessions at work says how many, and names them only to a token that sees every one |
+| `machines:forget`  | drops any offline machine from the list                                                                                                                               |
+| `sync:manage`      | resyncs the whole state of any machine; settles only the conflicts of its workspaces                                                                                  |
+| `workspace:manage` | resyncs every unit of any machine; changes units and settles held files and conflicts of its workspaces only; does not replace the configuration                      |
+| `devices:manage`   | makes tokens that see what it sees or less; renames, changes, renews and revokes those whose permissions and workspaces are among its own                             |
+| `settings:write`   | changes a shared setting for everywhere, which is every workspace's, except one that lists workspaces; for a workspace or a project only in sight                     |
+| `projects:manage`  | makes, renames, removes and downloads projects of its workspaces, with their directories on the machines                                                              |
+| `private:view`     | shows the private projects of its workspaces on its device                                                                                                            |
+
+**Before going back to a hub from before there was a limit**, revoke
+every token held to some workspaces (`GET /api/v1/tokens`: those whose
+`"workspaces"` is a list). The older hub does not know the limit: on the
+same database such a token reads and writes every workspace, and a token
+it makes there sees every workspace for good. Rolled forward again, the
+token itself is held to its workspaces as before.
+
+## 5. What reaches the hub
 
 - The API under `/api/v1` needs a bearer token for everything, and for
   each route the permission it names
-  ([above](#3-what-a-token-may-do)).
+  ([section 3](#3-what-a-token-may-do)); a token held to some workspaces
+  is answered with theirs only ([section 4](#4-what-a-token-sees)).
 - `/act/<key>/<action>` takes a notification button's one-time key; the
   access token never goes into a notification.
 - `/collect` and `/sync/` take a collector's token; `/sync/` paths are
