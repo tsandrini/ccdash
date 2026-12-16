@@ -79,5 +79,6 @@ _all-files-known:
   fi
 
 # The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, emit [SCENARIO], shot [ROUTE…]
+[positional-arguments]
 rig *args: _node-modules
-  @scripts/rig.sh {{ args }}
+  @scripts/rig.sh "$@"

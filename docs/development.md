@@ -357,9 +357,13 @@ just rig down
 `just rig up` runs `cargo build`, builds the panel when `web/src` is
 newer than `web/build`, and is back in under a second when neither
 changed (about 6 s after a change to either, a cold build in a new
-worktree). The hub reads the panel's files on every request, so after a
-panel change `npm run build` is enough; `just rig restart` takes a new
-binary.
+worktree). On a rig that runs it does the same and leaves the processes
+alone: the hub reads the panel's files on every request, so a panel
+change shows at the next reload, with the data and the played sessions
+kept; after a Rust change it says that the rig still runs the older
+binary. `just rig restart` takes the new binary and starts from fresh
+data; it builds first, so a compile error leaves the running rig as it
+is.
 
 - **Slots.** A rig has a number: its port is 7850 plus the slot, its
   sockets are in `$XDG_RUNTIME_DIR/ccdash-rig-<slot>`, its files (database,
@@ -378,8 +382,11 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
   looks at this machine or starts something on it turned off (niri, the
   process poll, `/usage`, launches); it never calls `claude`. Its
   sessions are the ones `emit` plays; a `sleep` stands in for each
-  session's Claude Code process (Stop in the panel ends it), and
-  `target/rig/agents.sh` for `claude agents`.
+  session's Claude Code process, and `target/rig/agents.sh` for
+  `claude agents`. Stop in the panel does not end a played session: on
+  an interactive one it is refused (the process is no Claude Code), on a
+  background one the session shows as gone and its stand-in lives until
+  `just rig down`; `just rig emit end` ends one. Interrupt is accepted.
 - **`just rig emit <scenario> [session]`** plays the lines of
   `scripts/rig-scenarios/<scenario>.scenario` through the real hooks
   (`ccdash emit`, `tee`, `ask`):
@@ -408,3 +415,5 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
 
 A rig on a backup shows real sessions and notes on loopback with a
 well-known token: keep it on this machine, and `just rig down` when done.
+Its machines are the real ones' records: by the code, Wake on one of
+them sends real wake-on-LAN packets to that machine.

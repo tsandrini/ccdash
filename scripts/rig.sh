@@ -46,6 +46,16 @@ slot_free() {
 	[ "$(cat "$(run_dir "$1")/owner" 2>/dev/null)" = "$dir" ] || ! port_open $((base_port + $1))
 }
 
+# Refuses a CCDASH_RIG_SLOT that is no slot or that another rig holds; $1
+# is the slot this checkout's own running rig is on, if one runs.
+asked_slot() {
+	[ -n "${CCDASH_RIG_SLOT:-}" ] || return 0
+	[[ $CCDASH_RIG_SLOT =~ ^[0-9]+$ ]] && [ "$CCDASH_RIG_SLOT" -le "$max_slot" ] ||
+		die "CCDASH_RIG_SLOT is a number from 0 to $max_slot, not '$CCDASH_RIG_SLOT'"
+	[ "$CCDASH_RIG_SLOT" = "${1:-}" ] || slot_free "$CCDASH_RIG_SLOT" ||
+		die "slot $CCDASH_RIG_SLOT is taken: something listens on port $((base_port + CCDASH_RIG_SLOT)), another checkout's rig most likely"
+}
+
 # Sets slot, port, run and url: the slot the checkout's rig has. With
 # `take`, for a rig about to start: CCDASH_RIG_SLOT, else the slot it had
 # last while that is free, else the lowest free one.
@@ -54,11 +64,8 @@ slot_of() {
 	slot=$(cat "$dir/slot" 2>/dev/null || true)
 	if [ -n "$take" ] && ! alive hub; then
 		if [ -n "${CCDASH_RIG_SLOT:-}" ]; then
-			[[ $CCDASH_RIG_SLOT =~ ^[0-9]+$ ]] && [ "$CCDASH_RIG_SLOT" -le "$max_slot" ] ||
-				die "CCDASH_RIG_SLOT is a number from 0 to $max_slot, not '$CCDASH_RIG_SLOT'"
+			asked_slot
 			slot=$CCDASH_RIG_SLOT
-			slot_free "$slot" ||
-				die "slot $slot is taken: something listens on port $((base_port + slot)), another checkout's rig most likely"
 		elif [ -z "$slot" ] || ! slot_free "$slot"; then
 			slot=
 			for n in $(seq 0 "$max_slot"); do
@@ -82,12 +89,24 @@ pid_of() {
 	[ -f "$dir/$1.pid" ] && cat "$dir/$1.pid"
 }
 
+# The program the rig's hub or collector ($1) runs, as the kernel names it.
+exe_of() {
+	local pid
+	pid=$(pid_of "$1") && readlink "/proc/$pid/exe" 2>/dev/null
+}
+
 # Whether the rig's hub or collector ($1) runs: its pid is alive and is
 # still a ccdash of this checkout.
 alive() {
-	local pid
-	pid=$(pid_of "$1") || return 1
-	[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$bin" ]
+	local exe
+	exe=$(exe_of "$1") || return 1
+	# NOTE: a `cargo build` replaces the file; the kernel then calls the running one deleted
+	[ "${exe% (deleted)}" = "$bin" ]
+}
+
+# Whether the hub or collector ($1) runs a binary that was built anew since.
+outdated() {
+	[[ $(exe_of "$1") == *' (deleted)' ]]
 }
 
 stop() {
@@ -126,8 +145,7 @@ ccdash() {
 		CCDASH_RUNTIME_DIR="$run" XDG_STATE_HOME="$dir/state" "$bin" "$@"
 }
 
-build() {
-	(cd "$root" && cargo build --quiet) || die "cargo build failed"
+build_panel() {
 	local index=$root/web/build/index.html
 	if [ ! -f "$index" ] || [ -n "$(find "$root"/web/src "$root"/web/static "$root"/web/*.json \
 		"$root"/web/*.ts "$root"/web/*.js -newer "$index" -print -quit)" ]; then
@@ -137,6 +155,12 @@ build() {
 			die "the panel did not build"
 		}
 	fi
+}
+
+build() {
+	mkdir -p "$dir"
+	(cd "$root" && cargo build --quiet) || die "cargo build failed"
+	build_panel
 }
 
 # Ends the stand-in processes of the sessions `emit` played.
@@ -232,7 +256,13 @@ up() {
 	mkdir -p "$dir"
 	slot_of take
 	if alive hub && alive collector; then
-		echo "rig: already up (just rig restart for a new build or other data)"
+		# NOTE: the hub reads the panel's files at every request, so a new build shows at once
+		build
+		if outdated hub || outdated collector; then
+			echo "rig: already up, on a binary older than the one built since: just rig restart runs the new one"
+		else
+			echo "rig: already up (just rig restart for other data)"
+		fi
 		status
 		return
 	fi
@@ -372,8 +402,8 @@ emit() {
 			echo >>"$dir/agents/$session.json"
 			;;
 		gone)
-			rm -f "$dir/agents/$session.json"
 			kill "$pid" 2>/dev/null || true
+			rm -f "$dir/agents/$session.json" "$dir/procs/$session"
 			;;
 		sleep) sleep "$rest" ;;
 		*) die "$file: unknown line '$verb'" ;;
@@ -438,7 +468,10 @@ case $cmd in
 up) up "$@" ;;
 down) down ;;
 restart)
+	# NOTE: whatever can refuse or fail comes before the running rig is stopped
 	(up_args "$@")
+	asked_slot "$(alive hub && cat "$dir/slot")"
+	build
 	[ ! -f "$dir/slot" ] || down
 	up "$@"
 	;;
