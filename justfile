@@ -25,7 +25,7 @@ web: _node-modules
     [svelte-check]="svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
     [prettier]="prettier --check --cache --cache-strategy content ."
     [eslint]="eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ ."
-    [tests]="node --test 'tests/*.test.ts'"
+    [tests]="node --test 'tests/*.test.ts' 'src/lib/**/*.test.ts'"
   )
   out=$(mktemp -d)
   trap 'rm -rf "$out"' EXIT

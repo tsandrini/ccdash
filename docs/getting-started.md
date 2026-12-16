@@ -115,7 +115,8 @@ sends one ([prompts and notifications](prompts-and-notifications.md)).
 
 ## 6. Settings worth a look
 
-- **Settings › Devices**: the paired devices, and one more by a link.
+- **Settings › Devices**: the paired devices and keys with what each may
+  do, one more device by a link, a key for a program.
 - **Settings › Notifications**: push on this device, what it is notified
   about, a test.
 - **Settings › Composer**: vim keys (off by default), line numbers, quick

@@ -1,6 +1,6 @@
 // The key `just panel-live` gives the panel's dev server: which requests
-// its proxy signs with it, and the one it answers itself because it would
-// end that key. The key itself is in `vite.config.ts` only and never
+// its proxy signs with it, and the ones it answers itself because they
+// would end that key. The key itself is in `vite.config.ts` only and never
 // reaches the browser; the panel learns no more than that a signed
 // request was refused. Nothing here touches the browser or node, so the
 // tests read it too.
@@ -69,6 +69,11 @@ export function signs(request: Asked): boolean {
 export const KEEPS_ITS_KEY =
 	"the dev server's key is ended in the hub's Devices settings, not from here";
 
+/** What it answers (502) to a Revoke while the hub has not yet told it
+ * which token its key is: it cannot tell the row from its own. */
+export const KEY_NOT_KNOWN =
+	'the dev server could not ask the hub which token its key is, so it revokes none: try again';
+
 /**
  * The path a request's target comes to once a proxy in front of the hub
  * has read it: without its query, percent signs decoded, slashes merged,
@@ -90,16 +95,44 @@ function pathOf(url: string): string {
 }
 
 /**
- * Whether a request asks the hub to end the token it comes with
- * (`DELETE /api/v1/me`, Sign out).
+ * The token a request asks the hub to revoke by its id
+ * (`DELETE /api/v1/tokens/{id}`, a row's Revoke).
  *
  * @param request - The method and the target, as the dev server got them.
+ * @returns The id in plain digits, as the hub reads it: the same route
+ *   written another way (`pathOf`) and the same number written another
+ *   way (a plus sign, zeros before it) come to the same. Null for any
+ *   other request, and for an id that is no number.
+ *
+ * @example
+ * revokedId({ method: 'DELETE', url: '/api/v1/tokens/%2B07?x=1' }) // '7'
+ */
+export function revokedId(request: { method?: string; url?: string }): string | null {
+	if (request.method?.toUpperCase() !== 'DELETE') return null;
+	const id = pathOf(request.url ?? '').match(/^\/api\/v1\/tokens\/\+?0*(\d+)$/)?.[1];
+	return id ?? null;
+}
+
+/**
+ * Whether a request asks the hub to end the token it comes with: Sign out
+ * (`DELETE /api/v1/me`), or a Revoke of that token's own row
+ * (`DELETE /api/v1/tokens/{id}`).
+ *
+ * @param request - The method and the target, as the dev server got them.
+ * @param own - The id of the token the request comes with, as the hub
+ *   names it in `GET /me`; none for a token without a row (the hub's
+ *   configured one).
  * @returns True also for the same route written another way (a query, a
  *   slash more, a percent sign), which a proxy in front of the hub may
  *   take for it.
  */
-export function endsOwnToken(request: { method?: string; url?: string }): boolean {
-	return request.method?.toUpperCase() === 'DELETE' && pathOf(request.url ?? '') === '/api/v1/me';
+export function endsOwnToken(
+	request: { method?: string; url?: string },
+	own?: number | null
+): boolean {
+	if (request.method?.toUpperCase() !== 'DELETE') return false;
+	if (pathOf(request.url ?? '') === '/api/v1/me') return true;
+	return own != null && revokedId(request) === String(own);
 }
 
 /** What the dev server does with a request to the API. */
@@ -109,16 +142,22 @@ export type Verdict = 'sign' | 'pass' | 'refuse';
  * What becomes of a request to the API while the dev server holds a key.
  *
  * @param request - The peer's address, the headers, the method and target.
+ * @param own - The id of the dev server's key, as the hub names it in
+ *   `GET /me`; none for a token without a row (the hub's configured one).
  * @returns `pass` for a request that is not this machine's own (`signs`):
  *   it goes on as it came, with the token of its own browser, whatever it
  *   asks. `refuse` for one the key would sign and that would end that
- *   key: the dev server answers it itself and the hub never sees it.
- *   `sign` for the rest.
+ *   key (`endsOwnToken`): the dev server answers it itself and the hub
+ *   never sees it. `sign` for the rest.
  *
  * @example
  * verdict({ remoteAddress: '127.0.0.1', headers: { host: 'localhost:5180' }, method: 'DELETE', url: '/api/v1/me' }) // 'refuse'
+ * verdict({ remoteAddress: '127.0.0.1', headers: { host: 'localhost:5180' }, method: 'DELETE', url: '/api/v1/tokens/7' }, 7) // 'refuse'
  */
-export function verdict(request: Asked & { method?: string; url?: string }): Verdict {
+export function verdict(
+	request: Asked & { method?: string; url?: string },
+	own?: number | null
+): Verdict {
 	if (!signs(request)) return 'pass';
-	return endsOwnToken(request) ? 'refuse' : 'sign';
+	return endsOwnToken(request, own) ? 'refuse' : 'sign';
 }

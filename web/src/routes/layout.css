@@ -260,9 +260,11 @@ colours stay the validated ones. */
 }
 
 /* What this device's token may not do (`lib/access.svelte.ts`): switched off, yet still */
-/* hovered, so that its tooltip says which permission is missing. NOTE: outside the layers, */
-/* so it wins over the primitives' `disabled:pointer-events-none`. */
-[data-denied] {
+/* hovered, so that its tooltip says which permission is missing; and what is off for what */
+/* it acts on (`offBecause`), with that reason. NOTE: outside the layers, so it wins over */
+/* the primitives' `disabled:pointer-events-none`. */
+[data-denied],
+[data-off] {
 	pointer-events: auto;
 	cursor: not-allowed;
 }

@@ -1,7 +1,8 @@
 //! Tokens for the web UI and API, shown once and kept as a SHA-256 hash.
 //! A **device**'s is minted at pairing: its link lives an hour unless a
 //! request claims it. A **key** is for a program (`ccd_…`): no link, and
-//! it lives until its expiry, if it has one, and can be renewed. Each is
+//! it lives until its expiry, if it has one, and can be renewed, also
+//! past that expiry while its row is kept (it is listed as ended). Each is
 //! granted a preset or a set of permissions of its own
 //! (`crate::permissions`), which can be changed. Revoking a token drops
 //! its push subscriptions with it. The configured `token_file` stays the
@@ -104,6 +105,10 @@ pub struct Token {
     pub codes: Vec<Permission>,
     /// The token of the request that listed it.
     pub current: bool,
+    /// A key past its expiry when it was listed: it works again once it
+    /// is renewed, while its row is kept. Only [`list`] says so; a token
+    /// in any other answer works.
+    pub ended: bool,
     /// The device shows private projects (its own setting).
     pub show_private: bool,
     /// It shows them for now, until then: a reveal (ms).
@@ -159,6 +164,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
         preset: grant.preset(),
         codes: grant.codes(),
         current: false,
+        ended: false,
         show_private: r.get::<_, Option<bool>>(6)?.unwrap_or(false),
         reveal_until: r.get(7)?,
     })
@@ -339,15 +345,22 @@ pub fn touch(conn: &Connection, id: i64, user_agent: Option<&str>, now: i64) -> 
 }
 
 /// The tokens in the order they were added: paired devices, links still
-/// waiting to be opened, and keys that have not expired.
+/// waiting to be opened, and keys. A key past its expiry is listed for as
+/// long as its row is kept ([`prune`]), marked [`Token::ended`]: what
+/// [`renew`] and [`revoke`] still take. A link past its hour is not: it
+/// only goes.
 pub fn list(conn: &Connection, now: i64) -> Result<Vec<Token>> {
+    // NOTE: as `touch` tells them apart: whatever is no device keeps an expiry
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM ui_tokens WHERE revoked_at IS NULL
-            AND (expires_at IS NULL OR expires_at > ?1) ORDER BY id"
+            AND (expires_at IS NULL OR expires_at > ?1 OR kind <> 'device') ORDER BY id"
     ))?;
-    let rows = stmt
+    let mut rows: Vec<Token> = stmt
         .query_map([now], row)?
         .collect::<rusqlite::Result<_>>()?;
+    for token in &mut rows {
+        token.ended = !token.live(now);
+    }
     Ok(rows)
 }
 
@@ -558,7 +571,8 @@ mod tests {
         );
         assert_eq!(list(&conn, 9_999).unwrap().len(), 1);
         assert_eq!(lookup(&conn, &secret, 10_000).unwrap(), None);
-        assert!(list(&conn, 10_000).unwrap().is_empty());
+        // it no longer works, and is still listed: as ended
+        assert!(list(&conn, 10_000).unwrap()[0].ended);
 
         // expired, its push subscriptions go at the next pass; the row a week later
         push::subscribe(&conn, &sub("https://p/key"), None, Some(key.id), 3_000).unwrap();
@@ -577,6 +591,66 @@ mod tests {
         assert!(lookup(&conn, &secret, i64::MAX).unwrap().is_some());
         assert_eq!(revoke(&conn, forever.id, 3_000).unwrap(), Some(0));
         assert_eq!(lookup(&conn, &secret, 3_000).unwrap(), None);
+    }
+
+    #[test]
+    fn the_list_keeps_an_ended_key_and_drops_a_dead_link() {
+        let conn = db();
+        let reads = Grant::Preset(Preset::ReadOnly);
+        let (key, secret) = mint_key(&conn, "ci", &reads, Some(10_000), 1_000).unwrap();
+        let (forever, _) = mint_key(&conn, "cron", &reads, None, 1_000).unwrap();
+        let (link, _) = mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
+        let (paired, _) = mint(&conn, "Tablet", &Grant::OWNER, 1_000).unwrap();
+        touch(&conn, paired.id, None, 2_000).unwrap();
+        let listed = |now: i64| -> Vec<(i64, bool)> {
+            list(&conn, now)
+                .unwrap()
+                .iter()
+                .map(|t| (t.id, t.ended))
+                .collect()
+        };
+
+        // before its end the key works, and the link waits to be opened
+        let all = [key.id, forever.id, link.id, paired.id];
+        assert_eq!(listed(9_999), all.map(|id| (id, false)));
+        // at its end the key stays, marked; nothing else is
+        assert_eq!(
+            listed(10_000),
+            [
+                (key.id, true),
+                (forever.id, false),
+                (link.id, false),
+                (paired.id, false)
+            ]
+        );
+        assert_eq!(lookup(&conn, &secret, 10_000).unwrap(), None);
+        // only the list marks it: the row itself is the key as it was made
+        assert!(!kept(&conn, key.id).unwrap().unwrap().ended);
+        // a link past its hour is not listed, though its row is kept as long
+        let later = 1_000 + PAIRING_MS;
+        assert_eq!(
+            listed(later),
+            [(key.id, true), (forever.id, false), (paired.id, false)]
+        );
+        assert!(kept(&conn, link.id).unwrap().is_some());
+
+        // renewed, it is listed as working again
+        renew(&conn, key.id, Some(later + 5_000)).unwrap().unwrap();
+        assert_eq!(listed(later)[0], (key.id, false));
+        assert_eq!(listed(later + 5_000)[0], (key.id, true));
+        // an ended key is revoked as any other, and then gone from the list
+        assert_eq!(revoke(&conn, key.id, later + 6_000).unwrap(), Some(0));
+        assert_eq!(
+            listed(later + 6_000),
+            [(forever.id, false), (paired.id, false)]
+        );
+
+        // listed until its row goes, a week after its end
+        let (old, _) = mint_key(&conn, "old", &reads, Some(20_000), 1_000).unwrap();
+        prune(&conn, 20_000 + KEEP_DEAD_MS).unwrap();
+        assert!(listed(20_000 + KEEP_DEAD_MS).contains(&(old.id, true)));
+        prune(&conn, 20_001 + KEEP_DEAD_MS).unwrap();
+        assert!(!listed(20_001 + KEEP_DEAD_MS).iter().any(|t| t.0 == old.id));
     }
 
     #[test]

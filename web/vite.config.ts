@@ -5,7 +5,13 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { connect } from 'node:net';
 import { defineConfig, type Connect, type Plugin, type ProxyOptions } from 'vite';
-import { DEV_KEY_HEADER, KEEPS_ITS_KEY, verdict } from './src/lib/dev-key.ts';
+import {
+	DEV_KEY_HEADER,
+	KEEPS_ITS_KEY,
+	KEY_NOT_KNOWN,
+	revokedId,
+	verdict
+} from './src/lib/dev-key.ts';
 
 /** The slot of this checkout's rig (`just rig`, `target/rig/slot`); 0
  * for a checkout that never had one. */
@@ -74,14 +80,57 @@ const toHub = { target: hub, changeOrigin: true };
 /** The requests the proxy signed, to mark the hub's answers to them. */
 const signed = new WeakSet<IncomingMessage>();
 
+/** What the hub answers when asked what the key is (`GET /api/v1/me`). */
+type KeyIs = { kind: string; id: number | null; label?: string | null; preset?: string | null };
+
+/** What asking the hub came to: what the key is, that the hub refused the
+ * key, or an answer that is none (its status; 0 for what is no hub's). */
+type HubSaid = { me: KeyIs } | { refused: true } | { status: number };
+
+/** The id of the key's token on the hub, which a Revoke through this
+ * server must not name: null for a token without a row (the hub's
+ * configured one) and for a key the hub refuses, undefined until the hub
+ * has said. */
+let ownId: number | null | undefined;
+let asking: Promise<HubSaid> | null = null;
+
+/** Asks the hub what the key is, once at a time, and keeps its id
+ * (`ownId`). Rejects when no hub answers. NOTE: never the key itself: it
+ * goes to the hub alone. */
+function askHub(): Promise<HubSaid> {
+	asking ??= fetch(new URL('/api/v1/me', hub), { headers: { authorization: `Bearer ${key}` } })
+		.then(async (res): Promise<HubSaid> => {
+			if (res.status === 401) {
+				ownId = null;
+				return { refused: true };
+			}
+			if (!res.ok) return { status: res.status };
+			// NOTE: a hub from before keys answers a route it does not know with the panel's page
+			if (!res.headers.get('content-type')?.includes('json')) return { status: 0 };
+			const me = (await res.json()) as KeyIs;
+			ownId = typeof me.id === 'number' ? me.id : null;
+			return { me };
+		})
+		.finally(() => (asking = null));
+	return asking;
+}
+
 /** What becomes of a request to the API (`verdict`). */
 const verdictOn = (req: IncomingMessage) =>
-	verdict({
-		remoteAddress: req.socket.remoteAddress,
-		headers: req.headers,
-		method: req.method,
-		url: req.url
-	});
+	verdict(
+		{
+			remoteAddress: req.socket.remoteAddress,
+			headers: req.headers,
+			method: req.method,
+			url: req.url
+		},
+		ownId
+	);
+
+/** A Revoke the key would sign while the hub has not said which token
+ * the key is: it may name the key's own row. */
+const revokesUnknown = (req: IncomingMessage) =>
+	ownId === undefined && revokedId(req) !== null && verdictOn(req) === 'sign';
 
 /** The API's proxy. With a key, a request this machine made (`signs`)
  * gets it as its bearer, in the place of whatever the browser sent, and
@@ -94,7 +143,7 @@ const api: ProxyOptions = key
 			configure(proxy) {
 				proxy.on('proxyReq', (proxyReq, req) => {
 					// NOTE: only `sign`: what would end the key (`keepsItsKey`) never gets it
-					if (verdictOn(req) !== 'sign') return;
+					if (verdictOn(req) !== 'sign' || revokesUnknown(req)) return;
 					proxyReq.setHeader('authorization', `Bearer ${key}`);
 					signed.add(req);
 				});
@@ -105,16 +154,27 @@ const api: ProxyOptions = key
 		}
 	: toHub;
 
-/** Answers itself (409) the request that would end the dev server's own
- * key, `DELETE /api/v1/me` from this machine, and never passes it on: the
- * key is the owner's to end, in the hub's own panel. The same request
- * with a token of its own, from another address, goes on to the hub.
- * NOTE: `configureServer` puts this before Vite's proxy. */
+/** Answers itself (409) the requests that would end the dev server's own
+ * key, `DELETE /api/v1/me` and `DELETE /api/v1/tokens/{its id}` from this
+ * machine, and never passes them on: the key is the owner's to end, in
+ * the hub's own panel. The same request with a token of its own, from
+ * another address, goes on to the hub. A Revoke waits for the hub's word
+ * on which token the key is, and is answered here too (502) while there
+ * is none. NOTE: `configureServer` puts this before Vite's proxy. */
 const keepsItsKey = (): Plugin => {
 	const refuse: Connect.NextHandleFunction = (req, res, next) => {
-		if (!key || verdictOn(req) !== 'refuse') return next();
-		res.writeHead(409, { 'content-type': 'application/json' });
-		res.end(JSON.stringify({ error: KEEPS_ITS_KEY }));
+		if (!key) return next();
+		const answer = (status: number, error: string) => {
+			res.writeHead(status, { 'content-type': 'application/json' });
+			res.end(JSON.stringify({ error }));
+		};
+		const decide = () => {
+			if (revokesUnknown(req)) return answer(502, KEY_NOT_KNOWN);
+			if (verdictOn(req) !== 'refuse') return next();
+			answer(409, KEEPS_ITS_KEY);
+		};
+		if (!revokesUnknown(req)) return decide();
+		void askHub().then(decide, decide);
 	};
 	return {
 		name: 'ccdash-keeps-its-key',
@@ -126,29 +186,26 @@ const keepsItsKey = (): Plugin => {
 
 /** Says at the start whom the key signs in as, or that the hub does not
  * take it, is from before there were keys, or does not answer: asked of
- * the hub once, never the key itself. */
+ * the hub (`askHub`), never the key itself. */
 const announceKey = (): Plugin => ({
 	name: 'ccdash-dev-key',
 	apply: 'serve',
 	configureServer(server) {
 		if (!key) return;
 		const log = server.config.logger;
-		const noAnswer = (e: Error & { cause?: { code?: string } }) =>
-			log.warn(`ccdash: no hub answers at ${hub} (${e.cause?.code ?? e.message})`);
-		fetch(new URL('/api/v1/me', hub), { headers: { authorization: `Bearer ${key}` } })
-			.then(async (res) => {
-				if (res.status === 401)
+		askHub().then(
+			(asked) => {
+				if ('refused' in asked)
 					return log.warn(
 						`ccdash: ${hub} refused the key (CCDASH_KEY): revoked, expired, or another hub's`
 					);
-				if (!res.ok)
-					return log.warn(`ccdash: ${hub} answered ${res.status} when asked what the key is`);
-				// NOTE: a hub from before keys answers a route it does not know with the panel's page
-				if (!res.headers.get('content-type')?.includes('json'))
+				if ('status' in asked)
 					return log.warn(
-						`ccdash: ${hub} answers, but does not know keys: a hub older than this panel, or not a hub`
+						asked.status
+							? `ccdash: ${hub} answered ${asked.status} when asked what the key is`
+							: `ccdash: ${hub} answers, but does not know keys: a hub older than this panel, or not a hub`
 					);
-				const me = (await res.json()) as { kind: string; label?: string; preset?: string };
+				const { me } = asked;
 				const grant = me.preset ?? 'a set of its own';
 				// NOTE: a rig's own token is the hub's configured one, which has no label
 				const who =
@@ -156,8 +213,14 @@ const announceKey = (): Plugin => ({
 				log.info(
 					`ccdash: ${hub} as ${who} (${grant}); only this machine's requests are signed with it`
 				);
-			}, noAnswer)
-			.catch((e: Error) => log.warn(`ccdash: ${hub} answered what a hub does not (${e.message})`));
+			},
+			(e: Error & { cause?: { code?: string } }) =>
+				log.warn(
+					e instanceof SyntaxError
+						? `ccdash: ${hub} answered what a hub does not (${e.message})`
+						: `ccdash: no hub answers at ${hub} (${e.cause?.code ?? e.message})`
+				)
+		);
 	}
 });
 

@@ -1,59 +1,50 @@
 <script lang="ts">
 	// Settings › Devices: this device (its token and signing out, the panel
-	// as an app), pairing one more (a token per link), a key for a program
-	// (shown once), and every device and key with a token: renamed and
-	// revoked here. Push is under Notifications.
-	import PencilIcon from '@lucide/svelte/icons/pencil';
+	// as an app), pairing one more and making a key for a program (a dialog
+	// each: a name, what the token may do, a key's life; what is made is
+	// shown once), and every device and key with a token: renamed, given
+	// another grant, renewed and revoked here. Push is under Notifications.
 	import { access, needs } from '#lib/access.svelte.js';
 	import { clearToken, setToken, tokenFrom, Unauthorized } from '#lib/api/client.js';
 	import {
 		endSelf,
 		fetchPush,
 		fetchTokens,
-		mintKey,
 		mintToken,
-		relabelToken,
 		revokeToken,
 		type Devices,
-		type MintedKey,
-		type Pairing,
-		type Preset,
+		type Permission,
 		type PushInfo,
-		type Token
+		type Token,
+		type TokenKind
 	} from '#lib/api/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
-	import { fmtDuration, fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { grantLabel, KEY_LIVES, PRESETS } from '#lib/permissions.js';
+	import type { Onlooker } from '#lib/permissions/tokens.js';
 	import { privacy, REVEAL_MINUTES } from '#lib/private.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { deviceName } from '#lib/settings.js';
+	import GrantDialog from './devices/GrantDialog.svelte';
+	import GrantListDialog from './devices/GrantListDialog.svelte';
+	import NewTokenDialog from './devices/NewTokenDialog.svelte';
+	import RenewDialog from './devices/RenewDialog.svelte';
+	import TokenRow from './devices/TokenRow.svelte';
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingRow from './kit/SettingRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
 	import SharedSetting from './kit/SharedSetting.svelte';
 
-	let label = $state('Phone');
-	let pairing = $state<Pairing | null>(null);
-	let pairError = $state('');
-	let copied = $state(false);
-	let keyLabel = $state('');
-	let keyPreset = $state<string>('read-only');
-	let keyDays = $state('30');
-	let minted = $state<MintedKey | null>(null);
-	let keyError = $state('');
-	let keyCopied = $state(false);
+	/** The dialog that makes a token, by what it makes; `making` shows it. */
+	let newKind = $state<TokenKind>('key');
+	let making = $state(false);
 	let devices = $state<Devices | null>(null);
 	let devicesError = $state('');
-	let editId = $state<number | null>(null);
-	let editLabel = $state('');
-	let editRef = $state<HTMLInputElement | null>(null);
-	let saving = $state(false);
+	/** The token one of the row's dialogs is open for. */
+	let listing = $state<Token | null>(null);
+	let granting = $state<Token | null>(null);
+	let renewing = $state<Token | null>(null);
 	let revoking = $state<Token | null>(null);
 	let leaving = $state(false);
 	let push = $state<PushInfo | null>(null);
@@ -62,12 +53,12 @@
 
 	/** Why the list cannot be read; nothing when it can. */
 	const unread = $derived(access.me ? access.why('devices:read') : undefined);
-	/** Why a token cannot be renamed or revoked from here: it holds what
-	 * this one lacks (the hub refuses that); nothing when it can. */
-	const above = (t: Token) =>
-		t.codes.some((code) => !access.can(code))
-			? `${access.who} may not change a token that holds more than its own`
-			: undefined;
+	/** Who looks at the list: a row's actions are off for a token out of its reach. */
+	const onlooker = $derived<Onlooker>({
+		who: access.who,
+		held: new Set<Permission>(access.me?.codes),
+		devKey: access.devKey
+	});
 
 	function failed(e: unknown, set: (message: string) => void) {
 		if (e instanceof Unauthorized) live.needToken = true;
@@ -75,7 +66,11 @@
 	}
 
 	async function load() {
-		if (!access.can('devices:read')) return;
+		if (!access.can('devices:read')) {
+			// NOTE: also after this device gave the permission up: the list it read is not kept
+			devices = null;
+			return;
+		}
 		try {
 			devices = await fetchTokens();
 			devicesError = '';
@@ -90,39 +85,9 @@
 		if (live.ready) load();
 	});
 
-	$effect(() => {
-		editRef?.select();
-	});
-
-	/** A fresh token for one more device, shown this once. */
-	async function newLink() {
-		busy = true;
-		pairError = '';
-		copied = false;
-		try {
-			pairing = await mintToken(label.trim() || 'New device');
-			await load();
-		} catch (e) {
-			failed(e, (m) => (pairError = m));
-		} finally {
-			busy = false;
-		}
-	}
-
-	/** A key for a program, its secret shown this once. */
-	async function newKey() {
-		busy = true;
-		keyError = '';
-		keyCopied = false;
-		minted = null;
-		try {
-			minted = await mintKey(keyLabel.trim() || 'New key', keyPreset as Preset, Number(keyDays));
-			await load();
-		} catch (e) {
-			failed(e, (m) => (keyError = m));
-		} finally {
-			busy = false;
-		}
+	function make(kind: TokenKind) {
+		newKind = kind;
+		making = true;
 	}
 
 	/** Swaps the shared token for one of this device's own; the push
@@ -139,34 +104,6 @@
 			failed(e, (m) => (status = m));
 		} finally {
 			busy = false;
-		}
-	}
-
-	function edit(t: Token) {
-		editId = t.id;
-		editLabel = t.label;
-	}
-
-	/** Renames the device being edited; the field stays open when that fails. */
-	async function saveLabel() {
-		const id = editId;
-		if (id === null || saving) return;
-		const value = editLabel.trim();
-		const was = devices?.tokens.find((t) => t.id === id);
-		if (!value || !was || value === was.label) {
-			editId = null;
-			return;
-		}
-		saving = true;
-		devicesError = '';
-		try {
-			const { token } = await relabelToken(id, value);
-			if (devices) devices.tokens = devices.tokens.map((t) => (t.id === id ? token : t));
-			editId = null;
-		} catch (e) {
-			failed(e, (m) => (devicesError = m));
-		} finally {
-			saving = false;
 		}
 	}
 
@@ -206,14 +143,6 @@
 	}
 
 	const pushOn = (t: Token) => push?.subscriptions.some((s) => s.token_id === t.id) ?? false;
-
-	/** What holds a token: the browser by its name; for a key the program's
-	 * own word for itself when it is no browser. */
-	function holder(t: Token) {
-		const browser = deviceName(t.user_agent);
-		if (t.kind !== 'key' || browser !== 'unknown device') return browser;
-		return t.user_agent?.split(' ')[0] || 'A key';
-	}
 </script>
 
 <SettingsGroup id="devices-this" title="This device" where="device">
@@ -336,50 +265,15 @@
 		Every link pairs one device with a token of its own and works for an hour until it is opened.
 		Scan it with the phone's camera while it is on the same network or VPN.
 	{/snippet}
-	<SettingRow id="devices.pair" label="A new link" help="Named for the device it is for." wide>
-		<div class="flex flex-col gap-2">
-			<form
-				class="flex flex-wrap gap-2"
-				onsubmit={(e) => {
-					e.preventDefault();
-					newLink();
-				}}
-			>
-				<Input
-					bind:value={label}
-					class="h-8 max-w-48"
-					placeholder="Label"
-					aria-label="Label of the new device"
-					maxlength={60}
-				/>
-				<Button type="submit" size="sm" disabled={busy} needs="devices:manage">New link</Button>
-			</form>
-			{#if pairing}
-				<img
-					class="w-48 rounded-md bg-white p-2"
-					alt="QR code of the link below"
-					src="data:image/svg+xml;charset=utf-8,{encodeURIComponent(pairing.svg)}"
-				/>
-				<code class="rounded bg-muted px-2 py-1 font-mono text-xs break-all">{pairing.url}</code>
-				<div class="flex flex-wrap items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={async () => {
-							await navigator.clipboard?.writeText(pairing!.url);
-							copied = true;
-						}}>{copied ? 'Copied' : 'Copy link'}</Button
-					>
-					<span class="text-xs text-muted-foreground">
-						For "{pairing.token.label}"; unopened, it expires {pairing.token.expires_at
-							? `in ${fmtDuration(pairing.token.expires_at - live.now)}`
-							: 'never'}.
-					</span>
-				</div>
-			{:else if pairError}
-				<p class="text-sm text-destructive" role="alert">{pairError}</p>
-			{/if}
-		</div>
+	<SettingRow
+		id="devices.pair"
+		label="A new link"
+		help="Named for the device it is for, with what the device may do: everything, unless picked otherwise."
+		small
+	>
+		<Button size="sm" needs="devices:manage" data-testid="link-new" onclick={() => make('device')}
+			>New link</Button
+		>
 	</SettingRow>
 </SettingsGroup>
 
@@ -387,159 +281,41 @@
 	{#snippet description()}
 		A key is for a program rather than a device: the panel's dev server (<code class="font-mono"
 			>just panel-live</code
-		>), a script. It works at once, is shown here this one time, and the hub keeps only its hash.
+		>), a script. It works at once, is shown one time, and the hub keeps only its hash.
 	{/snippet}
 	<SettingRow
 		id="devices.key"
 		label="A new key"
-		help="Named for what uses it, with what it may do and how long it lives."
-		wide
+		help="Named for what uses it, with what it may do (it only reads, unless picked otherwise) and how long it lives."
+		small
 	>
-		<div class="flex flex-col gap-2">
-			<form
-				class="flex flex-wrap gap-2"
-				onsubmit={(e) => {
-					e.preventDefault();
-					newKey();
-				}}
-			>
-				<Input
-					bind:value={keyLabel}
-					class="h-8 max-w-48"
-					placeholder="Label"
-					aria-label="Label of the new key"
-					maxlength={60}
-				/>
-				<SmartSelect
-					bind:value={keyPreset}
-					options={PRESETS.map((p) => ({ value: p.name, label: p.label, hint: p.description }))}
-					label="What the key may do"
-					class="h-8 w-36 text-sm"
-				/>
-				<SmartSelect
-					bind:value={keyDays}
-					options={KEY_LIVES.map((l) => ({ value: String(l.days), label: l.label }))}
-					label="How long the key lives"
-					class="h-8 w-36 text-sm"
-				/>
-				<Button type="submit" size="sm" disabled={busy} needs="devices:manage" data-testid="key-new"
-					>New key</Button
-				>
-			</form>
-			{#if minted}
-				<code
-					class="rounded bg-muted px-2 py-1 font-mono text-xs break-all"
-					data-testid="key-secret">{minted.secret}</code
-				>
-				<div class="flex flex-wrap items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={async () => {
-							await navigator.clipboard?.writeText(minted!.secret);
-							keyCopied = true;
-						}}>{keyCopied ? 'Copied' : 'Copy key'}</Button
-					>
-					<span class="text-xs text-muted-foreground">
-						For "{minted.token.label}" ({grantLabel(minted.token).toLowerCase()}); it expires {minted
-							.token.expires_at
-							? `in ${fmtDuration(minted.token.expires_at - live.now)}`
-							: 'never'}. Copy it now: it is not shown again.
-					</span>
-				</div>
-			{:else if keyError}
-				<p class="text-sm text-destructive" role="alert">{keyError}</p>
-			{/if}
-		</div>
+		<Button size="sm" needs="devices:manage" data-testid="key-new" onclick={() => make('key')}
+			>New key</Button
+		>
 	</SettingRow>
 </SettingsGroup>
 
 <SettingsGroup id="devices-all" title="Connected devices and keys">
 	{#snippet description()}
-		Each device paired with a link of its own, and each key. Revoking signs a device out at its next
-		request and ends its push notifications; a revoked key stops working at once.
+		Each device paired with a link of its own, and each key, with what it may do. Revoking signs a
+		device out at its next request and ends its push notifications; a revoked key stops working at
+		once. A key past its end is kept for a week, to be renewed or revoked.
 	{/snippet}
 	{#if devices?.tokens.length}
 		{#each devices.tokens as t (t.id)}
-			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5" data-testid="device">
-				<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-					<div class="flex items-center gap-2 text-sm">
-						{#if editId === t.id}
-							<form
-								class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
-								onsubmit={(e) => {
-									e.preventDefault();
-									saveLabel();
-								}}
-							>
-								<Input
-									bind:ref={editRef}
-									bind:value={editLabel}
-									class="h-7 max-w-56"
-									aria-label="Name of {t.label}"
-									maxlength={60}
-									disabled={saving}
-									onkeydown={(e) => {
-										if (e.key === 'Escape') editId = null;
-									}}
-								/>
-								<Button
-									type="submit"
-									size="xs"
-									disabled={saving || !editLabel.trim()}
-									needs="devices:manage">Save</Button
-								>
-								<Button type="button" variant="ghost" size="xs" onclick={() => (editId = null)}
-									>Cancel</Button
-								>
-							</form>
-						{:else}
-							<span class="truncate font-medium">{t.label}</span>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label="Rename {t.label}"
-								title={above(t) ?? 'Rename'}
-								disabled={above(t) !== undefined}
-								needs="devices:manage"
-								onclick={() => edit(t)}><PencilIcon /></Button
-							>
-						{/if}
-						{#if t.current}<Badge variant="secondary">this device</Badge>{/if}
-						{#if t.kind === 'key'}<Badge variant="outline" data-testid="device-kind">key</Badge
-							>{/if}
-						<Badge
-							variant={t.preset === 'owner' ? 'outline' : 'secondary'}
-							title={t.preset ? undefined : t.codes.join(', ')}
-							data-testid="device-grant">{grantLabel(t).toLowerCase()}</Badge
-						>
-						{#if t.kind === 'device' && t.expires_at}<Badge variant="outline">link not opened</Badge
-							>{/if}
-					</div>
-					<div class="text-xs text-muted-foreground">
-						{holder(t)} · added {fmtStamp(t.created_at)} ·
-						{#if t.kind === 'device' && t.expires_at}
-							expires in {fmtDuration(t.expires_at - live.now)}
-						{:else if t.last_seen_at}
-							seen {fmtDuration(live.now - t.last_seen_at)} ago
-						{:else}
-							never seen
-						{/if}
-						{#if t.kind === 'key' && t.expires_at}
-							· expires in {fmtDuration(t.expires_at - live.now)}
-						{/if}
-						{#if pushOn(t)}· push on{/if}
-					</div>
-				</div>
-				<Button
-					variant="outline"
-					size="xs"
-					disabled={busy || above(t) !== undefined}
-					title={above(t)}
-					needs="devices:manage"
-					onclick={() => (revoking = t)}>Revoke</Button
-				>
-			</div>
+			<TokenRow
+				token={t}
+				{onlooker}
+				pushOn={pushOn(t)}
+				{busy}
+				onchanged={load}
+				onaction={(action) => {
+					if (action === 'list') listing = t;
+					else if (action === 'grant') granting = t;
+					else if (action === 'renew') renewing = t;
+					else revoking = t;
+				}}
+			/>
 		{/each}
 	{:else if devices}
 		<p class="py-3 text-sm text-muted-foreground">
@@ -557,6 +333,11 @@
 	{/if}
 </SettingsGroup>
 
+<NewTokenDialog bind:open={making} kind={newKind} onmade={load} />
+<GrantListDialog token={listing} onclose={() => (listing = null)} />
+<GrantDialog token={granting} onclose={() => (granting = null)} onsaved={load} />
+<RenewDialog token={renewing} onclose={() => (renewing = null)} onsaved={load} />
+
 <Dialog.Root
 	open={revoking !== null}
 	onOpenChange={(open) => {
@@ -573,6 +354,8 @@
 					This signs this device out: its token stops working and its push notifications end. To
 					come back, pair it again from another device or with
 					<code class="font-mono">ccdash url --hub --qr</code>.
+				{:else if revoking?.ended}
+					The key has ended already: revoked, it is off the list and cannot be renewed any more.
 				{:else if revoking?.kind === 'key'}
 					The key stops working at once: whatever uses it is refused at its next request.
 				{:else}

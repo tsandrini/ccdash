@@ -48,3 +48,23 @@ export function offFor(why: string | undefined, name?: string | null): Off | Rec
 	if (why === undefined) return {};
 	return { disabled: true, title: why, 'data-denied': '', ...(name ? { 'aria-label': name } : {}) };
 }
+
+/** What switches a control off for what it acts on, with why as its tooltip. */
+export type Unfit = { disabled: true; title: string; 'data-off': '' };
+
+/**
+ * The attributes of a control that is off for what it acts on, whatever
+ * the token holds: a key that has ended is not renamed. As {@link offFor},
+ * under a mark of its own (`data-off`, hoverable the same way), so that
+ * `data-denied` stays what a missing permission switched off: the sweep
+ * counts those (`scripts/viewports.mjs`).
+ *
+ * @param why - The reason; undefined for a control that is on.
+ * @returns Nothing to spread for a control that is on.
+ *
+ * @example
+ * <Button needs="devices:manage" {...offBecause(ended ? 'It has ended: renew it first' : undefined)}>
+ */
+export function offBecause(why: string | undefined): Unfit | Record<string, never> {
+	return why === undefined ? {} : { disabled: true, title: why, 'data-off': '' };
+}

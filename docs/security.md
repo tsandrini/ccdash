@@ -41,14 +41,17 @@ still on the bootstrap token.
 sudo -u ccdash ccdash url --hub --config /etc/ccdash/hub.toml --qr
 ```
 
-or "Connect a phone" in Settings on a paired browser. Every link carries a
-token minted for that one device: good for an hour until the link is
-opened, then for as long as the device keeps it.
+or Settings › Devices › New link on a paired browser: a name for the
+device and what it may do (everything, unless picked otherwise; section
+3). Every link carries a token minted for that one device: good for an
+hour until the link is opened, then for as long as the device keeps it.
+The link and its QR code are shown once.
 
-Settings › Devices lists them with their browser and last use; rename one
-with its pencil, or revoke it to sign it out at its next request and end
-its push notifications. A device still on the bootstrap token sees "shared
-token" there and can take one of its own.
+Settings › Devices lists them with their browser and last use, what each
+may do and whether it works; rename one with its pencil, change what it
+may do, or revoke it to sign it out at its next request and end its push
+notifications. A device still on the bootstrap token sees "shared token"
+there and can take one of its own.
 
 ## 3. What a token may do
 
@@ -60,23 +63,44 @@ with it. A token holds a preset or a set of permissions of its own:
 | `owner`     | everything, also what is added later                              |
 | `read-only` | every permission ending in `:read`: it looks, and changes nothing |
 
-The bootstrap token and every paired device are owners. A **key** is for
-a program rather than a browser: Settings › Devices › Make a key gives
-it a name, one of the two presets and a life (a day to a year, or until
-it is revoked), and shows it once; the hub keeps its hash. A set of its
-own is made through the API for now (`POST /api/v1/tokens` with
-`"kind": "key"` and `"codes": […]`); `GET /api/v1/me` tells a token what
-it is and holds.
+The bootstrap token is an owner, and so is a paired device unless its
+link was made with less. A **key** is for a program rather than a
+browser: Settings › Devices › New key gives it a name, what it may do
+(read-only, unless picked otherwise) and a life (a day to a year, or
+until it is revoked), and shows it once; the hub keeps its hash.
 
-What a token holds is changed with `PATCH /api/v1/tokens/{id}` (a
-`"preset"` or `"codes"`, a `"label"`, or both), and a key gets a new life
-with `POST /api/v1/tokens/{id}/renew` (`"expires_in_days"`, 1 to 3650
-counted from now; without it the key lives until it is revoked). A key
-past its expiry can be renewed while the hub still keeps its row, a week;
-a device's token does not expire and takes no renewal. Any token ends
-itself with `DELETE /api/v1/me`, which needs no permission: that is
-Settings › Devices › Sign out. The hub's configured token is not ended
-there (409): it is the one in `http.token_file`.
+**What a token may do is a choice the dialog shows**: "Owner",
+"Read-only" or "A set of its own", with every permission listed under it
+(as a tree or grouped by what it is about, searchable; the marks of the
+table below beside what reaches further). A preset follows the
+catalogue: a permission added to it later is the token's too. A set of
+its own stays as picked. A permission the one who makes the token does
+not hold is shown and cannot be picked, and a preset it does not hold in
+full cannot be chosen: a token hands out only what it holds.
+
+A token's row shows its grant (a click lists it) and whether it works:
+"ends in N days" from a week before a key's end, "ended" for a key past
+its expiry, "link not opened" for a device whose link waits. "Change what
+it may do" opens the same choice, with what would be added and taken
+away counted against what is saved; "Renew" gives a key a new life from
+now. A key past its expiry stays on the list for a week, to be renewed
+(it works again, with the secret it has) or revoked; then the hub drops
+it. Lowering what this device's own token may do cannot be undone from
+that device, and the dialog says so before it saves.
+
+The same through the API: `POST /api/v1/tokens` takes a `"label"`,
+`"kind": "key"` for a key, a `"preset"` or `"codes": […]`, and a key's
+`"expires_in_days"`. `PATCH /api/v1/tokens/{id}` changes what a token
+holds (a `"preset"` or `"codes"`, a `"label"`, or both).
+`POST /api/v1/tokens/{id}/renew` gives a key a new life
+(`"expires_in_days"`, 1 to 3650 counted from now; without it the key
+lives until it is revoked); a device's token does not expire and takes no
+renewal. `GET /api/v1/tokens` lists the devices and keys, a key past its
+expiry with `"ended": true` while its row is kept (a pairing link past
+its hour is not listed), and `GET /api/v1/me` tells a token what it is
+and holds. Any token ends itself with `DELETE /api/v1/me`, which needs no
+permission: that is Settings › Devices › Sign out. The hub's configured
+token is not ended there (409): it is the one in `http.token_file`.
 
 | Permission          | Lets a token                                                                                    | Mark |
 | ------------------- | ----------------------------------------------------------------------------------------------- | ---- |

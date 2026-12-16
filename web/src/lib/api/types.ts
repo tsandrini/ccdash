@@ -2631,6 +2631,12 @@ codes: Array<Permission>,
  */
 current: boolean, 
 /**
+ * A key past its expiry when it was listed: it works again once it
+ * is renewed, while its row is kept. Only [`list`] says so; a token
+ * in any other answer works.
+ */
+ended: boolean, 
+/**
  * The device shows private projects (its own setting).
  */
 show_private: boolean, 

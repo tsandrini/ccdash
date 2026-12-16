@@ -5,6 +5,7 @@
 	// it cost, what is not in step).
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
+	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchAnalytics,
@@ -60,10 +61,15 @@
 		else error = (e as Error).message;
 	}
 
+	/** Whether the workspace sync is on and this token reads it. */
+	const readsWorkspace = () =>
+		Boolean(live.hub?.features.workspace) && access.can('workspace:read');
+
+	// NOTE: each part is asked for only with its permission: the page is under `sessions:read`
 	async function loadLive() {
 		const [s, w] = await Promise.allSettled([
-			live.anyHost('sync') ? fetchSync() : null,
-			live.hub?.features.workspace ? fetchWorkspace() : null
+			live.anyHost('sync') && access.can('sync:read') ? fetchSync() : null,
+			readsWorkspace() ? fetchWorkspace() : null
 		]);
 		if (s.status === 'fulfilled') sync = s.value;
 		else failed(s.reason);
@@ -75,8 +81,8 @@
 		const params = rangeState.params();
 		const tz = -new Date().getTimezoneOffset();
 		const [a, st] = await Promise.allSettled([
-			fetchAnalytics({ ...params, tz, host: h }),
-			live.hub?.features.workspace ? fetchWorkspaceStats(params) : null
+			access.can('analytics:read') ? fetchAnalytics({ ...params, tz, host: h }) : null,
+			readsWorkspace() ? fetchWorkspaceStats(params) : null
 		]);
 		if (h !== host) return;
 		if (a.status === 'fulfilled') analytics = a.value;
@@ -96,6 +102,8 @@
 		if (!live.ready) return;
 		const h = host;
 		const range = rangeState.current;
+		// NOTE: asked again once what this token may read changes
+		void access.me;
 		untrack(() => loadRange(h));
 		if (!reachesNow(range, rangeState.now())) return;
 		const timer = setInterval(() => loadRange(h), 300_000);
@@ -242,7 +250,11 @@
 				class="text-xs text-muted-foreground hover:underline">all of Analytics</a
 			>
 		</div>
-		{#if !analytics}
+		{#if !access.can('analytics:read')}
+			<p class="text-sm text-muted-foreground" role="status">
+				{access.who} may not read the usage: missing <code>analytics:read</code>.
+			</p>
+		{:else if !analytics}
 			<p class="text-sm text-muted-foreground">Loading…</p>
 		{:else if !use}
 			<p class="text-sm text-muted-foreground">No session ran here in the range.</p>
@@ -305,7 +317,11 @@
 				<h2 class="text-base font-semibold">Claude state</h2>
 				<a href="/state" class="text-xs text-muted-foreground hover:underline">the State page</a>
 			</div>
-			{#if !sync}
+			{#if !access.can('sync:read')}
+				<p class="text-sm text-muted-foreground" role="status">
+					{access.who} may not read Claude's state: missing <code>sync:read</code>.
+				</p>
+			{:else if !sync}
 				<p class="text-sm text-muted-foreground">Loading…</p>
 			{:else if !syncHost?.status}
 				<p class="text-sm text-muted-foreground">This machine does not sync Claude's state.</p>
@@ -332,7 +348,11 @@
 					>every machine</a
 				>
 			</div>
-			{#if !ws}
+			{#if !access.can('workspace:read')}
+				<p class="text-sm text-muted-foreground" role="status">
+					{access.who} may not read the workspace sync: missing <code>workspace:read</code>.
+				</p>
+			{:else if !ws}
 				<p class="text-sm text-muted-foreground">The workspace sync is off, or still loading.</p>
 			{:else if !wsHost?.status}
 				<p class="text-sm text-muted-foreground">This machine does not sync the workspace.</p>

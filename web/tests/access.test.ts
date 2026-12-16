@@ -2,7 +2,7 @@
 // said, then what its codes hold; and what switches a control off.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { offFor, whoIs, whyNot } from '../src/lib/access.ts';
+import { offBecause, offFor, whoIs, whyNot } from '../src/lib/access.ts';
 import type { Me } from '../src/lib/api/types.ts';
 
 const key: Me = {
@@ -41,4 +41,12 @@ test('a control that is off is disabled, with why as its tooltip', () => {
 	// an icon named by its title alone keeps that name
 	assert.equal(offFor(why, 'Rename')['aria-label'], 'Rename');
 	assert.equal('aria-label' in offFor(why, null), false);
+});
+
+test('a control off for what it acts on is no missing permission', () => {
+	assert.deepEqual(offBecause(undefined), {});
+	const off = offBecause('It has ended: renew it first');
+	assert.deepEqual(off, { disabled: true, title: 'It has ended: renew it first', 'data-off': '' });
+	// the sweep counts `data-denied`: a token that holds everything has none
+	assert.equal('data-denied' in off, false);
 });

@@ -41,8 +41,8 @@ cd web && npm ci
 npm run dev                   # Vite on :5180; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
 just panel-live               # the same on this checkout's rig, signed in with its token
 just panel-live <hub>         # or against a hub in use, signed in with a key: "On real data" below
-just web                      # svelte-check, prettier, eslint, npm test (web/tests: Node's own runner,
-                              # for helpers that import nothing)
+just web                      # svelte-check, prettier, eslint, npm test (Node's own runner, for helpers
+                              # that import nothing: web/tests, and *.test.ts beside the code in src/lib)
 npm run build                 # → web/build, what a `cargo run` hub serves
 ```
 
@@ -98,6 +98,30 @@ What is decided once and then the same everywhere:
   no request is made that the hub would refuse, and an area names its
   read permission in `lib/nav.ts`: the shell says in one line that it is
   missing. A handler reached by a key as well checks `access.can` itself.
+  A control that is off for what it acts on, whatever the token holds (a
+  key that has ended is not renamed), says so the same way under a mark
+  of its own: `{...offBecause(why)}` (`lib/access.ts`). `data-denied`
+  stays what a missing permission switched off, which
+  `just rig shot --as` counts.
+- **What a token may do is picked with `GrantField`**
+  (`components/permissions/`): the choice between a preset and a set of
+  its own, and under it the `PermissionsPicker` (a tree and cards per
+  resource over one selection, a search, the `+N −M` marks against what
+  is saved, "more" and "care" beside what reaches further). It is fed
+  from the hub's catalogue (`lib/permissions.ts`) and shows what the
+  caller does not hold itself as closed, with the hub's reason. The
+  request says `grantBody(grant)`: the preset's name or the codes, never
+  a guess between the two. `PermissionList` is the same to read. Their
+  logic is plain TypeScript with its tests beside it
+  (`lib/permissions/`).
+- **A dialog with a form or a list in it is a `SheetDialog`**
+  (`components/app/`): centred on a wide screen, the whole screen on a
+  phone, where its heading and its buttons stay and what is between them
+  scrolls. What has to be read before the buttons (a warning, an error)
+  goes in its `notice`; what is shown once (`stays`) closes by its own
+  button alone; one with a search in it is `tall`, so that it does not
+  jump while the list narrows. A question with two buttons stays a plain
+  `Dialog`.
 - **A setting has one home** ([configuration](configuration.md)): what
   runs where is a key in a daemon's file; anything else is a **shared
   setting** unless it makes no sense on another device (then it is in
@@ -184,8 +208,9 @@ links of reports and attachments.
   a read-only key made on the rig shows the panel as such a key sees it.
 
 - **With a key** the panel comes up signed in, with no dialog. Make one
-  in the real panel (Settings › Devices › Make a key; read-only is enough
-  to look at a change), keep it in a file only you read, and give it as
+  in the real panel (Settings › Devices › New key; read-only, its
+  default, is enough to look at a change), keep it in a file only you
+  read, and give it as
   `CCDASH_KEY`:
 
   ```sh
@@ -204,9 +229,13 @@ links of reports and attachments.
   sent to the browser, whose storage stays empty. Whoever else has an
   account on this machine reaches the dev server on loopback too, and so
   acts with the key: on a shared machine give it a read-only one.
-  The one request that would end the key (`DELETE /api/v1/me`) is never
-  signed: the dev server answers it itself (409), since the key is ended
-  in the hub's own panel, Settings › Devices.
+  The requests that would end the key are never signed:
+  `DELETE /api/v1/me`, and `DELETE /api/v1/tokens/{id}` on the key's own
+  row (the dev server asks the hub at its start which token its key is).
+  It answers them itself (409), since the key is ended in the hub's own
+  panel, Settings › Devices, where the row's Revoke is off for the same
+  reason. Until the hub has said which row the key's is, it revokes none
+  (502).
 - **From another device** (`just panel-live <hub> -- --host` listens on
   every address; reach it by the machine's IP address, the dev server's
   port open in its firewall) nothing is added: that browser signs in with

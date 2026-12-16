@@ -64,7 +64,7 @@ export const SETTINGS_INDEX: Found[] = [
 	{
 		id: 'devices.pair',
 		label: 'Connect a device',
-		help: 'A link and a QR code that pair a phone or another browser',
+		help: 'A link and a QR code that pair a phone or another browser, with what it may do',
 		section: 'devices',
 		where: 'device',
 		href: at('devices', 'devices.pair')
@@ -72,7 +72,7 @@ export const SETTINGS_INDEX: Found[] = [
 	{
 		id: 'devices.key',
 		label: 'Make a key',
-		help: 'A token for a program, shown once: read-only or everything, with an expiry',
+		help: 'A token for a program, shown once: with what it may do and an expiry',
 		section: 'devices',
 		where: 'shared',
 		href: at('devices', 'devices.key')

@@ -57,10 +57,11 @@ import type {
 	Token,
 	TokenChange,
 	NewToken,
-	Preset,
+	Renew,
 	Written,
 	Skill
 } from './types';
+import type { GrantBody } from '../permissions/grant';
 
 export type { Unauthorized } from './client';
 export * from './types';
@@ -369,22 +370,65 @@ export const fetchTokens = () => getJson<Devices>('tokens');
 
 /** A fresh device token: the link to open (shown this once) and its QR code. */
 export type Pairing = { token: Token; url: string; svg: string };
-export const mintToken = (label: string) => postJson<Pairing>('tokens', { label });
+
+/**
+ * Makes a token for one more device, to be paired by its link.
+ *
+ * @param label - The device's name.
+ * @param grant - What it may do (`grantBody`); an owner's when left out.
+ * @returns The token with its link and QR code. Refused (403) for a
+ *   grant with what this token lacks itself.
+ */
+export const mintToken = (label: string, grant?: GrantBody) =>
+	postJson<Pairing>('tokens', { label, ...grant } satisfies NewToken);
 
 /** A fresh key: its secret, shown this once. */
 export type MintedKey = { token: Token; secret: string };
 
-/** Makes a key for a program; `days` of 0 is one that lives until it is revoked. */
-export const mintKey = (label: string, preset: Preset, days: number) =>
+/**
+ * Makes a key for a program.
+ *
+ * @param label - What uses it.
+ * @param grant - What it may do (`grantBody`).
+ * @param days - Its life; 0 is a key that lives until it is revoked.
+ * @returns The key with its secret. Refused (403) for a grant with what
+ *   this token lacks itself.
+ */
+export const mintKey = (label: string, grant: GrantBody, days: number) =>
 	postJson<MintedKey>('tokens', {
 		label,
 		kind: 'key',
-		preset,
+		...grant,
 		...(days > 0 ? { expires_in_days: days } : {})
 	} satisfies NewToken);
 
 export const relabelToken = (id: number, label: string) =>
 	patchJson<{ token: Token }>(`tokens/${id}`, { label } satisfies TokenChange);
+
+/**
+ * Changes what a token may do; a stream it holds open ends.
+ *
+ * @param id - The token.
+ * @param grant - What it holds from now on (`grantBody`).
+ * @returns The token as it is now. Refused (403) for a grant with what
+ *   this token lacks itself, and for a token that holds more than it.
+ */
+export const regrantToken = (id: number, grant: GrantBody) =>
+	patchJson<{ token: Token }>(`tokens/${id}`, grant satisfies TokenChange);
+
+/**
+ * Gives a key a new life, counted from now; also one past its expiry
+ * while the hub keeps it.
+ *
+ * @param id - The key; a device's token is refused (422).
+ * @param days - Its life; 0 is until it is revoked.
+ * @returns The key as it is now.
+ */
+export const renewToken = (id: number, days: number) =>
+	postJson<{ token: Token }>(
+		`tokens/${id}/renew`,
+		(days > 0 ? { expires_in_days: days } : {}) satisfies Renew
+	);
 
 /** Revokes the token and drops the device's push subscriptions. Refused
  * (403) for a token that holds more than this one. */

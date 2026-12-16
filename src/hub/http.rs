@@ -2172,8 +2172,10 @@ async fn me(Extension(caller): Extension<Caller>) -> Json<Me> {
     })
 }
 
-/// The devices and keys with a token, the caller's flagged `current`;
-/// `bootstrap` when the caller is on the configured token instead.
+/// The devices and keys with a token, the caller's flagged `current`, a
+/// key past its expiry flagged `ended` for as long as its row is kept (it
+/// is renewed or revoked from this list); `bootstrap` when the caller is
+/// on the configured token instead.
 async fn devices(
     State(app): State<App>,
     Extension(who): Extension<Auth>,
@@ -4911,17 +4913,43 @@ mod permission_tests {
 
         // an expired key is renewed, and not otherwise changed; a revoked one is gone
         let (expired_id, expired) = key_of(addr, "Ran out", json!({ "preset": "read-only" })).await;
-        store
-            .exec(move |conn| tokens::renew(conn, expired_id, Some(now_ms() - 1)))
-            .await
-            .unwrap()
-            .unwrap();
+        let expire = || async {
+            store
+                .exec(move |conn| tokens::renew(conn, expired_id, Some(now_ms() - 1)))
+                .await
+                .unwrap()
+                .unwrap();
+        };
+        // what the list says of a token: none when it is not listed
+        let ended = |id: i64| async move {
+            let (status, list) = tokens_call(addr, Method::GET, "", "boot", None).await;
+            assert_eq!(status, 200);
+            let tokens = list["tokens"].as_array().unwrap();
+            let token = tokens.iter().find(|t| t["id"] == id)?;
+            Some(token["ended"].as_bool().unwrap())
+        };
+        assert_eq!(ended(expired_id).await, Some(false));
+        expire().await;
         let get_me = |bearer: String| async move {
             call(addr, &Method::GET, "/api/v1/me", Some(&bearer), None)
                 .await
                 .0
         };
         assert_eq!(get_me(expired.clone()).await, 401);
+        // the list keeps it, marked as ended; a link past its hour is not listed
+        assert_eq!(ended(expired_id).await, Some(true));
+        assert_eq!(ended(owner_id).await, Some(false));
+        let dead = store
+            .exec(|conn| {
+                let made = now_ms() - tokens::PAIRING_MS - 1;
+                tokens::mint(conn, "Never opened", &Grant::OWNER, made)
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(ended(dead.id).await, None);
+        assert_eq!(ended(phone).await, Some(false));
         let (status, _) = tokens_call(
             addr,
             Method::PATCH,
@@ -4931,11 +4959,16 @@ mod permission_tests {
         )
         .await;
         assert_eq!(status, 404);
-        let (status, _) = renew(expired_id, json!({ "expires_in_days": 1 })).await;
-        assert_eq!(status, 200);
+        let (status, renewed) = renew(expired_id, json!({ "expires_in_days": 1 })).await;
+        assert_eq!((status, &renewed["token"]["ended"]), (200, &json!(false)));
         assert_eq!(get_me(expired.clone()).await, 200);
+        assert_eq!(ended(expired_id).await, Some(false));
+        // ended once more, it is revoked from the list as any other
+        expire().await;
+        assert_eq!(ended(expired_id).await, Some(true));
         let (status, _) = tokens_call(addr, Method::DELETE, &at(expired_id), "boot", None).await;
         assert_eq!(status, 200);
+        assert_eq!(ended(expired_id).await, None);
         assert_eq!(get_me(expired).await, 401);
         for (method, path, body) in [
             (Method::PATCH, at(expired_id), Some(json!({ "label": "x" }))),
