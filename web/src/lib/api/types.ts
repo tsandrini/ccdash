@@ -813,7 +813,23 @@ features: HostFeatures,
  * Where it keeps its workspaces; kept while it is offline, so its
  * directories stay known.
  */
-place: Place, };
+place: Place, 
+/**
+ * The protocol number its collector named in its last hello; kept
+ * while it is offline. None for a machine last seen by a hub that did
+ * not keep it.
+ */
+protocol: number | null, 
+/**
+ * Why the hub turned its collector away at its last hello; none once
+ * one is welcomed.
+ */
+refused: Refused | null, 
+/**
+ * The keys of its configuration file its collector does not know and
+ * so ignores, as its last hello named them.
+ */
+unknown_keys: Array<string>, };
 
 export type HostTotals = { host: string, sessions: number, working_ms: number, permission_ms: number, 
 /**
@@ -878,7 +894,20 @@ export type HubStatus = { name: string,
 /**
  * When the hub process started.
  */
-started_at: number, machine: MachineReport | null, features: HubFeatures, };
+started_at: number, machine: MachineReport | null, features: HubFeatures, 
+/**
+ * The protocol number the hub speaks with the collectors.
+ */
+protocol: number, 
+/**
+ * The lowest protocol number of a collector it serves.
+ */
+min_collector: number, 
+/**
+ * The keys of its configuration file the hub does not know and so
+ * ignores.
+ */
+unknown_keys: Array<string>, };
 
 /**
  * A gitignored file or directory that travels anyway.
@@ -1798,6 +1827,25 @@ updated_at: number,
  * Weekly limits of one model or surface, such as Fable's, from `/usage`.
  */
 scoped: Array<ScopedLimit>, };
+
+/**
+ * A collector the hub turned away at its hello: one whose protocol is
+ * below what the hub serves, or one that calls itself by another name
+ * than its token's.
+ */
+export type Refused = { 
+/**
+ * When it was last turned away.
+ */
+at: number, 
+/**
+ * The protocol number it named.
+ */
+protocol: number, 
+/**
+ * What the hub told it.
+ */
+reason: string, };
 
 /**
  * A worktree that was removed on one machine while others held a copy

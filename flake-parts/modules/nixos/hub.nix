@@ -32,7 +32,16 @@ let
 
   cfg = config.services.ccdash-hub;
   toml = pkgs.formats.toml { };
-  configFile = toml.generate "ccdash-hub.toml" cfg.settings;
+  settingsFile = toml.generate "ccdash-hub.toml" cfg.settings;
+  # NOTE: `runCommandLocal`: a check of one small file is never worth a remote builder
+  configFile =
+    if cfg.checkConfig then
+      pkgs.runCommandLocal "ccdash-hub.toml" { } ''
+        ${exe} config check hub ${settingsFile}
+        cp ${settingsFile} $out
+      ''
+    else
+      settingsFile;
   exe = getExe cfg.package;
   stateDir = "/var/lib/ccdash-hub";
   webDir = "/etc/ccdash/web";
@@ -172,6 +181,21 @@ in
       description = ''
         Hub configuration beyond the options here, written to the TOML the
         daemon reads. Unset keys keep their built-in defaults.
+      '';
+    };
+
+    checkConfig = mkOption {
+      type = types.bool;
+      default = pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+      defaultText = literalExpression "pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform";
+      description = ''
+        Whether to run `ccdash config check hub` on the generated
+        configuration when the system is built. A key the hub does not know
+        (a typo, a key in the wrong table, one of another version of ccdash)
+        then fails the build; without the check it is a warning in the log
+        of the running hub and on the panel's Machines page. The check runs
+        {option}`package`, so the machine that builds has to be able to run
+        it.
       '';
     };
 

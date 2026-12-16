@@ -1,12 +1,24 @@
 //! Messages between a collector and the hub over the `/collect` WebSocket:
 //! JSON text frames, one message each. The collector opens with `Hello`,
-//! the hub answers with `Welcome`; either side closes on a version it does
-//! not speak.
+//! the hub answers with `Welcome`.
+//!
+//! The two sides need not be the same build. Each names its number
+//! ([`VERSION`]); the hub serves a collector from [`MIN_COLLECTOR`] on, a
+//! collector works with a hub from [`MIN_HUB`] on. What one side does not
+//! understand of the other it skips ([`decode`]): an unknown field is
+//! ignored, a message of an unknown type or shape is logged once and left
+//! out, and a request among them is answered as not supported
+//! (`ToHub::Unsupported`, an `Err` for a `Call`). The messages of earlier
+//! numbers are kept in `protocol/fixtures`, and the tests read them with
+//! this build's types.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Mutex, PoisonError},
+};
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 
 #[cfg(test)]
 use crate::state::Window;
@@ -25,6 +37,15 @@ use crate::{
     worktrees::{Worktree, WorktreeAsk, changes::Changes},
 };
 
+/// The number of the protocol this build speaks. Raised with every change
+/// to what crosses the link, which by itself moves no machine: the other
+/// side skips what it does not know. A change an older peer cannot live
+/// with raises [`MIN_COLLECTOR`] or [`MIN_HUB`] as well.
+///
+/// 29: hub and collector of different numbers work together (the two
+/// minimums; `Unsupported` up, a `Call` the hub does not know answered
+/// with an `Err`), and the keys of its configuration file a collector does
+/// not know (`Hello.unknown_keys`).
 /// 24: shells on the machines (`Terminal` down; `Terminals` and
 /// `TerminalAnswer` up; the bytes on a socket of their own, see
 /// `crate::terminal`).
@@ -72,7 +93,170 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
+
+/// The lowest number of a collector the hub serves; one below it is turned
+/// away at its hello, and its machine shows as outdated. Raising it is a
+/// roll-out of every machine below the new value.
+///
+/// 29: a collector before it takes no welcome but one of its own number,
+/// and drops the link at a message it does not know.
+pub const MIN_COLLECTOR: u32 = 29;
+
+/// The lowest number of a hub a collector works with. Raising it means
+/// the hub is rolled out before any collector.
+///
+/// 29: a hub before it refuses every collector but one of its own number.
+pub const MIN_HUB: u32 = 29;
+
+/// Why a hub of number `hub`, serving collectors from `min` on, turns a
+/// collector of number `theirs` away; none when it serves it. A collector
+/// ahead of the hub is served: whether the hub is new enough is for the
+/// collector to say ([`hub_refused`]).
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(collector_refused(30, 29, 29), None);
+/// assert!(collector_refused(30, 29, 28).is_some());
+/// ```
+// NOTE: "the hub speaks protocol N" is what the Windows tray reads its release's number from
+pub fn collector_refused(hub: u32, min: u32, theirs: u32) -> Option<String> {
+    (theirs < min).then(|| {
+        format!(
+            "the hub speaks protocol {hub} and serves collectors from protocol {min} on, \
+            not {theirs}: update ccdash on this machine"
+        )
+    })
+}
+
+/// Why a collector that works with hubs from `min` on leaves a hub of
+/// number `theirs`; none when it stays.
+pub fn hub_refused(min: u32, theirs: u32) -> Option<String> {
+    (theirs < min).then(|| {
+        format!(
+            "the hub speaks protocol {theirs}, this collector works with {min} and later: \
+            update the hub"
+        )
+    })
+}
+
+/// A frame of the link as its receiver takes it.
+#[derive(Debug)]
+pub enum Frame<T> {
+    /// A message this build understands.
+    Known(T),
+    /// One it does not: left out, never a reason to end the link.
+    Unknown(Unknown),
+}
+
+/// A frame this build does not understand: a newer peer's message type, a
+/// known one in a shape or with a value this build has no name for, or no
+/// message at all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unknown {
+    /// The frame's `type`; `?` when it names none.
+    pub kind: String,
+    /// The frame's short top-level values (numbers, booleans, strings up
+    /// to [`ECHO_MAX`] bytes): what names a request, so whoever waits for
+    /// its answer can be told.
+    pub echo: Map<String, Value>,
+    /// What the decoder said.
+    pub why: String,
+}
+
+/// The longest string of a frame that [`Unknown::echo`] keeps.
+pub const ECHO_MAX: usize = 256;
+
+/// Reads one text frame as a `T` (`ToHub` on the hub, `ToCollector` on a
+/// collector). Unknown fields are ignored at every depth; whatever else
+/// does not read comes back as [`Frame::Unknown`] instead of an error.
+pub fn decode<T: DeserializeOwned>(text: &str) -> Frame<T> {
+    if let Ok(msg) = serde_json::from_str(text) {
+        return Frame::Known(msg);
+    }
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(e) => {
+            return Frame::Unknown(Unknown {
+                kind: "?".into(),
+                echo: Map::new(),
+                why: format!("not JSON: {e}"),
+            });
+        }
+    };
+    // NOTE: read again from the value: its complaint names no position, so it is the same
+    // for every frame of the kind and is logged once
+    let why = match T::deserialize(&value) {
+        Ok(msg) => return Frame::Known(msg),
+        // NOTE: without serde's list of every name it does know
+        Err(e) => {
+            let said = e.to_string();
+            said.split(", expected one of")
+                .next()
+                .unwrap_or(&said)
+                .to_owned()
+        }
+    };
+    let kind = value["type"].as_str().unwrap_or("?").to_owned();
+    let echo = echo_of(&value);
+    Frame::Unknown(Unknown { kind, echo, why })
+}
+
+/// What [`Unknown::echo`] keeps of the frame `value`: its top-level
+/// numbers, booleans and strings up to [`ECHO_MAX`] bytes, without its
+/// `type`. Empty for what is no object.
+fn echo_of(value: &Value) -> Map<String, Value> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| match value {
+            Value::Bool(_) | Value::Number(_) => true,
+            Value::String(text) => key.as_str() != "type" && text.len() <= ECHO_MAX,
+            _ => false,
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// Whether `what` comes up for the first time since this process started:
+/// a peer's message this build does not understand is logged once per
+/// peer and type, not once per message.
+pub fn first_time(what: &str) -> bool {
+    /// More kinds than any honest peer has; past it nothing new is logged.
+    const MOST: usize = 512;
+    static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.len() < MOST && seen.insert(what.to_owned())
+}
+
+/// What whoever asked is told when the other end does not know a request
+/// or a call: `by` is that end ("the hub", "the collector on navi") with
+/// its protocol number `theirs`, `asker` the number of the end that asked.
+/// The older of the two is the one to update; it is the other end unless
+/// that one is ahead and has dropped what was asked.
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(
+///     not_supported("the hub", 29, 30),
+///     "not supported by this version of the hub (protocol 29, asked with protocol 30): \
+///     update ccdash there"
+/// );
+/// ```
+pub fn not_supported(by: &str, theirs: u32, asker: u32) -> String {
+    let fix = if theirs < asker {
+        "update ccdash there"
+    } else {
+        "it no longer knows this, so the side that asked is the one to update"
+    };
+    format!(
+        "not supported by this version of {by} (protocol {theirs}, asked with protocol {asker}): \
+        {fix}"
+    )
+}
 
 /// Collector → hub.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +275,10 @@ pub enum ToHub {
         /// relative entries are directories under these.
         #[serde(default)]
         place: Place,
+        /// The keys of its configuration file this collector does not
+        /// know, and so ignores (`http.lisen`): shown on its machine's page.
+        #[serde(default)]
+        unknown_keys: Vec<String>,
     },
     /// A hook or statusline payload, as `ccdash emit` sent it.
     Envelope {
@@ -301,6 +489,14 @@ pub enum ToHub {
         ask: String,
         #[serde(default)]
         error: Option<String>,
+    },
+    /// The hub sent a message this collector does not understand (a newer
+    /// hub's): its `type` and its short top-level values
+    /// ([`Unknown::echo`]). The hub tells whoever waits for an answer.
+    Unsupported {
+        kind: String,
+        #[serde(default)]
+        echo: Map<String, Value>,
     },
 }
 
@@ -673,6 +869,11 @@ pub enum ToCollector {
 }
 
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
+mod recorded;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -691,6 +892,7 @@ mod tests {
                 home: Some("/home/me".into()),
                 root: None,
             },
+            unknown_keys: Vec::new(),
         };
         let text = serde_json::to_string(&hello).unwrap();
         assert!(text.starts_with(r#"{"type":"hello""#), "{text}");

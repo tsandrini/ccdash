@@ -192,10 +192,19 @@ Workspace or Claude state page, without a terminal no Open button.
 nix flake update ccdash
 ```
 
-Then rebuild the hub and every workstation together. Hub and collectors
-speak a versioned protocol; a collector older or newer than its hub is
-refused (`refused: the hub speaks protocol 17, not 16` in its log) until
-both run the same release.
+Then rebuild the hub and the workstations, in any order and not
+necessarily together: hub and collectors speak a numbered protocol and
+each takes a range of numbers
+([architecture](architecture.md#5-protocol)), so a newer hub serves the
+collectors that have not been rebuilt yet and a newer collector works
+with the hub as it is. What the older one lacks is simply not there until
+it is rebuilt; the panel's Machines page names the numbers where they
+differ. Only a release that raises a minimum needs them all: a collector
+it leaves behind is then refused (`refused: the hub speaks protocol 30
+and serves collectors from protocol 30 on, not 29` in its log, "outdated"
+in the panel) until it is rebuilt. A hub or a collector from before
+protocol 29 takes its own number only, so the update to 29 is one for
+every machine.
 
 Going back to a release from before devices and keys had permissions:
 revoke the keys and the tokens that hold less than everything first,

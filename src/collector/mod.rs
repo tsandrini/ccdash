@@ -9,7 +9,7 @@ mod api;
 pub mod attachments;
 pub(crate) mod link;
 pub mod purge;
-mod queue;
+pub(crate) mod queue;
 pub mod reports;
 mod skills;
 
@@ -37,8 +37,8 @@ use crate::{
     knowledge::{self, Note, Query},
     machine::{self, MachineReport, PowerAction, Sampler, display_session},
     model::{
-        HostFeatures, HostStatus, Palette, RateLimits, ScopedLimit, Session, Skill, Snapshot,
-        Update,
+        HostFeatures, HostStatus, HubFeatures, HubStatus, Palette, RateLimits, ScopedLimit,
+        Session, Skill, Snapshot, Update,
     },
     niri, otlp, palette, paths, procs,
     projects::{self, ProjectOp},
@@ -368,6 +368,9 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
         );
     }
     let host = cfg.host();
+    for key in &cfg.unknown {
+        warn!("{}", crate::config::unknown_warning::<CollectorConfig>(key));
+    }
     let (hub_tx, hub_rx) = mpsc::unbounded_channel();
     let (local, rx) = Local::spawn();
     let report_now = Arc::new(Notify::new());
@@ -423,6 +426,8 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             terminals: cfg.niri.terminals.clone(),
             features,
             place: place(&cfg),
+            unknown_keys: cfg.unknown.clone(),
+            min_hub: crate::protocol::MIN_HUB,
             queue: queue::Queue::open(paths::outbox_file(), cfg.queue.max_bytes),
             resumed: resumed.clone(),
         },
@@ -820,6 +825,8 @@ struct Actor {
     connected: bool,
     link_since: i64,
     hub_host: String,
+    /// The protocol number of the hub's last welcome.
+    hub_protocol: Option<u32>,
     web_url: String,
     workspaces: Workspaces,
     sessions: HashMap<String, Session>,
@@ -935,6 +942,7 @@ impl Actor {
             connected: false,
             link_since: now_ms(),
             hub_host: String::new(),
+            hub_protocol: None,
             web_url: String::new(),
             workspaces: Workspaces::from_entries(&cache.workspaces),
             sessions: HashMap::new(),
@@ -1849,10 +1857,22 @@ impl Actor {
                 wake: None,
                 features: self.features,
                 place: Place::default(),
+                protocol: Some(crate::protocol::VERSION),
+                refused: None,
+                unknown_keys: self.cfg.unknown.clone(),
             }],
             sessions,
             rate_limits: self.rate_limits.clone(),
-            hub: None,
+            // NOTE: of its hub a collector knows the name and the protocol number only
+            hub: self.hub_protocol.map(|protocol| HubStatus {
+                name: self.hub_host.clone(),
+                started_at: 0,
+                machine: None,
+                features: HubFeatures::default(),
+                protocol,
+                min_collector: 0,
+                unknown_keys: Vec::new(),
+            }),
             drafts: Vec::new(),
         }
     }
@@ -1891,12 +1911,13 @@ impl Actor {
     fn take(&mut self, msg: ToCollector) {
         match msg {
             ToCollector::Welcome {
+                v,
                 host,
                 web_url,
                 workspaces,
-                ..
             } => {
                 self.hub_host = host;
+                self.hub_protocol = Some(v);
                 self.web_url = web_url;
                 self.workspaces = Workspaces::from_entries(&workspaces);
                 // NOTE: notes of a workspace this machine no longer serves leave its cache

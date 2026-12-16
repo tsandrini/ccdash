@@ -85,6 +85,13 @@ What is decided once and then the same everywhere:
   `just types` hands it to the panel
   (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
   draws it. The panel reads it with `shared.get(key)`.
+  So a new knob is a shared setting, kept on the hub and edited in the
+  panel, unless it is a fact of the deployment (an address, a path, a
+  secret's file): that stays a key of the daemon's file and an option of
+  its Nix module. A key the daemon does not know is a warning at its
+  start, and an error of `ccdash config check`, which the modules run at
+  build time ([configuration](configuration.md)); a new key therefore
+  needs no machine but its own to be updated.
 - **Settings are drawn with the kit** (`components/settings/kit/`): a
   `SettingsGroup` of rows, a card whose heading names its subject (a
   short noun phrase: "Vim mode", not "With vim keys") and says where its
@@ -299,6 +306,56 @@ share, so it builds on Windows too:
 | the home directory, ccdash's own | `paths`                                       |
 | comparing directories and cwds   | `workspace::path_key`                         |
 | what only Linux has              | `#[cfg(unix)]`, also on tests that drive `sh` |
+
+### Changing the protocol
+
+What a hub and a collector say to each other is `src/protocol.rs`, and the
+two are of different versions most of the time: a feature of the hub and
+the panel reaches the hub alone, and the workstations follow when they
+are next rebuilt ([architecture](architecture.md#5-protocol)). Three
+numbers hold that together:
+
+- **An additive change raises `protocol::VERSION` and nothing else.**
+  Additive is a new message type, a new call, a new optional field
+  (`#[serde(default)]`): the older side leaves out what it does not know,
+  logs it once and tells the sender, so nothing stops and no machine has
+  to be updated for it. A request the hub newly sends a collector gets
+  its line in `unsupported_answer` (`src/hub/core.rs`), so whoever waits
+  for the answer of a collector that lacks it is told "not supported by
+  this version" at once instead of at the deadline of its wait; a message
+  nothing waits for is named in `UNAWAITED` beside it. A capability the
+  panel should only offer where it exists is a field of `HostFeatures`.
+- **A breaking change raises a minimum too** (`MIN_COLLECTOR`, what the
+  hub still serves; `MIN_HUB`, what a collector still works with), and
+  that is a roll-out of every machine: say so in the hand-over. Breaking
+  is whatever an older peer cannot simply leave out: a field removed,
+  renamed or made required, a changed meaning, and a new variant of an
+  enum inside a message the older side must still act on (the enums are
+  closed, so the whole message is lost on it).
+- A new variant of an enum in a message the older side may miss is
+  additive, as long as losing that message there is harmless.
+
+`just test protocol` proves which of the two a change is. The recorded
+messages of every number (`src/protocol/fixtures/p<N>.to_hub.jsonl`,
+`p<N>.to_collector.jsonl`: the hello, the welcome, and every message,
+call and answer) are read by the current build, with and without a field
+it has never seen in every object; the link is run with the hub's and
+the collector's own code against a recorded peer of the number before and
+a scripted one a number ahead. The current number's files must be what
+this build writes, so a message cannot change without the number, and
+must hold every message type, so a new one cannot go unrecorded. Each
+type a hub sends is then held to that decision: a line in
+`unsupported_answer` or a name in `UNAWAITED`, and the test fails, saying
+which to do, until one of the two is there. After raising the number, add
+what is new to `fresh_to_hub` or `fresh_to_collector`
+(`src/protocol/recorded.rs`) and write the files:
+
+```sh
+CCDASH_UPDATE_FIXTURES=1 cargo test protocol
+```
+
+The files of a number stay until a breaking change leaves them
+unreadable; then they go with the minimum that passed them.
 
 ## 4. The demo
 

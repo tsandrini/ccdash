@@ -638,10 +638,11 @@ struct Checks {
 impl Checks {
     /// The protocol to look for when it is time to look. A refusal not
     /// seen before is looked into at once. A newer build of the protocol
-    /// in use waits while the sessions are `busy`: taking it restarts the
+    /// in use, or of the one of a hub `ahead` that serves this build as
+    /// it is, waits while the sessions are `busy`: taking it restarts the
     /// collector, and the prompts it holds for the panel go with it. A
     /// refused collector holds none, and has nothing to wait for.
-    fn due(&mut self, link: &Link, busy: bool) -> Option<u32> {
+    fn due(&mut self, link: &Link, ahead: Option<u32>, busy: bool) -> Option<u32> {
         let refused = match link {
             Link::Speaks(theirs) => Some(*theirs),
             _ => None,
@@ -660,12 +661,38 @@ impl Checks {
             } else {
                 CHECK_EVERY
             };
-        Some(refused.unwrap_or(protocol::VERSION))
+        Some(refused.or(ahead).unwrap_or(protocol::VERSION))
     }
 
     /// The next look comes within `wait`.
     fn within(&mut self, wait: Duration) {
         self.next = self.next.min(Instant::now() + wait);
+    }
+}
+
+/// The hub's protocol number when the collector is linked to one ahead of
+/// this build: such a hub serves it as it is, and its number's release is
+/// the one to move to once there is one.
+fn hub_ahead(snapshot: &Snapshot) -> Option<u32> {
+    let linked = snapshot.hosts.first().is_some_and(|host| host.connected);
+    snapshot
+        .hub
+        .as_ref()
+        .map(|hub| hub.protocol)
+        .filter(|theirs| linked && *theirs > protocol::VERSION)
+}
+
+/// Looks at the release for `protocol` and, with `or_own` and none there
+/// yet, at this build's own protocol's instead: what was found, and for
+/// which protocol.
+///
+/// # Errors
+///
+/// The releases cannot be read.
+fn look(protocol: u32, or_own: bool) -> Result<(Found, u32)> {
+    match update::check(protocol)? {
+        Found::Nothing if or_own => Ok((update::check(protocol::VERSION)?, protocol::VERSION)),
+        found => Ok((found, protocol)),
     }
 }
 
@@ -680,12 +707,12 @@ enum Looked {
     Refused,
 }
 
-/// Looks at the release for `protocol` and installs its build when it is
-/// another one, on a thread of its own; `asked` says what came of it even
-/// when that is nothing. A failure is in the menu and the log, and a
-/// notification only for who asked: the icon says by itself when the hub
-/// refuses this build.
-fn check_update(shared: &Arc<Shared>, protocol: u32, asked: bool) {
+/// Looks at the release for `protocol` (`or_own` as in [`look`]) and
+/// installs its build when it is another one, on a thread of its own;
+/// `asked` says what came of it even when that is nothing. A failure is
+/// in the menu and the log, and a notification only for who asked: the
+/// icon says by itself when the hub refuses this build.
+fn check_update(shared: &Arc<Shared>, protocol: u32, or_own: bool, asked: bool) {
     if !update::enabled() || shared.updating.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -697,7 +724,7 @@ fn check_update(shared: &Arc<Shared>, protocol: u32, asked: bool) {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
-        let outcome = update::check(protocol).and_then(|found| match found {
+        let outcome = look(protocol, or_own).and_then(|(found, protocol)| match found {
             // NOTE: not the same 16 MB at every look, to fail on them the same way
             Found::Other(manifest) if !asked && *refused() == Some(manifest.sha256.clone()) => {
                 Ok(Looked::Refused)
@@ -779,6 +806,8 @@ fn worker(shared: &Arc<Shared>, commands: &mpsc::Receiver<Cmd>) {
         next: Instant::now() + FIRST_CHECK,
         refused: None,
     };
+    // The hub's protocol while the collector is linked to one ahead of this build.
+    let mut ahead: Option<u32> = None;
     let mut tick = 0u64;
     loop {
         match commands.recv_timeout(TICK) {
@@ -788,11 +817,12 @@ fn worker(shared: &Arc<Shared>, commands: &mpsc::Receiver<Cmd>) {
                 shared.set(|state| (state.collector, state.link) = Default::default());
             }
             Ok(Cmd::Check) => {
-                let protocol = match shared.state().link {
-                    Link::Speaks(theirs) => theirs,
-                    _ => protocol::VERSION,
+                let (protocol, or_own) = match (shared.state().link.clone(), ahead) {
+                    (Link::Speaks(theirs), _) => (theirs, false),
+                    (_, Some(theirs)) => (theirs, true),
+                    _ => (protocol::VERSION, false),
                 };
-                check_update(shared, protocol, true);
+                check_update(shared, protocol, or_own, true);
             }
             Ok(Cmd::Installed(exe)) => match hand_over(shared, &mut supervisor, &exe) {
                 Ok(()) => break,
@@ -826,8 +856,12 @@ fn worker(shared: &Arc<Shared>, commands: &mpsc::Receiver<Cmd>) {
                     Some(_) => link_down(&log_tail()),
                     None => Link::Unknown,
                 };
+                ahead = snapshot.as_ref().and_then(hub_ahead);
                 (link, snapshot.as_ref().map(sessions).unwrap_or_default())
             });
+        if collector != Collector::Running {
+            ahead = None;
+        }
         tick += 1;
         let changed = {
             let mut state = shared.state();
@@ -858,8 +892,10 @@ fn worker(shared: &Arc<Shared>, commands: &mpsc::Receiver<Cmd>) {
             let state = shared.state();
             (state.link.clone(), state.sessions.busy())
         };
-        if let Some(protocol) = checks.due(&link, busy) {
-            check_update(shared, protocol, false);
+        if let Some(protocol) = checks.due(&link, ahead, busy) {
+            // NOTE: only a hub that serves this build leaves its own releases worth a look
+            let or_own = ahead == Some(protocol) && !matches!(link, Link::Speaks(_));
+            check_update(shared, protocol, or_own, false);
         }
     }
     shared.remote.quit();
@@ -942,15 +978,17 @@ fn detach(dir: &Path, config: Option<&Path>, replace: Option<u32>) -> Result<()>
 /// set up.
 pub fn update_now(only_check: bool) -> Result<()> {
     let connected = |s: &Snapshot| s.hosts.first().is_some_and(|host| host.connected);
-    let protocol = match snapshot() {
+    let (protocol, or_own) = match snapshot() {
         Some(s) if !connected(&s) => match link_down(&log_tail()) {
-            Link::Speaks(theirs) => theirs,
-            _ => protocol::VERSION,
+            Link::Speaks(theirs) => (theirs, false),
+            _ => (protocol::VERSION, false),
         },
-        _ => protocol::VERSION,
+        Some(s) => hub_ahead(&s).map_or((protocol::VERSION, false), |theirs| (theirs, true)),
+        None => (protocol::VERSION, false),
     };
     let this = update::this_build();
-    match update::check(protocol)? {
+    let (found, protocol) = look(protocol, or_own)?;
+    match found {
         Found::Current => println!("{this} is the newest build for protocol {protocol}"),
         Found::Nothing => println!("the releases hold no build for protocol {protocol} yet"),
         Found::Other(manifest) if only_check => println!(
@@ -1159,12 +1197,22 @@ mod tests {
 
     #[test]
     fn the_log_names_the_hubs_protocol_when_it_refuses_this_one() {
-        // NOTE: as the hub refuses (hub/collect.rs) and as the collector itself notices
-        // (collector/link.rs)
+        // NOTE: as the hub refuses (`protocol::collector_refused`, and before protocol 29)
+        // and as the collector itself notices (`protocol::hub_refused`, and an unread welcome)
+        let ours = protocol::VERSION;
         for said in [
-            "hub link: refused: the hub speaks protocol 16, not 19",
-            "hub link: the hub speaks protocol 16, this collector 19",
+            format!(
+                "hub link: refused: {}",
+                protocol::collector_refused(16, 16, 15).unwrap()
+            ),
+            format!("hub link: {}", protocol::hub_refused(17, 16).unwrap()),
+            "hub link: refused: the hub speaks protocol 16, not 19".to_owned(),
+            format!(
+                "hub link: the hub speaks protocol 16, and this collector ({ours}) cannot \
+                read its welcome (missing field `host`): update ccdash on the older of the two"
+            ),
         ] {
+            let said = said.as_str();
             assert_eq!(
                 link_down(&log(&[("WARN", said)])),
                 Link::Speaks(16),
@@ -1217,32 +1265,50 @@ mod tests {
             refused: None,
         };
         assert_eq!(
-            checks.due(&Link::Up, false),
+            checks.due(&Link::Up, None, false),
             None,
             "not before the first look is due"
         );
-        assert_eq!(checks.due(&Link::Speaks(20), false), Some(20));
+        assert_eq!(checks.due(&Link::Speaks(20), None, false), Some(20));
         assert_eq!(
-            checks.due(&Link::Speaks(20), false),
+            checks.due(&Link::Speaks(20), None, false),
             None,
             "looked a moment ago"
         );
         assert_eq!(
-            checks.due(&Link::Speaks(21), true),
+            checks.due(&Link::Speaks(21), None, true),
             Some(21),
             "another refusal, and no session's work is a reason to wait"
         );
         assert_eq!(
-            checks.due(&Link::Up, false),
+            checks.due(&Link::Up, None, false),
             Some(protocol::VERSION),
             "content again: the newest build of this protocol"
         );
-        assert_eq!(checks.due(&Link::Down(None), false), None);
+        assert_eq!(checks.due(&Link::Down(None), None, false), None);
         checks.next = Instant::now();
         assert_eq!(
-            checks.due(&Link::Down(None), false),
+            checks.due(&Link::Down(None), None, false),
             Some(protocol::VERSION)
         );
+    }
+
+    #[test]
+    fn a_hub_ahead_that_serves_this_build_is_followed_without_hurry() {
+        let ahead = Some(protocol::VERSION + 1);
+        let mut checks = Checks {
+            next: Instant::now(),
+            refused: None,
+        };
+        assert_eq!(checks.due(&Link::Up, ahead, true), None, "a prompt is held");
+        assert_eq!(checks.due(&Link::Up, ahead, false), ahead);
+        assert_eq!(
+            checks.due(&Link::Up, ahead, false),
+            None,
+            "looked a moment ago"
+        );
+        // NOTE: a refusal goes first: that hub does not serve this build
+        assert_eq!(checks.due(&Link::Speaks(40), ahead, true), Some(40));
     }
 
     #[test]
@@ -1252,12 +1318,15 @@ mod tests {
             refused: None,
         };
         // NOTE: a collector that does not run or answer: its build may have a successor
-        assert_eq!(checks.due(&Link::Unknown, false), Some(protocol::VERSION));
-        checks.next = Instant::now();
-        assert_eq!(checks.due(&Link::Up, true), None, "a prompt is held");
-        assert_eq!(checks.due(&Link::Up, true), None);
         assert_eq!(
-            checks.due(&Link::Up, false),
+            checks.due(&Link::Unknown, None, false),
+            Some(protocol::VERSION)
+        );
+        checks.next = Instant::now();
+        assert_eq!(checks.due(&Link::Up, None, true), None, "a prompt is held");
+        assert_eq!(checks.due(&Link::Up, None, true), None);
+        assert_eq!(
+            checks.due(&Link::Up, None, false),
             Some(protocol::VERSION),
             "as soon as nothing is"
         );

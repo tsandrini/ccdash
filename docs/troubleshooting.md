@@ -18,12 +18,14 @@ what the hub knows of this machine.
 
 Read the collector's log; the first line about the hub says why.
 
-| The collector says                                                   | Because                                                                                                             |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `connecting: HTTP error: 401 Unauthorized`                           | the token is not one the hub lists: another secret, the wrong file, or the hub not rebuilt since                    |
-| `refused: this token is desk's, but the machine calls itself laptop` | the host name differs from its key in the hub's `collectors`: rename the key or set the collector's `settings.host` |
-| `refused: the hub speaks protocol 17, not 16`                        | the hub and this collector are different releases: update both ([installation](installation.md#8-updating))         |
-| `connecting: … Connection refused`                                   | the hub is down, or `hub.url` points elsewhere (`/collect` on the hub's address, `wss://` behind nginx)             |
+| The collector says                                                                                                     | Because                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connecting: HTTP error: 401 Unauthorized`                                                                             | the token is not one the hub lists: another secret, the wrong file, or the hub not rebuilt since                                                                    |
+| `refused: this token is desk's, but the machine calls itself laptop`                                                   | the host name differs from its key in the hub's `collectors`: rename the key or set the collector's `settings.host`                                                 |
+| `refused: the hub speaks protocol 30 and serves collectors from protocol 30 on, not 29: update ccdash on this machine` | this collector is older than the hub still serves: update it ([installation](installation.md#8-updating)); the panel's Machines page shows it as outdated meanwhile |
+| `the hub speaks protocol 28, this collector works with 29 and later: update the hub`                                   | the other way round: the hub is older than this collector still works with                                                                                          |
+| `refused: the hub speaks protocol 28, not 29`                                                                          | a hub from before protocol 29, which takes its own number only: update the hub                                                                                      |
+| `connecting: … Connection refused`                                                                                     | the hub is down, or `hub.url` points elsewhere (`/collect` on the hub's address, `wss://` behind nginx)                                                             |
 
 Nothing in the log at all: `systemctl --user status ccdash`. The collector
 starts with `graphical-session.target`; a machine without a graphical
@@ -32,6 +34,21 @@ lingering ([installation](installation.md#3-one-machine)).
 
 While the hub is unreachable the collector queues what happens and sends
 it once the link is back; nothing is lost.
+
+A hub and a collector of different versions work together as long as
+neither is older than the other still takes
+([the protocol](architecture.md#5-protocol)); the Machines page then names
+both numbers ("collector 29, hub 30"), and one the hub turned away is
+"outdated" there, with the reason. What one of the two does not know is
+left out and said once in both logs, and so is a key of a configuration
+file that its daemon does not know. None of these stops anything:
+
+| A log says                                                                                                    | Because                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ``the hub (protocol 30) sent a `x` message this collector (protocol 29) does not understand: it is left out`` | the hub is newer and asks for something this collector lacks. Whoever asked in the panel reads "not supported by this version of the collector on …"; update the collector to have it                                                    |
+| ``collector desk (protocol 29) does not understand `x` of this hub (protocol 30)``                            | the same, in the hub's log                                                                                                                                                                                                               |
+| ``collector desk (protocol 30): a `x` message this hub (protocol 29) does not understand is left out``        | the other way round: the collector is newer. A tool of a session there that called for it reads "not supported by this version of the hub"; update the hub                                                                               |
+| ``unknown key `http.lisen` in the hub configuration: ignored`` (or `collector`)                               | the daemon's file holds a key it does not know: a typo, a key in the wrong table, or one of another version of ccdash. It runs without it; the Machines page lists the keys, and [`ccdash config check`](configuration.md) fails on them |
 
 ## 2. The knowledge tools refuse
 

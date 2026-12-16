@@ -9,6 +9,7 @@
 	import { fmtBytes, fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { basics, sessionLine, share, stateDot, stateLine, systemLine } from '#lib/machines.js';
+	import { isRefused, protocolLine, unknownKeysLine } from '#lib/link.js';
 	import { shown } from '#lib/session.js';
 	import { fmtRtt, hostSummary } from '#lib/workspace.js';
 
@@ -52,8 +53,10 @@
 	function linkLine(name: string): string {
 		const h = live.hosts.find((x) => x.name === name);
 		if (!h) return 'never connected';
-		const parts = [stateLine(h, live.now)];
+		const parts = [stateLine(h, live.now, live.hub)];
 		if (h.connected && h.rtt_ms !== null) parts.push(fmtRtt(h.rtt_ms));
+		const numbers = protocolLine(h, live.hub);
+		if (numbers) parts.push(numbers);
 		return parts.join(' · ');
 	}
 	const hubDisks = $derived(
@@ -78,6 +81,7 @@
 		<h2 class="text-base font-semibold">Hub</h2>
 		{#if live.hub}
 			{@const m = live.hub.machine}
+			{@const unknownKeys = unknownKeysLine(live.hub.unknown_keys, 'hub')}
 			<div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
 				<div class="flex flex-col gap-1.5 rounded-lg border bg-card p-3 text-sm">
 					<span class="flex items-center gap-2">
@@ -95,9 +99,23 @@
 							<dd>{hubDisks}</dd>
 							<dt class="text-muted-foreground">System</dt>
 							<dd>{systemLine(m)}</dd>
+							{#if live.hub.protocol}
+								<dt class="text-muted-foreground">Protocol</dt>
+								<dd>
+									{live.hub.protocol}{#if live.hub.min_collector !== live.hub.protocol}, serves
+										collectors from {live.hub.min_collector} on{/if}
+								</dd>
+							{/if}
 						</dl>
 					{:else}
 						<p class="text-xs text-muted-foreground">Reading the machine…</p>
+					{/if}
+					{#if unknownKeys}
+						<p class="text-xs text-permission" role="status">
+							{unknownKeys.before}
+							<code class="font-mono">{unknownKeys.command}</code>
+							{unknownKeys.after}
+						</p>
 					{/if}
 				</div>
 			</div>
@@ -129,11 +147,22 @@
 							<!-- NOTE: the link covers the card; the buttons sit above it -->
 							<a
 								href="/machines/{encodeURIComponent(name)}"
-								class="font-semibold after:absolute after:inset-0 after:content-['']">{name}</a
+								class="shrink-0 font-semibold after:absolute after:inset-0 after:content-['']"
+								>{name}</a
 							>
-							<span class="ml-auto text-xs text-muted-foreground">{linkLine(name)}</span>
+							<span class="ml-auto text-right text-xs text-muted-foreground">{linkLine(name)}</span>
 						</span>
 						<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+							{#if h && isRefused(h)}
+								<dt class="text-critical">Refused</dt>
+								<dd class="text-critical">{h.refused?.reason}</dd>
+							{/if}
+							{#if h?.unknown_keys?.length}
+								<dt class="text-permission">Config</dt>
+								<dd class="text-permission">
+									{plural(h.unknown_keys.length, 'unknown key')}: {h.unknown_keys.join(', ')}
+								</dd>
+							{/if}
 							{#if h?.machine}
 								<dt class="text-muted-foreground">Machine</dt>
 								<dd>

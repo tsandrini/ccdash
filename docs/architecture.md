@@ -98,9 +98,38 @@ thinking is not part of it.
 ## 5. Protocol
 
 Collector and hub speak JSON messages over the WebSocket
-(`src/protocol.rs`). The protocol is versioned: a hub and a collector of
-different versions refuse each other and log why, so a hub and its
-collectors are upgraded together. The state sync uses plain HTTP routes
+(`src/protocol.rs`). The protocol has a number (`protocol::VERSION`), which
+the collector names in its hello and the hub in its welcome, and each side
+takes a range of them: the hub serves collectors from
+`protocol::MIN_COLLECTOR` on, a collector works with a hub from
+`protocol::MIN_HUB` on. So one side can be updated without the other,
+in either order, as long as neither minimum is passed; the panel's
+Machines page names the two numbers of a machine where they differ
+("collector 29, hub 30"). A collector below the hub's minimum is told so
+in plain text, keeps asking every half minute, and shows on that page as
+outdated with the reason, not as offline.
+
+What one side does not know never ends the link. A field it has no name
+for is ignored (no message type refuses unknown fields; the recorded
+messages in `src/protocol/fixtures/` are read again with one added to
+every object). A message type it has no name for, or a known message with
+a value it cannot read (the enums are closed, so a new variant costs the
+whole message), is left out and logged once per type. The sender hears of
+it: the hub answers a collector's unknown call with "not supported by this
+version of the hub", so the tool that made it says why; a collector
+answers the hub's unknown message with `unsupported`, naming the type and
+the short values that identify it (its id), and the hub fails whatever
+waits for that answer with "not supported by this version of the collector
+on …", which the panel shows where the action was started. What a
+collector can do at all still travels in its hello (`HostFeatures`, since
+protocol 16): the panel offers only that, and a hello that names none is a
+collector that only reports.
+
+The numbers before 29 took nothing but their own, in both directions, and
+ended the link at anything unknown; that is why both minimums start at 29
+and the update to it was the last one every machine had to take together.
+
+The state sync uses plain HTTP routes
 under `/sync/` with the collector's token; the workspace sync uses git
 smart HTTP under `/git/` with the same token (`git http-backend` behind
 the hub) and carries its configuration, unit states and conflict

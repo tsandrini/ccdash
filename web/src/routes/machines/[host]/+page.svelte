@@ -31,6 +31,7 @@
 	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { stateDot, stateLine, systemLine, tiles } from '#lib/machines.js';
+	import { isRefused, protocolLine, unknownKeysLine } from '#lib/link.js';
 	import { rangeLabel, reachesNow } from '#lib/range.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { ACTIVITY } from '#lib/session.js';
@@ -102,10 +103,13 @@
 	});
 
 	const link = $derived(live.hosts.find((x) => x.name === host) ?? null);
+	const unknownKeys = $derived(unknownKeysLine(link?.unknown_keys, 'collector'));
 	const linkLine = $derived.by(() => {
 		if (!link) return 'never connected';
-		const parts = [stateLine(link, live.now)];
+		const parts = [stateLine(link, live.now, live.hub)];
 		if (link.connected && link.rtt_ms !== null) parts.push(`${fmtRtt(link.rtt_ms)} round trip`);
+		const numbers = protocolLine(link, live.hub);
+		if (numbers) parts.push(numbers);
 		return parts.join(' · ');
 	});
 	const report = $derived(link?.machine ?? null);
@@ -154,6 +158,23 @@
 		<span class="text-xs text-muted-foreground">{linkLine}</span>
 	</div>
 	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
+	{#if link && isRefused(link)}
+		<p class="rounded-md border border-critical/40 p-2 text-sm" role="status">
+			<span class="font-medium text-critical">The hub turned this machine's collector away:</span>
+			{link.refused?.reason}.
+			<span class="text-muted-foreground">
+				It asks again every half minute and is taken once it is updated; until then its sessions do
+				not show here.
+			</span>
+		</p>
+	{/if}
+	{#if unknownKeys}
+		<p class="rounded-md border border-permission/40 p-2 text-sm text-permission" role="status">
+			{unknownKeys.before}
+			<code class="font-mono">{unknownKeys.command}</code>
+			{unknownKeys.after}
+		</p>
+	{/if}
 
 	<section class="flex flex-col gap-2">
 		<div class="flex flex-wrap items-baseline gap-x-2">

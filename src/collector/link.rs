@@ -20,7 +20,7 @@ use crate::{
     collector::LocalCmd,
     config::HubLink,
     model::HostFeatures,
-    protocol::{ToCollector, ToHub, VERSION},
+    protocol::{self, Frame, ToCollector, ToHub, Unknown, VERSION},
     util::expand_env,
     workspace::Place,
 };
@@ -44,6 +44,11 @@ pub struct Link {
     pub features: HostFeatures,
     /// Where this machine keeps its workspaces.
     pub place: Place,
+    /// The keys of the configuration file this collector does not know.
+    pub unknown_keys: Vec<String>,
+    /// The lowest protocol number of a hub to work with
+    /// (`protocol::MIN_HUB`; the tests name others).
+    pub min_hub: u32,
     pub queue: Queue,
     /// Fires when the machine woke from a long sleep: the socket is most
     /// likely dead, so the link starts over at once.
@@ -153,6 +158,7 @@ async fn session(
         terminals: link.terminals.clone(),
         features: link.features,
         place: link.place.clone(),
+        unknown_keys: link.unknown_keys.clone(),
     };
     ws.send(Message::Text(serde_json::to_string(&hello)?.into()))
         .await?;
@@ -163,18 +169,30 @@ async fn session(
     if let Some(reason) = refusal(&first) {
         bail!("refused: {reason}");
     }
-    match parse(&first)? {
-        Some(ToCollector::Welcome { v, .. }) if v != VERSION => {
-            bail!("the hub speaks protocol {v}, this collector {VERSION}")
-        }
-        Some(welcome @ ToCollector::Welcome { .. }) => {
+    let theirs = match parse(&first)? {
+        Some(Frame::Known(welcome @ ToCollector::Welcome { v, .. })) => {
+            if let Some(reason) = protocol::hub_refused(link.min_hub, v) {
+                bail!("{reason}");
+            }
             *welcomed = true;
             info!("connected to the hub at {}", link.cfg.url);
+            if v != VERSION {
+                info!("the hub is of protocol {v}, this collector of {VERSION}");
+            }
             local.send(LocalCmd::FromHub(Box::new(welcome))).await?;
+            v
         }
+        // NOTE: a welcome this collector cannot read still names its number
+        Some(Frame::Unknown(Unknown { kind, echo, why })) if kind == "welcome" => bail!(
+            "the hub speaks protocol {}, and this collector ({VERSION}) cannot read its \
+            welcome ({why}): update ccdash on the older of the two",
+            echo.get("v")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or_default()
+        ),
         Some(_) => bail!("the hub did not start with a welcome"),
         None => bail!("the hub answered the hello with {first:?}"),
-    }
+    };
     let parked = link.queue.take();
     for (i, line) in parked.iter().enumerate() {
         if let Err(e) = ws.send(Message::Text(line.clone().into())).await {
@@ -208,8 +226,18 @@ async fn session(
             frame = tokio::time::timeout(IDLE, ws.next()) => {
                 let frame = frame.context("no frame from the hub for 90 s")?
                     .context("the hub closed the link")??;
-                if let Some(msg) = parse(&frame)? {
-                    local.send(LocalCmd::FromHub(Box::new(msg))).await?;
+                match parse(&frame)? {
+                    Some(Frame::Known(msg)) => {
+                        local.send(LocalCmd::FromHub(Box::new(msg))).await?;
+                    }
+                    Some(Frame::Unknown(unknown)) => {
+                        let (up, down) = skipped(theirs, unknown);
+                        if let Some(msg) = down {
+                            local.send(LocalCmd::FromHub(Box::new(msg))).await?;
+                        }
+                        ws.send(Message::Text(serde_json::to_string(&up)?.into())).await?;
+                    }
+                    None => {}
                 }
             }
             _ = ping.tick() => ws.send(Message::Ping(Vec::new().into())).await?,
@@ -228,13 +256,46 @@ fn refusal(msg: &Message) -> Option<&str> {
     }
 }
 
-fn parse(msg: &Message) -> Result<Option<ToCollector>> {
+/// A frame's message, understood or not; none for a ping or a pong.
+///
+/// # Errors
+///
+/// The hub closed the link.
+fn parse(msg: &Message) -> Result<Option<Frame<ToCollector>>> {
     match msg {
-        Message::Text(text) => Ok(Some(serde_json::from_str(text).context("bad message")?)),
-        Message::Binary(bytes) => Ok(Some(serde_json::from_slice(bytes).context("bad message")?)),
+        Message::Text(text) => Ok(Some(protocol::decode(text))),
+        Message::Binary(bytes) => Ok(Some(protocol::decode(&String::from_utf8_lossy(bytes)))),
         Message::Close(frame) => bail!("closed: {frame:?}"),
         _ => Ok(None),
     }
+}
+
+/// Logs a message of the hub (of protocol `theirs`) that this collector
+/// does not understand, once per type and complaint, and gives what is
+/// said of it: to the hub, so whoever asked hears why nothing happens;
+/// and to this collector when it is the answer to one of its own calls,
+/// which then fails instead of waiting.
+fn skipped(theirs: u32, unknown: Unknown) -> (ToHub, Option<ToCollector>) {
+    let Unknown { kind, echo, why } = unknown;
+    if protocol::first_time(&format!("from the hub: {kind}: {why}")) {
+        warn!(
+            "the hub (protocol {theirs}) sent a `{kind}` message this collector \
+            (protocol {VERSION}) does not understand: it is left out, and so is every one \
+            like it: {why}"
+        );
+    }
+    let answer = echo
+        .get("id")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|_| kind == "result")
+        .map(|id| ToCollector::Result {
+            id,
+            result: Err(format!(
+                "the hub (protocol {theirs}) answered in a way this version of ccdash \
+                (protocol {VERSION}) does not understand: update ccdash on this machine"
+            )),
+        });
+    (ToHub::Unsupported { kind, echo }, answer)
 }
 
 #[cfg(test)]

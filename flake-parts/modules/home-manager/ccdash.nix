@@ -31,7 +31,16 @@ let
   repositories = cfg.workspace.enable || cfg.worktrees.sync;
   claudeCode = config.programs.claude-code;
   toml = pkgs.formats.toml { };
-  configFile = toml.generate "ccdash-config.toml" cfg.settings;
+  settingsFile = toml.generate "ccdash-config.toml" cfg.settings;
+  # NOTE: `runCommandLocal`: a check of one small file is never worth a remote builder
+  configFile =
+    if cfg.checkConfig then
+      pkgs.runCommandLocal "ccdash-config.toml" { } ''
+        ${exe} config check collector ${settingsFile}
+        cp ${settingsFile} $out
+      ''
+    else
+      settingsFile;
   exe = getExe cfg.package;
   # NOTE: sessions run with the `PATH` of whoever dispatched them, here the collector, so it
   # keeps the user manager's: `Environment=PATH=` would replace it
@@ -269,6 +278,21 @@ in
         Collector configuration, written to
         {file}`$XDG_CONFIG_HOME/ccdash/config.toml`. Unset keys keep their
         built-in defaults.
+      '';
+    };
+
+    checkConfig = mkOption {
+      type = types.bool;
+      default = pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+      defaultText = literalExpression "pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform";
+      description = ''
+        Whether to run `ccdash config check collector` on the generated
+        configuration when the home is built. A key the collector does not
+        know (a typo, a key in the wrong table, one of another version of
+        ccdash) then fails the build; without the check it is a warning in
+        the collector's log and on the machine's page in the panel. The
+        check runs {option}`package`, so the machine that builds has to be
+        able to run it.
       '';
     };
 

@@ -1,10 +1,21 @@
 //! Configuration of the two daemons. `ccdash hub` reads a [`HubConfig`],
 //! `ccdash collector` a [`CollectorConfig`]; both default to
-//! `$XDG_CONFIG_HOME/ccdash/config.toml` and reject unknown keys.
+//! `$XDG_CONFIG_HOME/ccdash/config.toml`.
+//!
+//! A key the build does not know is ignored and kept by name
+//! ([`Checked::unknown`]): a daemon warns of it at its start and the panel
+//! shows it, so a file written for another version of ccdash still starts
+//! the daemon. `ccdash config check` ([`check`]) fails on one, which is
+//! where a typo is caught: the NixOS and Home Manager modules run it when
+//! they build the file. A value of the wrong type is an error everywhere.
 
-use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::paths;
@@ -12,7 +23,7 @@ use crate::paths;
 /// `ccdash hub`: the store, the web UI and API, the collector links and
 /// notifications.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubConfig {
     /// Name reported to clients; defaults to the kernel host name.
     pub host: Option<String>,
@@ -29,11 +40,15 @@ pub struct HubConfig {
     pub reports: HubReports,
     pub attachments: HubAttachments,
     pub wake: HubWake,
+    /// The keys of the file this build does not know, as [`load`] found
+    /// them.
+    #[serde(skip)]
+    pub unknown: Vec<String>,
 }
 
 /// `ccdash collector`: the hub link plus everything read on this machine.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct CollectorConfig {
     /// Name this machine reports to the hub; defaults to the kernel host
     /// name. The hub must hold a token under the same name.
@@ -58,13 +73,17 @@ pub struct CollectorConfig {
     pub worktrees: Worktrees,
     pub shells: Shells,
     pub power: Power,
+    /// The keys of the file this build does not know, as [`load`] found
+    /// them.
+    #[serde(skip)]
+    pub unknown: Vec<String>,
 }
 
 /// Waking machines over the LAN. The hub sends the magic packet to the
 /// broadcast address of a network it shares with the machine's wake-on-LAN
 /// card, learned from the machine's reports.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubWake {
     /// Host → where its magic packet goes when the hub shares no network
     /// with it: an address the hub routes to, `ip` or `ip:port` (port 9 by
@@ -77,7 +96,7 @@ pub struct HubWake {
 
 /// What the panel may do to this machine's power.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Power {
     /// Suspend the machine when the panel asks.
     pub suspend: bool,
@@ -96,7 +115,7 @@ pub struct Power {
 
 /// Where the hub keeps Claude Code's state for the collectors.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubSync {
     /// Defaults to `claude/` next to the database. `$VAR` expands.
     pub dir: Option<PathBuf>,
@@ -107,7 +126,7 @@ pub struct HubSync {
 /// The HTML reports sessions publish (`report_publish`), kept as plain
 /// files outside the database.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubReports {
     /// Defaults to `reports/` next to the database. `$VAR` expands.
     pub dir: Option<PathBuf>,
@@ -128,7 +147,7 @@ impl Default for HubReports {
 /// documents), kept as plain files outside the database until a session's
 /// machine fetches them.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubAttachments {
     /// Off: the panel offers no attaching and the routes answer 404.
     pub enable: bool,
@@ -176,14 +195,14 @@ impl HubAttachments {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubWorkspace {
     pub enable: bool,
 }
 
 /// The worktrees of sessions on the hub.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubWorktrees {
     /// Worktrees travel as units of their own, with `workspace.enable`
     /// or without it: the hub takes those the machines offer into the
@@ -195,7 +214,7 @@ pub struct HubWorktrees {
 /// Keeping the workspace root (every repository and plain directory
 /// under it) in step with the other machines through the hub.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Workspace {
     pub enable: bool,
     /// The workspace root, e.g. `~/ProjectBundle`. `$VAR` and `~/` expand.
@@ -261,7 +280,7 @@ impl Workspace {
 /// checkpoints, plans, tasks, pasted content, prompt history) in step
 /// with the hub.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Sync {
     pub enable: bool,
     /// The Claude config dir; defaults to `$CLAUDE_CONFIG_DIR`, else
@@ -296,7 +315,7 @@ impl Default for Sync {
 
 /// The knowledge layer's lifecycle: a daily pass that flags memories.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Knowledge {
     /// Whether the daily pass runs at all.
     pub reflect: bool,
@@ -311,7 +330,7 @@ pub struct Knowledge {
 
 /// What the hooks inject into sessions from the knowledge layer.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Inject {
     /// Open issues, memories, documents and recent progress at session start.
     pub session_start: bool,
@@ -343,7 +362,7 @@ impl Default for Inject {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Http {
     pub listen: Vec<SocketAddr>,
     /// File holding the bearer token of the web UI and API; generated in
@@ -363,7 +382,7 @@ pub struct Http {
 /// Collector links: one token per machine, keyed by the host name the
 /// collector announces.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Collect {
     /// Host name → file holding that machine's token (`$VAR` expands).
     pub tokens: BTreeMap<String, PathBuf>,
@@ -371,7 +390,7 @@ pub struct Collect {
 
 /// How a collector reaches the hub.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HubLink {
     /// The `/collect` endpoint, e.g. `wss://ccdash.example.org/collect`.
     pub url: String,
@@ -381,21 +400,21 @@ pub struct HubLink {
 
 /// The on-disk queue of hook events kept while the hub is unreachable.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Queue {
     /// Newer events are dropped once the queue file reaches this size.
     pub max_bytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Agents {
     pub command: Vec<String>,
     pub interval_secs: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Niri {
     pub enable: bool,
     /// Window `app_id`s that count as terminals hosting Claude Code.
@@ -406,21 +425,21 @@ pub struct Niri {
 /// a path of its own, `~/…` (under each machine's home) or a relative path
 /// (under each machine's workspace root): `crate::workspace::Workspaces`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Workspaces {
     pub dirs: Vec<String>,
 }
 
 /// CPU and memory of each session's process tree, from `/proc`.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Procs {
     pub enable: bool,
     pub interval_secs: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Attach {
     /// Opens a background session in a terminal; `{id}` is replaced with its
     /// short id (`["ghostty", "-e", "claude", "attach", "{id}"]`). Empty (the
@@ -431,7 +450,7 @@ pub struct Attach {
 /// The files attached to prompts in the panel, fetched from the hub for
 /// the sessions of this machine.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct CollectorAttachments {
     /// Off: a prompt's attachments do not reach this machine's sessions
     /// (the prompt says so in their place) and the panel offers no
@@ -459,7 +478,7 @@ impl Default for CollectorAttachments {
 /// Recordings put into words on this machine: the panel's dictation, and
 /// what is said in a recording or a video attached to a prompt.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Transcribe {
     /// Prints what is said in a recording; `{file}` is replaced with its
     /// path (`["whisper-cli", "-m", "/models/ggml-small.bin", "-l",
@@ -487,7 +506,7 @@ impl Default for Transcribe {
 /// Videos attached to a prompt: Claude cannot watch one, so still frames
 /// are cut from it for the prompt to name.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Video {
     /// The `ffmpeg` to cut frames with; `ffprobe` is taken from beside
     /// it. Empty (the default) turns the frames off on this machine.
@@ -514,7 +533,7 @@ impl Default for Video {
 /// The panel's drafts opened in an editor on this machine (the panel's
 /// Ctrl+G, as Claude Code's own opens the prompt in `$EDITOR`).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Edit {
     /// Opens the draft's file and returns when the editor closes; `{file}`
     /// is replaced with its path (`["ghostty", "-e", "nvim", "{file}"]`).
@@ -526,7 +545,7 @@ pub struct Edit {
 
 /// Sessions the panel starts, continues and stops on this machine.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Launch {
     /// The Claude Code executable and any leading arguments (never
     /// `--settings`: ccdash passes its own); ccdash adds `--bg`, the model,
@@ -559,7 +578,7 @@ pub struct Launch {
 /// Polls Claude Code's `/usage` report for the per-model weekly limits the
 /// statusline doesn't carry, such as Fable's.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Usage {
     /// The Claude Code executable and any leading arguments; ccdash adds the
     /// `-p /usage` ones. Empty turns the poll off.
@@ -570,7 +589,7 @@ pub struct Usage {
 /// What the panel's composer offers after a `/`: the collector reports the
 /// skills Claude Code loads on this machine.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Skills {
     /// Plugin directories sessions are started with (`--plugin-dir`), whose
     /// `skills/*/SKILL.md` count as `<plugin>:<skill>`.
@@ -580,7 +599,7 @@ pub struct Skills {
 /// Which prompts and turns notify the phone (through Web Push, `[push]`),
 /// and when; prompt notifications carry buttons that answer them.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Notify {
     /// Where tap links point; defaults to `http.public_url`.
     pub web_url: Option<String>,
@@ -603,7 +622,7 @@ pub struct Notify {
 /// Subscriptions come from the panel's pairing dialog; the hub signs
 /// (VAPID) and encrypts every message itself.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Push {
     pub enabled: bool,
     /// VAPID contact (`mailto:` or `https:` URL) push services may use to
@@ -619,13 +638,13 @@ pub struct Push {
 /// OTLP/HTTP (JSON) receiver for Claude Code's OpenTelemetry export. It
 /// takes no token, so only loopback addresses are accepted; empty is off.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Telemetry {
     pub listen: Vec<SocketAddr>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Store {
     pub path: Option<PathBuf>,
     /// Days the history is kept; 0, the default, keeps it for good.
@@ -704,7 +723,7 @@ impl Default for Queue {
 /// the collector. Off unless turned on: with it, whoever holds a token of
 /// the hub's panel has a shell as this user.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Shells {
     pub enable: bool,
     /// The tmux program (3.2 or later).
@@ -735,7 +754,7 @@ impl Default for Shells {
 /// The linked git worktrees of the repositories under the workspaces,
 /// reported to the hub. Reading only.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Worktrees {
     pub enable: bool,
     /// How often the repositories are looked at.
@@ -854,17 +873,107 @@ impl Default for Store {
     }
 }
 
-/// Loads `path`, or the default config file when it exists.
-pub fn load<T: DeserializeOwned + Default>(path: Option<PathBuf>) -> Result<T> {
+/// A daemon's configuration, which keeps the keys of its file that this
+/// build does not know.
+pub trait Checked: DeserializeOwned + Default {
+    /// Which daemon's it is, for messages: `hub` or `collector`.
+    const DAEMON: &'static str;
+
+    /// The unknown keys, as dotted paths, sorted: `http.lisen` for a key,
+    /// `stor` for a whole table.
+    fn unknown(&mut self) -> &mut Vec<String>;
+}
+
+impl Checked for HubConfig {
+    const DAEMON: &'static str = "hub";
+
+    fn unknown(&mut self) -> &mut Vec<String> {
+        &mut self.unknown
+    }
+}
+
+impl Checked for CollectorConfig {
+    const DAEMON: &'static str = "collector";
+
+    fn unknown(&mut self) -> &mut Vec<String> {
+        &mut self.unknown
+    }
+}
+
+/// Reads a configuration from TOML text, its unknown keys kept with it.
+///
+/// # Errors
+///
+/// The text is not TOML, or a known key holds a value of the wrong type.
+///
+/// # Examples
+///
+/// ```ignore
+/// let cfg: HubConfig = parse("[http]\nlisen = []\n")?;
+/// assert_eq!(cfg.unknown, ["http.lisen"]);
+/// ```
+pub fn parse<T: Checked>(text: &str) -> Result<T, toml::de::Error> {
+    let mut unknown = Vec::new();
+    let mut config: T = serde_ignored::deserialize(toml::Deserializer::parse(text)?, |path| {
+        unknown.push(path.to_string());
+    })?;
+    unknown.sort();
+    *config.unknown() = unknown;
+    Ok(config)
+}
+
+/// Loads `path`, or the default config file when it exists. Keys this
+/// build does not know are ignored and kept ([`Checked::unknown`]).
+///
+/// # Errors
+///
+/// A file that was named cannot be read, or the file does not parse.
+pub fn load<T: Checked>(path: Option<PathBuf>) -> Result<T> {
     let (path, explicit) = match path {
         Some(p) => (p, true),
         None => (paths::config_file(), false),
     };
     match std::fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).with_context(|| format!("parsing {}", path.display())),
+        Ok(text) => parse(&text).with_context(|| format!("parsing {}", path.display())),
         Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
+}
+
+/// What a daemon says at its start about each key of its file that it does
+/// not know.
+pub fn unknown_warning<T: Checked>(key: &str) -> String {
+    format!(
+        "unknown key `{key}` in the {} configuration: ignored (a typo, a key in the wrong \
+        table, or one of another version of ccdash; `ccdash config check` names them all)",
+        T::DAEMON
+    )
+}
+
+/// `ccdash config check`: reads `path` as the configuration of `T`'s
+/// daemon and fails on what the daemon would only warn of.
+///
+/// # Errors
+///
+/// The file cannot be read, does not parse, or holds unknown keys (all of
+/// them are named).
+pub fn check<T: Checked>(path: &Path) -> Result<()> {
+    let mut config: T = load(Some(path.to_owned()))?;
+    let unknown = std::mem::take(config.unknown());
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{}: {} the {} does not know: {}",
+        path.display(),
+        if unknown.len() == 1 { "a key" } else { "keys" },
+        T::DAEMON,
+        unknown
+            .iter()
+            .map(|key| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 impl HubConfig {
@@ -1063,8 +1172,65 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_are_rejected() {
-        assert!(toml::from_str::<HubConfig>("[http]\nlisen = []\n").is_err());
-        assert!(toml::from_str::<CollectorConfig>("[store]\npath = \"x\"\n").is_err());
+    fn unknown_keys_are_kept_by_name_and_do_not_stop_the_daemon() {
+        // a misspelt key, a key in the wrong table, a table of the other daemon
+        let hub: HubConfig = parse(
+            "host = \"h\"\n[http]\nlisen = []\nretention_days = 3\n[store]\nretention_days = 5\n\
+            [agents]\ninterval_secs = 1\n[collect.tokens]\nnavi = \"/t\"\n[wake.via]\nkrup = \"1.2.3.4\"\n",
+        )
+        .unwrap();
+        assert_eq!(hub.unknown, ["agents", "http.lisen", "http.retention_days"]);
+        // NOTE: what it does know is read as ever, and a map's keys are data
+        assert_eq!(hub.host.as_deref(), Some("h"));
+        assert_eq!(hub.store.retention_days, 5);
+        assert_eq!(hub.collect.tokens.len(), 1);
+        assert_eq!(hub.wake.via["krup"], "1.2.3.4");
+        let collector: CollectorConfig =
+            parse("[store]\npath = \"x\"\n[hub]\nurl = \"ws://h/collect\"\ntoken = 1\n").unwrap();
+        assert_eq!(collector.unknown, ["hub.token", "store"]);
+        assert_eq!(collector.hub.url, "ws://h/collect");
+        let clean: CollectorConfig = parse("[hub]\nurl = \"ws://h/collect\"\n").unwrap();
+        assert!(clean.unknown.is_empty());
+        assert!(unknown_warning::<HubConfig>("http.lisen").contains("`http.lisen` in the hub"));
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_type_is_still_an_error() {
+        let wrong = parse::<HubConfig>("[store]\nretention_days = \"soon\"\n").unwrap_err();
+        assert!(wrong.to_string().contains("retention_days"), "{wrong}");
+        assert!(parse::<CollectorConfig>("[hub]\nurl = 7\n").is_err());
+        assert!(parse::<CollectorConfig>("[hub\nurl = 7\n").is_err());
+        // NOTE: a table where a value belongs is a type error, not an unknown key
+        assert!(parse::<HubConfig>("[http.listen]\nx = 1\n").is_err());
+    }
+
+    #[test]
+    fn the_check_fails_on_what_the_daemon_only_warns_of() {
+        let dir = std::env::temp_dir().join(format!("ccdash-config-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let good = file("good.toml", "[http]\nlisten = [\"127.0.0.1:1\"]\n");
+        assert!(check::<HubConfig>(&good).is_ok());
+        let typo = file("typo.toml", "[http]\nlisen = []\n[stor]\npath = \"x\"\n");
+        let said = format!("{:#}", check::<HubConfig>(&typo).unwrap_err());
+        assert!(
+            said.contains("keys the hub does not know: `http.lisen`, `stor`"),
+            "{said}"
+        );
+        // NOTE: the daemon itself starts on the same file
+        assert_eq!(load::<HubConfig>(Some(typo)).unwrap().unknown.len(), 2);
+        let wrong = file("wrong.toml", "[queue]\nmax_bytes = \"many\"\n");
+        let said = format!("{:#}", check::<CollectorConfig>(&wrong).unwrap_err());
+        assert!(
+            said.contains("parsing") && said.contains("max_bytes"),
+            "{said}"
+        );
+        assert!(load::<CollectorConfig>(Some(wrong)).is_err());
+        assert!(check::<CollectorConfig>(&dir.join("missing.toml")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -107,13 +107,13 @@ notification area; Windows keeps a new icon under `^` until you drag it
 out. The icon is ccdash's three bars, and a dot in its corner says what
 wants a look:
 
-| Dot    | Means                                                          |
-| ------ | -------------------------------------------------------------- |
-| none   | connected to the hub, nothing waits                            |
-| yellow | a session waits for you: a permission prompt, or your turn     |
-| grey   | the hub is out of reach; the collector queues meanwhile        |
-| red    | the collector does not run, or the hub speaks another protocol |
-| blue   | an update is being put in place                                |
+| Dot    | Means                                                       |
+| ------ | ----------------------------------------------------------- |
+| none   | connected to the hub, nothing waits                         |
+| yellow | a session waits for you: a permission prompt, or your turn  |
+| grey   | the hub is out of reach; the collector queues meanwhile     |
+| red    | the collector does not run, or the hub refuses its protocol |
+| blue   | an update is being put in place                             |
 
 The pointer over the icon reads the same in words. A click opens the panel
 in the browser. A right click has the rest: the build and how it is doing,
@@ -162,24 +162,27 @@ workspace `work` on the machines that have that path
 
 ## 5. Updating
 
-A released build updates itself, and it follows the hub. The hub and its
-collectors must speak the same protocol
-([installation](installation.md#8-updating)), so the newest build is the
-wrong one whenever the hub has not reached it yet. Each protocol number
-therefore has a release of its own, `windows-p19` for protocol 19, which
-holds the newest build that speaks it. The tray looks at the release of the
-hub's protocol:
+A released build updates itself, and it follows the hub. A hub and a
+collector work together over a range of protocol numbers
+([installation](installation.md#8-updating)), but the build that fits a
+hub best is the one of its own number. Each protocol number therefore has
+a release of its own, `windows-p29` for protocol 29, which holds the
+newest build that speaks it. The tray looks at the release of the hub's
+protocol:
 
-- a while after it starts, and every four hours: a newer build of the same
-  protocol. It is taken once no session works or waits at a permission
-  prompt, since the collector starts anew with it and the prompts it holds
-  for the panel would go;
+- a while after it starts, and every four hours: a newer build of the
+  hub's protocol when the collector is linked to a hub ahead of it, else
+  (or while there is no such release yet) of its own. It is taken once no
+  session works or waits at a permission prompt, since the collector
+  starts anew with it and the prompts it holds for the panel would go;
 - at once when the hub refuses the collector for its protocol, and every
   two minutes until that protocol's release is there: the build the hub
   calls for, newer or older than the running one.
 
-So: update the hub, and the Windows machines follow within minutes; a hub
-that stays behind keeps them on its protocol. The tray looks also when its
+So: update the hub, and the Windows machines follow, within hours while
+the hub still serves their build and within minutes when it does not; a
+hub that stays behind keeps working with a newer build. The tray looks
+also when its
 collector does not run, as a build that cannot start is the one that most
 needs its successor. A look that fails (no network yet after a logon) is
 repeated ten minutes later and says so in the menu only; a build that came

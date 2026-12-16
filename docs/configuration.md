@@ -19,10 +19,29 @@ most specific value counts: the project's, else its workspace's, else the
 one set everywhere, else the default.
 
 Both daemons read TOML (`--config`, else `$XDG_CONFIG_HOME/ccdash/config.toml`;
-on Windows `%APPDATA%\ccdash\config.toml`) and reject unknown keys. The Nix
-modules write the files, and on Windows [`ccdash win setup`](windows.md) the
-collector's: their options cover the common keys, `settings` takes the rest.
-In paths, `$VAR` and `${VAR}` expand.
+on Windows `%APPDATA%\ccdash\config.toml`). The Nix modules write the
+files, and on Windows [`ccdash win setup`](windows.md) the collector's:
+their options cover the common keys, `settings` takes the rest. In paths,
+`$VAR` and `${VAR}` expand.
+
+A key the daemon does not know (a typo, a key in the wrong table, one of
+another version of ccdash) does not stop it: it is ignored, the daemon
+warns of it at its start, and the panel's Machines page shows it, on the
+hub's card for the hub and on the machine's page for a collector. So a
+file written for a newer ccdash still starts an older one. A value of the
+wrong type is an error, and the daemon does not start. To have a typo
+caught before the daemon runs:
+
+```sh
+ccdash config check hub /etc/ccdash/hub.toml
+ccdash config check collector ~/.config/ccdash/config.toml
+```
+
+It prints nothing the daemon would not know and exits 0, or names every
+unknown key (`http.lisen`; `stor` for a whole table) and fails. Both Nix
+modules run it on the file they generate when the system or the home is
+built (`checkConfig`, on wherever the machine that builds can run the
+package), so there a misspelt key in `settings` fails the build.
 
 1. [NixOS module (hub)](#1-nixos-module-hub)
 2. [Home Manager module (collector)](#2-home-manager-module-collector)

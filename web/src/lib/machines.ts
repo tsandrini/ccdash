@@ -2,8 +2,9 @@
 // stands (connected, asleep, waking, offline), and what may be done to
 // its power from here.
 
-import type { HostStatus, MachineReport, Session } from './api/types';
+import type { HostStatus, HubStatus, MachineReport, Session } from './api/types';
 import { fmtBytes, fmtDuration, fmtStamp, fmtTime } from './format';
+import { isRefused, refusedWord } from './link';
 import { busy } from './session';
 
 /** After this, a wake that brought nothing back is shown as failed. */
@@ -90,17 +91,28 @@ export const isWaking = (h: HostStatus, now: number) =>
 /** Magic packets went out long enough ago that the machine should be back. */
 export const wakeFailed = (h: HostStatus, now: number) =>
 	h.power?.state === 'waking' && now - h.power.since >= WAKE_WAIT_MS;
-/** The machine is down (or going) and the hub knows how to reach its card. */
+/**
+ * The machine is down (or going) and the hub knows how to reach its card.
+ * One whose collector was turned away is awake: it just said hello.
+ */
 export const canWake = (h: HostStatus, now: number) =>
-	(!h.connected || isAsleep(h)) && h.wake?.kind === 'ready' && !isWaking(h, now);
+	(!h.connected || isAsleep(h)) && !isRefused(h) && h.wake?.kind === 'ready' && !isWaking(h, now);
 export const canLock = (h: HostStatus) => h.connected && !isAsleep(h) && !!h.machine?.can_lock;
 export const canSuspend = (h: HostStatus) =>
 	h.connected && !isAsleep(h) && !!h.machine?.can_suspend;
 /** Why the hub cannot wake the machine, for an offline one. */
 export const wakeWhy = (h: HostStatus) => (h.wake?.kind === 'unavailable' ? h.wake.why : null);
 
-/** "asleep since 23:14", "waking for 42s", "offline for 2h", "connected for 3h". */
-export function stateLine(h: HostStatus, now: number): string {
+/**
+ * "asleep since 23:14", "waking for 42s", "offline for 2h", "connected for
+ * 3h"; "outdated, refused since 14:02" for a collector the hub (`hub`)
+ * turned away for its protocol number.
+ */
+export function stateLine(h: HostStatus, now: number, hub?: HubStatus | null): string {
+	if (isRefused(h)) {
+		const since = `refused since ${fmtWhen(h.refused!.at, now)}`;
+		return refusedWord(h, hub) === 'outdated' ? `outdated, ${since}` : since;
+	}
 	const p = h.power;
 	if (p?.state === 'asleep') return `asleep since ${fmtWhen(p.since, now)}`;
 	if (p?.state === 'waking') {

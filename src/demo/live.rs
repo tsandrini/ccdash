@@ -39,6 +39,8 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         // NOTE: what the hub asks of a machine (launches, answers) goes nowhere
         tokio::spawn(async move { while rx.recv().await.is_some() {} });
         tx.send(Cmd::CollectorOpen {
+            protocol: crate::protocol::VERSION,
+            unknown_keys: Vec::new(),
             host: (*host).to_owned(),
             conn: 1_000 + conn as u64,
             terminals: vec!["com.mitchellh.ghostty".into()],

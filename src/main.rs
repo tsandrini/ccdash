@@ -111,6 +111,11 @@ enum Command {
         #[arg(long)]
         background: bool,
     },
+    /// Look at a daemon's configuration file without starting anything.
+    Config {
+        #[command(subcommand)]
+        what: Config,
+    },
     /// Claude Code hook: forward the hook payload on stdin to the collector.
     Emit,
     /// Claude Code PermissionRequest hook: hold the prompt open so ccdash can
@@ -241,6 +246,27 @@ enum Command {
         db: Option<PathBuf>,
         dir: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum Config {
+    /// Read FILE as the hub's or the collector's configuration and fail on
+    /// what the daemon would only warn of at its start: a key it does not
+    /// know (a typo, a key in the wrong table, one of another version of
+    /// ccdash). A value of the wrong type fails here as it fails there.
+    /// The NixOS and Home Manager modules run it when they build the file.
+    Check {
+        /// Whose configuration FILE is.
+        daemon: Daemon,
+        file: PathBuf,
+    },
+}
+
+/// The two daemons that read a configuration file.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Daemon {
+    Hub,
+    Collector,
 }
 
 #[derive(Subcommand)]
@@ -469,6 +495,13 @@ fn main() -> ExitCode {
             logging();
             config::load::<CollectorConfig>(config).and_then(collector::run)
         }
+        Command::Config {
+            what: Config::Check { daemon, file },
+        } => match daemon {
+            Daemon::Hub => config::check::<HubConfig>(&file),
+            Daemon::Collector => config::check::<CollectorConfig>(&file),
+        }
+        .map(|()| println!("{}: nothing the daemon does not know", file.display())),
         Command::Status { json } => client::status(json),
         Command::Open { id } => client::open(&id),
         Command::Rename { id, title } => client::rename(&id, &title.join(" ")),

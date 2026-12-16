@@ -29,7 +29,7 @@ use tokio::{
 use tracing::{info, warn};
 
 use crate::{
-    config::HubConfig,
+    config::{self, HubConfig},
     hub::core::{Cmd, Hub, Notes},
     machine::Sampler,
     notify::{self, Composer, Delays},
@@ -59,6 +59,9 @@ pub type Demo = Box<dyn FnOnce(Hub) + Send>;
 /// Runs the hub until a signal.
 pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     let host = cfg.host();
+    for key in &cfg.unknown {
+        warn!("{}", config::unknown_warning::<HubConfig>(key));
+    }
     let workspaces = Workspaces::configured(&cfg.workspaces.dirs);
     if cfg.workspaces.dirs.is_empty() {
         warn!(
@@ -134,6 +137,9 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         cfg.wake.via.clone(),
         cfg.attachments.enable,
     );
+    if !cfg.unknown.is_empty() {
+        hub.send(Cmd::HubUnknownKeys(cfg.unknown.clone())).await?;
+    }
     let git = repos.map(|repos| crate::workspace::hub::GitState {
         repos,
         cmds: hub.sender(),

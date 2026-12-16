@@ -34,12 +34,14 @@ use crate::{
     messages,
     model::{
         Activity, Ask, Claim, Draft, Editing, HostFeatures, HostStatus, HubFeatures, HubStatus,
-        Launch, LaunchState, Message, RateLimits, ScopedLimit, Session, Snapshot, Update,
+        Launch, LaunchState, Message, RateLimits, Refused, ScopedLimit, Session, Snapshot, Update,
     },
     notify::{self, Category, Composer, Note},
     paths,
     projects::{self, ProjectFacts, ProjectOp, ProjectReply},
-    protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, Who},
+    protocol::{
+        self, Call, Injection, MIN_COLLECTOR, Reply, TelemetryRecord, ToCollector, VERSION, Who,
+    },
     settings::{Effective, Scope},
     state::{AgentEntry, Effects, NiriEvent, PREVIEW_LEN, ProcPoll, RanOn, State, StoreMsg},
     store::{self, Store},
@@ -152,6 +154,10 @@ pub enum Cmd {
     CollectorOpen {
         host: String,
         conn: u64,
+        /// The protocol number its hello named.
+        protocol: u32,
+        /// The keys of its configuration file it does not know.
+        unknown_keys: Vec<String>,
         terminals: Vec<String>,
         /// What its collector does besides reporting.
         features: HostFeatures,
@@ -165,6 +171,22 @@ pub enum Cmd {
         host: String,
         conn: u64,
     },
+    /// A collector was turned away at its hello: its protocol number, and
+    /// what it was told.
+    CollectorRefused {
+        host: String,
+        protocol: u32,
+        reason: String,
+    },
+    /// A collector did not understand a message of the hub's `kind`; `echo`
+    /// holds what names it (`protocol::Unknown::echo`).
+    Unsupported {
+        host: String,
+        kind: String,
+        echo: serde_json::Map<String, Value>,
+    },
+    /// The keys of the hub's configuration file that it does not know.
+    HubUnknownKeys(Vec<String>),
     ChannelOpen {
         host: String,
         pid: u32,
@@ -561,6 +583,123 @@ pub enum Cmd {
     },
 }
 
+/// The messages to a collector that nothing on the hub waits an answer
+/// for: news, settings, and requests whose outcome shows in the machine's
+/// own reports. A collector that does not understand one is named in the
+/// log once ([`Core::unsupported`]) and nobody is told. `say`, `title` and
+/// `interrupt` leave a mark on their session (`outbox`, `renaming`,
+/// `interrupting`) that only the session's own reports take off.
+///
+/// Every other message is a request and has its line in
+/// [`unsupported_answer`]; the test
+/// `protocol::recorded::what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing`
+/// holds every message type to one of the two.
+pub(crate) const UNAWAITED: &[&str] = &[
+    "welcome",
+    "snapshot",
+    "update",
+    "result",
+    "private",
+    "purge",
+    "say",
+    "decision",
+    "ask_release",
+    "title",
+    "interrupt",
+    "open",
+    "edit_cancel",
+    "notes",
+    "note_changed",
+    "sync_changed",
+    "sync_resync",
+    "workspace_setup",
+    "workspace_changed",
+    "workspace_resync",
+    "workspace_adopt",
+];
+
+/// The answer the hub gives itself in the place of a collector that did
+/// not understand a request: the command the collector's own answer
+/// becomes, with `error` ([`protocol::not_supported`]) as what came of it.
+/// Whoever waits (an HTTP request with a deadline, a pending launch, a
+/// draft's editor, a conflict's resolution) is then told at once instead
+/// of at its deadline, or never.
+///
+/// `kind` is the request's `type` on the wire, asked of `host`'s
+/// collector; `echo` what the collector sent back of it
+/// ([`protocol::Unknown::echo`]), which holds the values that name the
+/// request. `None` for a kind without a line here, which has to be one of
+/// [`UNAWAITED`], and for an echo without those values.
+///
+/// # Examples
+///
+/// ```ignore
+/// let echo = serde_json::json!({"session": "5f1c"});
+/// let answer = unsupported_answer("rig".into(), "stop", echo.as_object().unwrap(), why);
+/// assert!(matches!(answer, Some(Cmd::Stopped { error: Some(_), .. })));
+/// ```
+pub(crate) fn unsupported_answer(
+    host: String,
+    kind: &str,
+    echo: &serde_json::Map<String, Value>,
+    error: String,
+) -> Option<Cmd> {
+    let error = Some(error);
+    let text = |key: &str| echo.get(key).and_then(Value::as_str).map(str::to_owned);
+    let number = |key: &str| echo.get(key).and_then(Value::as_i64);
+    match kind {
+        "worktree_ask" => text("id").map(|id| Cmd::WorktreeAnswer {
+            host,
+            id,
+            changes: None,
+            done: None,
+            error,
+        }),
+        "project_ask" => text("id").map(|id| Cmd::ProjectAnswer {
+            host,
+            id,
+            facts: None,
+            done: None,
+            error,
+        }),
+        "terminal" => text("ask").map(|ask| Cmd::TerminalAnswer { host, ask, error }),
+        "power" => text("id").map(|id| Cmd::PowerDone { host, id, error }),
+        "transcribe" => text("id").map(|id| Cmd::Transcribed {
+            host,
+            id,
+            text: None,
+            error,
+        }),
+        "launch" => text("launch").map(|launch| Cmd::Launched {
+            host,
+            launch,
+            session: None,
+            error,
+        }),
+        "stop" => text("session").map(|session| Cmd::Stopped {
+            host,
+            session,
+            error,
+        }),
+        "edit" => text("id").zip(text("key")).map(|(id, key)| Cmd::Edited {
+            host,
+            id,
+            key,
+            text: None,
+            error,
+        }),
+        "sync_resolve" => number("id").map(|id| Cmd::SyncResolved {
+            host,
+            id,
+            error,
+            copy: None,
+        }),
+        "workspace_resolve" => number("id").map(|id| Cmd::WorkspaceResolved { host, id, error }),
+        "workspace_held" => text("unit").map(|unit| Cmd::WorkspaceHeldDone { host, unit, error }),
+        _ => None,
+    }
+}
+
 /// The live part of the Workspace page.
 #[derive(Debug, Clone)]
 pub struct WorkspaceState {
@@ -809,6 +948,9 @@ impl Hub {
                         .is_some_and(|ws: &WorkspaceCore| ws.repos.travels.worktrees),
                     attachments,
                 },
+                protocol: VERSION,
+                min_collector: MIN_COLLECTOR,
+                unknown_keys: Vec::new(),
             },
             host,
             public_url,
@@ -1566,12 +1708,35 @@ async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::CollectorOpen {
                 host,
                 conn,
+                protocol,
+                unknown_keys,
                 terminals,
                 features,
                 place,
                 addr,
                 tx,
-            } => core.collector_open(host, conn, terminals, features, place, addr, tx),
+            } => core.collector_open(
+                host,
+                conn,
+                (protocol, unknown_keys),
+                terminals,
+                features,
+                place,
+                addr,
+                tx,
+            ),
+            Cmd::CollectorRefused {
+                host,
+                protocol,
+                reason,
+            } => core.collector_refused(&host, protocol, reason),
+            Cmd::Unsupported { host, kind, echo } => core.unsupported(host, &kind, &echo),
+            Cmd::HubUnknownKeys(keys) => {
+                core.hub.unknown_keys = keys;
+                let _ = core.updates.send(Update::Hub {
+                    hub: core.hub.clone(),
+                });
+            }
             Cmd::Here { addr, reply } => {
                 let _ = reply.send(
                     core.links
@@ -2263,11 +2428,85 @@ impl Core {
         }
     }
 
+    /// A machine's collector did not understand a message of the hub's:
+    /// whoever waits for its answer is told why none comes
+    /// ([`unsupported_answer`]), and the log says once what came of it.
+    fn unsupported(&mut self, host: String, kind: &str, echo: &serde_json::Map<String, Value>) {
+        let theirs = self.hosts.get(&host).and_then(|h| h.protocol);
+        let error = protocol::not_supported(
+            &format!("the collector on {host}"),
+            theirs.unwrap_or_default(),
+            VERSION,
+        );
+        let answer = unsupported_answer(host.clone(), kind, echo, error);
+        if protocol::first_time(&format!("to {host}: {kind}")) {
+            let then = match (&answer, UNAWAITED.contains(&kind)) {
+                (Some(_), _) => "what asks for it is told so",
+                (None, true) => "it is left out there, and nothing here waits for its answer",
+                (None, false) => "nothing here can tell what waits for its answer",
+            };
+            warn!(
+                "collector {host} (protocol {}) does not understand `{kind}` of this hub \
+                (protocol {VERSION}): {then}",
+                theirs.unwrap_or_default()
+            );
+        }
+        // NOTE: the answer takes the way the collector's own would
+        if let Some(answer) = answer
+            && self.cmds.try_send(answer).is_err()
+        {
+            warn!("the hub is backed up: an answer to `{kind}` is dropped");
+        }
+    }
+
+    /// Keeps why `host`'s collector was turned away at its hello, for the
+    /// panel: a machine below what the hub serves is outdated, not off.
+    fn collector_refused(&mut self, host: &str, protocol: u32, reason: String) {
+        let now = now_ms();
+        let status = self
+            .hosts
+            .entry(host.to_owned())
+            .or_insert_with(|| HostStatus {
+                name: host.to_owned(),
+                connected: false,
+                since: now,
+                rtt_ms: None,
+                palette: None,
+                machine: None,
+                power: None,
+                wake: None,
+                features: HostFeatures::default(),
+                place: Place::default(),
+                protocol: None,
+                refused: None,
+                unknown_keys: Vec::new(),
+            });
+        // NOTE: it asks again every half minute: the same refusal is no news
+        if status
+            .refused
+            .as_ref()
+            .is_some_and(|r| r.protocol == protocol && r.reason == reason)
+        {
+            return;
+        }
+        // NOTE: it said hello, so it is neither asleep nor waking
+        status.power = None;
+        status.protocol = Some(protocol);
+        status.refused = Some(Refused {
+            at: now,
+            protocol,
+            reason,
+        });
+        self.save_host(host);
+        self.hosts_changed();
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn collector_open(
         &mut self,
         host: String,
         conn: u64,
+        (protocol, unknown_keys): (u32, Vec<String>),
         terminals: Vec<String>,
         features: HostFeatures,
         place: Place,
@@ -2276,6 +2515,16 @@ impl Core {
     ) {
         let now = now_ms();
         info!("collector {host} connected");
+        if protocol != VERSION {
+            info!("collector {host} speaks protocol {protocol}, this hub {VERSION}");
+        }
+        if !unknown_keys.is_empty() {
+            warn!(
+                "collector {host}: its configuration file holds keys it does not know and \
+                ignores: {}",
+                unknown_keys.join(", ")
+            );
+        }
         // NOTE: before its sessions are read: their workspaces come from its directories
         let moved = self.workspaces.place(&host, place.clone());
         if moved {
@@ -2332,6 +2581,9 @@ impl Core {
                 wake: None,
                 features,
                 place,
+                protocol: Some(protocol),
+                refused: None,
+                unknown_keys,
             },
         );
         self.refresh_wake(&host);
@@ -2340,7 +2592,7 @@ impl Core {
         let mut sessions: Vec<Session> = state.sessions().cloned().collect();
         sessions.sort_by_key(|s| s.started_at);
         let welcome = ToCollector::Welcome {
-            v: crate::protocol::VERSION,
+            v: VERSION,
             host: self.host.clone(),
             web_url: self.public_url.clone(),
             workspaces: self.workspaces.of_host(&host),
@@ -5945,6 +6197,8 @@ mod tests {
         let open = |hub: &Hub, conn: u64, host: &str, home: &str, root: Option<&str>| {
             let (tx, rx) = mpsc::channel(256);
             let cmd = Cmd::CollectorOpen {
+                protocol: VERSION,
+                unknown_keys: Vec::new(),
                 host: host.into(),
                 conn,
                 terminals: Vec::new(),
@@ -6053,6 +6307,8 @@ mod tests {
         for (conn, host) in ["navi", "flat"].into_iter().enumerate() {
             let (tx, rx) = mpsc::channel(256);
             hub.send(Cmd::CollectorOpen {
+                protocol: VERSION,
+                unknown_keys: Vec::new(),
                 host: host.into(),
                 conn: conn as u64,
                 terminals: Vec::new(),
@@ -6169,6 +6425,8 @@ mod tests {
         );
         let (tx, rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -6340,6 +6598,8 @@ mod tests {
         // with no link there is nobody to wake it
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 2,
             terminals: Vec::new(),
@@ -6539,6 +6799,8 @@ mod tests {
         );
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -6870,6 +7132,8 @@ mod tests {
         assert!(!again.contains("Commands for the user"), "{again}");
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 2,
             terminals: Vec::new(),
@@ -6910,6 +7174,8 @@ mod tests {
         );
         let (tx, _rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -6981,6 +7247,8 @@ mod tests {
         for (conn, host) in [(1, "navi"), (2, "flat")] {
             let (tx, rx) = mpsc::channel(256);
             hub.send(Cmd::CollectorOpen {
+                protocol: VERSION,
+                unknown_keys: Vec::new(),
                 host: host.into(),
                 conn,
                 terminals: Vec::new(),
@@ -7170,6 +7438,8 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -7538,6 +7808,8 @@ mod tests {
         .unwrap();
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -7612,6 +7884,8 @@ mod tests {
         );
         let (tx, mut rx) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -7742,6 +8016,8 @@ mod tests {
         for (conn, (host, home, cwd, sid)) in machines.into_iter().enumerate() {
             let (tx, rx) = mpsc::channel(64);
             hub.send(Cmd::CollectorOpen {
+                protocol: VERSION,
+                unknown_keys: Vec::new(),
                 host: host.into(),
                 conn: conn as u64,
                 terminals: Vec::new(),
@@ -7916,6 +8192,8 @@ mod tests {
         let hub = spawn(store.clone());
         let (tx, mut rx) = mpsc::channel(256);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 1,
             terminals: Vec::new(),
@@ -8124,6 +8402,8 @@ mod tests {
         // reconnect navi with an editor
         let (tx, rx2) = mpsc::channel(64);
         hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
             host: "navi".into(),
             conn: 2,
             terminals: Vec::new(),

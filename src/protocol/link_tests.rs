@@ -1,0 +1,520 @@
+//! The link between a hub and a collector of different protocol numbers:
+//! the daemon's own code on one end (the hub's `collect::link` behind a
+//! real socket, the collector's `link::run`), a scripted peer on the other
+//! that replays the recorded messages of the number before (`recorded`)
+//! or plays one a number ahead, with messages, calls, values and fields
+//! this build has never heard of.
+
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+
+use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, mpsc, watch},
+};
+use tokio_tungstenite::tungstenite::{self, Message};
+
+use super::{
+    MIN_COLLECTOR, MIN_HUB, ToCollector, ToHub, VERSION, collector_refused,
+    recorded::{TO_COLLECTOR, TO_HUB, lines, recorded},
+};
+use crate::{
+    collector::{
+        LocalCmd,
+        link::{self, Link},
+        queue::Queue,
+    },
+    config::HubLink,
+    hub::{collect, core::Hub},
+    model::{HostFeatures, HostStatus},
+    store::Store,
+    workspace::{Place, Workspaces},
+    worktrees::WorktreeAsk,
+};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+/// The worktree the recorded collector reports.
+const WORKTREE: &str = "/home/demo/code/acme/storefront/.claude/worktrees/cart-badge";
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ccdash-link-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The newest number recorded below the current one, when there is one.
+fn before(direction: &str) -> Option<u32> {
+    recorded(direction).into_iter().rfind(|n| *n < VERSION)
+}
+
+async fn say<S>(peer: &mut S, text: impl ToString)
+where
+    S: Sink<Message> + Unpin,
+    S::Error: std::fmt::Debug,
+{
+    peer.send(Message::Text(text.to_string().into()))
+        .await
+        .unwrap();
+}
+
+/// The next text frame; none once the peer closed the link.
+async fn text<S>(peer: &mut S) -> Option<String>
+where
+    S: Stream<Item = Result<Message, tungstenite::Error>> + Unpin,
+{
+    loop {
+        let frame = tokio::time::timeout(PATIENCE, peer.next())
+            .await
+            .expect("no frame");
+        match frame {
+            Some(Ok(Message::Text(text))) => return Some(text.to_string()),
+            Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+/// Reads on to the first message that `wanted` takes.
+async fn until<S>(peer: &mut S, wanted: impl Fn(&Value) -> bool) -> Value
+where
+    S: Stream<Item = Result<Message, tungstenite::Error>> + Unpin,
+{
+    loop {
+        let text = text(peer).await.expect("the link closed");
+        let value: Value = serde_json::from_str(&text).expect("a message");
+        if wanted(&value) {
+            return value;
+        }
+    }
+}
+
+/// A hub of this build behind a real socket, serving collectors from
+/// protocol `min` on; `rig` is the machine every link is taken for.
+struct TestHub {
+    hub: Hub,
+    addr: SocketAddr,
+    _changed: watch::Sender<u64>,
+}
+
+impl TestHub {
+    async fn start(name: &str, min: u32) -> Self {
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            Workspaces::configured(&[]),
+            Store::open(&scratch(name).join("t.db"), Default::default()).unwrap(),
+            None,
+            0,
+            None,
+            BTreeMap::new(),
+            false,
+        );
+        let (tx, changed) = watch::channel(0);
+        let serving = hub.clone();
+        let app = Router::new().route(
+            "/collect",
+            get(move |ws: WebSocketUpgrade| {
+                let (hub, changed) = (serving.clone(), changed.clone());
+                async move {
+                    ws.on_upgrade(move |socket| async move {
+                        let _ = collect::link(socket, "rig".into(), None, hub, changed, min).await;
+                    })
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Self {
+            hub,
+            addr,
+            _changed: tx,
+        }
+    }
+
+    async fn dial(
+        &self,
+    ) -> impl Stream<Item = Result<Message, tungstenite::Error>>
+    + Sink<Message, Error = tungstenite::Error>
+    + Unpin {
+        let url = format!("ws://{}/collect", self.addr);
+        tokio_tungstenite::connect_async(url).await.unwrap().0
+    }
+
+    /// What the hub shows of `rig`.
+    async fn rig(&self) -> HostStatus {
+        let hosts = self.hub.snapshot().await.unwrap().hosts;
+        hosts.into_iter().find(|h| h.name == "rig").expect("no rig")
+    }
+}
+
+/// A collector's link of this build, working with hubs from protocol
+/// `min_hub` on, and what it hands to the collector.
+struct TestCollector {
+    tx: mpsc::UnboundedSender<ToHub>,
+    local: mpsc::Receiver<LocalCmd>,
+}
+
+impl TestCollector {
+    fn start(name: &str, hub: SocketAddr, min_hub: u32) -> Self {
+        let dir = scratch(name);
+        std::fs::write(dir.join("token"), "rig\n").unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (local_tx, local) = mpsc::channel(1024);
+        tokio::spawn(link::run(
+            Link {
+                cfg: HubLink {
+                    url: format!("ws://{hub}/collect"),
+                    token_file: Some(dir.join("token")),
+                },
+                host: "rig".into(),
+                terminals: Vec::new(),
+                features: HostFeatures::default(),
+                place: Place::default(),
+                unknown_keys: vec!["hub.tokn".into()],
+                min_hub,
+                queue: Queue::open(dir.join("outbox.jsonl"), 1 << 20),
+                resumed: Arc::new(Notify::new()),
+            },
+            rx,
+            local_tx,
+        ));
+        Self { tx, local }
+    }
+
+    /// The next thing of the link's for the collector: a message of the
+    /// hub's, or the link coming up or going down.
+    async fn next(&mut self) -> LocalCmd {
+        tokio::time::timeout(PATIENCE, self.local.recv())
+            .await
+            .expect("nothing from the link")
+            .expect("the link is gone")
+    }
+
+    /// The next message of the hub's that the link passes on.
+    async fn taken(&mut self) -> ToCollector {
+        loop {
+            match self.next().await {
+                LocalCmd::FromHub(msg) => return *msg,
+                LocalCmd::LinkDown => panic!("the link went down"),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_hub_serves_the_recorded_collector_of_the_number_before() {
+    let Some(n) = before(TO_HUB) else { return };
+    let hub = TestHub::start("hub-before", n).await;
+    let mut collector = hub.dial().await;
+    let sent = lines(n, TO_HUB);
+    say(&mut collector, &sent[0]).await;
+    let welcome: Value = serde_json::from_str(&text(&mut collector).await.unwrap()).unwrap();
+    assert_eq!(
+        (&welcome["type"], &welcome["v"]),
+        (&json!("welcome"), &json!(VERSION))
+    );
+    for line in sent[1..]
+        .iter()
+        .filter(|line| !line.contains(r#""type":"hello""#))
+    {
+        say(&mut collector, line).await;
+    }
+    // NOTE: frames are taken in order: an answer to the last one says the link took them all
+    say(
+        &mut collector,
+        r#"{"type":"call","id":4242,"call":{"call":"guard","who":{}}}"#,
+    )
+    .await;
+    until(&mut collector, |m| m["type"] == "result" && m["id"] == 4242).await;
+    let rig = hub.rig().await;
+    assert!(rig.connected && rig.refused.is_none(), "{rig:?}");
+    assert_eq!(rig.protocol, Some(n));
+    assert!(rig.features.worktrees && rig.features.attachments);
+    // what it reported arrived: its sessions and its worktree
+    let snapshot = hub.hub.snapshot().await.unwrap();
+    assert!(snapshot.sessions.iter().any(|s| s.host == "rig"));
+    let asked = hub
+        .hub
+        .worktree_ask("rig", "/nowhere", WorktreeAsk::Summary);
+    assert!(asked.await.unwrap().unwrap_err().contains("no worktree at"));
+}
+
+#[tokio::test]
+async fn a_hub_serves_a_collector_one_number_ahead_and_says_what_it_cannot_do() {
+    let hub = TestHub::start("hub-ahead", MIN_COLLECTOR).await;
+    let mut collector = hub.dial().await;
+    let ahead = VERSION + 1;
+    let hello = json!({
+        "type": "hello", "v": ahead, "host": "rig", "terminals": [],
+        "features": {"worktrees": true, "teleport": true},
+        "place": {"home": "/home/demo", "moon": "far"},
+        "unknown_keys": ["shels"], "born": {"at": 1},
+    });
+    say(&mut collector, hello).await;
+    until(&mut collector, |m| {
+        m["type"] == "welcome" && m["v"] == VERSION
+    })
+    .await;
+    // a message, and a value in a known message, that this hub has no name for
+    say(
+        &mut collector,
+        r#"{"type":"from_the_future","id":"x","n":1}"#,
+    )
+    .await;
+    let units = json!({"type": "workspace_units", "units": [
+        {"unit": "u", "kind": "from_the_future", "size": 1, "selected": true},
+    ]});
+    say(&mut collector, units).await;
+    // a call it does not know is answered, so the tool that made it says why
+    let call = r#"{"type":"call","id":77,"call":{"call":"from_the_future","who":{},"n":1}}"#;
+    for _ in 0..2 {
+        say(&mut collector, call).await;
+        let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 77).await;
+        let said = answer["result"]["Err"].as_str().unwrap();
+        assert_eq!(said, super::not_supported("the hub", VERSION, ahead));
+    }
+    // a call it knows, with a field of the future
+    let known =
+        r#"{"type":"call","id":78,"new":[1],"call":{"call":"guard","who":{"tty":"pts/1"}}}"#;
+    let worktrees = lines(VERSION, TO_HUB)
+        .into_iter()
+        .find(|line| line.contains(r#""type":"worktrees""#) && line.contains(WORKTREE))
+        .unwrap();
+    say(&mut collector, worktrees).await;
+    say(&mut collector, known).await;
+    let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 78).await;
+    assert!(answer["result"].get("Ok").is_some(), "{answer}");
+    // a request the collector does not know: who asked hears why nothing happened
+    let asking = hub.hub.clone();
+    let asked = tokio::spawn(async move {
+        asking
+            .worktree_ask("rig", WORKTREE, WorktreeAsk::Changes)
+            .await
+    });
+    let ask = until(&mut collector, |m| m["type"] == "worktree_ask").await;
+    let unsupported = json!({
+        "type": "unsupported", "kind": "worktree_ask",
+        "echo": {"id": ask["id"], "path": WORKTREE, "what": "changes"},
+    });
+    say(&mut collector, unsupported).await;
+    let said = asked.await.unwrap().unwrap().unwrap_err();
+    assert_eq!(
+        said,
+        super::not_supported("the collector on rig", ahead, VERSION),
+        "{said}"
+    );
+    // one of a kind the hub has nobody waiting for
+    say(
+        &mut collector,
+        r#"{"type":"unsupported","kind":"title","echo":{}}"#,
+    )
+    .await;
+    say(&mut collector, known).await;
+    until(&mut collector, |m| m["type"] == "result" && m["id"] == 78).await;
+    let rig = hub.rig().await;
+    assert!(rig.connected, "{rig:?}");
+    assert_eq!(rig.protocol, Some(ahead));
+    assert_eq!(rig.unknown_keys, ["shels"]);
+    assert!(rig.features.worktrees);
+    assert_eq!(rig.place.home.as_deref(), Some("/home/demo"));
+}
+
+#[tokio::test]
+async fn a_hello_without_capabilities_is_a_collector_that_only_reports() {
+    let hub = TestHub::start("hub-bare", MIN_COLLECTOR).await;
+    let mut collector = hub.dial().await;
+    let hello = json!({"type": "hello", "v": VERSION, "host": "rig", "terminals": []});
+    say(&mut collector, hello).await;
+    until(&mut collector, |m| m["type"] == "welcome").await;
+    let rig = hub.rig().await;
+    assert!(rig.connected, "{rig:?}");
+    assert_eq!(rig.features, HostFeatures::default());
+    assert_eq!(rig.place, Place::default());
+    assert!(rig.unknown_keys.is_empty());
+    // what it lacks is refused by name, not sent and left unanswered
+    let asked = hub.hub.worktree_ask("rig", WORKTREE, WorktreeAsk::Changes);
+    assert!(asked.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn a_collector_below_the_minimum_is_told_so_and_shown_as_that() {
+    let hub = TestHub::start("hub-below", MIN_COLLECTOR).await;
+    let below = MIN_COLLECTOR - 1;
+    let reason = collector_refused(VERSION, MIN_COLLECTOR, below).unwrap();
+    for _ in 0..2 {
+        let mut collector = hub.dial().await;
+        let hello = json!({"type": "hello", "v": below, "host": "rig", "terminals": []});
+        say(&mut collector, hello).await;
+        assert_eq!(text(&mut collector).await.as_deref(), Some(reason.as_str()));
+        assert_eq!(text(&mut collector).await, None);
+    }
+    let rig = hub.rig().await;
+    assert!(!rig.connected, "{rig:?}");
+    assert_eq!(rig.protocol, Some(below));
+    let refused = rig.refused.expect("a refusal");
+    assert_eq!((refused.protocol, refused.reason), (below, reason));
+    // the recorded hello of the number before, when that is below
+    if let Some(n) = before(TO_HUB).filter(|n| *n < MIN_COLLECTOR) {
+        let mut collector = hub.dial().await;
+        say(&mut collector, &lines(n, TO_HUB)[0]).await;
+        let said = text(&mut collector).await.unwrap();
+        assert!(said.starts_with(&format!("the hub speaks protocol {VERSION} ")));
+    }
+    // once it is updated, the welcome takes the refusal away
+    let mut collector = hub.dial().await;
+    say(&mut collector, &lines(VERSION, TO_HUB)[0]).await;
+    until(&mut collector, |m| m["type"] == "welcome").await;
+    let rig = hub.rig().await;
+    assert!(rig.connected && rig.refused.is_none(), "{rig:?}");
+    assert_eq!(rig.protocol, Some(VERSION));
+}
+
+#[tokio::test]
+async fn a_collector_works_with_the_recorded_hub_of_the_number_before() {
+    let Some(n) = before(TO_COLLECTOR) else {
+        return;
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut collector = TestCollector::start("collector-before", listener.local_addr().unwrap(), n);
+    let mut hub = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    let hello: Value = serde_json::from_str(&text(&mut hub).await.unwrap()).unwrap();
+    assert_eq!(
+        (&hello["type"], &hello["v"], &hello["unknown_keys"]),
+        (&json!("hello"), &json!(VERSION), &json!(["hub.tokn"]))
+    );
+    let sent = lines(n, TO_COLLECTOR);
+    for line in &sent {
+        say(&mut hub, line).await;
+    }
+    let (mut taken, mut up) = (0, false);
+    while taken < sent.len() {
+        match collector.next().await {
+            LocalCmd::FromHub(_) => taken += 1,
+            LocalCmd::LinkUp => up = true,
+            LocalCmd::LinkDown => panic!("the link went down after {taken} messages"),
+            _ => {}
+        }
+    }
+    assert!(up);
+    // it understood them all, so the next thing on the link is its own
+    collector
+        .tx
+        .send(ToHub::Injected {
+            session: "s".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        text(&mut hub).await.as_deref(),
+        Some(r#"{"type":"injected","session":"s"}"#)
+    );
+}
+
+#[tokio::test]
+async fn a_collector_works_with_a_hub_one_number_ahead_and_says_what_it_cannot_do() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut collector =
+        TestCollector::start("collector-ahead", listener.local_addr().unwrap(), MIN_HUB);
+    let mut hub = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    text(&mut hub).await.expect("a hello");
+    let ahead = VERSION + 1;
+    let welcome = json!({
+        "type": "welcome", "v": ahead, "host": "hub", "web_url": "http://hub",
+        "workspaces": [{"name": "acme", "dir": "/c/acme", "colour": "red"}],
+        "motd": {"text": "hi"},
+    });
+    say(&mut hub, welcome).await;
+    assert!(matches!(
+        collector.taken().await,
+        ToCollector::Welcome { v, .. } if v == ahead
+    ));
+    for _ in 0..2 {
+        // a message of the future: the hub hears which, with what names it
+        let future = json!({
+            "type": "from_the_future", "id": "w-9", "unit": "u", "n": 1, "deep": {"a": 1},
+        });
+        say(&mut hub, future).await;
+        let back: Value = serde_json::from_str(&text(&mut hub).await.unwrap()).unwrap();
+        assert_eq!(
+            back,
+            json!({
+                "type": "unsupported", "kind": "from_the_future",
+                "echo": {"id": "w-9", "n": 1, "unit": "u"},
+            })
+        );
+        // a request it knows with a value it does not
+        let ask = json!({
+            "type": "worktree_ask", "id": "w-1", "path": "/p", "what": "from_the_future",
+        });
+        say(&mut hub, ask).await;
+        let back: Value = serde_json::from_str(&text(&mut hub).await.unwrap()).unwrap();
+        assert_eq!(
+            (&back["kind"], &back["echo"]["id"]),
+            (&json!("worktree_ask"), &json!("w-1"))
+        );
+        // an answer it cannot read ends its own call instead of leaving it waiting
+        let answer = json!({
+            "type": "result", "id": 5, "result": {"Ok": {"reply": "from_the_future", "data": 1}},
+        });
+        say(&mut hub, answer).await;
+        let ToCollector::Result { id: 5, result } = collector.taken().await else {
+            panic!("no result")
+        };
+        assert!(result.unwrap_err().contains("does not understand"));
+        until(&mut hub, |m| {
+            m["type"] == "unsupported" && m["kind"] == "result"
+        })
+        .await;
+        // and what it knows goes on as ever, a new field and all
+        let title = json!({"type": "title", "session": "s", "title": "t", "colour": "blue"});
+        say(&mut hub, title).await;
+        assert!(matches!(
+            collector.taken().await,
+            ToCollector::Title { title, .. } if title == "t"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_hub_below_the_minimum_is_left_with_its_number_in_the_log() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut collector =
+        TestCollector::start("collector-below", listener.local_addr().unwrap(), MIN_HUB);
+    let mut hub = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    text(&mut hub).await.expect("a hello");
+    let welcome = json!({
+        "type": "welcome", "v": MIN_HUB - 1, "host": "hub", "web_url": "", "workspaces": [],
+    });
+    say(&mut hub, welcome).await;
+    // NOTE: neither the welcome nor "up" reaches the collector: it stays unlinked, and the
+    // link asks again ever more slowly
+    assert!(matches!(collector.next().await, LocalCmd::LinkDown));
+    assert_eq!(text(&mut hub).await, None);
+    assert!(collector.tx.send(ToHub::AskGone { id: "a".into() }).is_ok());
+}
+
+#[tokio::test]
+async fn the_collector_reads_the_hub_s_refusal_and_the_hub_shows_it() {
+    // NOTE: a hub that asks for more than this build is
+    let hub = TestHub::start("hub-newer", VERSION + 1).await;
+    let mut collector = TestCollector::start("collector-older", hub.addr, MIN_HUB);
+    assert!(matches!(collector.next().await, LocalCmd::LinkDown));
+    let rig = hub.rig().await;
+    assert!(!rig.connected, "{rig:?}");
+    let refused = rig.refused.expect("a refusal");
+    assert_eq!(refused.protocol, VERSION);
+    assert_eq!(
+        Some(refused.reason),
+        collector_refused(VERSION, VERSION + 1, VERSION)
+    );
+}

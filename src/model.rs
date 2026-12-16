@@ -525,6 +525,33 @@ pub struct HostStatus {
     /// directories stay known.
     #[serde(default)]
     pub place: Place,
+    /// The protocol number its collector named in its last hello; kept
+    /// while it is offline. None for a machine last seen by a hub that did
+    /// not keep it.
+    #[serde(default)]
+    pub protocol: Option<u32>,
+    /// Why the hub turned its collector away at its last hello; none once
+    /// one is welcomed.
+    #[serde(default)]
+    pub refused: Option<Refused>,
+    /// The keys of its configuration file its collector does not know and
+    /// so ignores, as its last hello named them.
+    #[serde(default)]
+    pub unknown_keys: Vec<String>,
+}
+
+/// A collector the hub turned away at its hello: one whose protocol is
+/// below what the hub serves, or one that calls itself by another name
+/// than its token's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct Refused {
+    /// When it was last turned away.
+    pub at: i64,
+    /// The protocol number it named.
+    pub protocol: u32,
+    /// What the hub told it.
+    pub reason: String,
 }
 
 /// What a machine's collector does besides reporting, as its configuration
@@ -599,6 +626,16 @@ pub struct HubStatus {
     pub machine: Option<MachineReport>,
     #[serde(default)]
     pub features: HubFeatures,
+    /// The protocol number the hub speaks with the collectors.
+    #[serde(default)]
+    pub protocol: u32,
+    /// The lowest protocol number of a collector it serves.
+    #[serde(default)]
+    pub min_collector: u32,
+    /// The keys of its configuration file the hub does not know and so
+    /// ignores.
+    #[serde(default)]
+    pub unknown_keys: Vec<String>,
 }
 
 /// What the hub runs besides the panel and the store, as its configuration

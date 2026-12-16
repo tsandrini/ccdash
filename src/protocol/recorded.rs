@@ -1,0 +1,435 @@
+//! The recorded messages of the protocol. `fixtures/p<N>.to_hub.jsonl` and
+//! `fixtures/p<N>.to_collector.jsonl` hold, one message a line, what a
+//! collector and a hub of protocol `N` send: the hello, the welcome, and
+//! every message, call and answer there is, as that build wrote them.
+//!
+//! This build has to read every line of every file, which is what proves
+//! a change additive; and the files of the current number have to be
+//! what this build writes, so a message cannot change without the number.
+//! After raising `protocol::VERSION`, add what is new to `fresh_to_hub`
+//! or `fresh_to_collector` and run
+//! `CCDASH_UPDATE_FIXTURES=1 cargo test protocol`: it writes the new
+//! number's files from the newest ones. The files of a number below both
+//! minimums may go when a breaking change leaves them unreadable.
+//!
+//! The current number's files hold every message type there is, and each
+//! one a hub sends is either answered by the hub itself when a collector
+//! does not understand it (`hub::core::unsupported_answer`) or named as
+//! one nothing waits for (`hub::core::UNAWAITED`).
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use super::{
+    ECHO_MAX, Frame, MIN_COLLECTOR, MIN_HUB, ToCollector, ToHub, Unknown, VERSION,
+    collector_refused, decode, echo_of, first_time, hub_refused, not_supported,
+};
+use crate::{
+    hub::core::{UNAWAITED, unsupported_answer},
+    model::HostFeatures,
+    workspace::Place,
+};
+
+const DIR: &str = "src/protocol/fixtures";
+/// The two directions of the link, as the files are named.
+pub(super) const TO_HUB: &str = "to_hub";
+pub(super) const TO_COLLECTOR: &str = "to_collector";
+
+fn dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
+}
+
+/// The protocol numbers recorded for `direction`, oldest first.
+pub(super) fn recorded(direction: &str) -> Vec<u32> {
+    let mut numbers: Vec<u32> = std::fs::read_dir(dir())
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_prefix('p')?
+                .strip_suffix(&format!(".{direction}.jsonl"))?
+                .parse()
+                .ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    numbers
+}
+
+/// The messages recorded of protocol `n` in `direction`: the hello or the
+/// welcome first.
+pub(super) fn lines(n: u32, direction: &str) -> Vec<String> {
+    let path = dir().join(format!("p{n}.{direction}.jsonl"));
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A direction's messages: the one that opens the link names the number.
+trait Numbered: DeserializeOwned + Serialize {
+    fn number(&mut self, n: u32);
+}
+
+impl Numbered for ToHub {
+    fn number(&mut self, n: u32) {
+        if let ToHub::Hello { v, .. } = self {
+            *v = n;
+        }
+    }
+}
+
+impl Numbered for ToCollector {
+    fn number(&mut self, n: u32) {
+        if let ToCollector::Welcome { v, .. } = self {
+            *v = n;
+        }
+    }
+}
+
+/// What a collector sends that the number before the current did not have.
+fn fresh_to_hub() -> Vec<ToHub> {
+    vec![
+        ToHub::Hello {
+            v: VERSION,
+            host: "rig".into(),
+            terminals: Vec::new(),
+            features: HostFeatures::default(),
+            place: Place::default(),
+            unknown_keys: vec!["hub.tokn".into(), "shels".into()],
+        },
+        ToHub::Unsupported {
+            kind: "worktree_ask".into(),
+            echo: json!({"id": "worktree-7", "path": "/home/demo/code/acme/storefront"})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        },
+    ]
+}
+
+/// The same for what a hub sends.
+fn fresh_to_collector() -> Vec<ToCollector> {
+    vec![ToCollector::Result {
+        id: 40,
+        result: Err(not_supported("the hub", VERSION, VERSION + 1)),
+    }]
+}
+
+/// The current number's file for `direction`, as this build writes it: the
+/// newest recording read and written again, then what is new.
+fn current<T: Numbered>(direction: &str, fresh: Vec<T>) -> String {
+    let newest = recorded(direction)
+        .into_iter()
+        .rfind(|n| *n <= VERSION)
+        .unwrap_or_else(|| panic!("{DIR} holds no recording for {direction}"));
+    let again = lines(newest, direction).into_iter().map(|line| {
+        let Frame::Known(mut msg) = decode::<T>(&line) else {
+            panic!("p{newest}.{direction}.jsonl is no longer read: {line}")
+        };
+        msg.number(VERSION);
+        msg
+    });
+    let (mut seen, mut text) = (BTreeSet::new(), String::new());
+    for msg in again.chain(fresh) {
+        let line = serde_json::to_string(&msg).unwrap();
+        if seen.insert(line.clone()) {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    text
+}
+
+fn current_is_recorded<T: Numbered>(direction: &str, fresh: Vec<T>) {
+    let generated = current(direction, fresh);
+    let path = dir().join(format!("p{VERSION}.{direction}.jsonl"));
+    if std::env::var_os("CCDASH_UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert!(
+        committed == generated,
+        "{DIR}/p{VERSION}.{direction}.jsonl is not what this build sends as protocol \
+        {VERSION}: a message changed, or the number was raised. Raise `protocol::VERSION` \
+        for a change (and a minimum when an older peer could not live with it), add what \
+        is new to `fresh_{direction}` and run `CCDASH_UPDATE_FIXTURES=1 cargo test protocol`"
+    );
+}
+
+#[test]
+fn the_current_number_is_recorded_as_this_build_writes_it() {
+    current_is_recorded(TO_HUB, fresh_to_hub());
+    current_is_recorded(TO_COLLECTOR, fresh_to_collector());
+}
+
+/// The message types `T` has, by their names on the wire.
+fn kinds<T: DeserializeOwned>() -> BTreeSet<String> {
+    // NOTE: serde lists every type it knows when it meets one it does not
+    let said = serde_json::from_value::<T>(json!({"type": "no such type"}))
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    let (_, known) = said
+        .split_once("expected one of")
+        .unwrap_or_else(|| panic!("serde no longer lists the message types it knows: {said}"));
+    known
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Requires the current number's file for `direction` to hold every
+/// message type of `T`; gives how many there are.
+fn all_recorded<T: DeserializeOwned>(direction: &str) -> usize {
+    let held: BTreeSet<String> = lines(VERSION, direction)
+        .iter()
+        .filter_map(|line| {
+            serde_json::from_str::<Value>(line).ok()?["type"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    let known = kinds::<T>();
+    let missing: Vec<&String> = known.difference(&held).collect();
+    assert!(
+        missing.is_empty(),
+        "{DIR}/p{VERSION}.{direction}.jsonl holds no {missing:?}: a message type of this build \
+        that is not recorded. A new message type raises `protocol::VERSION`: add one of it to \
+        `fresh_{direction}` and run `CCDASH_UPDATE_FIXTURES=1 cargo test protocol`"
+    );
+    known.len()
+}
+
+#[test]
+fn the_current_number_s_recording_holds_every_message_type() {
+    assert!(all_recorded::<ToHub>(TO_HUB) > 30);
+    assert!(all_recorded::<ToCollector>(TO_COLLECTOR) > 30);
+}
+
+#[test]
+fn what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing() {
+    let file = format!("{DIR}/p{VERSION}.{TO_COLLECTOR}.jsonl");
+    let mut held = BTreeSet::new();
+    for (i, line) in lines(VERSION, TO_COLLECTOR).iter().enumerate() {
+        let value: Value = serde_json::from_str(line).unwrap();
+        let kind = value["type"].as_str().unwrap();
+        // NOTE: what a collector that does not know the type sends back of it
+        let echo = echo_of(&value);
+        let answered = unsupported_answer("rig".into(), kind, &echo, "why".into()).is_some();
+        let unawaited = UNAWAITED.contains(&kind);
+        assert!(
+            answered || unawaited,
+            "{file}:{}: nothing says what becomes of a `{kind}` that a collector of an older \
+            protocol does not understand. Decide it in src/hub/core.rs. If something on the \
+            hub waits for the collector's answer (an HTTP request with a deadline, a pending \
+            state the panel shows), give `{kind}` a line in `unsupported_answer` that fails \
+            the wait: without it the wait runs to its deadline on a fleet of mixed versions. \
+            The line can read what the collector echoes of this message, {:?}; a line that \
+            reads another value answers nothing. If nothing waits, add \"{kind}\" to \
+            `UNAWAITED`.",
+            i + 1,
+            echo.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !(answered && unawaited),
+            "`{kind}` has a line in `unsupported_answer` and is in `UNAWAITED` \
+            (src/hub/core.rs): it is a request or it is not, take it out of one"
+        );
+        held.insert(kind.to_owned());
+    }
+    for kind in UNAWAITED {
+        assert!(
+            held.contains(*kind),
+            "`UNAWAITED` (src/hub/core.rs) names `{kind}`, which {file} does not hold: a \
+            message type that is gone leaves the list too"
+        );
+    }
+}
+
+fn all_read<T: DeserializeOwned>(direction: &str) -> usize {
+    let mut read = 0;
+    for n in recorded(direction) {
+        for (i, line) in lines(n, direction).iter().enumerate() {
+            if let Frame::Unknown(Unknown { kind, why, .. }) = decode::<T>(line) {
+                panic!(
+                    "{DIR}/p{n}.{direction}.jsonl:{}: a `{kind}` of protocol {n} is no longer \
+                    read ({why}): the change is a breaking one, which raises a minimum",
+                    i + 1
+                );
+            }
+            read += 1;
+        }
+    }
+    read
+}
+
+#[test]
+fn every_recorded_message_of_every_number_is_read() {
+    // NOTE: the number before the tolerance (28) is among them
+    assert!(recorded(TO_HUB).contains(&28) && recorded(TO_COLLECTOR).contains(&28));
+    assert!(all_read::<ToHub>(TO_HUB) > 100);
+    assert!(all_read::<ToCollector>(TO_COLLECTOR) > 100);
+}
+
+/// Keys whose value is kept as it comes (`serde_json::Value`): nothing in
+/// it is a field.
+const OPAQUE: &[&str] = &["payload", "decision", "extra", "echo"];
+/// Keys whose object is keyed by data, where a new key is a new entry, and
+/// `result`, which is Rust's own `Result` and takes one key.
+const KEYED: &[&str] = &[
+    "dirs", "bundles", "units", "removed", "excluded", "answers", "result",
+];
+
+/// Puts a field no build knows into every object of a message that is a
+/// struct of the protocol; gives how many it added.
+fn grow(value: &mut Value, under: Option<&str>, kind: &str) -> usize {
+    if under.is_some_and(|key| OPAQUE.contains(&key))
+        || (kind == "telemetry" && under == Some("data"))
+    {
+        return 0;
+    }
+    match value {
+        Value::Object(map) => {
+            let mut grown: usize = map
+                .iter_mut()
+                .map(|(key, inner)| grow(inner, Some(key), kind))
+                .sum();
+            if !under.is_some_and(|key| KEYED.contains(&key)) {
+                map.insert("field_of_the_future".into(), json!({"n": 1}));
+                grown += 1;
+            }
+            grown
+        }
+        Value::Array(items) => items.iter_mut().map(|item| grow(item, None, kind)).sum(),
+        _ => 0,
+    }
+}
+
+fn fields_ignored<T: DeserializeOwned + Serialize>(direction: &str) -> usize {
+    let mut grown = 0;
+    for n in recorded(direction) {
+        for (i, line) in lines(n, direction).iter().enumerate() {
+            let mut value: Value = serde_json::from_str(line).unwrap();
+            let kind = value["type"].as_str().unwrap().to_owned();
+            grown += grow(&mut value, None, &kind);
+            let at = format!("{DIR}/p{n}.{direction}.jsonl:{}", i + 1);
+            let (Frame::Known(plain), Frame::Known(more)) =
+                (decode::<T>(line), decode::<T>(&value.to_string()))
+            else {
+                panic!("{at}: a `{kind}` with a field of the future is not read: {value}")
+            };
+            assert_eq!(
+                serde_json::to_string(&plain).unwrap(),
+                serde_json::to_string(&more).unwrap(),
+                "{at}: a field of the future changed what was read"
+            );
+        }
+    }
+    grown
+}
+
+#[test]
+fn every_message_ignores_a_field_it_does_not_know() {
+    assert!(fields_ignored::<ToHub>(TO_HUB) > 100);
+    assert!(fields_ignored::<ToCollector>(TO_COLLECTOR) > 100);
+}
+
+#[test]
+fn what_is_not_understood_is_named_not_fatal() {
+    // a type of the future: its name and the short values that tell it apart
+    let long = "x".repeat(ECHO_MAX + 1);
+    let text = json!({
+        "type": "from_the_future", "id": "w-9", "n": 3, "on": true,
+        "deep": {"a": 1}, "list": [1], "long": long, "nothing": null,
+    })
+    .to_string();
+    let Frame::Unknown(unknown) = decode::<ToCollector>(&text) else {
+        panic!("read")
+    };
+    assert_eq!(unknown.kind, "from_the_future");
+    assert_eq!(
+        Value::Object(unknown.echo),
+        json!({"id": "w-9", "n": 3, "on": true})
+    );
+    assert!(unknown.why.contains("from_the_future"), "{}", unknown.why);
+    // NOTE: the enums are closed: a value of the future costs the whole message, which
+    // is then named by its own type
+    let ask = r#"{"type":"worktree_ask","id":"w-1","path":"/p","what":"from_the_future"}"#;
+    let Frame::Unknown(unknown) = decode::<ToCollector>(ask) else {
+        panic!("read")
+    };
+    assert_eq!(unknown.kind, "worktree_ask");
+    assert_eq!(unknown.echo["id"], "w-1");
+    let call = r#"{"type":"call","id":7,"call":{"call":"from_the_future","who":{}}}"#;
+    let Frame::Unknown(unknown) = decode::<ToHub>(call) else {
+        panic!("read")
+    };
+    assert_eq!(
+        (unknown.kind.as_str(), &unknown.echo["id"]),
+        ("call", &json!(7))
+    );
+    // no message at all
+    for text in [
+        "",
+        "the hub speaks protocol 9",
+        "[1]",
+        "{}",
+        r#"{"type":7}"#,
+    ] {
+        let Frame::Unknown(unknown) = decode::<ToHub>(text) else {
+            panic!("read {text}")
+        };
+        assert_eq!(unknown.kind, "?", "{text}");
+    }
+    // NOTE: the complaint names no position: one line in the log for a kind, not one a frame
+    let again =
+        r#"{"type":"worktree_ask","path":"/elsewhere","id":"w-2","what":"from_the_future"}"#;
+    let (Frame::Unknown(a), Frame::Unknown(b)) =
+        (decode::<ToCollector>(ask), decode::<ToCollector>(again))
+    else {
+        panic!("read")
+    };
+    assert_eq!(a.why, b.why);
+    assert!(first_time("recorded: a kind") && !first_time("recorded: a kind"));
+}
+
+#[test]
+fn each_side_takes_a_range_of_numbers() {
+    // the hub: from its minimum on, a collector ahead of it included
+    assert_eq!(collector_refused(30, 28, 28), None);
+    assert_eq!(collector_refused(30, 28, 30), None);
+    assert_eq!(collector_refused(30, 28, 31), None);
+    let refused = collector_refused(30, 28, 27).unwrap();
+    // NOTE: the Windows tray reads its release's number after this phrase
+    assert!(
+        refused.starts_with("the hub speaks protocol 30 "),
+        "{refused}"
+    );
+    assert!(refused.contains("from protocol 28 on, not 27"), "{refused}");
+    // the collector: a hub from its minimum on
+    assert_eq!(hub_refused(28, 28), None);
+    assert_eq!(hub_refused(28, 40), None);
+    let refused = hub_refused(28, 27).unwrap();
+    assert!(
+        refused.starts_with("the hub speaks protocol 27, "),
+        "{refused}"
+    );
+    // NOTE: a minimum above the number would refuse the build's own kind
+    const { assert!(MIN_COLLECTOR <= VERSION && MIN_HUB <= VERSION) };
+    assert_eq!(collector_refused(VERSION, MIN_COLLECTOR, VERSION), None);
+    assert_eq!(hub_refused(MIN_HUB, VERSION), None);
+    let said = not_supported("the hub", 29, 30);
+    assert!(said.starts_with("not supported by this version of the hub (protocol 29, "));
+    assert!(said.ends_with(": update ccdash there"), "{said}");
+    assert!(!not_supported("the collector on rig", 30, 29).contains("update ccdash there"));
+}
