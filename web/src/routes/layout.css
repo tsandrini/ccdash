@@ -7,6 +7,7 @@
 /* switch has no track and never moves, a ticked box is not filled, a separator has no size. */
 @custom-variant data-checked (&[data-state='checked']);
 @custom-variant data-unchecked (&[data-state='unchecked']);
+@custom-variant data-active (&[data-state='active']);
 @custom-variant data-horizontal (&[data-orientation='horizontal']);
 @custom-variant data-vertical (&[data-orientation='vertical']);
 /* NOTE: a tooltip's open state is `delayed-open` or `instant-open`. These two let what opens */
