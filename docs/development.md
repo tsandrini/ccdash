@@ -17,19 +17,21 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
 - `CCDASH_RUNTIME_DIR` (sockets) and `XDG_STATE_HOME` (outbox, sync index)
   give a second collector, or the hooks of a test session, a place next to
   the real one.
-- `CCDASH_LOG=info,ccdash=debug` for more log.
+- `CCDASH_LOG=info,ccdash=debug` for more log; one module's is named with
+  its crate (`ccdash_hub::hub::http=trace`), as the log's lines name it.
 - For trying a change end to end, [the rig](#5-the-rig) starts both with
   the built panel in one command (`just rig up`) and plays hook payloads
   into them.
-- A route under `/api/v1` is added through `Routes` (`src/hub/routes.rs`)
-  with the permission a token needs for it
-  ([security](security.md#3-what-a-token-may-do)); there is no way to add
-  one without. A new permission is a line in `src/permissions.rs`, and
-  `just types` hands the list to the panel. The tests walk every route
-  with a read-only key and an owner's (`just test permission`). What an
-  answer or the stream holds of another permission than its route's is
-  left out for a token without it (`Seen::may`, `Seen::update` in
-  `src/hub/http.rs`), with a line in security's table and a test.
+- A route under `/api/v1` is added through `Routes`
+  (`crates/hub/src/hub/routes.rs`) with the permission a token needs for
+  it ([security](security.md#3-what-a-token-may-do)); there is no way to
+  add one without. A new permission is a line in
+  `crates/data/src/permissions.rs`, and `just types` hands the list to
+  the panel. The tests walk every route with a read-only key and an
+  owner's (`just test permission`). What an answer or the stream holds of
+  another permission than its route's is left out for a token without it
+  (`Seen::may`, `Seen::update` in `crates/hub/src/hub/http.rs`), with a
+  line in security's table and a test.
 - What an answer or the stream names of a workspace is left out for a
   token held to other workspaces
   ([security](security.md#4-what-a-token-sees)): a handler takes `Seen`
@@ -38,14 +40,15 @@ cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:783
   stream with such a key, on a hub seeded with two workspaces whose every
   name carries a marker, and fails on the other workspace's marker. A new
   route is read without being listed; one with a parameter needs its ids
-  in `World::asks` (`src/hub/http/leak_tests.rs`), one that names nothing
-  of a workspace a line in `NAMELESS` there and in security's section
-  4.2, and a new kind of data its seed in `world`. The same world has
-  devices that get notifications, with a sink that records what each is
-  sent in the place of the push service: a notice is read like an answer
-  (nothing of the other workspace, of what stands in none, or beyond the
-  device's permissions), and a new kind of notice or of button gets its
-  lines in `a_device_is_notified_of_nothing_its_key_does_not_see`.
+  in `World::asks` (`crates/hub/src/hub/http/leak_tests.rs`), one that
+  names nothing of a workspace a line in `NAMELESS` there and in
+  security's section 4.2, and a new kind of data its seed in `world`. The
+  same world has devices that get notifications, with a sink that records
+  what each is sent in the place of the push service: a notice is read
+  like an answer (nothing of the other workspace, of what stands in none,
+  or beyond the device's permissions), and a new kind of notice or of
+  button gets its lines in
+  `a_device_is_notified_of_nothing_its_key_does_not_see`.
 
 ## 2. The panel
 
@@ -149,8 +152,8 @@ What is decided once and then the same everywhere:
   runs where is a key in a daemon's file; anything else is a **shared
   setting** unless it makes no sense on another device (then it is in
   `prefs`, in the browser). A shared setting is one entry in
-  `src/settings/defs.rs` (key, kind, default, the words for it);
-  `just types` hands it to the panel
+  `crates/data/src/settings/defs.rs` (key, kind, default, the words for
+  it); `just types` hands it to the panel
   (`web/src/lib/api/settings.json`), and `<SharedSetting key="…" />`
   draws it. The panel reads it with `shared.get(key)`.
   So a new knob is a shared setting, kept on the hub and edited in the
@@ -285,25 +288,47 @@ One command per tier, from the [justfile](https://github.com/tsandrini/ccdash/bl
 (`just` is in the dev shell; `just --list` names them):
 
 ```sh
-just warm            # a new checkout's first build, test binary, clippy pass and `npm ci`
+just warm            # a new checkout's first build, test binaries, clippy pass and `npm ci`
 just check           # clippy with warnings as errors, then `cargo fmt --check`
-just test hub::core  # `cargo test` with a filter; all 445 tests without one
+just test hub::core  # `cargo test` with a filter, in every crate; all 491 tests without one
+just test-crate core # one crate's tests alone (core, collector, data, hub, bin), a filter after it
 just web             # the panel: svelte-check, prettier, eslint, the node tests
 just types           # the API's TypeScript types and lists written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
 just verify          # all of `nix flake check`
 just rig up          # a hub, a collector and the built panel to try the change on: §5
 ```
 
-| Command       | Takes                                                    | Run it                                                                          |
-| ------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `just warm`   | 95 s in a new checkout (36 + 35 + 23 s), then nothing    | once, in the background, before the first change                                |
-| `just check`  | 5 s after a change                                       | while working on Rust                                                           |
-| `just test`   | 8 s after a change with a filter, 6 s more for all tests | while working, with the filter of the area changed; all tests before a review   |
-| `just web`    | 5 s; 20 s the first time                                 | while working on the panel                                                      |
-| `just verify` | 2 to 3 minutes                                           | when a feature is finished; earlier only for the protocol, the schema, a module |
+| Command           | Takes                                                                                 | Run it                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `just warm`       | 75 s in a new checkout (28 + 30 + 17 s), then nothing                                 | once, in the background, before the first change                                |
+| `just check`      | 2 s after a change in the hub's crate, 5 s after one in `core`                        | while working on Rust                                                           |
+| `just test`       | 1.5 to 6 s for the test binaries after a change, then the filter's tests; all: 10.5 s | while working, with the filter of the area changed; all tests before a review   |
+| `just test-crate` | 1 to 2.5 s for the one test binary after a change in its crate, then its tests        | while working in `core` or `data`; for all tests of one crate                   |
+| `just web`        | 5 s; 20 s the first time                                                              | while working on the panel                                                      |
+| `just verify`     | 2 to 3 minutes                                                                        | when a feature is finished; earlier only for the protocol, the schema, a module |
 
+- What a change costs depends on its crate ([the crates](#the-crates)):
+  the fewer crates stand on it, the less is compiled again.
+- Each crate's tests are a binary of their own, and `cargo test` runs them
+  one after another: all of the collector's take 5.5 s, the hub's 3.6 s,
+  the others under a second each. So all tests together are no faster
+  than they were as one binary (13 s after a change). `just test` goes on
+  to the next crate when one fails (`--no-fail-fast`), so a run lists
+  every failure, as it did for the one crate.
+- `just test <filter>` is the one to use after a change in the hub's or
+  the collector's crate: only the test binaries the change reaches are
+  built (2.3 and 1.3 s), and a binary the filter finds nothing in costs
+  nothing. After a change in `core` or `data` every binary standing on it
+  is built (5.7 and 3.6 s), and `just test-crate core <filter>` builds
+  the one (2.2 and 1.2 s). It is also the way to all tests of one crate
+  (`just test-crate hub`: 6 s).
+- `just test-crate` has a price: cargo decides the dependencies' features
+  by the crates it is asked for, so one crate alone gets builds of its
+  own of some of them and of the crates under it. So its first run in a
+  checkout takes 7 to 28 s more (the hub's the longest), and all five
+  add 1.7 GB to `target/`.
 - `just check` is clippy alone: `cargo check` and clippy keep caches of
-  their own, so running both type-checks the crate twice.
+  their own, so running both type-checks every crate twice.
 - `just verify` is `nix flake check`: `cargo test` and clippy in the
   sandbox, the panel's lint without a `node_modules`, the pre-commit hooks
   (editorconfig, markdownlint, typos, …) and the VM test of the built
@@ -341,17 +366,18 @@ build with the release profile and their own linker:
   another platform is not touched. A `RUSTFLAGS` of your own replaces it,
   and `cargo` outside the dev shell links with the system's linker.
 
-Every checkout and worktree keeps a `target/` of its own (about 2 GB after
-a build and a test build). Do not point several of them at one
+Every checkout and worktree keeps a `target/` of its own (4.4 GB after
+`just warm`: each library is kept as built for the binary, for the tests
+and for clippy). Do not point several of them at one
 `CARGO_TARGET_DIR`: cargo names the crate's artifacts by its path inside
 the workspace, not by where the workspace is, so a build in one worktree
 passes as up to date in the other, and `cargo run` there starts the first
 one's code.
 
 The Rust package is built in layers ([crane](https://crane.dev)): the
-dependencies are a derivation of their own that only `Cargo.toml` and
-`Cargo.lock` change, and `ccdash` compiles the crate on top of it. The
-tests and clippy are flake checks on the same layer
+dependencies are a derivation of their own that only the `Cargo.toml`
+files and `Cargo.lock` change, and `ccdash` compiles the crates on top of
+it. The tests and clippy are flake checks on the same layer
 (`checks.<system>.ccdash-test`, `ccdash-clippy`), not part of the package,
 so building or deploying a commit does not wait for them. The panel is a
 package of its own (`ccdash-web`) that `ccdash` does not depend on: a
@@ -365,10 +391,10 @@ report, the panel, the plugin, the knowledge tools in and outside a
 workspace, and a hub restart. They need KVM; home-manager is a flake input
 for them only.
 
-**Windows.** None of the above builds the `cfg(windows)` half of the crate
+**Windows.** None of the above builds the `cfg(windows)` half of the code
 ([a Windows workstation](windows.md)). The `windows` workflow
 (`.github/workflows/windows.yml`) lints and tests it on GitHub with both
-Windows toolchains, on every push and pull request that touches the crate.
+Windows toolchains, on every push and pull request that touches the crates.
 Its `package` job then builds the one file a Windows machine installs: the
 run's artifact, and on main the release of the build's protocol
 (`windows-p<N>`), from which the machines
@@ -395,24 +421,80 @@ share, so it builds on Windows too:
 | comparing directories and cwds   | `workspace::path_key`                         |
 | what only Linux has              | `#[cfg(unix)]`, also on tests that drive `sh` |
 
+### The crates
+
+The Rust code is a Cargo workspace: four libraries under the binary, so
+that a change compiles its own crate and what stands on it, not all of it.
+
+```text
+ccdash-core  <-  ccdash-collector  <-  ccdash (the binary)
+ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
+```
+
+| Crate                                   | Holds                                                                                                                                       | Lines  | A one-line change: check, build, test binaries |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------- |
+| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 700 | 3.0, 4.5, 5.7 s                                |
+| `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.5, 1.4, 1.3 s                                |
+| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 20 950 | 1.5, 2.6, 3.6 s                                |
+| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 30 850 | 0.8, 1.9, 2.3 s                                |
+| `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.2, 0.6, 0.4 s                                |
+
+As one crate the same change took 3.2, 4.8 and 7.4 s, wherever it was
+(a 32-thread workstation, the dev shell's settings).
+
+- **Down, never up.** A crate names only the ones under it. What two
+  crates need moves down: what both daemons use to `core`, what reads or
+  writes the hub's database to `data`. `core` holds nothing that only one
+  side uses, since every change there compiles everything again.
+- **`crate::x` reads the same in every crate.** Each upper crate's
+  `lib.rs` gives the modules of the crates under it on
+  (`pub use ccdash_core::{model, protocol, …}`), and a module with files
+  in several crates is the lower part with the crate's own files beside
+  it (`pub mod workspace { pub use ccdash_core::workspace::*; pub mod hub; }`).
+  So `workspace::hub`, `sync::collector` and `knowledge::tools` are what
+  they were as one crate, and code that moves between crates keeps its
+  paths.
+- **Tests stay with their code**, and each crate has a test binary of its
+  own. `just test <filter>` applies the filter in all five;
+  `just test-crate <crate> <filter>` builds and runs one crate's (which
+  of the two when: the list under the table above). A filter is the
+  test's module path inside its crate (`hub::core`, `state::`). The link
+  tests are the binary's, because they need both sides.
+- **A helper that another crate's tests use** is behind the `testing`
+  feature of `core` and of `data` (`#[cfg(any(test, feature = "testing"))]`),
+  which the dev-dependencies of the crates above switch on; no built
+  binary has it. Cargo so keeps a library twice, for `cargo build`
+  without the helpers and for the tests and clippy with them.
+- **A dependency has its version once**, in the root's
+  `[workspace.dependencies]`; a crate lists what it uses with
+  `workspace = true`. `default-members` names all five packages, so
+  `cargo check`, `clippy`, `test` and `fmt` in the root cover the whole
+  workspace, as they did the one crate.
+- **A path read at compile time** (`include_str!`, `CARGO_MANIFEST_DIR`)
+  counts from the crate's own directory, two levels under the root.
+- What the upper crates use of a lower one is `pub`; the rest stays
+  `pub(crate)` or private, and the compiler says which is which
+  (a privacy error names the item to open).
+
 ### Changing the protocol
 
-What a hub and a collector say to each other is `src/protocol.rs`, and the
-two are of different versions most of the time: a feature of the hub and
-the panel reaches the hub alone, and the workstations follow when they
-are next rebuilt ([architecture](architecture.md#5-protocol)). Three
-numbers hold that together:
+What a hub and a collector say to each other is
+`crates/core/src/protocol.rs`, and the two are of different versions most of
+the time: a feature of the hub and the panel reaches the hub alone, and the
+workstations follow when they are next rebuilt
+([architecture](architecture.md#5-protocol)). Three numbers hold that
+together:
 
 - **An additive change raises `protocol::VERSION` and nothing else.**
   Additive is a new message type, a new call, a new optional field
   (`#[serde(default)]`): the older side leaves out what it does not know,
-  logs it once and tells the sender, so nothing stops and no machine has
-  to be updated for it. A request the hub newly sends a collector gets
-  its line in `unsupported_answer` (`src/hub/core.rs`), so whoever waits
-  for the answer of a collector that lacks it is told "not supported by
-  this version" at once instead of at the deadline of its wait; a message
-  nothing waits for is named in `UNAWAITED` beside it. A capability the
-  panel should only offer where it exists is a field of `HostFeatures`.
+  logs it once and tells the sender, so nothing stops and no machine has to
+  be updated for it. A request the hub newly sends a collector gets its line
+  in `unsupported_answer` (`crates/hub/src/hub/core.rs`), so whoever waits
+  for the answer of a collector that lacks it is told "not supported by this
+  version" at once instead of at the deadline of its wait; a message nothing
+  waits for is named in `UNAWAITED` beside it. A capability the panel should
+  only offer where it exists is a field of `HostFeatures`.
 - **A breaking change raises a minimum too** (`MIN_COLLECTOR`, what the
   hub still serves; `MIN_HUB`, what a collector still works with), and
   that is a roll-out of every machine: say so in the hand-over. Breaking
@@ -468,8 +550,8 @@ it at `http://127.0.0.1:7840/#token=demo`:
   waiting on a permission prompt, the owner's turn) and report the machines'
   numbers, the hub's own included, all made up.
 
-The content is `src/demo/script.rs`. Screenshots come from the demo, never
-from a real hub.
+The content is `crates/hub/src/demo/script.rs`. Screenshots come from the
+demo, never from a real hub.
 
 ### Viewports
 

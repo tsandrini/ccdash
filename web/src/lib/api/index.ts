@@ -1,4 +1,4 @@
-// Typed fetchers over the hub's routes (`src/hub/http.rs`).
+// Typed fetchers over the hub's routes (`crates/hub/src/hub/http.rs`).
 
 import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } from './client';
 import type {

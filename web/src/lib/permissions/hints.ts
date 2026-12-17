@@ -2,9 +2,10 @@
 //
 // The marks beside a permission that grants more than its line says: the
 // word each is shown as and what it means. Which permission carries which
-// mark is the hub's to say (`hint` in the catalogue, `src/permissions.rs`);
-// the words are the documentation's (`docs/security.md`, "What a token
-// may do"). Nothing here imports anything, so the tests read it too.
+// mark is the hub's to say (`hint` in the catalogue,
+// `crates/data/src/permissions.rs`); the words are the documentation's
+// (`docs/security.md`, "What a token may do"). Nothing here imports
+// anything, so the tests read it too.
 
 import type { Hint } from '../api/types';
 

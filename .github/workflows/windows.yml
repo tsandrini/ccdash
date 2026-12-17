@@ -1,6 +1,6 @@
 # The Windows workstation side (docs/windows.md). ccdash is developed on
 # NixOS, where nothing builds the `cfg(windows)` half: this job is what says
-# a change broke it. Lints and tests the crate with both Windows toolchains,
+# a change broke it. Lints and tests the crates with both Windows toolchains,
 # then builds the executable a Windows machine installs; on main that build
 # is published, and the machines update themselves to it.
 name: windows
@@ -10,22 +10,26 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "windows/**"
       - "claude-plugin/**"
-      # NOTE: the executable carries it, and a test reads its shapes (src/win/tray/icon.rs)
+      # NOTE: the executable carries it, and a test reads its shapes
+      # (crates/collector/src/win/tray/icon.rs)
       - "dms-plugin/icon.svg"
       - "web/src/lib/api/types.ts"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "src/**"
+      - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "windows/**"
       - "claude-plugin/**"
-      # NOTE: the executable carries it, and a test reads its shapes (src/win/tray/icon.rs)
+      # NOTE: the executable carries it, and a test reads its shapes
+      # (crates/collector/src/win/tray/icon.rs)
       - "dms-plugin/icon.svg"
       - "web/src/lib/api/types.ts"
       - ".github/workflows/windows.yml"
@@ -130,8 +134,8 @@ jobs:
   # The release of the build's protocol, `windows-p<N>`: it holds the newest
   # build that speaks protocol N and is replaced by every later one, and a
   # machine's tray takes from there the build its hub's protocol calls for
-  # (src/win/tray/update.rs). A job of its own, which runs nothing of the
-  # repository: the only one that may write to it.
+  # (crates/collector/src/win/tray/update.rs). A job of its own, which runs
+  # nothing of the repository: the only one that may write to it.
   publish:
     name: publish
     needs: package

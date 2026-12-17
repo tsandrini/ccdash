@@ -1,7 +1,8 @@
 <script lang="ts">
-	// Server-rendered markdown (src/markdown.rs, raw HTML escaped), folded
-	// when long with a button to unfold; its code blocks become `CodeBlock`s;
-	// `note:` links (`[[slug]]` in notes) go to `onnote` instead of a new tab.
+	// Server-rendered markdown (crates/core/src/markdown.rs, raw HTML
+	// escaped), folded when long with a button to unfold; its code blocks
+	// become `CodeBlock`s; `note:` links (`[[slug]]` in notes) go to `onnote`
+	// instead of a new tab.
 	import { mount, unmount, untrack } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { runnerContext, useRunner } from '#lib/run.svelte.js';

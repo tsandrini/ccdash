@@ -1,9 +1,10 @@
 // Which workspaces a token sees, as the dialogs of Settings › Devices
 // edit it: all of them or a list by name, what a request says of it, what
 // a caller may hand out (only what it sees itself, as the hub enforces:
-// `src/hub/http.rs`, `limit_of`), a row's words for it, and the one line
-// that says a limit is no wall for a permission that reaches further.
-// Nothing here holds state or imports anything, so the tests read it too.
+// `crates/hub/src/hub/http.rs`, `limit_of`), a row's words for it, and the
+// one line that says a limit is no wall for a permission that reaches
+// further. Nothing here holds state or imports anything, so the tests read
+// it too.
 
 import type { Hint, Permission } from '../api/types';
 

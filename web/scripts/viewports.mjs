@@ -64,7 +64,7 @@ import {
 	wordsOf
 } from './scenes.ts';
 
-/** The demo's sessions on the owner's turn and at work, which adds Stop (`src/demo/script.rs`). */
+/** The demo's sessions on the owner's turn and at work, which adds Stop (`crates/hub/src/demo/script.rs`). */
 const SESSION = '9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a';
 const WORKING = '7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e';
 const PAGES = [

@@ -87,8 +87,8 @@ pending and, if so, ends the turn ([sessions](sessions.md#4-interrupt)).
 - Sends Web Push for prompts and finished turns, with answer buttons.
 - Keeps the synced `~/.claude` files and the knowledge notes, and reads
   the synced transcripts into a searchable catalog of past sessions
-  (`src/catalog/`, its own `catalog.db`), which is what Sessions › Past and
-  resuming a session the store never saw run use.
+  (`crates/data/src/catalog/`, its own `catalog.db`), which is what
+  Sessions › Past and resuming a session the store never saw run use.
 - Keeps every node's last report across restarts, reads its own machine,
   and sends wake-on-LAN magic packets ([machines](machines.md)).
 
@@ -98,16 +98,16 @@ thinking is not part of it.
 ## 5. Protocol
 
 Collector and hub speak JSON messages over the WebSocket
-(`src/protocol.rs`). The protocol has a number (`protocol::VERSION`), which
-the collector names in its hello and the hub in its welcome, and each side
-takes a range of them: the hub serves collectors from
-`protocol::MIN_COLLECTOR` on, a collector works with a hub from
-`protocol::MIN_HUB` on. So one side can be updated without the other,
-in either order, as long as neither minimum is passed; the panel's
-Machines page names the two numbers of a machine where they differ
-("collector 29, hub 30"). A collector below the hub's minimum is told so
-in plain text, keeps asking every half minute, and shows on that page as
-outdated with the reason, not as offline.
+(`crates/core/src/protocol.rs`). The protocol has a number
+(`protocol::VERSION`), which the collector names in its hello and the hub in
+its welcome, and each side takes a range of them: the hub serves collectors
+from `protocol::MIN_COLLECTOR` on, a collector works with a hub from
+`protocol::MIN_HUB` on. So one side can be updated without the other, in
+either order, as long as neither minimum is passed; the panel's Machines
+page names the two numbers of a machine where they differ ("collector 29,
+hub 30"). A collector below the hub's minimum is told so in plain text,
+keeps asking every half minute, and shows on that page as outdated with the
+reason, not as offline.
 
 What one side does not know never ends the link. A field it has no name
 for is ignored (no message type refuses unknown fields; the recorded
@@ -150,11 +150,12 @@ A terminal ([terminal](terminal.md), protocol 24) has a socket of its own
 on each side. The browser asks the API for a ticket and opens
 `/terminals/-/ws` with it; the hub asks the machine over its link, and the
 collector dials `/collect/terminal/<id>` for that one shell. The hub joins
-the two and passes frames through unread: binary frames are the
-terminal's bytes, text frames small JSON messages (`terminal::Control`:
-the size, a ping, "ready", "closed" and why). On the machine the collector
-is a control-mode client of a tmux server (`tmux -C`, `src/terminal/`),
-which owns the pty: keys go in as `send-keys -H`, output comes back as
-`%output` lines, and a shell opened again is drawn from `capture-pane`
-before live output follows. The list of shells is tmux's own, reported to
-the hub when it changes; the hub stores none of it.
+the two and passes frames through unread: binary frames are the terminal's
+bytes, text frames small JSON messages (`terminal::Control`: the size, a
+ping, "ready", "closed" and why). On the machine the collector is a
+control-mode client of a tmux server (`tmux -C`,
+`crates/collector/src/terminal/`), which owns the pty: keys go in as
+`send-keys -H`, output comes back as `%output` lines, and a shell opened
+again is drawn from `capture-pane` before live output follows. The list of
+shells is tmux's own, reported to the hub when it changes; the hub stores
+none of it.

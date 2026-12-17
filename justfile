@@ -10,9 +10,13 @@ check:
   cargo clippy --all-targets -- -D warnings
   cargo fmt --check
 
-# Rust tests whose path contains FILTER (all of them without one); more after `--` goes to the test binary
+# Rust tests whose path contains FILTER (all of them without one), in every crate, each crate's failures listed (a failing crate does not stop the next); more after `--` goes to the test binaries
 test *filter:
-  cargo test {{ filter }}
+  cargo test --no-fail-fast {{ filter }}
+
+# The tests of one crate alone (core, collector, data, hub; bin: the binary's link tests) whose path contains FILTER: shorter after a change in core or data; with dependency builds of its own, so its first run takes longer
+test-crate crate *filter:
+  cargo test -p {{ if crate == "bin" { "ccdash" } else { "ccdash-" + crate } }} {{ filter }}
 
 # The panel: svelte-check, prettier, eslint and the node tests, side by side; prettier and eslint skip the files they passed before
 web: _node-modules

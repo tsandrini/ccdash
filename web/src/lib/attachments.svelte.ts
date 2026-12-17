@@ -1,10 +1,10 @@
 // Attachments in the panel: files uploaded to the hub for a prompt. A
 // prompt carries one as a marker line (`[ccdash-attachment <id>]`); the
 // session machine's collector puts the local path in its place before
-// Claude reads it (`src/attachments.rs`). Here: the markers and the lines
-// they become (to show the files in the chat instead), photos made
-// smaller before the upload, the upload itself with its progress, and the
-// tray of files a prompt being written holds.
+// Claude reads it (`crates/core/src/attachments.rs`). Here: the markers
+// and the lines they become (to show the files in the chat instead),
+// photos made smaller before the upload, the upload itself with its
+// progress, and the tray of files a prompt being written holds.
 
 import { browser } from '$app/env';
 import { ApiError, Unauthorized, del, getJson, query, token } from './api/client';

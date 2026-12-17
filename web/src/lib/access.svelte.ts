@@ -101,7 +101,7 @@ onForbidden(() => void access.load());
  * `title`.
  *
  * @param code - The permission the control's route needs (the route table
- *   in `src/hub/http.rs`).
+ *   in `crates/hub/src/hub/http.rs`).
  * @param name - The control's own `title` where that is its only name (an
  *   icon): kept as its label, since the reason takes the tooltip.
  * @returns Nothing to spread when the token holds the code.

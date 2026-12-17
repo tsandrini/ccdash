@@ -293,7 +293,7 @@ a[data-denied][href] {
 	}
 }
 
-/* Server-rendered markdown (src/markdown.rs) in replies and notes. */
+/* Server-rendered markdown (crates/core/src/markdown.rs) in replies and notes. */
 .prose-chat {
 	@apply text-[0.95rem] leading-relaxed break-words;
 }

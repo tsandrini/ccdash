@@ -9,7 +9,8 @@
 // A code is `resource:action` (`sessions:read`); one with more parts
 // (`resource:part:action`) has everything between the first and the last
 // as its sub-namespace. The catalogue's order is kept throughout: it is
-// the hub's own (`src/permissions.rs`), the one the documentation lists.
+// the hub's own (`crates/data/src/permissions.rs`), the one the
+// documentation lists.
 
 /** What the helpers need of a permission; the catalogue's entries are such. */
 export type Coded = { code: string; description: string };

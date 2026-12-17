@@ -1,7 +1,7 @@
 .pragma library
 
 // Pure helpers shared by every surface of the plugin. Session objects are the
-// ones ccdash sends over api.sock (see src/model.rs).
+// ones ccdash sends over api.sock (see crates/core/src/model.rs).
 
 const ACTIVITY = {
     permission: { label: "Needs permission", rank: 0 },

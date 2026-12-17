@@ -1,8 +1,8 @@
 // What a token is granted, as the dialogs of Settings › Devices edit it:
 // a preset by its name or a set of its own, what a request says of it,
 // and what a caller may hand out (only what it holds itself, as the hub
-// enforces: `src/hub/http.rs`, `mint` and `change_token`). Nothing here
-// holds state or imports anything, so the tests read it too.
+// enforces: `crates/hub/src/hub/http.rs`, `mint` and `change_token`).
+// Nothing here holds state or imports anything, so the tests read it too.
 
 import type { Permission, Preset } from '../api/types';
 

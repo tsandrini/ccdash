@@ -1,59 +1,23 @@
-mod actions;
-mod agent_message;
-mod agents;
-mod analytics;
-mod api;
-mod ask;
-mod attachments;
-mod catalog;
-mod channel;
-mod claims;
-mod client;
-mod collector;
-mod command;
-mod config;
-mod conversation;
-mod demo;
-mod drafts;
-mod emit;
-mod fsx;
-mod git;
-mod history;
-mod hub;
-mod ipc;
-mod knowledge;
-mod machine;
-mod markdown;
-mod messages;
-mod model;
-mod niri;
-mod notify;
-mod otlp;
-mod palette;
-mod paths;
-mod permissions;
-mod procs;
-mod projects;
-mod protocol;
-mod push;
-mod report;
-mod settings;
-mod state;
-mod store;
-mod sync;
-mod task_notification;
-mod terminal;
-mod tokens;
-mod usage;
-mod util;
-mod visibility;
-mod waits;
+//! The `ccdash` binary: the command line over the collector's and the hub's
+//! crates.
+
 #[cfg(windows)]
-mod win;
-mod wire;
-mod workspace;
-mod worktrees;
-mod wrap_up;
+use ccdash_collector::{actions, win};
+use ccdash_collector::{ask, channel, client, collector, emit};
+// NOTE: the protocol's tests name it
+#[cfg(test)]
+use ccdash_core::model;
+use ccdash_core::{config, report, util, version, wire, worktrees};
+use ccdash_hub::{demo, hub, knowledge, permissions, store, tokens, workspace};
+
+// NOTE: the tests of the link start a hub and a collector, so they are the binary's
+#[cfg(test)]
+mod protocol {
+    pub use ccdash_core::protocol::*;
+
+    mod link_tests;
+    mod recorded;
+}
 
 use std::{
     path::{Path, PathBuf},
@@ -68,23 +32,6 @@ use crate::{
     config::{CollectorConfig, HubConfig},
     wire::Source,
 };
-
-/// `0.1.0`; with the commit and the protocol when the build names its
-/// commit (`CCDASH_REV`, as the Windows release job does).
-fn version() -> &'static str {
-    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TEXT.get_or_init(|| {
-        let version = env!("CARGO_PKG_VERSION");
-        match option_env!("CCDASH_REV").filter(|rev| !rev.is_empty()) {
-            Some(rev) => format!(
-                "{version} ({}, protocol {})",
-                rev.get(..7).unwrap_or(rev),
-                protocol::VERSION
-            ),
-            None => version.to_owned(),
-        }
-    })
-}
 
 #[derive(Parser)]
 #[command(version = version(), about)]

@@ -1,10 +1,12 @@
 # --- flake-parts/pkgs/ccdash.nix
 # The hub, collector and hooks, built with crane in two layers: the
-# dependencies (`passthru.cargoArtifacts`, rebuilt only when `Cargo.toml` or
-# `Cargo.lock` change) and the crate itself on top of them. The panel is no
-# part of it: the hub serves `http.web_dir` (the NixOS module points it at
-# `ccdash-web`), so a change to the panel leaves this package as it is.
-# The tests and clippy are `passthru.tests` (flake checks), not this build.
+# dependencies (`passthru.cargoArtifacts`, rebuilt only when `Cargo.lock` or
+# a `Cargo.toml`, the root's or a crate's, change) and the workspace's own
+# crates (`crates/*` and the binary at the root) on top of them. The panel
+# is no part of it: the hub serves `http.web_dir` (the NixOS module points
+# it at `ccdash-web`), so a change to the panel leaves this package as it
+# is. The tests and clippy are `passthru.tests` (flake checks), not this
+# build.
 {
   lib,
   flake-root,
@@ -18,7 +20,8 @@ let
 
   common = {
     pname = cargoToml.package.name;
-    inherit (cargoToml.package) version;
+    # NOTE: one version for every crate of the workspace
+    inherit (cargoToml.workspace.package) version;
 
     src = lib.fileset.toSource {
       root = flake-root;
@@ -26,6 +29,7 @@ let
         (flake-root + "/Cargo.toml")
         (flake-root + "/Cargo.lock")
         (flake-root + "/src")
+        (flake-root + "/crates")
         # NOTE: `cargo test api` checks the exported types, the settings' definitions
         # and the permissions' catalogue against these files
         (flake-root + "/web/src/lib/api/types.ts")

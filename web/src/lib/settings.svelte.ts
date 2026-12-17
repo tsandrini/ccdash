@@ -1,9 +1,9 @@
 // The shared settings: what is the same from every device, kept on the
-// hub (`src/settings.rs`). Their definitions (key, kind, default, the
-// words for them) are built into the panel from the hub's own list
-// (`api/settings.json`, written by `cargo test api`), so a setting has its
-// default before the hub answers; the values are read at the start, read
-// again when the hub says one changed, and kept on the device for the
+// hub (`crates/data/src/settings.rs`). Their definitions (key, kind,
+// default, the words for them) are built into the panel from the hub's own
+// list (`api/settings.json`, written by `cargo test api`), so a setting has
+// its default before the hub answers; the values are read at the start,
+// read again when the hub says one changed, and kept on the device for the
 // first paint and for when the hub is away.
 //
 // What a device kept for itself before a setting was shared (quick

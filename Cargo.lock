@@ -190,10 +190,49 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "ccdash-collector",
+ "ccdash-core",
+ "ccdash-hub",
+ "clap",
+ "futures-util",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ccdash-collector"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
  "base64 0.23.1",
+ "ccdash-core",
  "clap",
  "futures-util",
  "inotify",
+ "libc",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ccdash-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "libc",
  "pulldown-cmark",
  "qrcode",
@@ -203,14 +242,52 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "tokio",
- "tokio-stream",
- "tokio-tungstenite 0.30.0",
  "toml",
  "tracing",
- "tracing-subscriber",
+ "ts-rs",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ccdash-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "ccdash-core",
+ "libc",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
  "ts-rs",
  "ureq",
- "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ccdash-hub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "ccdash-core",
+ "ccdash-data",
+ "futures-util",
+ "libc",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "tracing",
+ "ts-rs",
+ "ureq",
 ]
 
 [[package]]

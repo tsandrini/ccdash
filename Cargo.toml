@@ -1,13 +1,21 @@
-[package]
-name = "ccdash"
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/collector", "crates/data", "crates/hub"]
+# NOTE: a plain `cargo test`, `check` or `clippy` at the root covers every crate, not the binary alone
+default-members = [".", "crates/core", "crates/collector", "crates/data", "crates/hub"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Live dashboard for running Claude Code sessions"
 authors = ["Tomáš Sandrini <t@tsandrini.sh>"]
 license = "EUPL-1.2"
 repository = "https://github.com/tsandrini/ccdash"
 
-[dependencies]
+[workspace.dependencies]
+ccdash-core = { path = "crates/core" }
+ccdash-collector = { path = "crates/collector" }
+ccdash-data = { path = "crates/data" }
+ccdash-hub = { path = "crates/hub" }
 anyhow = "1.0.104"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "ws"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
@@ -28,12 +36,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
-
-[target.'cfg(unix)'.dependencies]
 inotify = { version = "0.11.5", default-features = false }
 libc = "0.2.190"
-
-[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
   "Wdk_System_Threading",
   "Win32_Foundation",
@@ -61,6 +65,33 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[package]
+name = "ccdash"
+description = "Live dashboard for running Claude Code sessions"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ccdash-core.workspace = true
+ccdash-collector.workspace = true
+ccdash-hub.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+
+# NOTE: the protocol's link tests: a hub and a collector over a real socket
+[dev-dependencies]
+axum.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+tokio-tungstenite.workspace = true
 
 # NOTE: line numbers in backtraces, no variables in a debugger: links a third faster
 [profile.dev]

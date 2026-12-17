@@ -50,7 +50,7 @@ let
   '';
   statusLineCommand = cfg.claudeCode.statusLine.command;
 
-  # NOTE: src/win/setup/settings.rs keeps a copy (EVENTS, TOOL_EVENTS)
+  # NOTE: crates/collector/src/win/setup/settings.rs keeps a copy (EVENTS, TOOL_EVENTS)
   hookEvents = [
     "SessionStart"
     "SessionEnd"
