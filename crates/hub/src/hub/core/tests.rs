@@ -4,8 +4,18 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    model::Kind,
+    drafts,
+    hub::removals,
+    knowledge::{self, Query},
+    machine::{MachineReport, Power, Wake},
+    model::{Kind, LaunchState},
+    projects::ProjectOp,
+    protocol::{Call, Injection, Reply},
+    state::AgentEntry,
+    store,
     wire::{Envelope, Source},
+    workspace::{SeenUnit, UnitKind, UnitState, WorkspaceStatus, hub as wshub},
+    worktrees::{UnitSync, WorktreeAsk, WorktreeView},
 };
 
 fn envelope(source: Source, launch: Option<&str>, payload: Value) -> Envelope {

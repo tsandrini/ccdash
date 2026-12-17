@@ -519,7 +519,7 @@ ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
 | `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 800 | 3.3, 4.0, 3.6 s                                              |
 | `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.9, 1.3, 1.2 s                                              |
 | `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 21 000 | 1.8, 2.6, 2.2 s                                              |
-| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 31 150 | 1.3, 2.0, 1.7 s                                              |
+| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 31 450 | 1.3, 2.0, 1.7 s                                              |
 | `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.3, 0.4, 0.5 s                                              |
 
 Each of the three as the first command after the change (a 32-thread
@@ -697,6 +697,51 @@ An edit that moves no line takes 1.5, 1.6, 1.1 s there.
   and no further. A file names what it uses (`use super::{…}`,
   `use crate::{…}`); `use super::*;` is the test files' alone.
 
+**The hub's core is files by area too, with its async code first in
+them.** `hub/core.rs` keeps the types, `Core` and what reads the whole
+state (the snapshot, the settings). Under `hub/core/` stand `cmd.rs`
+(`Input`, `Cmd`), `handle.rs` (`Hub`, which the rest of the hub holds),
+`run.rs` (the task's loop), `flush.rs`, and the methods of `Core` by
+area, in `impl Core` blocks of the file's own: `machines.rs`,
+`launches.rs`, `replies.rs`, `workspace_sync.rs`, `knowledge_calls.rs`,
+`machine_asks.rs`, `between_sessions.rs`. The conventions are the
+handlers'.
+
+Async code costs more than its own lines. One of the units the compiler
+writes holds what belongs to no module, for the whole crate (what drops
+a value of each type, and the like: 12 MB in the hub's crate), and an
+`async fn` or an `async` block has its part there, with its line
+numbers. So a line added above one has that unit written again: about
+1.2 s of a build and 1.4 s of the test binaries, in a file of 200 lines
+as in one of 6 000. A line below the last async code of its file, or in
+a file that has none, does not. The handlers have no choice, each being
+an `async fn`. `Core` has: 17 of its methods hold an `async` block
+(`tokio::spawn(async move { … })`). Two of them are `flush.rs`; in the
+five other files that have some they stand first, in an `impl Core`
+block of their own, the other methods in a second block under it.
+`hub/core.rs`, `cmd.rs`, `launches.rs` and `replies.rs` hold none. That
+leaves 3 900 of the module's 6 400 lines where a line added moves no
+async code; as one file it was the last 190 of 6 100.
+
+| A line added                                         | As one file: `just build`, the test binaries, clippy | Now             |
+| ---------------------------------------------------- | ---------------------------------------------------- | --------------- |
+| at the top of `hub/core.rs`                          | 3.5, 3.7, 1.9 s                                      | 1.8, 1.9, 1.4 s |
+| at the top of `core/cmd.rs` (no async code)          | 3.6, 4.0, 1.9 s                                      | 1.7, 1.9, 1.2 s |
+| at the top of `core/launches.rs` (none)              | 3.1, 3.3, 1.4 s                                      | 1.8, 1.8, 1.3 s |
+| at the top of `core/replies.rs` (none)               | 3.1, 3.2, 1.3 s                                      | 1.8, 1.7, 1.2 s |
+| in `core/workspace_sync.rs`, above its async methods | 3.3, 3.5, 1.6 s                                      | 3.0, 3.1, 1.3 s |
+| in the same file, below them                         | 3.2, 3.5, 1.5 s                                      | 1.7, 1.7, 1.2 s |
+
+An edit that moves no line takes 1.5, 1.6, 1.1 s in `hub/core.rs`.
+
+- A new method of `Core` that holds an `async` block goes to the end of
+  its file's first block; any other method into the second. A file
+  without async code gets a first block for it rather than an `async`
+  in its middle.
+- `handle.rs` (every method of `Hub` is an `async fn`), `run.rs` (the
+  loop is one function) and `flush.rs` are async throughout: a line
+  there pays wherever it stands.
+
 ### Changing the protocol
 
 What a hub and a collector say to each other is
@@ -711,11 +756,11 @@ together:
   (`#[serde(default)]`): the older side leaves out what it does not know,
   logs it once and tells the sender, so nothing stops and no machine has to
   be updated for it. A request the hub newly sends a collector gets its line
-  in `unsupported_answer` (`crates/hub/src/hub/core.rs`), so whoever waits
-  for the answer of a collector that lacks it is told "not supported by this
-  version" at once instead of at the deadline of its wait; a message nothing
-  waits for is named in `UNAWAITED` beside it. A capability the panel should
-  only offer where it exists is a field of `HostFeatures`.
+  in `unsupported_answer` (`crates/hub/src/hub/core/cmd.rs`), so whoever
+  waits for the answer of a collector that lacks it is told "not supported by
+  this version" at once instead of at the deadline of its wait; a message
+  nothing waits for is named in `UNAWAITED` beside it. A capability the panel
+  should only offer where it exists is a field of `HostFeatures`.
 - **A breaking change raises a minimum too** (`MIN_COLLECTOR`, what the
   hub still serves; `MIN_HUB`, what a collector still works with), and
   that is a roll-out of every machine: say so in the hand-over. Breaking

@@ -230,7 +230,7 @@ fn what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing() {
         assert!(
             answered || unawaited,
             "{file}:{}: nothing says what becomes of a `{kind}` that a collector of an older \
-            protocol does not understand. Decide it in crates/hub/src/hub/core.rs. If something on the \
+            protocol does not understand. Decide it in crates/hub/src/hub/core/cmd.rs. If something on the \
             hub waits for the collector's answer (an HTTP request with a deadline, a pending \
             state the panel shows), give `{kind}` a line in `unsupported_answer` that fails \
             the wait: without it the wait runs to its deadline on a fleet of mixed versions. \
@@ -243,14 +243,14 @@ fn what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing() {
         assert!(
             !(answered && unawaited),
             "`{kind}` has a line in `unsupported_answer` and is in `UNAWAITED` \
-            (crates/hub/src/hub/core.rs): it is a request or it is not, take it out of one"
+            (crates/hub/src/hub/core/cmd.rs): it is a request or it is not, take it out of one"
         );
         held.insert(kind.to_owned());
     }
     for kind in UNAWAITED {
         assert!(
             held.contains(*kind),
-            "`UNAWAITED` (crates/hub/src/hub/core.rs) names `{kind}`, which {file} does not hold: a \
+            "`UNAWAITED` (crates/hub/src/hub/core/cmd.rs) names `{kind}`, which {file} does not hold: a \
             message type that is gone leaves the list too"
         );
     }
