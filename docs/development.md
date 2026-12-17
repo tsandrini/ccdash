@@ -31,8 +31,8 @@ target/debug/ccdash collector --config collector.toml   # hub.url = "ws://127.0.
   the panel. The tests walk every route with a read-only key and an
   owner's (`just test permission`). What an answer or the stream holds of
   another permission than its route's is left out for a token without it
-  (`Seen::may`, `Seen::update` in `crates/hub/src/hub/http.rs`), with a
-  line in security's table and a test.
+  (`Seen::may`, `Seen::update` in `crates/hub/src/hub/http/seen.rs`), with
+  a line in security's table and a test.
 - What an answer or the stream names of a workspace is left out for a
   token held to other workspaces
   ([security](security.md#4-what-a-token-sees)): a handler takes `Seen`
@@ -519,7 +519,7 @@ ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
 | `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 800 | 3.3, 4.0, 3.6 s                                              |
 | `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.9, 1.3, 1.2 s                                              |
 | `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 21 000 | 1.8, 2.6, 2.2 s                                              |
-| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 30 850 | 1.3, 2.0, 1.7 s                                              |
+| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 31 150 | 1.3, 2.0, 1.7 s                                              |
 | `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.3, 0.4, 0.5 s                                              |
 
 Each of the three as the first command after the change (a 32-thread
@@ -580,6 +580,8 @@ proc-macro crate of 15 lines without a dependency, under `core`.
 Cargo compiles a crate again when one of its files changed, and then
 every crate above it. Two rules keep an edit from costing more than
 that. Both are about `core` and `data`, which have the most above them.
+In the hub's crate, with the binary alone above it, the place in the
+file decides: the last part of this section.
 
 **A module's tests are a file of their own.** The tests of `state.rs`
 are `state/tests.rs` (of `workspace/mod.rs`: `workspace/tests.rs`), and
@@ -612,13 +614,14 @@ with a body, and says the above
 and `workspace/snapshot.rs` are no tests and stay: the repositories and
 snapshots the tests of the crates above work on, behind `testing`.
 
-The hub's three largest files (`hub/core.rs`, `hub/http.rs`,
+The hub's three largest modules (`hub/core.rs`, `hub/http.rs`,
 `workspace/hub.rs`) keep their tests the same way, for a reason of
 their own: a line added to the code moved every test under it, and the
 test binary compiled those again (after a line at the end of the code
-of `hub/http.rs` or of `hub/core.rs` the test binaries took 3.6 s, now
-2.0 and 1.9 s). The hub's other files and the collector's have their
-tests at the foot of the file.
+of `hub/http.rs` or of `hub/core.rs`, each one file then, the test
+binaries took 3.6 s, and 2.0 and 1.9 s with the tests apart). The hub's
+other files and the collector's have their tests at the foot of the
+file.
 
 **What the crates above compile has no line added above it.** The dev
 profile keeps line numbers, so code is compiled again when its line
@@ -658,6 +661,41 @@ added above the types of `model.rs`, `protocol.rs`, `machine.rs`,
 one that moves none; in `core`'s `knowledge/mod.rs`, `state.rs` and
 `sync/mod.rs` and in `data`'s `permissions.rs` and `store.rs` it is 0.4
 to 1.0 s.
+
+**The hub's handlers are files by area.** Within the hub's crate a line
+costs by what stands under it in its file: that code moves, and is
+compiled again. `hub/http.rs` was one file of 4 800 lines, and a line
+at its top moved every handler. It now holds the types, `serve`, the
+route table (`routes`) and the token check (`auth`), and the handlers
+stand in files under `hub/http/`, one per area: `sessions.rs`,
+`launches.rs`, `past.rs`, `worktrees.rs`, `machines.rs`, `devices.rs`
+(tokens and keys), `shared_settings.rs`, `figures.rs` (history,
+analytics, limits), `notes.rs`, `web_push.rs`, `state_sync.rs`,
+`workspace_sync.rs`, and `seen.rs` for what a caller is told (`Seen`).
+A line added to one of them moves that area's handlers and no others:
+
+| A line added                                | As one file: `just build`, the test binaries, clippy | Now             |
+| ------------------------------------------- | ---------------------------------------------------- | --------------- |
+| at the top of `hub/http.rs`                 | 4.3, 4.6, 2.6 s                                      | 3.3, 3.5, 1.8 s |
+| at the top of `http/devices.rs` (700 lines) | 3.9, 4.1, 2.0 s                                      | 3.2, 3.3, 1.5 s |
+| half way down it                            | 3.6, 4.1, 2.0 s                                      | 3.1, 3.3, 1.4 s |
+| at the top of `http/notes.rs` (400 lines)   | 3.5, 3.7, 1.8 s                                      | 3.0, 3.1, 1.3 s |
+| half way down it                            | 3.7, 3.8, 2.0 s                                      | 3.0, 3.1, 1.4 s |
+
+An edit that moves no line takes 1.5, 1.6, 1.1 s there.
+
+- A handler is found from the route table, which names it; its file is
+  the one of the route's area. The parent gives every file's items on
+  (`use self::notes::*;`), so the table, the other files and the tests
+  name a handler as if it stood in `http.rs`.
+- A new handler goes into the file of its area, a new area into a file
+  of its own. Its `mod` line joins the others at the head of the
+  parent, above the imports, where an import added later moves none of
+  them.
+- What the route table or another file of the module uses is
+  `pub(super)`: seen in the module, as all of it was in the one file,
+  and no further. A file names what it uses (`use super::{…}`,
+  `use crate::{…}`); `use super::*;` is the test files' alone.
 
 ### Changing the protocol
 

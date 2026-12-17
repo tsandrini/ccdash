@@ -1,4 +1,10 @@
+use axum::Extension;
+
 use super::*;
+use crate::{
+    hub::core::Dirs,
+    model::{LaunchTarget, TargetWorkspace},
+};
 
 /// `GET /who` on a router behind `auth`: the status and who it saw.
 async fn who(addr: std::net::SocketAddr, bearer: Option<String>) -> (u16, String) {

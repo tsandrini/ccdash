@@ -1,0 +1,403 @@
+//! The knowledge layer (`/notes`, `/projects`, `/graph`): list, search,
+//! read, write, verify, export.
+
+use anyhow::{Context, Result};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{ApiError, App, MAX_EXPORT, Seen, unknown_workspace};
+use crate::{
+    TS,
+    knowledge::{
+        self, Filter, NoteKind, NoteOp, Status, Upsert,
+        export::NoteRef,
+        projects::{self, Graph, Projects},
+    },
+    permissions::Permission,
+    util::now_ms,
+    workspace::Workspaces,
+};
+
+// --- knowledge --------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub(super) struct NotesQuery {
+    /// Comma-separated workspace names; every workspace when empty.
+    workspace: Option<String>,
+    /// Free text; without it the newest notes are listed.
+    q: Option<String>,
+    kind: Option<String>,
+    project: Option<String>,
+    /// Comma-separated statuses; default active and stale.
+    status: Option<String>,
+    limit: Option<usize>,
+}
+
+impl NotesQuery {
+    /// The workspaces asked about: those named, or every one in sight. 400
+    /// for one the hub does not have, and the same for one out of sight.
+    fn workspaces(&self, all: &Workspaces, seen: &Seen) -> Result<Vec<String>, ApiError> {
+        match self.workspace.as_deref().filter(|w| !w.is_empty()) {
+            None => Ok(seen.workspaces(all.names())),
+            Some(names) => names
+                .split(',')
+                .map(|name| {
+                    all.dir(name)
+                        .filter(|_| seen.sight.sees_workspace(name))
+                        .map(|_| name.to_owned())
+                        .ok_or_else(|| unknown_workspace(name))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What the Projects pages show: every workspace's live notes grouped by
+/// project, the issues with their derived state (from the live sessions'
+/// claims and the recent writes), plus the notes the lifecycle pass
+/// flagged. Which session works on an issue or logged an entry is said
+/// only to a token that reads sessions.
+pub(super) async fn projects_view(
+    State(app): State<App>,
+    seen: Seen,
+    Query(query): Query<NotesQuery>,
+) -> Result<Json<Projects>, ApiError> {
+    let names = query.workspaces(&app.workspaces, &seen)?;
+    let (snapshot, _) = seen.snapshot(app.hub.snapshot().await?);
+    let sessions = snapshot.sessions;
+    let store = app.store.clone();
+    let now = now_ms();
+    let workspaces = tokio::task::spawn_blocking(move || -> Result<_> {
+        let conn = store.reader()?;
+        let mut workspaces = names
+            .iter()
+            .map(|ws| projects::build(&conn, ws, &sessions, &seen.sight, now))
+            .collect::<Result<Vec<_>>>()?;
+        if !seen.may(Permission::SessionsRead) {
+            workspaces
+                .iter_mut()
+                .for_each(projects::WorkspaceProjects::leave_out_sessions);
+        }
+        Ok(workspaces)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(Projects { workspaces }))
+}
+
+#[derive(Deserialize)]
+pub(super) struct GraphQuery {
+    workspace: String,
+    /// Comma-separated statuses; default active and stale.
+    status: Option<String>,
+}
+
+/// The notes of one workspace and the links between them.
+pub(super) async fn graph(
+    State(app): State<App>,
+    seen: Seen,
+    Query(query): Query<GraphQuery>,
+) -> Result<Json<Graph>, ApiError> {
+    app.workspaces
+        .dir(&query.workspace)
+        .filter(|_| seen.sight.sees_workspace(&query.workspace))
+        .ok_or_else(|| unknown_workspace(&query.workspace))?;
+    let statuses = parse_statuses(query.status.as_deref())?;
+    let store = app.store.clone();
+    let graph = tokio::task::spawn_blocking(move || {
+        projects::graph(&store.reader()?, &query.workspace, &statuses, &seen.sight)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(graph))
+}
+
+/// `active,stale`; the default without a list.
+fn parse_statuses(list: Option<&str>) -> Result<Vec<Status>, ApiError> {
+    match list.filter(|s| !s.is_empty()) {
+        None => Ok(vec![Status::Active, Status::Stale]),
+        Some(list) => list
+            .split(',')
+            .map(|s| {
+                Status::parse(s).ok_or(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("unknown status {s:?}"),
+                ))
+            })
+            .collect(),
+    }
+}
+
+/// Search or list notes across the given workspaces.
+pub(super) async fn notes(
+    State(app): State<App>,
+    seen: Seen,
+    Query(query): Query<NotesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let names = query.workspaces(&app.workspaces, &seen)?;
+    let kinds: Vec<NoteKind> = match query.kind.as_deref().filter(|k| !k.is_empty()) {
+        None => Vec::new(),
+        Some(k) => vec![NoteKind::parse(k).ok_or(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("unknown kind {k:?}"),
+        ))?],
+    };
+    let statuses = parse_statuses(query.status.as_deref())?;
+    let limit = query.limit.unwrap_or(30).clamp(1, 200);
+    let store = app.store.clone();
+    let hits = tokio::task::spawn_blocking(move || -> Result<Vec<knowledge::Hit>> {
+        let conn = store.reader()?;
+        if let Some(text) = query.q.as_deref().filter(|q| !q.trim().is_empty()) {
+            return knowledge::search_all(
+                &conn,
+                &names,
+                &statuses,
+                &knowledge::Query {
+                    text: Some(text.to_owned()),
+                    kinds,
+                    project: query.project.clone(),
+                    limit: Some(limit),
+                    slug: None,
+                },
+                &seen.sight,
+            );
+        }
+        let mut hits = Vec::new();
+        for ws in &names {
+            hits.extend(
+                knowledge::list(
+                    &conn,
+                    ws,
+                    &Filter {
+                        kinds: &kinds,
+                        statuses: &statuses,
+                        project: query.project.as_deref(),
+                        limit,
+                        sight: &seen.sight,
+                    },
+                )?
+                .into_iter()
+                .map(|card| knowledge::Hit {
+                    snippet: card.excerpt.clone(),
+                    card,
+                }),
+            );
+        }
+        hits.sort_by_key(|a| std::cmp::Reverse(a.card.updated_at));
+        hits.truncate(limit);
+        Ok(hits)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(json!({ "hits": hits })))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExportBody {
+    notes: Vec<NoteRef>,
+}
+
+/// The picked notes as a `.zip` to hand to a colleague.
+pub(super) async fn export_notes(
+    State(app): State<App>,
+    seen: Seen,
+    Json(body): Json<ExportBody>,
+) -> Result<Response, ApiError> {
+    if body.notes.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "pick some notes".into()));
+    }
+    if body.notes.len() > MAX_EXPORT {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("at most {MAX_EXPORT} notes at a time"),
+        ));
+    }
+    let store = app.store.clone();
+    let reports_dir = app.reports.dir().to_path_buf();
+    let zip = tokio::task::spawn_blocking(move || {
+        knowledge::export::archive(
+            &store.reader()?,
+            &body.notes,
+            &seen.sight,
+            Some(&reports_dir),
+        )
+    })
+    .await
+    .map_err(anyhow::Error::from)??
+    .ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        "one of the notes no longer exists".into(),
+    ))?;
+    let headers = [
+        (header::CONTENT_TYPE, "application/zip"),
+        (
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"ccdash-notes.zip\"",
+        ),
+    ];
+    Ok((headers, zip).into_response())
+}
+
+/// One note with its rendered body, links and backlinks.
+pub(super) async fn note(
+    State(app): State<App>,
+    seen: Seen,
+    Path((workspace, slug)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let store = app.store.clone();
+    let view = tokio::task::spawn_blocking(move || {
+        knowledge::view(&store.reader()?, &workspace, &slug, &seen.sight)
+    })
+    .await
+    .map_err(anyhow::Error::from)??
+    .ok_or(ApiError(StatusCode::NOT_FOUND, "no such note".into()))?;
+    let html = knowledge::render_body(&view.note.body);
+    let mut value = serde_json::to_value(&view).map_err(anyhow::Error::from)?;
+    value["html"] = json!(html);
+    Ok(Json(value))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct PutNote {
+    kind: NoteKind,
+    title: String,
+    body: String,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    status: Option<Status>,
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown> | null")]
+    extra: Option<Value>,
+    /// The version the edit is based on; refused when the note moved on.
+    #[serde(default)]
+    base_version: Option<u32>,
+}
+
+/// Creates or replaces a note from the panel's editor.
+pub(super) async fn put_note(
+    State(app): State<App>,
+    seen: Seen,
+    Path((workspace, slug)): Path<(String, String)>,
+    Json(body): Json<PutNote>,
+) -> Result<Json<Value>, ApiError> {
+    seen.note_workspace(&workspace)?;
+    app.workspaces
+        .dir(&workspace)
+        .ok_or_else(|| unknown_workspace(&workspace))?;
+    let now = now_ms();
+    let (ws, s) = (workspace.clone(), slug.clone());
+    let result = app
+        .store
+        .exec(move |conn| -> Result<Result<knowledge::Note, ApiError>> {
+            let old = knowledge::get(conn, &ws, &s)?;
+            // NOTE: a note out of sight, or one moved out of it, is no note at all
+            let project = body.project.as_deref().filter(|p| !p.is_empty());
+            if old
+                .as_ref()
+                .is_some_and(|o| !seen.sight.sees(&ws, o.project.as_deref()))
+                || !seen.sight.sees(&ws, project)
+            {
+                return Ok(Err(ApiError(StatusCode::NOT_FOUND, "no such note".into())));
+            }
+            if let (Some(old), Some(base)) = (&old, body.base_version)
+                && old.version != base
+            {
+                return Ok(Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "someone changed this note (version {}, you edited {base}); reload and retry",
+                        old.version
+                    ),
+                )));
+            }
+            let up = Upsert {
+                slug: s.clone(),
+                kind: body.kind,
+                project: body.project.filter(|p| !p.is_empty()),
+                title: body.title,
+                summary: body.summary.filter(|p| !p.trim().is_empty()),
+                status: body
+                    .status
+                    .or_else(|| old.as_ref().map(|o| o.status))
+                    .unwrap_or(Status::Active),
+                extra: body
+                    .extra
+                    .or_else(|| old.as_ref().map(|o| o.extra.clone()))
+                    .unwrap_or_else(|| json!({})),
+                body: body.body,
+                links: Vec::new(),
+                created_at: None,
+                updated_at: None,
+                verified: false,
+            };
+            knowledge::upsert(conn, &ws, &up, Some("panel"), now)?;
+            Ok(Ok(knowledge::get(conn, &ws, &s)?.context("note vanished")?))
+        })
+        .await??;
+    let note = result?;
+    app.hub.notes_changed(vec![note.clone()]).await?;
+    Ok(Json(json!({ "note": note })))
+}
+
+/// Runs a tool operation (verify, issue_update, …) from the panel on the
+/// note; `slug` in the path wins over one in the body.
+pub(super) async fn note_op(
+    State(app): State<App>,
+    seen: Seen,
+    Path((workspace, slug)): Path<(String, String)>,
+    Json(mut op): Json<NoteOp>,
+) -> Result<Json<Value>, ApiError> {
+    seen.note_workspace(&workspace)?;
+    app.workspaces
+        .dir(&workspace)
+        .ok_or_else(|| unknown_workspace(&workspace))?;
+    match &mut op {
+        NoteOp::Verify { slug: s }
+        | NoteOp::IssueUpdate { slug: s, .. }
+        | NoteOp::DocWrite { slug: s, .. } => *s = slug.clone(),
+        NoteOp::Remember { slug: s, .. } => *s = Some(slug.clone()),
+        NoteOp::IssueAdd { .. } | NoteOp::Progress { .. } => {}
+    }
+    let now = now_ms();
+    let ws = workspace.clone();
+    let result = app
+        .store
+        .exec(
+            move |conn| -> Result<(knowledge::Written, Vec<knowledge::Note>)> {
+                let w = knowledge::apply(conn, &ws, None, Some("panel"), &op, &seen.sight, now)?;
+                let mut notes = Vec::new();
+                for s in [
+                    Some(w.slug.clone()),
+                    match &op {
+                        NoteOp::Remember { supersedes, .. } => supersedes.clone(),
+                        _ => None,
+                    },
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if let Some(n) = knowledge::get(conn, &ws, &s)? {
+                        notes.push(n);
+                    }
+                }
+                Ok((w, notes))
+            },
+        )
+        .await?
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")))?;
+    let (written, notes) = result;
+    app.hub.notes_changed(notes).await?;
+    Ok(Json(json!({ "written": written })))
+}

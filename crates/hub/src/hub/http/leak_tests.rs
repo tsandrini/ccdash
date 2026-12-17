@@ -33,11 +33,13 @@ use super::{
 };
 use crate::{
     fsx::Scratch,
-    hub::core::{Input, Notes},
-    knowledge::Upsert,
-    model::{HostFeatures, Skill, SkillScope},
+    hub::core::{Cmd, Input, Notes},
+    knowledge::{self, Upsert},
+    model::{HostFeatures, Skill, SkillScope, Update},
     notify::{self, Composer, Delays, Note},
     protocol::ToCollector,
+    push,
+    visibility::{Private, Viewer},
     wire::{Envelope, Source},
     workspace::{Place, SeenUnit, UnitKind, UnitState, UnitStatus, WorkspaceStatus},
     worktrees::Worktree,
