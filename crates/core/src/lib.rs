@@ -33,6 +33,15 @@ pub mod workspace;
 pub mod worktrees;
 pub mod wrap_up;
 
+/// `derive(TS)` on the models. With the `ts` feature it is ts-rs's and
+/// gives each its TypeScript type, which `just types` writes for the
+/// panel; without it the derive of `ccdash-no-ts`, which emits nothing,
+/// so that no other build expands it.
+#[cfg(not(feature = "ts"))]
+pub use ccdash_no_ts::TS;
+#[cfg(feature = "ts")]
+pub use ts_rs::TS;
+
 /// `0.1.0`; with the commit and the protocol when the build names its
 /// commit (`CCDASH_REV`, as the Windows release job does).
 pub fn version() -> &'static str {

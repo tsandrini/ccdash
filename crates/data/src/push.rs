@@ -35,10 +35,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use ts_rs::TS;
 
 use crate::{
-    config,
+    TS, config,
     fsx::ModeExt,
     notify::{Category, Note, Sink},
     permissions::{Grant, Permission},

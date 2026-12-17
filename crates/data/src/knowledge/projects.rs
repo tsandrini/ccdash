@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{COLUMNS, Card, LinkKind, LinkRef, Note, NoteKind, Status, row_note};
 use crate::{
+    TS,
     model::{Activity, Session},
     visibility::{SQL_NOTE_SEEN, Sight},
 };

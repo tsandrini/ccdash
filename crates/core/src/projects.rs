@@ -15,7 +15,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+
+use crate::TS;
 
 /// What the hub asks a machine to do with a project's directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -19,9 +19,9 @@ use rusqlite::{Connection, named_params};
 use serde::Serialize;
 use serde_json::Value;
 use tracing::{debug, info};
-use ts_rs::TS;
 
 use crate::{
+    TS,
     history::lanes,
     model::{Activity, RateLimits, Session},
     waits,

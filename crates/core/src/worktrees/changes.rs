@@ -9,9 +9,9 @@ use std::{path::Path, process::Stdio};
 
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command};
-use ts_rs::TS;
 
 use super::{GIT_TIMEOUT, git, parse_list};
+use crate::TS;
 
 /// The most diff text sent, in bytes.
 pub const DIFF_MAX: usize = 512 * 1024;

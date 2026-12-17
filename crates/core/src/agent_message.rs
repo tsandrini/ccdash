@@ -4,9 +4,8 @@
 //! as if you had typed them; the hub records them apart.
 
 use serde::Serialize;
-use ts_rs::TS;
 
-use crate::markdown;
+use crate::{TS, markdown};
 
 /// The event kind they are recorded as.
 pub const KIND: &str = "agent_message";

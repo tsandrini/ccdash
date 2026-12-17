@@ -15,7 +15,8 @@
 //! messages** ([`Control`]). The hub never looks into the bytes.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+
+use crate::TS;
 
 /// What a starting session is told on a machine that keeps shells: the
 /// panel offers Run on a block of commands, and a block that names its

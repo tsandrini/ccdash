@@ -3,10 +3,10 @@
 //! answered, per bucket, and the sessions you came back to late.
 
 use serde::Serialize;
-use ts_rs::TS;
 
 use super::{Bucket, Clock, percentile};
 use crate::{
+    TS,
     history::Lane,
     model::{Activity, PARKED_AFTER_MS},
     waits::Outcome,

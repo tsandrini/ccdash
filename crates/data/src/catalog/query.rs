@@ -6,9 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::{markdown, util::truncate, visibility::Sight, workspace::Workspaces};
+use crate::{TS, markdown, util::truncate, visibility::Sight, workspace::Workspaces};
 
 /// Bytes of the first prompt, the last prompt and the last reply on a card.
 const CARD_TEXT: usize = 400;

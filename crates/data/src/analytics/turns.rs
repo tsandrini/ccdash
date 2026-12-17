@@ -5,10 +5,9 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use ts_rs::TS;
 
 use super::{Bucket, Clock, SessionEvents, percentile};
-use crate::{command, history::Transition, model::Activity};
+use crate::{TS, command, history::Transition, model::Activity};
 
 const TOP_TOOLS: usize = 15;
 const TOP_COMMANDS: usize = 15;

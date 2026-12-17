@@ -12,10 +12,9 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::json;
-use ts_rs::TS;
 
 use super::{Note, NoteKind, frontmatter, get, wiki_links};
-use crate::visibility::Sight;
+use crate::{TS, visibility::Sight};
 
 /// Notes in the order `INDEX.md` lists them, with their headings.
 const SECTIONS: [(NoteKind, &str); 5] = [

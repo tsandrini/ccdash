@@ -15,7 +15,6 @@ use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::{info, warn};
-use ts_rs::TS;
 
 use super::{
     core::Cmd,
@@ -24,6 +23,7 @@ use super::{
     routes::Routes,
 };
 use crate::{
+    TS,
     knowledge::{self, ProjectNotes, export::NoteRef},
     model::Activity,
     permissions::Permission,

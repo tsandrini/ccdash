@@ -14,9 +14,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
-use ts_rs::TS;
 
-use crate::{protocol::WorkspaceDir, workspace::UnitState};
+use crate::{TS, protocol::WorkspaceDir, workspace::UnitState};
 
 pub mod changes;
 pub mod door;

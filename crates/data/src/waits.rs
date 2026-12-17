@@ -6,9 +6,11 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use ts_rs::TS;
 
-use crate::model::{Activity, PARKED_AFTER_MS};
+use crate::{
+    TS,
+    model::{Activity, PARKED_AFTER_MS},
+};
 
 /// `[from, to, activity]`, as in history lanes.
 pub type Segment = (i64, i64, Activity);

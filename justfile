@@ -55,9 +55,9 @@ web: _node-modules
   done
   exit $failed
 
-# Write the API's TypeScript types, the settings' definitions and the permissions' catalogue anew from the Rust models
+# Write the API's TypeScript types, the settings' definitions and the permissions' catalogue anew from the Rust models: the one build with the `ts` feature, so the only local check of types.ts
 types:
-  CCDASH_UPDATE_TYPES=1 cargo test api
+  CCDASH_UPDATE_TYPES=1 cargo test -p ccdash-hub --features ts api::tests
 
 # All of `nix flake check`: the tests in the sandbox, clippy, the panel's lint, the pre-commit hooks, the VM test
 verify: _all-files-known

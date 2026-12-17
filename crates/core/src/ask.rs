@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use ts_rs::TS;
 
 use crate::{
+    TS,
     model::{AskKind, Choice, Question},
     util::truncate,
 };

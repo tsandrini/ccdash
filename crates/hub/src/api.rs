@@ -2,18 +2,25 @@
 //! models with ts-rs into `web/src/lib/api/types.ts`, and beside them the
 //! shared settings' definitions (`settings.json`) and the permissions'
 //! catalogue (`permissions.json`). The tests fail while a committed file
-//! is stale; `CCDASH_UPDATE_TYPES=1 cargo test api` rewrites all three.
+//! is stale; `just types` rewrites all three.
+//!
+//! The types exist only with the `ts` feature (`ccdash_core::TS`), which
+//! `just types` and the flake's test check turn on: without it
+//! `types_ts_is_current` is listed and left out, so a plain `cargo test`
+//! does not notice a stale `types.ts`.
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
+    #[cfg(feature = "ts")]
     use ts_rs::{Config, TS};
 
     /// The repository's root, where the panel's files are: two above this crate's.
     const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     const FILE: &str = "web/src/lib/api/types.ts";
 
+    #[cfg(feature = "ts")]
     fn generate(dir: &Path) {
         let cfg = Config::new().with_out_dir(dir).with_large_int("number");
         crate::model::Snapshot::export_all(&cfg).unwrap();
@@ -108,7 +115,7 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(
             committed == generated,
-            "{SETTINGS} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
+            "{SETTINGS} is stale: run `just types`"
         );
     }
 
@@ -127,10 +134,20 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(
             committed == generated,
-            "{PERMISSIONS} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
+            "{PERMISSIONS} is stale: run `just types`"
         );
     }
 
+    /// Without the `ts` feature no model has its type: the test keeps its
+    /// name in the list and says where it runs.
+    #[cfg(not(feature = "ts"))]
+    #[test]
+    #[ignore = "needs the `ts` feature: `just types` and `just verify` run it"]
+    fn types_ts_is_current() {
+        panic!("{FILE} is compared with the `ts` feature only: run `just types`");
+    }
+
+    #[cfg(feature = "ts")]
     #[test]
     fn types_ts_is_current() {
         let dir = std::env::temp_dir().join(format!("ccdash-types-{}", std::process::id()));
@@ -157,9 +174,6 @@ mod tests {
         let committed = std::fs::read_to_string(&path)
             .unwrap_or_default()
             .replace("\r\n", "\n");
-        assert!(
-            committed == generated,
-            "{FILE} is stale: run `CCDASH_UPDATE_TYPES=1 cargo test api`"
-        );
+        assert!(committed == generated, "{FILE} is stale: run `just types`");
     }
 }

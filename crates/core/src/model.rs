@@ -1,9 +1,9 @@
 //! Types shared by the daemon state and every API.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{
+    TS,
     machine::{MachineReport, Power, Wake},
     workspace::Place,
 };

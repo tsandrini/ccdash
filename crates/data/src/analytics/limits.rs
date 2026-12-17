@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde::Serialize;
-use ts_rs::TS;
 
 use crate::{
+    TS,
     model::{Limit, RateLimits},
     workspace::{Scope, Workspaces},
 };

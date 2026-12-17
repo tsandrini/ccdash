@@ -6,10 +6,9 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use ts_rs::TS;
 
 use super::{SessionEvents, percentile};
-use crate::{command, history::Transition, model::Activity};
+use crate::{TS, command, history::Transition, model::Activity};
 
 const TOP_RULES: usize = 20;
 

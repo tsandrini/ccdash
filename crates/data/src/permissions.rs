@@ -11,7 +11,8 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+
+use crate::TS;
 
 /// What a code grants beyond what its name says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

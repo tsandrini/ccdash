@@ -14,9 +14,8 @@ use std::{
 use std::{ffi::CStr, fs, os::unix::fs::MetadataExt, path::Path};
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::util::now_ms;
+use crate::{TS, util::now_ms};
 
 /// Where magic packets go unless `wake.via` names a port.
 pub const WAKE_PORT: u16 = 9;

@@ -21,9 +21,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tracing::warn;
-use ts_rs::TS;
 
 use crate::{
+    TS,
     model::{Activity, Ask, AskKind, Session},
     permissions::{Grant, Permission},
     settings::{Effective, Scope},

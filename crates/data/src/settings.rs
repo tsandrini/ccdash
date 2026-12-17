@@ -26,7 +26,8 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use ts_rs::TS;
+
+use crate::TS;
 
 pub mod defs;
 

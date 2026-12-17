@@ -201,6 +201,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "toml",
  "tracing-subscriber",
 ]
 
@@ -234,6 +235,7 @@ name = "ccdash-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ccdash-no-ts",
  "futures-sink",
  "libc",
  "log",
@@ -296,6 +298,10 @@ dependencies = [
  "ts-rs",
  "ureq",
 ]
+
+[[package]]
+name = "ccdash-no-ts"
+version = "0.1.0"
 
 [[package]]
 name = "cfg-if"

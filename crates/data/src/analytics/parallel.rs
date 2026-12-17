@@ -2,9 +2,8 @@
 //! sessions don't wait on you (see `crate::waits`).
 
 use serde::Serialize;
-use ts_rs::TS;
 
-use crate::{history::Lane, model::Activity};
+use crate::{TS, history::Lane, model::Activity};
 
 /// About this many points across the range.
 const POINTS: i64 = 240;

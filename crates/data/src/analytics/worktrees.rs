@@ -12,10 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::Serialize;
-use ts_rs::TS;
 
 use super::{Clock, DAY_MS, HOUR_MS};
-use crate::workspace::Scope;
+use crate::{TS, workspace::Scope};
 
 /// Upper bounds of the bins of a worktree's life; the last bin is open.
 const LIFE_BOUNDS_MS: [i64; 5] = [HOUR_MS, 6 * HOUR_MS, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];

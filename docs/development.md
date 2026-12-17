@@ -73,8 +73,9 @@ npm run build                 # → web/build, what a hub started in the checkou
   served without a restart.
 - The API's TypeScript types (`web/src/lib/api/types.ts`) are generated
   from the Rust models, and so is the list of permissions and presets
-  (`web/src/lib/api/permissions.json`): `cargo test api` fails while a
-  file is stale, `just types` rewrites them.
+  (`web/src/lib/api/permissions.json`): `just types` rewrites them. A
+  stale list fails `just test`, stale types only `just verify` (§3, "The
+  generated types").
 - After a change to `web/package-lock.json`, put the hash that
   `prefetch-npm-deps web/package-lock.json` prints into
   `flake-parts/pkgs/ccdash-web.nix`.
@@ -295,20 +296,21 @@ just build           # the dev binary, target/debug/ccdash, on the libraries the
 just test hub::core  # the tests with a filter, every crate's side by side; all 491 tests without one
 just test-crate core # one crate's tests alone (core, collector, data, hub, bin), a filter after it
 just web             # the panel: svelte-check, prettier, eslint, the node tests
-just types           # the API's TypeScript types and lists written anew (`CCDASH_UPDATE_TYPES=1 cargo test api`)
+just types           # the API's TypeScript types and lists written anew, after a change to a model, a setting or a permission
 just verify          # all of `nix flake check`
 just rig up          # a hub, a collector and the built panel to try the change on: §5
 ```
 
-| Command           | Takes                                                                                  | Run it                                                                          |
-| ----------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `just warm`       | 62 s in a new checkout (27 + 17 + 17 s), then nothing                                  | once, in the background, before the first change                                |
-| `just check`      | 1.5 s after a change in the hub's crate, 4.6 s after one in `core`                     | while working on Rust                                                           |
-| `just build`      | 0.5 s after a test run; as the first build after a change 0.5 to 4.5 s                 | before starting the binary by hand; the rig runs it                             |
-| `just test`       | 0.4 to 5.7 s for the test binaries after a change, then the filter's tests; all: 3.8 s | while working, with the filter of the area changed; all tests before a review   |
-| `just test-crate` | 0.4 to 2.2 s for the one test binary after a change in its crate, then its tests       | while working in `core` or `data`; for all tests of one crate                   |
-| `just web`        | 5 s; 20 s the first time                                                               | while working on the panel                                                      |
-| `just verify`     | 2 to 3 minutes                                                                         | when a feature is finished; earlier only for the protocol, the schema, a module |
+| Command           | Takes                                                                                | Run it                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `just warm`       | 53 s in a new checkout (25 + 14 + 14 s), then nothing                                | once, in the background, before the first change                                |
+| `just check`      | 1.3 s after a change in the hub's crate, 3.3 s after one in `core`                   | while working on Rust                                                           |
+| `just build`      | 0.5 s after a test run; as the first build after a change 0.5 to 3.6 s               | before starting the binary by hand; the rig runs it                             |
+| `just test`       | 0.4 to 4 s for the test binaries after a change, then the filter's tests; all: 3.8 s | while working, with the filter of the area changed; all tests before a review   |
+| `just test-crate` | 0.4 to 1.8 s for the one test binary after a change in its crate, then its tests     | while working in `core` or `data`; for all tests of one crate                   |
+| `just types`      | 5.4 s after a change to a model; 27 s the first time in a checkout                   | after a change to an API model, a shared setting or a permission                |
+| `just web`        | 5 s; 20 s the first time                                                             | while working on the panel                                                      |
+| `just verify`     | 2 to 3 minutes                                                                       | when a feature is finished; earlier only for the protocol, the schema, a module |
 
 - What a change costs depends on its crate ([the crates](#the-crates)):
   the fewer crates stand on it, the less is compiled again.
@@ -331,11 +333,11 @@ just rig up          # a hub, a collector and the built panel to try the change 
   found as under cargo.
 - `just test <filter>` is the one to use after a change in the hub's or
   the collector's crate: only the test binaries the change reaches are
-  built (2.5 and 1.3 s), and a binary the filter finds nothing in costs
+  built (2.0 and 1.3 s), and a binary the filter finds nothing in costs
   nothing. After a change in `core` or `data` every binary standing on it
-  is built (5.7 and 3.6 s), and `just test-crate core <filter>` builds
-  the one (2.2 and 1.1 s). It is also the way to all tests of one crate
-  (`just test-crate hub`: 6 s).
+  is built (4.0 and 2.6 s), and `just test-crate core <filter>` builds
+  the one (1.7 and 0.8 s). It is also the way to all tests of one crate
+  (`just test-crate hub`: 5.3 s).
 - `just test-crate` builds on what `just warm` built. Cargo decides a
   dependency's features by the crates it is asked for, so one crate
   alone would get builds of its own of some dependencies and of every
@@ -354,8 +356,9 @@ just rig up          # a hub, a collector and the built panel to try the change 
   stable.
 - `just check` is clippy alone: `cargo check` and clippy keep caches of
   their own, so running both type-checks every crate twice.
-- `just verify` is `nix flake check`: `cargo test` and clippy in the
-  sandbox, the panel's lint without a `node_modules`, the pre-commit hooks
+- `just verify` is `nix flake check`: `cargo test` (with the generated
+  types, which no other tier compares) and clippy in the sandbox, the
+  panel's lint without a `node_modules`, the pre-commit hooks
   (editorconfig, markdownlint, typos, …) and the VM test of the built
   package. A flake sees only the files git knows, so it refuses to start
   while there are files git does not know (`git add -N <file>`).
@@ -370,7 +373,7 @@ What the tiers leave out, for when one of them is wanted alone:
 
 ```sh
 nix build .#ccdash .#ccdash-web .#ccdash-aarch64-linux
-nix build .#checks.x86_64-linux.ccdash-test -L       # `cargo test` in the sandbox
+nix build .#checks.x86_64-linux.ccdash-test -L       # `cargo test --features ts` in the sandbox
 nix build .#checks.x86_64-linux.vm-single-node -L    # one VM test, with its log
 ```
 
@@ -384,7 +387,7 @@ them, with the helpers behind `testing`
 ([the crates](#the-crates)). A build after a test run so only links
 (0.5 s), and a checkout keeps each library once. The rig and `just warm`
 build that way; a plain `cargo build` or `cargo run` compiles every crate
-a second time without the helpers (22 s and 1.3 GB more), so start the
+a second time without the helpers (19 s and 1.2 GB more), so start the
 binary as `target/debug/ccdash` after `just build`. What follows from it:
 
 - The rig's binary holds the test helpers. The packages do not: the Nix
@@ -393,6 +396,40 @@ binary as `target/debug/ccdash` after `just build`. What follows from it:
   more. Code outside the tests that uses a helper behind `testing`
   builds in the loop and passes `just check`; the commit hook's
   `cargo check` and `just verify` refuse it.
+
+**The generated types.** A model gets its TypeScript type from
+`#[derive(TS)]` ([ts-rs](https://github.com/Aleph-Alpha/ts-rs)), and the
+tests of `crates/hub/src/api.rs` write them all into
+`web/src/lib/api/types.ts`. What that derive expands to is paid at every
+compile of `core`, `data` and the hub's crate, so it is behind their
+feature `ts`, which is off: `crate::TS` is then the derive of
+`crates/no-ts` (`ccdash-no-ts`), which takes the same `#[ts(…)]`
+attributes and emits nothing. A change in `core` so costs 1.2 s less in
+`just check` (4.5 to 3.3 s) and 2 s less for the test binaries (5.9 to
+4.0 s). What follows from it:
+
+- `just types` is the one command here that builds with the feature
+  (`cargo test -p ccdash-hub --features ts api::tests`): `core`, `data`
+  and the hub's test binary a second time, 27 s and 0.9 GB at its first
+  run in a checkout, 5.4 s after a change to a model.
+- `just test` does not notice a stale `types.ts`: it lists
+  `api::tests::types_ts_is_current` as ignored, with where it runs.
+  `just types` writes the file anew, and `just verify` fails on a stale
+  one, since the flake's test check builds with the feature:
+  ``web/src/lib/api/types.ts is stale: run `just types` ``. The Windows
+  workflow's `cargo test` runs without it, so `types.ts` is not among
+  the paths that start it. `settings.json` and
+  `permissions.json`, which the panel reads at run time, are compared by
+  every `just test`.
+- A model is written as before: `use crate::TS;`, `#[derive(TS)]`, and a
+  line in `api.rs` for a type that no exported one holds. Code that
+  needs the trait itself (`T: TS`, `T::export_all`) goes behind
+  `#[cfg(feature = "ts")]`, as the export is: without the feature there
+  is a derive of that name and no trait.
+- ts-rs stays a dependency of the three crates while the feature is off.
+  As an optional one it would give `syn` other features with `ts` than
+  without, and `just types` would build half of the dependencies a
+  second time.
 
 **Dev builds.** Two settings keep the edit-build-test round short; neither
 reaches the Nix packages, the Pi's cross build or Windows releases, which
@@ -407,7 +444,7 @@ build with the release profile and their own linker:
   another platform is not touched. A `RUSTFLAGS` of your own replaces it,
   and `cargo` outside the dev shell links with the system's linker.
 
-Every checkout and worktree keeps a `target/` of its own (3.4 GB after
+Every checkout and worktree keeps a `target/` of its own (3.2 GB after
 `just warm`: each library is kept as built for the tests and the binary,
 and for clippy). Do not point several of them at one
 `CARGO_TARGET_DIR`: cargo names the crate's artifacts by its path inside
@@ -420,9 +457,10 @@ dependencies are a derivation of their own that only the `Cargo.toml`
 files and `Cargo.lock` change, and `ccdash` compiles the crates on top of
 it. The tests and clippy are flake checks on the same layer
 (`checks.<system>.ccdash-test`, `ccdash-clippy`), not part of the package,
-so building or deploying a commit does not wait for them. The panel is a
-package of its own (`ccdash-web`) that `ccdash` does not depend on: a
-change under `web/` rebuilds the panel alone.
+so building or deploying a commit does not wait for them. The test check
+builds with `--features ts`, so it is where a stale `types.ts` fails. The
+panel is a package of its own (`ccdash-web`) that `ccdash` does not
+depend on: a change under `web/` rebuilds the panel alone.
 
 The VM tests (`flake-parts/checks/`) boot NixOS with the modules as a user
 would set them up, a stand-in `claude` answering the collector:
@@ -474,18 +512,20 @@ ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
 
 | Crate                                   | Holds                                                                                                                                       | Lines  | A one-line change: `just check`, test binaries, `just build` |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 700 | 4.6, 5.7, 4.5 s                                              |
+| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 700 | 3.3, 4.0, 3.6 s                                              |
 | `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.9, 1.3, 1.2 s                                              |
-| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 20 950 | 2.4, 3.6, 2.7 s                                              |
-| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 30 850 | 1.4, 2.5, 1.8 s                                              |
+| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 20 950 | 1.8, 2.6, 2.2 s                                              |
+| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 30 850 | 1.3, 2.0, 1.7 s                                              |
 | `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.3, 0.4, 0.5 s                                              |
 
 Each of the three as the first command after the change (a 32-thread
 workstation, the dev shell's settings, a change that moves no line).
 `just build` after the test binaries is 0.5 s whichever crate changed,
-and the test binaries after `just build` 0.4 to 3.1 s. As one crate the
+and the test binaries after `just build` 0.4 to 2.2 s. As one crate the
 same change took 4.8 s to build and 7.4 s for the test binary, wherever
-it was.
+it was. A sixth package, `crates/no-ts` (`ccdash-no-ts`), is the
+`derive(TS)` that emits nothing (§3, "The generated types"): a
+proc-macro crate of 15 lines without a dependency, under `core`.
 
 - **Down, never up.** A crate names only the ones under it. What two
   crates need moves down: what both daemons use to `core`, what reads or
@@ -516,7 +556,11 @@ it was.
   `[workspace.dependencies]`; a crate lists what it uses with
   `workspace = true`. `default-members` names all five packages, so
   `cargo check`, `clippy`, `test` and `fmt` in the root cover the whole
-  workspace, as they did the one crate.
+  workspace, as they did the one crate (`crates/no-ts` is not among
+  them and is built, and linted, as `core`'s dependency: named there,
+  the derive and every crate with it would be built once for
+  `cargo build` and once more for `cargo test`, which the binary's test
+  `manifest::default_members_leave_no_ts_out` fails on).
 - **A path read at compile time** (`include_str!`, `CARGO_MANIFEST_DIR`)
   counts from the crate's own directory, two levels under the root.
 - What the upper crates use of a lower one is `pub`; the rest stays

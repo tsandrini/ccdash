@@ -15,9 +15,9 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use ts_rs::TS;
 
 use crate::{
+    TS,
     util::truncate,
     visibility::{SQL_NOTE_SEEN, Sight},
     worktrees,

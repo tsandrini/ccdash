@@ -6,10 +6,12 @@ use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
-use ts_rs::TS;
 
 use super::{Bucket, Clock, SessionEvents};
-use crate::workspace::{IN_SCOPE, Scope};
+use crate::{
+    TS,
+    workspace::{IN_SCOPE, Scope},
+};
 
 /// Upper bounds of the peak-context bins, in percent; the last bin is open.
 pub const PEAK_BOUNDS: [f64; 4] = [25.0, 50.0, 75.0, 90.0];

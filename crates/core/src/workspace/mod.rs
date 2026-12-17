@@ -18,7 +18,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+
+use crate::TS;
 
 /// The length of a Windows path's root: `C:\` or `C:/`, or a share's
 /// `\\server\share\` (either separator); none for any other path.

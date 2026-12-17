@@ -19,9 +19,11 @@ use ring::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::permissions::{Grant, Permission, Preset};
+use crate::{
+    TS,
+    permissions::{Grant, Permission, Preset},
+};
 
 // NOTE: `kind`, `preset`, `permissions` and `workspaces` are added to older databases by
 // `store::ADDED_COLUMNS` with these defaults: a token from before is an owner's device

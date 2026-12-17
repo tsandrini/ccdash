@@ -11,7 +11,8 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+
+use crate::TS;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS attachments (

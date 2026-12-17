@@ -1,0 +1,13 @@
+[package]
+name = "ccdash-no-ts"
+description = "ccdash: a `derive(TS)` that emits nothing, for builds without the panel's types"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+test = false
+doctest = false

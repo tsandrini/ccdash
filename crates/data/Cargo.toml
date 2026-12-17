@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# NOTE: used with `ts` only, see `ccdash-core`'s
 ts-rs.workspace = true
 ureq.workspace = true
 
@@ -30,6 +31,8 @@ libc.workspace = true
 [features]
 # NOTE: this crate's test helpers, for the hub's tests
 testing = ["ccdash-core/testing"]
+# NOTE: the models' TypeScript types, see `ccdash-core`'s
+ts = ["ccdash-core/ts"]
 
 [dev-dependencies]
 ccdash-core = { workspace = true, features = ["testing"] }

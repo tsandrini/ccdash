@@ -19,6 +19,43 @@ mod protocol {
     mod recorded;
 }
 
+// NOTE: the workspace's manifest is the binary's own, so its test is here
+#[cfg(test)]
+mod manifest {
+    /// The crate of the `derive(TS)` that emits nothing, as `members` names it.
+    const NO_TS: &str = "crates/no-ts";
+
+    /// `default-members` leaves the derive's crate out: as a target of its
+    /// own it is one build for `cargo build` and another for `cargo test`,
+    /// and so is every library, since each depends on it.
+    #[test]
+    fn default_members_leave_no_ts_out() {
+        let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+        let list = |key: &str| -> Vec<&str> {
+            manifest["workspace"]
+                .get(key)
+                .and_then(toml::Value::as_array)
+                .map(|list| list.iter().filter_map(toml::Value::as_str).collect())
+                .unwrap_or_default()
+        };
+        assert!(
+            list("members").contains(&NO_TS),
+            "{NO_TS} is no member any more: this test holds the wrong path"
+        );
+        // NOTE: a pattern (`crates/*`) takes the crate in without naming it
+        let taken_in = list("default-members")
+            .into_iter()
+            .find(|member| *member == NO_TS || member.contains(['*', '?', '[']));
+        if let Some(entry) = taken_in {
+            panic!(
+                "`default-members` in Cargo.toml takes {NO_TS} in (\"{entry}\"): every library \
+                would be built twice, once for `cargo build` and once for `cargo test`. \
+                List the crates with code by name, without it"
+            );
+        }
+    }
+}
+
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,

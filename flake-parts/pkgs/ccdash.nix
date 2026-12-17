@@ -30,8 +30,8 @@ let
         (flake-root + "/Cargo.lock")
         (flake-root + "/src")
         (flake-root + "/crates")
-        # NOTE: `cargo test api` checks the exported types, the settings' definitions
-        # and the permissions' catalogue against these files
+        # NOTE: the tests check the exported types (the test check alone, with `ts`), the
+        # settings' definitions and the permissions' catalogue against these files
         (flake-root + "/web/src/lib/api/types.ts")
         (flake-root + "/web/src/lib/api/settings.json")
         (flake-root + "/web/src/lib/api/permissions.json")
@@ -72,6 +72,9 @@ craneLib.buildPackage (
           common
           // {
             inherit cargoArtifacts;
+            # NOTE: with the models' TypeScript types, which no other build makes but
+            # `just types`: a stale `types.ts` fails here
+            cargoTestExtraArgs = "--features ts";
             # NOTE: the workspace sync's tests drive real repositories, the terminal's a real tmux
             nativeCheckInputs = [
               git

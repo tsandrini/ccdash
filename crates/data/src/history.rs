@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{
+    TS,
     model::{Activity, Session},
     waits::{self, CLOSERS, Close, Edges, Wait},
     workspace::{IN_SCOPE, Scope},

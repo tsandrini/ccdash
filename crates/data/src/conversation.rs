@@ -8,9 +8,9 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::Serialize;
 use serde_json::Value;
-use ts_rs::TS;
 
 use crate::{
+    TS,
     agent_message::{self, AgentMessage},
     history::{Transition, segments},
     markdown,

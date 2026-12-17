@@ -25,11 +25,16 @@ tokio.workspace = true
 tokio-stream.workspace = true
 toml.workspace = true
 tracing.workspace = true
+# NOTE: used with `ts` only, see `ccdash-core`'s
 ts-rs.workspace = true
 ureq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[features]
+# NOTE: the models' TypeScript types, see `ccdash-core`'s; the export in `api.rs` needs it
+ts = ["ccdash-core/ts", "ccdash-data/ts"]
 
 [dev-dependencies]
 ccdash-core = { workspace = true, features = ["testing"] }

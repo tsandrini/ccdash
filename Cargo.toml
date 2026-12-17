@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/collector", "crates/data", "crates/hub"]
-# NOTE: a plain `cargo test`, `check` or `clippy` at the root covers every crate, not the binary alone
+members = ["crates/core", "crates/collector", "crates/data", "crates/hub", "crates/no-ts"]
+# NOTE: a plain `cargo test`, `check` or `clippy` at the root covers every crate, not the binary alone.
+# Never `crates/no-ts`, which `ccdash-core` builds as its dependency: as a target of its own the derive is
+# another build in `cargo build` than in `cargo test`, and so is every crate with it (the binary's test `manifest`)
 default-members = [".", "crates/core", "crates/collector", "crates/data", "crates/hub"]
 
 [workspace.package]
@@ -16,6 +18,7 @@ ccdash-core = { path = "crates/core" }
 ccdash-collector = { path = "crates/collector" }
 ccdash-data = { path = "crates/data" }
 ccdash-hub = { path = "crates/hub" }
+ccdash-no-ts = { path = "crates/no-ts" }
 anyhow = "1.0.104"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "ws"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
@@ -100,6 +103,8 @@ axum.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 tokio-tungstenite.workspace = true
+# NOTE: the test that reads this manifest (`manifest` in src/main.rs)
+toml.workspace = true
 # NOTE: the libraries as every other test builds them: `cargo test -p ccdash` builds none of its own
 ccdash-core = { workspace = true, features = ["testing"] }
 ccdash-data = { workspace = true, features = ["testing"] }

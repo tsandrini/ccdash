@@ -15,9 +15,8 @@ use std::{
 
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::paths;
+use crate::{TS, paths};
 
 /// Largest piece of a file one request carries.
 pub const CHUNK: usize = 8 << 20;

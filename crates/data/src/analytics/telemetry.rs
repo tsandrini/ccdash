@@ -7,10 +7,12 @@ use anyhow::Result;
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
 use serde_json::Value;
-use ts_rs::TS;
 
 use super::{Bucket, Clock, Uses, percentile};
-use crate::workspace::{IN_SCOPE, Scope};
+use crate::{
+    TS,
+    workspace::{IN_SCOPE, Scope},
+};
 
 #[derive(Debug, Default, Serialize, TS)]
 #[ts(export_to = "types.ts")]

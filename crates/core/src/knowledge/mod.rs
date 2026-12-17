@@ -11,9 +11,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use ts_rs::TS;
 
-use crate::util::truncate;
+use crate::{TS, util::truncate};
 
 pub const MAX_SLUG: usize = 80;
 pub const MAX_TITLE: usize = 200;
