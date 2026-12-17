@@ -4,10 +4,10 @@
 #[cfg(windows)]
 use ccdash_collector::{actions, win};
 use ccdash_collector::{ask, channel, client, collector, emit};
-// NOTE: the protocol's tests name it
-#[cfg(test)]
-use ccdash_core::model;
 use ccdash_core::{config, report, util, version, wire, worktrees};
+// NOTE: the protocol's tests name them
+#[cfg(test)]
+use ccdash_core::{fsx, model};
 use ccdash_hub::{demo, hub, knowledge, permissions, store, tokens, workspace};
 
 // NOTE: the tests of the link start a hub and a collector, so they are the binary's

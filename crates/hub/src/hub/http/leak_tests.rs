@@ -32,6 +32,7 @@ use super::{
     *,
 };
 use crate::{
+    fsx::Scratch,
     hub::core::{Input, Notes},
     knowledge::Upsert,
     model::{HostFeatures, Skill, SkillScope},
@@ -203,7 +204,8 @@ impl Ask {
 struct World {
     addr: std::net::SocketAddr,
     store: Store,
-    dir: PathBuf,
+    // NOTE: after `store`, so the database is closed before its directory goes
+    _dir: Scratch,
     hub: Hub,
     /// Sees everything.
     owner: String,
@@ -499,8 +501,7 @@ fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
 /// A hub with the two workspaces and what stands in none, served on
 /// loopback behind the bootstrap token `boot`.
 async fn world(name: &str) -> World {
-    let dir = std::env::temp_dir().join(format!("ccdash-leak-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Scratch::new(&format!("ccdash-leak-{name}"));
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     let workspaces = Workspaces::configured(&[MINE.into(), THEIRS.into()]);
     let repos =
@@ -865,7 +866,7 @@ async fn world(name: &str) -> World {
     let mut world = World {
         addr,
         store,
-        dir,
+        _dir: dir,
         hub,
         owner: "boot".into(),
         limited: String::new(),
@@ -1173,8 +1174,6 @@ async fn a_limited_key_reads_nothing_of_another_workspace() {
             "{ws}"
         );
     }
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 #[tokio::test]
@@ -1262,8 +1261,6 @@ async fn a_stream_names_no_session_it_never_showed() {
         kind(limited.update(launch(MINE), &mut told)).as_deref(),
         Some("launch")
     );
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 /// What `bearer`'s stream sends in `wait`, as text.
@@ -1427,8 +1424,6 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
         );
     }
     assert!(text.contains(&format!("{MINE} title, renamed")));
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 #[tokio::test]
@@ -1758,8 +1753,6 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
     assert!(note.contains(&format!("{THEIRS} memory")), "{note}");
     let (_, settings) = world.get(&world.owner, "/settings").await;
     assert!(settings.contains(THEIRS), "{settings}");
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 #[tokio::test]
@@ -1938,8 +1931,6 @@ async fn a_limited_key_hands_out_only_what_it_sees() {
         .await;
     assert_eq!(status, 422, "{unknown}");
     assert!(unknown.contains(GHOST), "{unknown}");
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 #[tokio::test]
@@ -1998,8 +1989,6 @@ async fn a_limited_key_s_figures_are_those_of_its_workspaces() {
     let (_, all) = world.get(&world.owner, "/workspace/stats").await;
     assert_eq!(counts(&limited), (1, 700, 1, 1), "{limited}");
     assert_eq!(counts(&all), (2, 1400, 2, 2), "{all}");
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }
 
 // --- notifications ----------------------------------------------------------
@@ -2403,6 +2392,4 @@ async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
         .map(|(t, _)| t)
         .collect();
     assert!(closed.contains(&"ask-m1".to_owned()), "{closed:?}");
-    drop(world.store);
-    let _ = std::fs::remove_dir_all(&world.dir);
 }

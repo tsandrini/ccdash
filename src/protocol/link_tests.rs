@@ -5,7 +5,7 @@
 //! or plays one a number ahead, with messages, calls, values and fields
 //! this build has never heard of.
 
-use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
@@ -27,6 +27,7 @@ use crate::{
         queue::Queue,
     },
     config::HubLink,
+    fsx::Scratch,
     hub::{collect, core::Hub},
     model::{HostFeatures, HostStatus},
     store::Store,
@@ -38,11 +39,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// The worktree the recorded collector reports.
 const WORKTREE: &str = "/home/demo/code/acme/storefront/.claude/worktrees/cart-badge";
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ccdash-link-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> Scratch {
+    Scratch::new(&format!("ccdash-link-{name}"))
 }
 
 /// The newest number recorded below the current one, when there is one.
@@ -97,15 +95,17 @@ struct TestHub {
     hub: Hub,
     addr: SocketAddr,
     _changed: watch::Sender<u64>,
+    _dir: Scratch,
 }
 
 impl TestHub {
     async fn start(name: &str, min: u32) -> Self {
+        let dir = scratch(name);
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
             Workspaces::configured(&[]),
-            Store::open(&scratch(name).join("t.db"), Default::default()).unwrap(),
+            Store::open(&dir.join("t.db"), Default::default()).unwrap(),
             None,
             0,
             None,
@@ -132,6 +132,7 @@ impl TestHub {
             hub,
             addr,
             _changed: tx,
+            _dir: dir,
         }
     }
 
@@ -156,6 +157,7 @@ impl TestHub {
 struct TestCollector {
     tx: mpsc::UnboundedSender<ToHub>,
     local: mpsc::Receiver<LocalCmd>,
+    _dir: Scratch,
 }
 
 impl TestCollector {
@@ -182,7 +184,11 @@ impl TestCollector {
             rx,
             local_tx,
         ));
-        Self { tx, local }
+        Self {
+            tx,
+            local,
+            _dir: dir,
+        }
     }
 
     /// The next thing of the link's for the collector: a message of the

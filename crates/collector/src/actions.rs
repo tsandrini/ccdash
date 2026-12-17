@@ -567,8 +567,8 @@ pub fn launched_id(stdout: &str) -> Option<String> {
 }
 
 /// How long a stopped session gets to exit before Stop escalates, and
-/// again after it did.
-const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// again after it did. A second in the Unix tests, which wait it out.
+const EXIT_GRACE: Duration = Duration::from_secs(if cfg!(all(test, unix)) { 1 } else { 5 });
 /// `claude stop` and `claude rm` answer within this, so the hub's stop
 /// (30 s) gets an answer and not a timeout.
 const STOP_TIMEOUT: Duration = Duration::from_secs(12);
@@ -940,9 +940,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn an_editor_saves_cancels_or_is_ended() {
-        let dir = std::env::temp_dir().join(format!("ccdash-edit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = fsx::Scratch::new("ccdash-edit");
         let script = dir.join("editor");
         // the "editor" prepends a line, and cancels when the text says so
         std::fs::write(
@@ -979,16 +977,11 @@ mod tests {
         // a cancel ends the editor's process group; the result is a cancel
         let slow = vec!["sh".to_owned(), "-c".to_owned(), "sleep 30".to_owned()];
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let slow_files = dir.join("slow");
         let waited = tokio::spawn(async move {
-            edit_in(
-                &std::env::temp_dir().join(format!("ccdash-edit-slow-{}", std::process::id())),
-                &slow,
-                "ab15",
-                "x",
-                |p| {
-                    let _ = tx.send(p);
-                },
-            )
+            edit_in(&slow_files, &slow, "ab15", "x", |p| {
+                let _ = tx.send(p);
+            })
             .await
         });
         let pid = rx.await.unwrap();
@@ -996,7 +989,6 @@ mod tests {
         end_group(pid);
         let err = waited.await.unwrap().unwrap_err();
         assert!(err.starts_with("cancelled"), "{err}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(windows)]

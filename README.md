@@ -262,13 +262,14 @@ Every key with its default: [configuration](docs/configuration.md).
 ## 6. Development
 
 ```sh
-direnv allow                                     # or: nix develop
-cargo run -- hub --config hub.toml
-cargo run -- collector --config collector.toml   # hub.url = "ws://127.0.0.1:7837/collect"
-cd web && npm ci && npm run dev                  # the panel on :5180
-just check && just test && just web             # clippy and fmt, the tests, the panel's lint
-just verify                                      # all of `nix flake check`
-just rig up                                      # a hub, a collector and the panel of this checkout, to try a change on
+direnv allow                                            # or: nix develop
+just build                                              # the dev binary, target/debug/ccdash
+target/debug/ccdash hub --config hub.toml
+target/debug/ccdash collector --config collector.toml   # hub.url = "ws://127.0.0.1:7837/collect"
+cd web && npm ci && npm run dev                         # the panel on :5180
+just check && just test && just web                     # clippy and fmt, the tests, the panel's lint
+just verify                                             # all of `nix flake check`
+just rig up                                             # a hub, a collector and the panel of this checkout, to try a change on
 ```
 
 More (generated API types, the panel's npm hash, a second collector next to

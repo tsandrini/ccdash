@@ -10,13 +10,18 @@ check:
   cargo clippy --all-targets -- -D warnings
   cargo fmt --check
 
-# Rust tests whose path contains FILTER (all of them without one), in every crate, each crate's failures listed (a failing crate does not stop the next); more after `--` goes to the test binaries
-test *filter:
-  cargo test --no-fail-fast {{ filter }}
+# The dev binary, target/debug/ccdash, on the libraries as the tests build them (with their `testing` helpers), so nothing is compiled a second time: what the rig runs; never a plain `cargo build`
+build *args:
+  cargo build --features testing {{ args }}
 
-# The tests of one crate alone (core, collector, data, hub; bin: the binary's link tests) whose path contains FILTER: shorter after a change in core or data; with dependency builds of its own, so its first run takes longer
+# Rust tests whose path contains FILTER (all of them without one), in every crate, the crates' test binaries side by side: each one's output whole when it ends, every failed test listed at the end; more after `--` goes to the test binaries
+[positional-arguments]
+test *args:
+  @scripts/test.sh "$@"
+
+# The tests of one crate alone (core, collector, data, hub; bin: the binary's link tests) whose path contains FILTER: shorter after a change in core or data, which builds the one test binary
 test-crate crate *filter:
-  cargo test -p {{ if crate == "bin" { "ccdash" } else { "ccdash-" + crate } }} {{ filter }}
+  cargo test -p {{ if crate == "bin" { "ccdash" } else { "ccdash-" + crate } }} {{ if crate =~ '^(core|data)$' { "--features testing" } else { "" } }} {{ filter }}
 
 # The panel: svelte-check, prettier, eslint and the node tests, side by side; prettier and eslint skip the files they passed before
 web: _node-modules
@@ -58,13 +63,13 @@ types:
 verify: _all-files-known
   nix flake check --print-build-logs
 
-# A new checkout's first build, test binary, clippy pass and `npm ci`: start it in the background
+# A new checkout's first build, test binaries, clippy pass and `npm ci`: start it in the background
 warm:
   #!/usr/bin/env bash
   set -euo pipefail
   just _node-modules &
   npm=$!
-  cargo build
+  just build
   cargo test --no-run
   cargo clippy --all-targets -- -D warnings
   wait "$npm"

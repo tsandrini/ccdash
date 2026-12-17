@@ -192,6 +192,7 @@ dependencies = [
  "axum",
  "ccdash-collector",
  "ccdash-core",
+ "ccdash-data",
  "ccdash-hub",
  "clap",
  "futures-util",
@@ -233,18 +234,24 @@ name = "ccdash-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-sink",
  "libc",
+ "log",
  "pulldown-cmark",
  "qrcode",
  "ring",
  "rusqlite",
  "serde",
+ "serde_core",
  "serde_ignored",
  "serde_json",
+ "smallvec",
  "tokio",
  "toml",
  "tracing",
+ "tracing-core",
  "ts-rs",
+ "typenum",
  "windows-sys 0.61.2",
 ]
 

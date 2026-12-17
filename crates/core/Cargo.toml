@@ -23,6 +23,13 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 ts-rs.workspace = true
+# NOTE: not used here: they steer features, see the root's `[workspace.dependencies]`
+futures-sink.workspace = true
+log.workspace = true
+serde_core.workspace = true
+smallvec.workspace = true
+tracing-core.workspace = true
+typenum.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

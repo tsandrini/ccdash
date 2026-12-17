@@ -17,7 +17,7 @@
 #   CCDASH_RIG_DIR         where it keeps its files (default: target/rig).
 #   CCDASH_RIG_WORKSPACES  with --from: the hub's workspace directories, `:` between them.
 #
-# Run through the dev shell (`just rig …`): it needs cargo, node and npm.
+# Run through the dev shell (`just rig …`): it needs just, cargo, node and npm.
 
 set -euo pipefail
 
@@ -163,7 +163,8 @@ build_panel() {
 
 build() {
 	mkdir -p "$dir"
-	(cd "$root" && cargo build --quiet) || die "cargo build failed"
+	# NOTE: the one spelling of the build, on the libraries the tests built
+	just --justfile "$root/justfile" --quiet build --quiet || die "the build failed"
 	build_panel
 }
 
