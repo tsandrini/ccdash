@@ -293,7 +293,7 @@ One command per tier, from the [justfile](https://github.com/tsandrini/ccdash/bl
 just warm            # a new checkout's first build, test binaries, clippy pass and `npm ci`
 just check           # clippy with warnings as errors, then `cargo fmt --check`
 just build           # the dev binary, target/debug/ccdash, on the libraries the tests build
-just test hub::core  # the tests with a filter, every crate's side by side; all 491 tests without one
+just test hub::core  # the tests with a filter, every crate's side by side; all 493 tests without one
 just test-crate core # one crate's tests alone (core, collector, data, hub, bin), a filter after it
 just web             # the panel: svelte-check, prettier, eslint, the node tests
 just types           # the API's TypeScript types and lists written anew, after a change to a model, a setting or a permission
@@ -334,9 +334,13 @@ just rig up          # a hub, a collector and the built panel to try the change 
 - `just test <filter>` is the one to use after a change in the hub's or
   the collector's crate: only the test binaries the change reaches are
   built (2.0 and 1.3 s), and a binary the filter finds nothing in costs
-  nothing. After a change in `core` or `data` every binary standing on it
-  is built (4.0 and 2.6 s), and `just test-crate core <filter>` builds
-  the one (1.7 and 0.8 s). It is also the way to all tests of one crate
+  nothing. After a change to the code of `core` or `data` every binary
+  standing on it is built (4.0 and 2.6 s), and
+  `just test-crate core <filter>` builds the one (1.7 and 0.8 s). A
+  change to their tests alone builds the one binary either way (1.9 and
+  1.0 s with the tests), since those are files of their own
+  ([where a change lands in a file](#where-a-change-lands-in-a-file)).
+  `just test-crate` is also the way to all tests of one crate
   (`just test-crate hub`: 5.3 s).
 - `just test-crate` builds on what `just warm` built. Cargo decides a
   dependency's features by the crates it is asked for, so one crate
@@ -512,9 +516,9 @@ ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
 
 | Crate                                   | Holds                                                                                                                                       | Lines  | A one-line change: `just check`, test binaries, `just build` |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 700 | 3.3, 4.0, 3.6 s                                              |
+| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 800 | 3.3, 4.0, 3.6 s                                              |
 | `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.9, 1.3, 1.2 s                                              |
-| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 20 950 | 1.8, 2.6, 2.2 s                                              |
+| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 21 000 | 1.8, 2.6, 2.2 s                                              |
 | `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 30 850 | 1.3, 2.0, 1.7 s                                              |
 | `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.3, 0.4, 0.5 s                                              |
 
@@ -539,8 +543,12 @@ proc-macro crate of 15 lines without a dependency, under `core`.
   So `workspace::hub`, `sync::collector` and `knowledge::tools` are what
   they were as one crate, and code that moves between crates keeps its
   paths.
-- **Tests stay with their code**, and each crate has a test binary of its
-  own. `just test <filter>` applies the filter in all five;
+- **Tests stay with their code**, in the module `tests` of what they
+  test, and each crate has a test binary of its own. In `core` and
+  `data` that module is a file beside the code (`state/tests.rs`), never
+  a body in the file with the code
+  ([where a change lands in a file](#where-a-change-lands-in-a-file)).
+  `just test <filter>` applies the filter in all five;
   `just test-crate <crate> <filter>` builds and runs one crate's (which
   of the two when: the list under the table above). A filter is the
   test's module path inside its crate (`hub::core`, `state::`). The link
@@ -566,6 +574,90 @@ proc-macro crate of 15 lines without a dependency, under `core`.
 - What the upper crates use of a lower one is `pub`; the rest stays
   `pub(crate)` or private, and the compiler says which is which
   (a privacy error names the item to open).
+
+### Where a change lands in a file
+
+Cargo compiles a crate again when one of its files changed, and then
+every crate above it. Two rules keep an edit from costing more than
+that. Both are about `core` and `data`, which have the most above them.
+
+**A module's tests are a file of their own.** The tests of `state.rs`
+are `state/tests.rs` (of `workspace/mod.rs`: `workspace/tests.rs`), and
+the file with the code ends in
+
+```rust
+#[cfg(test)]
+mod tests;
+```
+
+The crates above build `core` and `data` without their tests, so that
+file is none of theirs: a test edited there builds its crate's test
+binary and nothing above it. In a file with code the same edit is a
+change to the code's file, and everything above builds again:
+
+| A line added inside a test of | Tests beside the code: `just build`, the test binaries, clippy | Tests in a file of their own |
+| ----------------------------- | -------------------------------------------------------------- | ---------------------------- |
+| `core` (`workspace`)          | 3.4, 2.2, 3.1 s                                                | 0.1, 1.7, 1.7 s              |
+| `data` (`knowledge`)          | 2.3, 1.9, 1.8 s                                                | 0.1, 0.9, 0.8 s              |
+
+The three in that order, each on what the one before built. In the
+loop's order, `just test <filter>` and then `just check`, that is 4.0
+and 3.9 s before and 1.9 and 2.2 s now in `core`, and in `data` 2.5 and
+2.5 s before and 1.0 and 1.5 s now.
+
+A test in each of the two crates fails when a file holds a test module
+with a body, and says the above
+(`tests::test_modules_are_files_of_their_own`, on
+`fsx::assert_tests_apart`). The modules `tests` of `workspace/git.rs`
+and `workspace/snapshot.rs` are no tests and stay: the repositories and
+snapshots the tests of the crates above work on, behind `testing`.
+
+The hub's three largest files (`hub/core.rs`, `hub/http.rs`,
+`workspace/hub.rs`) keep their tests the same way, for a reason of
+their own: a line added to the code moved every test under it, and the
+test binary compiled those again (after a line at the end of the code
+of `hub/http.rs` or of `hub/core.rs` the test binaries took 3.6 s, now
+2.0 and 1.9 s). The hub's other files and the collector's have their
+tests at the foot of the file.
+
+**What the crates above compile has no line added above it.** The dev
+profile keeps line numbers, so code is compiled again when its line
+moves, and some of what `core` and `data` hold is compiled by the crate
+that uses it:
+
+- a generic function, once for each set of types it is called with
+  (`Store::exec`, `notify::run`, `settings::Effective::get`);
+- an `async fn`, where it is awaited (`Push::send_all`,
+  `util::output_within`);
+- what a derive writes: serde's `Serialize` and `Deserialize`, `Clone`,
+  `PartialEq`, `Default`.
+
+A line added above such an item has the crate above compile it again
+with what calls it, on top of what the change costs anyway. So the ones
+that cost more than half a second that way stand in a small file of
+their own, which holds nothing else that changes:
+
+| File                       | Holds                                   | A line added at the top of the file it was in: `just build`, the test binaries, clippy | Now             |
+| -------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------- | --------------- |
+| `data/src/store/exec.rs`   | `Store::exec`                           | 4.8, 4.9, 3.3 s                                                                        | 2.7, 2.2, 2.3 s |
+| `data/src/push/send.rs`    | what `Push` awaits, and its `Sink`      | 4.9, 4.9, 2.7 s                                                                        | 2.6, 2.2, 2.1 s |
+| `data/src/notify/run.rs`   | `notify::run`                           | 3.8, 3.6, 2.1 s                                                                        | 2.5, 2.1, 2.1 s |
+| `data/src/settings/get.rs` | `Effective::get`                        | 3.7, 3.3, 2.1 s                                                                        | 2.4, 2.1, 2.1 s |
+| `core/src/util/awaited.rs` | `util::shutdown`, `util::output_within` | 4.9, 3.7, 3.5 s                                                                        | 3.8, 2.2, 3.5 s |
+
+An edit that moves no line takes 2.0, 1.8, 1.7 s in `data` and 3.0, 2.0,
+3.0 s in `core`.
+
+A new generic function or `async fn` of `core` or `data` that the crates
+above call goes into such a file, or into one of its own, rather than
+into a file that grows.
+
+What is left are the derives, which cannot leave their types. A line
+added above the types of `model.rs`, `protocol.rs`, `machine.rs`,
+`workspace/mod.rs` and `config.rs` costs 1.0 to 1.8 s more to build than
+one that moves none; in `core`'s `knowledge/mod.rs`, `state.rs` and
+`sync/mod.rs` and in `data`'s `permissions.rs` and `store.rs` it is 0.4
+to 1.0 s.
 
 ### Changing the protocol
 

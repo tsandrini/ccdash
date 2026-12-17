@@ -48,3 +48,6 @@ pub mod hub {
     pub mod removals;
     pub mod reports;
 }
+
+#[cfg(test)]
+mod tests;

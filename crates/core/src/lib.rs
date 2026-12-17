@@ -58,3 +58,6 @@ pub fn version() -> &'static str {
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

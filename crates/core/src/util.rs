@@ -1,3 +1,7 @@
+mod awaited;
+
+pub use awaited::{output_within, shutdown};
+
 use std::{
     net::{IpAddr, UdpSocket},
     time::{SystemTime, UNIX_EPOCH},
@@ -27,35 +31,6 @@ pub fn hostname() -> String {
         .unwrap_or_else(|| "localhost".to_owned())
 }
 
-/// Resolves when the process is asked to end: SIGTERM or Ctrl-C; on
-/// Windows Ctrl-C, Ctrl-Break or its console closing.
-///
-/// # Errors
-///
-/// A signal handler cannot be installed.
-pub async fn shutdown() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate())?;
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-    }
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_break, ctrl_close};
-        let (mut brk, mut close) = (ctrl_break()?, ctrl_close()?);
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = brk.recv() => {}
-            _ = close.recv() => {}
-        }
-    }
-    Ok(())
-}
-
 /// A duration as `42s`, `7m` or `3h05m`.
 pub fn age(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
@@ -64,45 +39,6 @@ pub fn age(ms: i64) -> String {
         60..3600 => format!("{}m", secs / 60),
         _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
     }
-}
-
-/// Runs `command` to the end within `limit`, its output collected, stdin
-/// closed; none when the time ran out. It is ended then, on Windows with
-/// everything it started: in a job, since npm's `claude.cmd` is `cmd.exe`
-/// starting `node.exe`, and ending `cmd.exe` alone leaves `node.exe`.
-pub async fn output_within(
-    command: &mut tokio::process::Command,
-    limit: std::time::Duration,
-) -> Option<std::io::Result<std::process::Output>> {
-    use std::process::Stdio;
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // NOTE: suspended until it is in its job; any creation flags set before are replaced
-    #[cfg(windows)]
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
-    let child = match command.spawn() {
-        Ok(child) => child,
-        Err(e) => return Some(Err(e)),
-    };
-    #[cfg(windows)]
-    let job = child.raw_handle().and_then(|handle| {
-        crate::win::Job::adopt(handle)
-            .inspect_err(|e| tracing::debug!("a command outside a job: {e}"))
-            .ok()
-    });
-    let output = tokio::time::timeout(limit, child.wait_with_output())
-        .await
-        .ok();
-    #[cfg(windows)]
-    if output.is_none()
-        && let Some(job) = job
-    {
-        job.terminate();
-    }
-    output
 }
 
 /// `name` as a `Command` can start it: on Windows the full path when PATH
@@ -287,98 +223,4 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_timed_out_batch_file_ends_with_what_it_started() {
-        let dir = std::env::temp_dir().join(format!("ccdash-within-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let shim = dir.join("slow.cmd");
-        // NOTE: cmd.exe runs the shim and waits for ping, as for npm's claude.cmd and node
-        std::fs::write(&shim, "@ping -n 33 127.0.0.3 >NUL\r\n").unwrap();
-        let mut command = tokio::process::Command::new(&shim);
-        let out = output_within(&mut command, std::time::Duration::from_millis(500)).await;
-        assert!(out.is_none(), "timed out");
-        let pinging = || {
-            crate::win::processes().into_iter().any(|p| {
-                crate::win::command_line(p.pid).is_some_and(|line| line.contains("127.0.0.3"))
-            })
-        };
-        let mut gone = false;
-        for _ in 0..50 {
-            if !pinging() {
-                gone = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-        }
-        assert!(gone, "ping outlived the timeout");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn rfc3339_timestamps() {
-        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(
-            parse_rfc3339("2026-10-15T00:59:59.823512+00:00"),
-            Some(1_792_025_999_823)
-        );
-        assert_eq!(
-            parse_rfc3339("2026-10-15T02:59:59+02:00"),
-            Some(1_792_025_999_000)
-        );
-        assert_eq!(
-            parse_rfc3339("2024-02-29T12:00:00.5Z"),
-            Some(1_709_208_000_500)
-        );
-        assert_eq!(parse_rfc3339("yesterday"), None);
-    }
-
-    #[test]
-    fn tail_respects_char_boundaries() {
-        assert_eq!(tail("short", 10), "short");
-        let cut = tail("příliš žluťoučký kůň", 10);
-        assert!(cut.len() <= 10);
-        assert!(cut.starts_with('…') && cut.ends_with("kůň"));
-    }
-
-    #[test]
-    fn web_urls_bracket_ipv6() {
-        assert_eq!(
-            web_url(&base_url("10.0.0.2", 7837), "t"),
-            "http://10.0.0.2:7837/#token=t"
-        );
-        assert_eq!(
-            web_url(&base_url("fd00::2", 7837), "t"),
-            "http://[fd00::2]:7837/#token=t"
-        );
-        assert_eq!(
-            web_url("https://x.example/", "t"),
-            "https://x.example/#token=t"
-        );
-        assert!(qr_svg("http://x/#token=t").unwrap().starts_with("<?xml"));
-    }
-
-    #[test]
-    fn truncate_respects_char_boundaries() {
-        assert_eq!(truncate("short", 10), "short");
-        let cut = truncate("příliš žluťoučký kůň", 10);
-        assert!(cut.len() <= 10);
-        assert!(cut.ends_with('…'));
-    }
-
-    #[test]
-    fn env_references_expand() {
-        let env = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1".to_owned());
-        assert_eq!(
-            expand_with("${XDG_RUNTIME_DIR}/agenix/t", env),
-            "/run/user/1/agenix/t"
-        );
-        assert_eq!(expand_with("$XDG_RUNTIME_DIR/t", env), "/run/user/1/t");
-        assert_eq!(expand_with("/a/$NOPE/${NOPE}/b", env), "/a/$NOPE/${NOPE}/b");
-        assert_eq!(expand_with("/cost$", env), "/cost$");
-        assert_eq!(expand_with("/x/${broken", env), "/x/${broken");
-    }
-}
+mod tests;

@@ -3,7 +3,8 @@
 //! in, and a file created with a mode takes the DACL of its directory,
 //! which `set_mode` made owner-only (the state, runtime and edit dirs).
 //! Also a directory's time, which Windows sets through a handle of its own
-//! kind, and `Scratch`, the directory of one test.
+//! kind, `Scratch`, the directory of one test, and `assert_tests_apart`,
+//! the guard of where a crate's tests stand.
 
 use std::{fs::OpenOptions, io, path::Path, time::SystemTime};
 
@@ -103,18 +104,65 @@ impl Drop for Scratch {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_directory_takes_a_time() {
-        let dir = std::env::temp_dir().join(format!("ccdash-fsx-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let then = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        set_dir_modified(&dir, then).unwrap();
-        assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), then);
-        assert!(set_dir_modified(&dir.join("missing"), then).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+/// The guard of where a crate's tests stand, for a test of the crate to
+/// call with its `src` directory. A test module is a file of its own
+/// (`#[cfg(test)] mod tests;`, the body in `<module>/tests.rs`): a file
+/// with code that changes has cargo build every crate above its own
+/// again, so a test edited beside code costs that whole chain, and in a
+/// file of its own the crate's test binary alone
+/// (`docs/development.md`, "Where a change lands in a file").
+///
+/// A module the `testing` feature compiles too
+/// (`#[cfg(any(test, feature = "testing"))]`) passes: the crates above
+/// build it, wherever it stands.
+///
+/// # Panics
+///
+/// A Rust file under `src` holds a module with a body behind
+/// `#[cfg(test)]` (or `#[cfg(all(test, …))]`): the message names each
+/// place and says why. Also when `src` cannot be read.
+#[cfg(any(test, feature = "testing"))]
+pub fn assert_tests_apart(src: &Path) {
+    let mut found = Vec::new();
+    let mut dirs = vec![src.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let file = path.strip_prefix(src).unwrap_or(&path).display();
+            let mut gated = false;
+            for (n, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
+                let line = line.trim_start();
+                let module = line
+                    .split_once("mod ")
+                    .is_some_and(|(vis, _)| vis.is_empty() || vis.starts_with("pub"));
+                if gated && module && line.ends_with('{') {
+                    found.push(format!("{file}:{}", n + 1));
+                }
+                // NOTE: more attributes and comments may stand between the gate and its module
+                gated = line.starts_with("#[cfg(test)]")
+                    || line.starts_with("#[cfg(all(test")
+                    || (gated && (line.starts_with("#[") || line.starts_with("//")));
+            }
+        }
     }
+    found.sort();
+    assert!(
+        found.is_empty(),
+        "a test module with a body stands in a file with code: {}. A test edited there has cargo \
+        build every crate above this one again, which takes seconds; with the tests in a file of \
+        their own it builds this crate's test binary alone. Leave `#[cfg(test)] mod tests;` and \
+        move the body to `<module>/tests.rs` (docs/development.md, \"Where a change lands in a \
+        file\")",
+        found.join(", ")
+    );
 }
+
+#[cfg(test)]
+mod tests;
