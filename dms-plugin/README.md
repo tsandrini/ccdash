@@ -15,7 +15,9 @@ dash and notifications.
   workspace. "Connect phone" opens the web UI's QR code for the phone.
 - **Dash card:** the same counts and the 5-hour limit on the overview.
 - **Notifications** when a session starts waiting for you and its window is
-  not focused; clicking one focuses the session.
+  not focused; clicking one focuses the session. A session has one at a
+  time, closed once it stops waiting (you answered elsewhere, it ended) or
+  after an hour unclicked.
 - **IPC:** `dms ipc call ccdash focusWaiting` focuses the session that has
   waited longest (permission prompts first); also `open <id>`,
   `rename <id> <title>` and `status`.

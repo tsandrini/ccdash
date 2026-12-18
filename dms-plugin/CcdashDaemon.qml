@@ -32,6 +32,16 @@ PluginComponent {
     property var workspaces: []
     property string host: ""
     property var lastNotified: ({})
+    // NOTE: notify-send with actions runs until its notification is clicked
+    // or closed, and DMS keeps unclicked ones: one notifier per session,
+    // closed once stale (`settle`) or old (`notifyMaxAge`), 4 fds each here
+    property var notifiers: ({})
+
+    /**
+     * The longest (ms) a notification waits for a click before it is closed:
+     * a turn not taken within the hour counts as parked.
+     */
+    property int notifyMaxAge: 3600000
 
     readonly property string pid: pluginId || "ccdash"
 
@@ -76,16 +86,20 @@ PluginComponent {
             rateLimits = msg.rate_limits || null;
             workspaces = msg.workspaces || [];
             host = msg.host || "";
+            for (const id of Object.keys(notifiers))
+                settle(id);
             break;
         case "session":
             {
                 const prev = sessions[msg.session.id];
                 sessions[msg.session.id] = msg.session;
+                settle(msg.session.id);
                 maybeNotify(prev, msg.session);
                 break;
             }
         case "removed":
             delete sessions[msg.id];
+            settle(msg.id);
             break;
         case "rate_limits":
             rateLimits = msg.rate_limits;
@@ -116,27 +130,81 @@ PluginComponent {
             return;
         lastNotified[key] = Date.now();
         const text = Cc.notifyText(next, kind);
+        dismiss(next.id);
         const proc = notifier.createObject(root, {
             sessionId: next.id,
-            command: ["notify-send", "--app-name=Claude Code", "--icon=" + iconPath, "--action=default=Focus", "--action=focus=Focus", text.title, text.body]
+            kind: kind,
+            // NOTE: --pdeathsig: notify-send dies with the shell instead of living on as an orphan
+            command: ["setpriv", "--pdeathsig=TERM", "notify-send", "--app-name=Claude Code", "--icon=" + iconPath, "--action=default=Focus", "--action=focus=Focus", text.title, text.body]
         });
+        notifiers[next.id] = proc;
         proc.running = true;
+    }
+
+    /** Closes the session's notification once it no longer holds (see `Cc.notifyHolds`). */
+    function settle(id) {
+        const proc = notifiers[id];
+        if (proc && !Cc.notifyHolds(sessions[id], proc.kind))
+            dismiss(id);
+    }
+
+    /** Closes the session's notification, if it has one. */
+    function dismiss(id) {
+        if (notifiers[id])
+            notifiers[id].close();
+    }
+
+    /** Frees the session's slot if the notifier `proc` holds it. */
+    function release(proc) {
+        if (notifiers[proc.sessionId] === proc)
+            delete notifiers[proc.sessionId];
     }
 
     Component {
         id: notifier
 
         Process {
+            id: proc
+
             property string sessionId
+            property string kind
+            property bool closing: false
+            property Timer maxAge: Timer {
+                interval: root.notifyMaxAge
+                running: true
+                onTriggered: proc.close()
+            }
+
+            /** Closes the notification (notify-send does on SIGINT, then exits) and frees the session's slot. */
+            function close() {
+                root.release(proc);
+                if (closing)
+                    return;
+                closing = true;
+                // NOTE: a signal before `started` is lost; onStarted sends it then
+                if (running)
+                    signal(2);
+            }
 
             stdout: StdioCollector {
                 onStreamFinished: {
-                    if (["default", "focus"].includes(text.trim()))
-                        root.open(sessionId);
+                    if (!proc.closing && ["default", "focus"].includes(text.trim()))
+                        root.open(proc.sessionId);
                 }
             }
 
-            onExited: destroy()
+            onStarted: {
+                if (closing)
+                    signal(2);
+            }
+
+            // NOTE: not onExited: a process that failed to start never exits
+            onRunningChanged: {
+                if (running)
+                    return;
+                root.release(proc);
+                destroy();
+            }
         }
     }
 

@@ -28,6 +28,6 @@
   },
   "settings": "./CcdashSettings.qml",
   "requires_dms": ">=1.7.0",
-  "requires": ["ccdash", "notify-send"],
+  "requires": ["ccdash", "notify-send", "setpriv"],
   "permissions": ["settings_read", "settings_write"]
 }

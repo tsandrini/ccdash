@@ -183,6 +183,15 @@ function notifyKind(prev, next, focusedWindowId, prefs) {
     return kind;
 }
 
+/**
+ * Whether a notification of `kind` ("permission", "your_turn") about the
+ * session `s` still holds: the session is known and still shows that kind.
+ * Once it does not, the notification is stale and gets closed.
+ */
+function notifyHolds(s, kind) {
+    return !!s && shown(s) === kind;
+}
+
 function notifyText(s, kind) {
     const title = (kind === "permission" ? "Needs permission: " : "Your turn: ") + label(s);
     const f = focus(s);
