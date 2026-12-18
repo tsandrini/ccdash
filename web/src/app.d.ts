@@ -5,7 +5,10 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** The file open in the lightbox (`components/app/Lightbox.svelte`). */
+			lightbox?: string;
+		}
 		// interface Platform {}
 	}
 }

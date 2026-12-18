@@ -31,6 +31,10 @@ export type Step =
 	| { kind: 'gone'; target: string; line: string }
 	/** Presses a key where the focus is: `Escape`, `Enter`, `Control+K`. */
 	| { kind: 'press'; key: string; line: string }
+	/** Moves a finger across it, `to` the left or the right. */
+	| { kind: 'swipe'; target: string; to: 'left' | 'right'; line: string }
+	/** Goes one step back in the browser's history, as its Back button does. */
+	| { kind: 'back'; line: string }
 	/** Waits out what the page sends a moment after a change (a draft):
 	 * the next picture's checks then have what the hub said to it. */
 	| { kind: 'pause'; line: string }
@@ -82,7 +86,19 @@ export type SceneFile = {
  */
 export class Refused extends Error {}
 
-const STEPS = ['click', 'fill', 'press', 'hover', 'wait', 'pause', 'see', 'gone', 'shot'];
+const STEPS = [
+	'click',
+	'fill',
+	'press',
+	'hover',
+	'swipe',
+	'back',
+	'wait',
+	'pause',
+	'see',
+	'gone',
+	'shot'
+];
 const ROWS = ['key', 'link'];
 /** What may be part of a file's name: a scene's name, a picture's. */
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -175,6 +191,15 @@ function step(kind: string, rest: string, line: string): Step {
 		case 'pause':
 			if (rest) throw new Refused('pause takes nothing: it waits as long as a draft is held back');
 			return { kind, line };
+		case 'back':
+			if (rest) throw new Refused("back takes nothing: it is the browser's Back button");
+			return { kind, line };
+		case 'swipe': {
+			const parts = /^(.*\S)\s+(left|right)$/.exec(rest);
+			if (!parts)
+				throw new Refused('swipe takes a selector and where the finger goes: left, right');
+			return { kind, target: parts[1], to: parts[2] as 'left' | 'right', line };
+		}
 		case 'shot':
 			if (!NAME.test(rest))
 				throw new Refused(
@@ -212,8 +237,8 @@ function step(kind: string, rest: string, line: string): Step {
  * in the text to type and `see` may end in a text to find, in double
  * quotes as JSON writes them, after a space; so a selector that itself
  * ends in such a text is written the other way (`text="Done"`, not
- * `>> "Done"`). `press` takes a key, `shot` the picture's name, `pause`
- * nothing.
+ * `>> "Done"`). `press` takes a key, `shot` the picture's name, `swipe`
+ * ends in `left` or `right`, `pause` and `back` take nothing.
  *
  * A row is `key LABEL PRESET|CODES[@WORKSPACES] [<N>d | ended <N>d]` or
  * `link LABEL PRESET|CODES[@WORKSPACES]`, the label one word or in double

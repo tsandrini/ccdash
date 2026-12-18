@@ -150,6 +150,12 @@ What is decided once and then the same everywhere:
   button alone; one with a search in it is `tall`, so that it does not
   jump while the list narrows. A question with two buttons stays a plain
   `Dialog`.
+- **A picture or a video over the page is the `Lightbox`**
+  (`components/app/`): the page gives it its pictures and videos in the
+  order it shows them (`mediaOf(files)`, `lib/lightbox.ts`) and puts
+  `onclick={(e) => viewer?.open(id, e)}` on each file's own link, which
+  stays a link. The open file is a history entry of the page
+  (`page.state.lightbox`), so Back closes it; one instance per page.
 - **A setting has one home** ([configuration](configuration.md)): what
   runs where is a key in a daemon's file; anything else is a **shared
   setting** unless it makes no sense on another device (then it is in
@@ -1032,6 +1038,8 @@ A step is a line: its word, then a selector as
 | `fill SEL "text"`  | types the text into the field, in the place of what it held                 |
 | `press KEY`        | presses a key where the focus is: `Escape`, `Enter`, `Control+K`            |
 | `hover SEL`        | moves the pointer over it (a tooltip)                                       |
+| `swipe SEL left`   | moves a finger across it, to the `left` or the `right`                      |
+| `back`             | the browser's Back button                                                   |
 | `wait SEL`         | waits for it, up to 15 s: for what a slow answer brings                     |
 | `pause`            | waits 1.5 s, longer than a draft is held back: what the page sends late     |
 | `see SEL ["text"]` | the check: it is there, with the text in it; brought into the next picture  |

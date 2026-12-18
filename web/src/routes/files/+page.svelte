@@ -2,7 +2,9 @@
 	// Files: everything attached to prompts and still kept on the hub, with
 	// what it takes of the quota. Each file shows where it came from, how
 	// big it is and when the hub drops it; Keep pins it past that, Delete
-	// takes it away now. The kind and the search are in the address.
+	// takes it away now. The kind and the search are in the address. A
+	// picture or a video opens over the page, and from there the others the
+	// page shows; its tile stays a link, for a new tab.
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileIcon from '@lucide/svelte/icons/file';
 	import MicIcon from '@lucide/svelte/icons/mic';
@@ -19,11 +21,13 @@
 		type Attachments
 	} from '#lib/api/index.js';
 	import { forget } from '#lib/attachments.svelte.js';
+	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { kindOf, KINDS, matching } from '#lib/files.js';
 	import { fmtBytes, fmtDate, fmtDuration, plural } from '#lib/format.js';
+	import { mediaOf } from '#lib/lightbox.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
 	import { ViewState } from '#lib/view.svelte.js';
@@ -39,6 +43,7 @@
 	const view = new ViewState('files', { kind: '', q: '' });
 	const kind = $derived(kindOf(view.value.kind));
 	const shown = $derived(matching(data?.attachments ?? [], kind, view.value.q));
+	let viewer = $state<Lightbox>();
 	const quota = $derived((data?.limits.quota_mb ?? 0) * MIB);
 	const used = $derived(data && quota ? (data.total_bytes / quota) * 100 : 0);
 
@@ -168,11 +173,14 @@
 					data-kind={a.kind}
 				>
 					<a
+						id="file-{a.id}"
 						href={a.url}
 						target="_blank"
 						rel="noopener noreferrer"
-						class="flex h-36 items-center justify-center bg-muted"
+						class="flex h-36 items-center justify-center bg-muted outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
 						title="Open {a.name}"
+						data-testid="file-open"
+						onclick={(e) => viewer?.open(a.id, e)}
 					>
 						{#if a.kind === 'image'}
 							<img src={a.url} alt={a.name} loading="lazy" class="size-full object-contain" />
@@ -241,3 +249,9 @@
 		</ul>
 	{/if}
 </div>
+
+<Lightbox
+	bind:this={viewer}
+	items={mediaOf(shown)}
+	anchor={(id) => document.getElementById(`file-${id}`)}
+/>

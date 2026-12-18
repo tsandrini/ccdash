@@ -81,6 +81,16 @@ list narrows it to one kind (Pictures, Sound, Video, Other) and to the
 names with what you type in them; both are in the address, so a link or
 a reload opens the list as you left it.
 
+A click or a tap on a picture or a video opens it over the page, as
+large as the window allows; a video plays. The arrows at its sides, the
+Left and Right keys or a swipe go to the previous and the next of the
+pictures and videos the list shows, and stop at its ends. Escape, the
+cross, a click beside the file or the browser's Back close it, and you
+are where you were in the list. **Download** and **Open in a new tab**
+are at its top; Ctrl with a click or the middle button still opens a
+file in a tab of its own, as a click on a recording or any other file
+does.
+
 - A file is dropped 30 days after its upload (`retention_days`).
 - All files together may take 5 GB (`quota_mb`); when the store is full,
   the oldest ones go first.

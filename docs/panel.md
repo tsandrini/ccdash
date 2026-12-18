@@ -414,7 +414,9 @@ The sidebar has three groups, a line between them: the work (Now,
 Sessions, Projects, Reports), what is kept and measured around it (Files,
 History, Analytics, Machines, Claude state, Workspace) and the panel's
 own (Settings, Keys and help). **Files** lists what was attached to
-prompts and is still on the hub, with Keep and Delete
+prompts and is still on the hub, with Keep and Delete; a picture or a
+video opens over the page, with the previous and the next one a key or a
+swipe away
 ([attachments](attachments.md#4-files-what-is-kept-and-for-how-long)).
 
 ![Machines: the hub's own machine and two nodes with uptime, CPU, temperature, memory, battery, the screen's lock state, their sessions and a Lock button](images/machines.png)

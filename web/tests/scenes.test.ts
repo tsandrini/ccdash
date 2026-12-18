@@ -59,6 +59,19 @@ test('a step is its word and a selector as Playwright reads it', () => {
 	});
 	assert.deepEqual(parseLine('shot open-2'), { kind: 'shot', name: 'open-2', line: 'shot open-2' });
 	assert.deepEqual(parseLine('pause'), { kind: 'pause', line: 'pause' });
+	assert.deepEqual(parseLine('back'), { kind: 'back', line: 'back' });
+	assert.deepEqual(parseLine('swipe role=dialog >> img left'), {
+		kind: 'swipe',
+		target: 'role=dialog >> img',
+		to: 'left',
+		line: 'swipe role=dialog >> img left'
+	});
+	assert.deepEqual(parseLine('swipe data-testid=stage right'), {
+		kind: 'swipe',
+		target: 'data-testid=stage',
+		to: 'right',
+		line: 'swipe data-testid=stage right'
+	});
 });
 
 test('fill ends in its text, see may: in double quotes, as JSON writes them', () => {
@@ -105,6 +118,10 @@ test('a line that is no step says what it should have been', () => {
 	assert.match(refusal('press'), /press takes one key/);
 	assert.match(refusal('press Control K'), /press takes one key/);
 	assert.match(refusal('pause 3'), /pause takes nothing/);
+	assert.match(refusal('back 2'), /back takes nothing/);
+	assert.match(refusal('swipe data-testid=stage'), /swipe takes a selector and where/);
+	assert.match(refusal('swipe left'), /swipe takes a selector and where/);
+	assert.match(refusal('swipe data-testid=stage up'), /swipe takes a selector and where/);
 	assert.match(refusal('shot New Key'), /shot takes a name .* not 'New Key'/);
 	assert.match(refusal('shot ../../etc'), /shot takes a name/);
 	assert.match(refusal('fill data-testid=token-label'), /fill takes a selector and the text/);

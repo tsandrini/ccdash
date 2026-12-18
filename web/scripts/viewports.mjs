@@ -605,6 +605,36 @@ const intoView = (found) =>
 			})
 	);
 
+/**
+ * Moves a finger across the middle of what `at` shows, to the left or the
+ * right: half its width, at most 200 CSS pixels, in a few moves as a hand
+ * makes them.
+ */
+async function swipe(page, at, to, timeout) {
+	const box = await at.boundingBox({ timeout });
+	if (!box) throw new Error('it has no place on the page');
+	const reach = Math.min(box.width / 2, 200) * (to === 'left' ? -1 : 1);
+	const start = box.x + box.width / 2 - reach / 2;
+	const y = Math.round(box.y + box.height / 2);
+	const finger = (moved) => [{ x: Math.round(start + reach * moved), y }];
+	// NOTE: what has only just been drawn hears no touch before its second frame
+	await page.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	);
+	const touch = await page.context().newCDPSession(page);
+	try {
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: finger(0) });
+		for (const moved of [0.25, 0.5, 0.75, 1])
+			await touch.send('Input.dispatchTouchEvent', {
+				type: 'touchMove',
+				touchPoints: finger(moved)
+			});
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	} finally {
+		await touch.detach();
+	}
+}
+
 /** Does a step; why it could not be done, or nothing. */
 async function act(page, step) {
 	const timeout = STEP_MS;
@@ -613,6 +643,8 @@ async function act(page, step) {
 	try {
 		if (step.kind === 'click') await at.click({ timeout });
 		else if (step.kind === 'hover') await at.hover({ timeout });
+		else if (step.kind === 'swipe') await swipe(page, at, step.to, timeout);
+		else if (step.kind === 'back') await page.goBack({ timeout });
 		else if (step.kind === 'fill') await at.fill(step.text, { timeout });
 		else if (step.kind === 'press') await page.keyboard.press(step.key);
 		else if (step.kind === 'pause') await page.waitForTimeout(DRAFT_WAIT_MS);
