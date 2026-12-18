@@ -9,6 +9,7 @@
 	// open in the side pane: a second column next to the chat, a sheet over
 	// it on a narrow screen.
 	import { tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
@@ -115,7 +116,8 @@
 		const url = new URL(page.url.href);
 		if (value === 'chat') url.searchParams.delete('tab');
 		else url.searchParams.set('tab', value);
-		history.replaceState(history.state, '', url);
+		// NOTE: through the router: `page.url` does not follow the browser's own `history.replaceState`
+		goto(url, { replace: true, reset: false });
 		if (value !== 'details') requestAnimationFrame(scrollToEnd);
 	}
 

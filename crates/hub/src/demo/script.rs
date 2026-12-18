@@ -1036,6 +1036,95 @@ pub const NOTES: &[Note] = &[
     },
 ];
 
+/// A file attached to a prompt, as Files lists it.
+pub struct File {
+    pub name: &'static str,
+    pub bytes: &'static [u8],
+    /// The session it was attached in (one of [`HISTORY`] or [`LIVE`]).
+    pub session: &'static str,
+    /// Minutes before now it was uploaded.
+    pub ago_min: i64,
+    /// Whether the session's machine fetched it.
+    pub sent: bool,
+    /// Kept past the retention.
+    pub pinned: bool,
+}
+
+macro_rules! file {
+    ($name:literal, $session:literal, $ago:literal, $sent:literal, $pinned:literal) => {
+        File {
+            name: $name,
+            bytes: include_bytes!(concat!("files/", $name)),
+            session: $session,
+            ago_min: $ago,
+            sent: $sent,
+            pinned: $pinned,
+        }
+    };
+}
+
+/// What Files holds: pictures of every shape (wide, tall, small, a
+/// photo), two short videos, a recording and a document, all drawn or
+/// generated for the demo (`docs/development.md` §4 says how).
+pub const FILES: &[File] = &[
+    file!(
+        "cart-badge.png",
+        "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
+        13,
+        true,
+        false
+    ),
+    file!(
+        "sensor-readout.webm",
+        "9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a",
+        30,
+        true,
+        false
+    ),
+    file!(
+        "voice-note.wav",
+        "3c0e6a4b-8d2f-4b5c-d9e3-1a7f4c0b8e2a",
+        2_470,
+        false,
+        false
+    ),
+    file!(
+        "favicon.png",
+        "a1b2c3d4-0e1f-4a2b-8c3d-4e5f6a7b8c07",
+        2_710,
+        true,
+        true
+    ),
+    file!(
+        "invoices-march.csv",
+        "a1b2c3d4-0e1f-4a2b-8c3d-4e5f6a7b8c06",
+        2_850,
+        true,
+        false
+    ),
+    file!(
+        "whiteboard.jpg",
+        "f7b2c8e3-9d5a-4b1c-8e62-3a9f1d7c0b97",
+        4_580,
+        true,
+        true
+    ),
+    file!(
+        "cart-e2e.webm",
+        "e6a1b5d9-2c4f-4e7a-9b38-7d3f0c1a8e86",
+        5_780,
+        true,
+        false
+    ),
+    file!(
+        "checkout-summary.png",
+        "5f1c2a90-3b7e-4c1d-9a51-0d2e8f6b7c11",
+        9_780,
+        true,
+        false
+    ),
+];
+
 /// Issues closed later: their title, minutes ago, the session that closed it.
 pub const CLOSED: &[(&str, i64, &str)] = &[
     (

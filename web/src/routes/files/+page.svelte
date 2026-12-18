@@ -10,7 +10,6 @@
 	import PinOffIcon from '@lucide/svelte/icons/pin-off';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import VideoIcon from '@lucide/svelte/icons/video';
-	import { page } from '$app/state';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		deleteAttachment,
@@ -23,17 +22,12 @@
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { kindOf, KINDS, matching } from '#lib/files.js';
 	import { fmtBytes, fmtDate, fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
+	import { ViewState } from '#lib/view.svelte.js';
 
-	const KINDS = [
-		['', 'All'],
-		['image', 'Pictures'],
-		['audio', 'Sound'],
-		['video', 'Video'],
-		['file', 'Other']
-	] as const;
 	const MIB = 1024 * 1024;
 	const DAY_MS = 86_400_000;
 
@@ -42,22 +36,11 @@
 	/** The file asked to be deleted, until confirmed or left. */
 	let confirming = $state<string | null>(null);
 
-	const kind = $derived(page.url.searchParams.get('kind') ?? '');
-	const q = $derived(page.url.searchParams.get('q') ?? '');
-	const shown = $derived(
-		(data?.attachments ?? []).filter(
-			(a) => (!kind || a.kind === kind) && (!q || a.name.toLowerCase().includes(q.toLowerCase()))
-		)
-	);
+	const view = new ViewState('files', { kind: '', q: '' });
+	const kind = $derived(kindOf(view.value.kind));
+	const shown = $derived(matching(data?.attachments ?? [], kind, view.value.q));
 	const quota = $derived((data?.limits.quota_mb ?? 0) * MIB);
 	const used = $derived(data && quota ? (data.total_bytes / quota) * 100 : 0);
-
-	function setParam(name: string, value: string) {
-		const url = new URL(page.url.href);
-		if (value) url.searchParams.set(name, value);
-		else url.searchParams.delete(name);
-		history.replaceState(history.state, '', url);
-	}
 
 	async function load() {
 		try {
@@ -144,17 +127,19 @@
 							? 'bg-background font-medium shadow-sm'
 							: 'text-muted-foreground hover:text-foreground'}"
 						aria-pressed={kind === value}
-						onclick={() => setParam('kind', value)}>{name}</button
+						data-testid="files-kind"
+						data-kind={value || 'all'}
+						onclick={() => (view.value.kind = value)}>{name}</button
 					>
 				{/each}
 			</div>
 			<Input
-				value={q}
+				bind:value={view.value.q}
 				type="search"
 				placeholder="Find by name…"
 				aria-label="Find a file by name"
 				class="h-8 max-w-56"
-				oninput={(e) => setParam('q', e.currentTarget.value)}
+				data-testid="files-search"
 			/>
 		</div>
 		{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
@@ -163,7 +148,10 @@
 	{#if !data && !error}
 		<p class="text-sm text-muted-foreground">Loading…</p>
 	{:else if data && !shown.length}
-		<p class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+		<p
+			class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground"
+			data-testid="files-none"
+		>
 			{#if data.attachments.length}
 				No file matches.
 			{:else}
@@ -174,7 +162,11 @@
 	{:else}
 		<ul class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
 			{#each shown as a (a.id)}
-				<li class="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
+				<li
+					class="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
+					data-testid="file"
+					data-kind={a.kind}
+				>
 					<a
 						href={a.url}
 						target="_blank"

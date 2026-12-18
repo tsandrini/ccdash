@@ -1,0 +1,13 @@
+# A session's page: the tab picked is the one the page goes by
+viewports phone
+
+# On Details the chat's "Latest" does not show, however far up the tab is
+# scrolled: the page knows which tab is open.
+scene tabs /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	click role=tab[name="Details"]
+	see role=tab[name="Details"][selected]
+	click role=tabpanel >> nth=0
+	press Home
+	pause
+	gone role=button[name="Latest"]
+	shot details

@@ -43,7 +43,15 @@ pub fn run(dir: Option<PathBuf>, listen: SocketAddr, collector: Option<&str>) ->
             {
                 let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
                 let reports = Reports::open(&cfg.reports_dir(), cfg.reports.max_mb)?;
-                seed::seed(&store, &reports, &workspaces, now, &mut limits).await?;
+                seed::seed(
+                    &store,
+                    &reports,
+                    &workspaces,
+                    &cfg.attachments_dir(),
+                    now,
+                    &mut limits,
+                )
+                .await?;
             }
             info!("demo history written to {}", cfg.store_path().display());
             println!("ccdash demo: http://{listen}/#token={TOKEN}");

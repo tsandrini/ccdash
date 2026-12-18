@@ -1,16 +1,24 @@
 //! The demo's week of history, written through the hub's own reducer
-//! (`State`) into a fresh store, with the notes and the report.
+//! (`State`) into a fresh store, with the notes, the report and the files.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Write,
+    path::Path,
+};
 
 use anyhow::{Context, Result};
+use ring::digest;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
-    script::{CLOSED, HISTORY, NOTES, REPORT},
+    script::{CLOSED, FILES, HISTORY, LIVE, NOTES, REPORT},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
+    attachments::{self, Attachment, ID_LEN},
+    fsx::ModeExt,
     hub::reports::Reports,
     knowledge::{self, NoteKind, NoteOp, Status, Upsert},
     report::{self, Meta},
@@ -27,12 +35,14 @@ enum Item {
     Polls(Vec<ProcPoll>),
 }
 
-/// Writes the history as of `now`; what the account had spent by then
-/// goes on in `limits`.
+/// Writes the history as of `now`, the files into `files` (the hub's
+/// `attachments.dir`); what the account had spent by then goes on in
+/// `limits`.
 pub async fn seed(
     store: &Store,
     reports: &Reports,
     workspaces: &Workspaces,
+    files: &Path,
     now: i64,
     limits: &mut Limits,
 ) -> Result<()> {
@@ -92,8 +102,10 @@ pub async fn seed(
         .context("the demo report")?
         .commit()?;
     let bytes = html.len();
+    let files = files.to_owned();
     store
         .exec(move |conn| -> Result<()> {
+            keep_files(conn, &files, now)?;
             let mut slugs = HashMap::new();
             for note in NOTES {
                 let op: NoteOp = serde_json::from_str(note.op)
@@ -155,10 +167,61 @@ pub async fn seed(
     Ok(())
 }
 
+/// Keeps [`FILES`] as the hub keeps an upload: each a plain file
+/// `dir/<id>` with its row, the kind read from its first bytes. The id
+/// is the start of the file's digest, so it is the same at every start.
+fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    for file in FILES {
+        let workspace = HISTORY
+            .iter()
+            .chain(LIVE.iter().map(|live| &live.session))
+            .find(|s| s.id == file.session)
+            .and_then(|s| s.dir.split_once('/'))
+            .map(|(workspace, _)| workspace.to_owned())
+            .with_context(|| format!("{}: a session the demo lacks", file.name))?;
+        let sha256: String = digest::digest(&digest::SHA256, file.bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let id = sha256[..ID_LEN].to_owned();
+        let (kind, mime) = attachments::sniff(file.bytes);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(&id))
+            .and_then(|mut f| f.write_all(file.bytes))
+            .with_context(|| format!("keeping {}", file.name))?;
+        let created_at = now - file.ago_min * MINUTE;
+        attachments::insert(
+            conn,
+            &Attachment {
+                id,
+                name: file.name.to_owned(),
+                kind,
+                mime: mime.to_owned(),
+                bytes: file.bytes.len() as u64,
+                sha256,
+                session: Some(file.session.to_owned()),
+                workspace: Some(workspace),
+                created_at,
+                fetched_at: file.sent.then_some(created_at + MINUTE / 6),
+                pinned: file.pinned,
+                expires_at: None,
+                url: None,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        attachments::Kind,
         demo::script::{ROOT, WORKSPACES},
         util::now_ms,
     };
@@ -177,6 +240,7 @@ mod tests {
             &store,
             &reports,
             &Workspaces::new(&dirs, ""),
+            &dir.join("attachments"),
             now,
             &mut limits,
         )
@@ -205,6 +269,21 @@ mod tests {
             dir.join("reports/acme/dependency-audit--2026-11.html")
                 .is_file()
         );
+        let files = store
+            .exec(|conn| attachments::list(conn, None))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(files.len(), FILES.len());
+        for file in &files {
+            let kept = std::fs::metadata(dir.join("attachments").join(&file.id)).unwrap();
+            assert_eq!(kept.len(), file.bytes, "{}", file.name);
+            assert!(file.created_at < now && file.workspace.is_some());
+        }
+        // NOTE: the panel's scenes (`web/scenes/files.scenes`) walk these
+        let of = |kind| files.iter().filter(|f| f.kind == kind).count();
+        assert!(of(Kind::Image) >= 3 && of(Kind::Video) >= 2, "{files:?}");
+        assert!(of(Kind::Audio) >= 1 && of(Kind::File) >= 1, "{files:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

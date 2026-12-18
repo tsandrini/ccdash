@@ -813,12 +813,29 @@ it at `http://127.0.0.1:7840/#token=demo`:
   workspaces, `acme` and `personal`, written through the hub's own reducer,
   so the chats, History and Analytics read as they would for real ones;
 - memories, issues, progress, documents and a report;
+- eight small files on Files, attached in those sessions: four pictures
+  (a wide one, a tall one, a small one, a photo), two short videos, a
+  recording and a table;
 - while it runs, two stand-in collectors keep four sessions open (working,
   waiting on a permission prompt, the owner's turn) and report the machines'
   numbers, the hub's own included, all made up.
 
 The content is `crates/hub/src/demo/script.rs`. Screenshots come from the
 demo, never from a real hub.
+
+The files are `crates/hub/src/demo/files/` (93 kB together, compiled into
+the binary) and a line each in `FILES` of the script. All of them are made
+up: the pictures were drawn as SVG and rendered with `rsvg-convert`
+(the screenshots cut to 16 colours and passed through `oxipng`, the photo
+saved as a JPEG), the videos are ffmpeg's test picture as VP9 without
+sound, the recording its sine tone:
+
+```sh
+ffmpeg -f lavfi -i testsrc=size=320x180:rate=10 -t 6 -c:v libvpx-vp9 -crf 48 -b:v 0 -g 20 -an cart-e2e.webm
+ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=1 -c:a pcm_u8 voice-note.wav
+```
+
+Keep a new one under about 20 kB.
 
 ### Viewports
 

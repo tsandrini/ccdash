@@ -76,7 +76,10 @@ they are, and a GIF keeps its frames.
 
 **Files** in the sidebar lists everything attached and still on the hub:
 the picture or the kind, the session it came from, the size, whether a
-machine ever fetched it, and when the hub drops it.
+machine ever fetched it, and when the hub drops it. The row above the
+list narrows it to one kind (Pictures, Sound, Video, Other) and to the
+names with what you type in them; both are in the address, so a link or
+a reload opens the list as you left it.
 
 - A file is dropped 30 days after its upload (`retention_days`).
 - All files together may take 5 GB (`quota_mb`); when the store is full,
