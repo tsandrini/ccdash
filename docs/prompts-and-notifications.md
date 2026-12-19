@@ -116,7 +116,7 @@ installed`: it only counts marketplace plugins; the channel works anyway.
 
 ## 4. Renaming
 
-Sessions can be renamed in the panel, the DMS plugin and with
-`ccdash rename`. The new name shows at once and reaches Claude Code at the
-session's next prompt (or resume) through the `sessionTitle` output of
-ccdash's hook, so the terminal title and Remote Control follow.
+Sessions can be renamed in the panel and with `ccdash rename`. The new
+name shows at once and reaches Claude Code at the session's next prompt
+(or resume) through the `sessionTitle` output of ccdash's hook, so the
+terminal title and Remote Control follow.

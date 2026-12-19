@@ -443,7 +443,7 @@
 		},
 		{
 			"default": [],
-			"help": "By name: their bar, tray and ccdash status show no session of a private project, even when a device shows them.",
+			"help": "By name: their tray and ccdash status show no session of a private project, even when a device shows them.",
 			"key": "private.desktops",
 			"kind": {
 				"max": 100,

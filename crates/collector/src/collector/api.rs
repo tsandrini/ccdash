@@ -1,11 +1,11 @@
 //! Local API on `api.sock`: newline-delimited JSON, one request per line.
 //!
-//! Requests: `{"cmd":"snapshot"}`, `{"cmd":"subscribe"}`, `{"cmd":"open","id":"…"}`,
+//! Requests: `{"cmd":"snapshot"}`, `{"cmd":"open","id":"…"}`,
 //! `{"cmd":"rename","id":"…","title":"…"}`, `{"cmd":"reply","id":"…","text":"…"}`,
 //! `{"cmd":"answer","id":"…","ask":"…","answer":{"action":"allow"}}` (see
-//! `crate::ask::Answer`). Replies carry a `type`: `snapshot`, `session`,
-//! `removed`, `rate_limits`, `ok`, `error`. Reads come from the mirror of
-//! this host's sessions; rename, reply and answer go to the hub.
+//! `crate::ask::Answer`). Replies carry a `type`: `snapshot`, `ok`, `error`.
+//! Reads come from the mirror of this host's sessions; rename, reply and
+//! answer go to the hub.
 //!
 //! `{"cmd":"channel","pid":N}` turns the connection into the link of a
 //! `ccdash channel` (see `crate::channel`); `{"cmd":"ask","envelope":{…}}`
@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    sync::{broadcast::error::RecvError, mpsc, oneshot},
+    sync::{mpsc, oneshot},
 };
 use tracing::debug;
 
@@ -73,7 +73,6 @@ const GUARD_WAIT: Duration = Duration::from_millis(1000);
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Request {
     Snapshot,
-    Subscribe,
     Open {
         id: String,
     },
@@ -162,7 +161,6 @@ async fn handle(
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(e) => error(format!("bad request: {e}")),
             Ok(Request::Snapshot) => tagged("snapshot", &local.snapshot().await?),
-            Ok(Request::Subscribe) => return subscribe(write, local).await,
             Ok(Request::Open { id }) => {
                 match actions::open(&local, &cfg.attach.command, &id).await {
                     Ok(message) => json!({ "type": "ok", "message": message }),
@@ -581,20 +579,6 @@ async fn ask(
         _ = lines.next_line() => local.send(LocalCmd::AskGone(id)).await?,
     }
     Ok(())
-}
-
-async fn subscribe(mut write: ipc::WriteHalf, local: Local) -> Result<()> {
-    let mut updates = local.subscribe();
-    send(&mut write, &tagged("snapshot", &local.snapshot().await?)).await?;
-    loop {
-        match updates.recv().await {
-            Ok(update) => send(&mut write, &update).await?,
-            Err(RecvError::Lagged(_)) => {
-                send(&mut write, &tagged("snapshot", &local.snapshot().await?)).await?;
-            }
-            Err(RecvError::Closed) => return Ok(()),
-        }
-    }
 }
 
 fn tagged(kind: &str, value: &impl Serialize) -> Value {

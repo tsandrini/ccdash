@@ -412,7 +412,7 @@ pub fn all() -> Vec<Definition> {
         setting(
             "private.desktops",
             "Machines whose desktop leaves private projects out",
-            "By name: their bar, tray and ccdash status show no session of a private project, even when a device shows them.",
+            "By name: their tray and ccdash status show no session of a private project, even when a device shows them.",
             Kind::List {
                 max_items: 50,
                 max: 100,

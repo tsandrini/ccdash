@@ -254,8 +254,8 @@
 
 <SettingsGroup id="devices-desktops" title="Private projects on the desktop" where="shared">
 	{#snippet description()}
-		The machines' own desktops (the DankMaterialShell bar, the Windows tray) show private projects'
-		sessions unless the machine is listed here: a laptop at work, say.
+		The machines' own desktops (the Windows tray, ccdash status) show private projects' sessions
+		unless the machine is listed here: a laptop at work, say.
 	{/snippet}
 	<SharedSetting key="private.desktops" />
 </SettingsGroup>

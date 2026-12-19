@@ -35,7 +35,6 @@ let
         (flake-root + "/web/src/lib/api/types.ts")
         (flake-root + "/web/src/lib/api/settings.json")
         (flake-root + "/web/src/lib/api/permissions.json")
-        (flake-root + "/dms-plugin")
         (flake-root + "/claude-plugin")
       ];
     };
@@ -58,7 +57,6 @@ craneLib.buildPackage (
 
     postInstall = ''
       mkdir -p $out/share/ccdash
-      cp -r dms-plugin $out/share/ccdash/dms-plugin
       cp -r claude-plugin $out/share/ccdash/claude-plugin
       substituteInPlace $out/share/ccdash/claude-plugin/.mcp.json \
         --replace-fail '"command": "ccdash"' "\"command\": \"$out/bin/ccdash\""

@@ -23,7 +23,7 @@ On each workstation the collector keeps only what it cannot deliver yet:
 
 | What      | Where                                                                                                                   |
 | --------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Mirror    | collector memory (this machine's sessions, for DMS and the CLI)                                                         |
+| Mirror    | collector memory (this machine's sessions, for the CLI and the tray)                                                    |
 | Outbox    | `~/.local/state/ccdash/outbox.ndjson`, bounded                                                                          |
 | Notes     | `~/.local/state/ccdash/notes-cache.json`                                                                                |
 | Sync      | `~/.local/state/ccdash/sync.db` (what is in step)                                                                       |

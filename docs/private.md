@@ -21,7 +21,7 @@ Private project**. From then on:
 | a session of another project, or none | no: `recall` never finds its notes (a link to one is left out), its sessions are not among the "others active", their claims and edits are not mentioned before an edit, `tell_session` cannot reach them, and `claim(project=…)` cannot move a session into it ("no such project") |
 | a device that shows private projects  | yes, with a lock beside its name                                                                                                                                                                                                                                                    |
 | any other device                      | no: its sessions, notes, history details, worktrees, shells, reports, attachments and Workspace units are left out of everything the hub sends; its notifications say only "A private session needs you"                                                                            |
-| a machine's desktop (bar, tray)       | yes, unless the machine is listed under **Settings › Devices › Machines whose desktop leaves private projects out**                                                                                                                                                                 |
+| a machine's desktop (tray, CLI)       | yes, unless the machine is listed under **Settings › Devices › Machines whose desktop leaves private projects out**                                                                                                                                                                 |
 
 What a session of the private project writes stays in it: no
 workspace-wide note, no note of another project, no edit to one. Totals

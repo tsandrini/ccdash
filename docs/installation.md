@@ -171,17 +171,16 @@ an hour). Then Settings › Notifications turns push on. More:
 
 Everything beyond reporting and answering is off until you turn it on.
 
-| Feature                                                 | Turn on                                                                     | More                                          |
-| ------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------- |
-| Replies from the panel (the channel)                    | HM `claudeCode.channel.enable`, NixOS `programs.ccdash.channel.allow`       | [prompts](prompts-and-notifications.md)       |
-| Open a background session, edit a prompt in your editor | HM `terminal` (`{ command = [ "ghostty" "-e" ]; appId = …; }`) and `editor` | [sessions](sessions.md)                       |
-| Sessions and prompt history on every machine            | HM `sync.enable`                                                            | [state sync](state-sync.md)                   |
-| The workspace root on every machine                     | hub `workspace.enable`, HM `workspace.enable` and `workspace.root`          | [workspace sync](workspace.md)                |
-| Lock and suspend from the panel                         | HM `power.lock`, `power.suspend`                                            | [machines](machines.md)                       |
-| Model, context, cost and limits per session             | HM `claudeCode.statusLine.enable`                                           | [panel](panel.md)                             |
-| Tokens, cache hits, commits in Analytics                | HM `claudeCode.telemetry.enable`                                            | [panel](panel.md#4-history-and-analytics)     |
-| The DankMaterialShell bar pill and dash tab             | HM `dms.enable`                                                             | [panel](panel.md#7-desktop-dankmaterialshell) |
-| A nightly database copy                                 | hub `backup.enable`                                                         | [data](data.md)                               |
+| Feature                                                 | Turn on                                                                     | More                                      |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------- |
+| Replies from the panel (the channel)                    | HM `claudeCode.channel.enable`, NixOS `programs.ccdash.channel.allow`       | [prompts](prompts-and-notifications.md)   |
+| Open a background session, edit a prompt in your editor | HM `terminal` (`{ command = [ "ghostty" "-e" ]; appId = …; }`) and `editor` | [sessions](sessions.md)                   |
+| Sessions and prompt history on every machine            | HM `sync.enable`                                                            | [state sync](state-sync.md)               |
+| The workspace root on every machine                     | hub `workspace.enable`, HM `workspace.enable` and `workspace.root`          | [workspace sync](workspace.md)            |
+| Lock and suspend from the panel                         | HM `power.lock`, `power.suspend`                                            | [machines](machines.md)                   |
+| Model, context, cost and limits per session             | HM `claudeCode.statusLine.enable`                                           | [panel](panel.md)                         |
+| Tokens, cache hits, commits in Analytics                | HM `claudeCode.telemetry.enable`                                            | [panel](panel.md#4-history-and-analytics) |
+| A nightly database copy                                 | hub `backup.enable`                                                         | [data](data.md)                           |
 
 The panel shows only what the machines do: without the syncs there is no
 Workspace or Claude state page, without a terminal no Open button.

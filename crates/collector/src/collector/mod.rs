@@ -3,7 +3,7 @@
 //! `/proc`, `/usage`, OpenTelemetry), forwards it to the hub, and carries
 //! out what the hub sends back: channel replies, ask decisions, queued
 //! titles, sessions to start, stop or open. The local API keeps serving a
-//! mirror of this host's sessions for the DMS plugin and the CLI.
+//! mirror of this host's sessions for the CLI and the Windows tray.
 
 mod api;
 pub mod attachments;
@@ -24,7 +24,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use tokio::{
     net::TcpListener,
-    sync::{Notify, broadcast, mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot},
 };
 use tracing::{debug, info, warn};
 
@@ -126,17 +126,11 @@ pub enum LocalCmd {
 #[derive(Clone)]
 pub struct Local {
     tx: mpsc::Sender<LocalCmd>,
-    /// Tagged JSON lines for `subscribe` clients: snapshots and updates.
-    updates: broadcast::Sender<Value>,
 }
 
 impl Local {
     pub fn sender(&self) -> mpsc::Sender<LocalCmd> {
         self.tx.clone()
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<Value> {
-        self.updates.subscribe()
     }
 
     pub async fn send(&self, cmd: LocalCmd) -> Result<()> {
@@ -390,32 +384,27 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     #[cfg(not(unix))]
     let features = features(&cfg, false);
     tokio::spawn(run_actor(
-        Actor::new(
-            host.clone(),
-            hub_tx,
-            local.updates.clone(),
-            paths::notes_cache(),
-        )
-        .with_commands(
-            cfg.launch.clone(),
-            cfg.attach.command.clone(),
-            cfg.edit.command.clone(),
-        )
-        .with_features(features)
-        .with_config(cfg.clone())
-        .with_skills(cfg.skills.plugin_dirs.clone())
-        .with_sync(sync.clone())
-        .with_self(local.sender())
-        .with_workspace(workspace.clone())
-        .with_worktrees(
-            worktree_scans,
-            Duration::from_secs(cfg.worktrees.interval_secs.max(5)),
-        )
-        .with_power(cfg.power.clone(), report_now.clone())
-        .with_shells(
-            #[cfg(unix)]
-            shells,
-        ),
+        Actor::new(host.clone(), hub_tx, paths::notes_cache())
+            .with_commands(
+                cfg.launch.clone(),
+                cfg.attach.command.clone(),
+                cfg.edit.command.clone(),
+            )
+            .with_features(features)
+            .with_config(cfg.clone())
+            .with_skills(cfg.skills.plugin_dirs.clone())
+            .with_sync(sync.clone())
+            .with_self(local.sender())
+            .with_workspace(workspace.clone())
+            .with_worktrees(
+                worktree_scans,
+                Duration::from_secs(cfg.worktrees.interval_secs.max(5)),
+            )
+            .with_power(cfg.power.clone(), report_now.clone())
+            .with_shells(
+                #[cfg(unix)]
+                shells,
+            ),
         rx,
     ));
     let resumed = Arc::new(Notify::new());
@@ -760,8 +749,7 @@ fn start_workspace(
 impl Local {
     fn spawn() -> (Self, mpsc::Receiver<LocalCmd>) {
         let (tx, rx) = mpsc::channel(1024);
-        let (updates, _) = broadcast::channel(256);
-        (Self { tx, updates }, rx)
+        (Self { tx }, rx)
     }
 }
 
@@ -832,7 +820,7 @@ struct Actor {
     sessions: HashMap<String, Session>,
     rate_limits: Option<RateLimits>,
     /// The private projects, and whether this desktop leaves them out of
-    /// what it shows (`snapshot`, the published updates).
+    /// what it shows (`snapshot`).
     private: Private,
     desktop_hides: bool,
     /// Private chats of this machine not purged yet (ids only, kept on disk
@@ -851,7 +839,6 @@ struct Actor {
     windows: HashMap<u64, Window>,
     focused: Option<u64>,
     niri_seen: bool,
-    updates: broadcast::Sender<Value>,
     /// The hub's live notes by workspace and slug, kept on disk too.
     notes: HashMap<String, HashMap<String, Note>>,
     cache_path: PathBuf,
@@ -921,12 +908,7 @@ struct Actor {
 }
 
 impl Actor {
-    fn new(
-        host: String,
-        hub: mpsc::UnboundedSender<ToHub>,
-        updates: broadcast::Sender<Value>,
-        cache_path: PathBuf,
-    ) -> Self {
+    fn new(host: String, hub: mpsc::UnboundedSender<ToHub>, cache_path: PathBuf) -> Self {
         let cache: NotesCache = std::fs::read(&cache_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -959,7 +941,6 @@ impl Actor {
             windows: HashMap::new(),
             focused: None,
             niri_seen: false,
-            updates,
             notes,
             cache_path,
             offline: HashMap::new(),
@@ -1896,18 +1877,6 @@ impl Actor {
         }
     }
 
-    fn publish(&self, value: Value) {
-        let _ = self.updates.send(value);
-    }
-
-    fn tagged(&self, kind: &str, value: &impl serde::Serialize) -> Value {
-        let mut value = serde_json::to_value(value).unwrap_or(Value::Null);
-        if let Value::Object(map) = &mut value {
-            map.insert("type".into(), kind.into());
-        }
-        value
-    }
-
     fn take(&mut self, msg: ToCollector) {
         match msg {
             ToCollector::Welcome {
@@ -1977,7 +1946,6 @@ impl Actor {
             ToCollector::Private { projects, hidden } => {
                 self.private = Private::from_pairs(projects);
                 self.desktop_hides = hidden;
-                self.publish(self.tagged("snapshot", &self.snapshot(now_ms())));
             }
             ToCollector::Snapshot {
                 sessions,
@@ -1985,44 +1953,28 @@ impl Actor {
             } => {
                 self.sessions = sessions.into_iter().map(|s| (s.id.clone(), s)).collect();
                 self.rate_limits = rate_limits;
-                self.publish(self.tagged("snapshot", &self.snapshot(now_ms())));
             }
-            ToCollector::Update { update } => {
-                match &*update {
-                    Update::Session { session } => {
-                        if session.host == self.host {
-                            self.sessions
-                                .insert(session.id.clone(), (**session).clone());
-                        }
-                        if !self.shown(session) {
-                            // NOTE: a session that turned private leaves the desktop
-                            let gone = Update::Removed {
-                                host: session.host.clone(),
-                                id: session.id.clone(),
-                            };
-                            self.publish(serde_json::to_value(&gone).unwrap_or(Value::Null));
-                            return;
-                        }
-                    }
-                    Update::Removed { id, .. } => {
-                        self.sessions.remove(id);
-                    }
-                    Update::RateLimits { rate_limits } => {
-                        self.rate_limits = Some(rate_limits.clone());
-                    }
-                    Update::Hosts { .. }
-                    | Update::Hub { .. }
-                    | Update::Notes { .. }
-                    | Update::Draft { .. }
-                    | Update::Worktrees { .. }
-                    | Update::Terminals { .. }
-                    | Update::Settings
-                    | Update::Launch { .. } => {
-                        return;
+            ToCollector::Update { update } => match *update {
+                Update::Session { session } => {
+                    if session.host == self.host {
+                        self.sessions.insert(session.id.clone(), *session);
                     }
                 }
-                self.publish(serde_json::to_value(&update).unwrap_or(Value::Null));
-            }
+                Update::Removed { id, .. } => {
+                    self.sessions.remove(&id);
+                }
+                Update::RateLimits { rate_limits } => {
+                    self.rate_limits = Some(rate_limits);
+                }
+                Update::Hosts { .. }
+                | Update::Hub { .. }
+                | Update::Notes { .. }
+                | Update::Draft { .. }
+                | Update::Worktrees { .. }
+                | Update::Terminals { .. }
+                | Update::Settings
+                | Update::Launch { .. } => {}
+            },
             ToCollector::Say { pid, text } => {
                 if let Some((_, tx)) = self.channels.get(&pid) {
                     let (tx, cfg) = (tx.clone(), self.cfg.clone());
@@ -2250,7 +2202,6 @@ impl Actor {
         for (_, reply) in self.calls.drain() {
             let _ = reply.send(Err(NOT_CONNECTED.into()));
         }
-        self.publish(self.tagged("snapshot", &self.snapshot(now_ms())));
     }
 }
 

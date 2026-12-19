@@ -13,9 +13,9 @@ on each workstation                      on the hub (always on)
 Claude Code hooks ──► ccdash emit ─┐
 prompts ────────────► ccdash ask ──┤
 statusline ─────────► ccdash tee ──┼──► ccdash collector ══wss══► ccdash hub
-claude agents --json ──────────────┤      │ (forwards, acts,      │ (state, SQLite,
-claude -p /usage ──────────────────┤      │  syncs ~/.claude)     │  notifications)
-niri window events ────────────────┘      └──► DMS plugin         ├──► web panel
+claude agents --json ──────────────┤        (forwards, acts,      │ (state, SQLite,
+claude -p /usage ──────────────────┤         syncs ~/.claude)     │  notifications)
+niri window events ────────────────┘                              ├──► web panel
                                                                   └──► Web Push
 ```
 
@@ -26,7 +26,6 @@ niri window events ────────────────┘      └�
 | `ccdash hub`                | a system service, one per setup         | keeps live state and history, serves the panel and the API, sends Web Push |
 | `ccdash channel`            | an MCP server per session               | delivers replies from the panel; exposes the knowledge tools               |
 | `ccdash report`             | the CLI                                 | builds a report in the shared chrome; publishes one through the collector  |
-| DMS plugin                  | in DankMaterialShell                    | this machine's sessions in the bar and the dash                            |
 
 ## 2. What Claude Code interfaces are used
 
@@ -66,8 +65,8 @@ lines; the transcript format is never parsed.
   sleep ([machines](machines.md)).
 - Carries out what the hub sends: replies, prompt answers, renames,
   sessions to start, stop or open, sync work.
-- Serves a local API (`$XDG_RUNTIME_DIR/ccdash/api.sock`) for the hooks, the
-  CLI and the DMS plugin, with a mirror of this machine's sessions.
+- Serves a local API (`$XDG_RUNTIME_DIR/ccdash/api.sock`) for the hooks and
+  the CLI, with a mirror of this machine's sessions.
 
 Claude Code reads hooks when a session starts: sessions that were running
 before ccdash was installed only show busy and idle until they are resumed.

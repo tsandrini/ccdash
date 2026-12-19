@@ -70,7 +70,6 @@ in
           prettier = {
             enable = true; # Prettier is an opinionated code formatter
             excludes = [
-              "dms-plugin/.*\\.js$" # NOTE: QML's `.pragma library` is not JS
               "^web/" # its own prettier, with the Svelte plugin
             ];
           };

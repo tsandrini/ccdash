@@ -689,7 +689,7 @@ pub enum ToCollector {
         session: String,
     },
     /// The private projects `(workspace, project)`, and whether this
-    /// machine's desktop leaves them out (its bar, tray, `ccdash status`).
+    /// machine's desktop leaves them out (its tray, `ccdash status`).
     Private {
         projects: Vec<(String, String)>,
         hidden: bool,

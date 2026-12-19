@@ -1,4 +1,4 @@
-//! The tray icon: ccdash's own (`dms-plugin/icon.svg`, the panel's too),
+//! The tray icon: ccdash's own (`web/static/icon.svg`, the panel's),
 //! drawn at whatever size the taskbar asks for, with a dot in the corner
 //! when something wants a look. Windows takes no SVG and the repository
 //! has no `.ico`, so the file's rectangles are read and drawn here.
@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 
 /// The repository's icon.
-const SVG: &str = include_str!("../../../../../dms-plugin/icon.svg");
+const SVG: &str = include_str!("../../../../../web/static/icon.svg");
 
 /// A rectangle of the icon, in the units of its view box.
 #[derive(Debug, PartialEq)]
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(
             elements,
             ["svg", "rect", "rect", "rect", "rect"],
-            "what dms-plugin/icon.svg is made of"
+            "what web/static/icon.svg is made of"
         );
     }
 

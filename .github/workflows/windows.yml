@@ -17,7 +17,7 @@ on:
       - "claude-plugin/**"
       # NOTE: the executable carries it, and a test reads its shapes
       # (crates/collector/src/win/tray/icon.rs)
-      - "dms-plugin/icon.svg"
+      - "web/static/icon.svg"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
@@ -29,7 +29,7 @@ on:
       - "claude-plugin/**"
       # NOTE: the executable carries it, and a test reads its shapes
       # (crates/collector/src/win/tray/icon.rs)
-      - "dms-plugin/icon.svg"
+      - "web/static/icon.svg"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 

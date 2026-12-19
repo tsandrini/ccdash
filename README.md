@@ -2,8 +2,7 @@
 
 A live dashboard for all your Claude Code sessions, on every machine: which
 are working, which wait for you, and what they did. A web panel for the
-phone, a [DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell)
-plugin for the desktop, and a hub that keeps your sessions, prompt history
+phone and the desktop, and a hub that keeps your sessions, prompt history
 and notes in step across machines.
 
 > **Status:** work in progress, in daily use.
@@ -65,9 +64,6 @@ workspace; more are in the [panel](docs/panel.md) guide.
   a machine from the phone and **wake** it again over the LAN, without
   ever typing a MAC.
   ([machines](docs/machines.md))
-- **On the desktop:** a DankMaterialShell bar pill and dash tab, and a key
-  to focus the session that waited longest.
-  ([panel](docs/panel.md#7-desktop-dankmaterialshell))
 
 ## 2. How it fits together
 
@@ -96,7 +92,7 @@ inputs.ccdash = {
 ```
 
 Everything beyond reporting is off until you turn it on: the syncs,
-replies from the phone, opening sessions in a terminal, the desktop plugin.
+replies from the phone, opening sessions in a terminal.
 
 To look around first, `nix run github:tsandrini/ccdash#demo` serves the
 panel on a made-up workspace with two stand-in machines at
@@ -146,7 +142,6 @@ VPN: see [security](docs/security.md).
     # optional:
     sync.enable = true;                 # sessions and prompt history on every machine
     claudeCode.channel.enable = true;   # reply to sessions from the phone
-    dms.enable = true;                  # the DankMaterialShell plugin
   };
 }
 ```
@@ -286,7 +281,7 @@ started](docs/getting-started.md) and
 | Document                                                       | About                                                         |
 | -------------------------------------------------------------- | ------------------------------------------------------------- |
 | [architecture](docs/architecture.md)                           | components, protocol, what Claude Code interfaces are used    |
-| [panel](docs/panel.md)                                         | every page of the panel and the DMS plugin                    |
+| [panel](docs/panel.md)                                         | every page of the panel                                       |
 | [prompts and notifications](docs/prompts-and-notifications.md) | answering prompts, Web Push, the channel, renaming            |
 | [sessions](docs/sessions.md)                                   | start, resume (past sessions), resolve, kill, open, forget    |
 | [worktrees](docs/worktrees.md)                                 | the worktrees of your repositories and the sessions in them   |

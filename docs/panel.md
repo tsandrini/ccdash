@@ -12,8 +12,7 @@ links can be shared and the back button works.
 4. [History and Analytics](#4-history-and-analytics)
 5. [Machines, Claude state and Workspace](#5-machines-claude-state-and-workspace)
 6. [Themes](#6-themes)
-7. [Desktop (DankMaterialShell)](#7-desktop-dankmaterialshell)
-8. [Settings](#8-settings)
+7. [Settings](#7-settings)
 
 ## 1. Now and Sessions
 
@@ -128,7 +127,7 @@ every device; it wraps, highlights markdown lightly, keeps an undo history
 that survives what the toolbar inserts, and **Expand** (`Ctrl Shift F`)
 gives it most of the screen. Vim keys are off until Settings › Composer
 turns them on (On, or Auto: on with a mouse, off on touch), for every
-device at once ([settings](#8-settings)); it also holds
+device at once ([settings](#7-settings)); it also holds
 a vimrc of maps they start with (`jk` leaves insert mode, `Space w` is
 `:w`); `:w` keeps the draft now,
 `:x` is done editing. Line numbers (none, absolute, or relative to the
@@ -340,7 +339,7 @@ prompts, questions, plans, finished turns). Each row says where its value
 comes from: **As everywhere**, **As its workspace**, **Default**, or
 **Set for this project**. A change sets it for this project (or
 workspace) only; **Reset** gives it back to the place above. The same rows
-under [Settings](#8-settings) name the workspaces and projects that have
+under [Settings](#7-settings) name the workspaces and projects that have
 their own value, each a link to this tab.
 
 **Progress** is a timeline, newest day first (with its entries, issues and
@@ -510,24 +509,7 @@ the panel takes each state's hue from the nearest colour the wallpaper has,
 makes one at the wallpaper's strength when it has none, and moves lightness
 until text reads against the background (`web/src/lib/theme.ts`).
 
-## 7. Desktop (DankMaterialShell)
-
-`services.ccdash.dms.enable = true` links the [plugin][dms-plugin] into
-DankMaterialShell: a bar pill with the sessions that need you, a dash tab
-and card, notifications when a session starts waiting, and
-`dms ipc call ccdash focusWaiting` to jump to the session that has waited
-longest. Enable it once under Settings → Plugins and add the widget to a
-bar. niri binds:
-
-```kdl
-Mod+C { spawn "dms" "ipc" "call" "dash" "toggle" "plugin_ccdash"; }
-Mod+Shift+C { spawn "dms" "ipc" "call" "ccdash" "focusWaiting"; }
-```
-
-Clicking a session focuses its terminal window. The plugin opens the panel
-without a token, so pair the desktop browser once ([security](security.md)).
-
-## 8. Settings
+## 7. Settings
 
 Settings come in groups, each a card under a heading that names its
 subject and says where its values live:
@@ -606,5 +588,3 @@ the shared ones**.
 What opens over the page (a menu, a dialog, a sheet, a tooltip) fades in
 and out in a tenth of a second; a system set to reduce motion gets it at
 once.
-
-[dms-plugin]: https://github.com/tsandrini/ccdash/tree/main/dms-plugin

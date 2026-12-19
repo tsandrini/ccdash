@@ -9,7 +9,7 @@ A setting of ccdash has one of three homes:
 | **Device settings** | what makes no sense on another device: theme, text size, the machine it is at | in the panel; kept in that browser       |
 
 This page is the first. The other two are in the panel: [shared and device
-settings](panel.md#8-settings). Nothing has two homes: what the panel
+settings](panel.md#7-settings). Nothing has two homes: what the panel
 changes has no key in a file.
 
 A shared setting that is about the sessions working somewhere (which of
@@ -96,7 +96,7 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 thresholds (`knowledge.reflect`, `.stale_unverified_days`,
 `.stale_unrecalled_days`) and `knowledge.worktrees` are shared settings now,
 under Settings › Notifications and Settings › Knowledge
-([panel](panel.md#8-settings)). A hub that finds one of them in its file
+([panel](panel.md#7-settings)). A hub that finds one of them in its file
 takes the value over once, at its first start, says so in its log, and
 does not read the key again: take it out of the file then.
 

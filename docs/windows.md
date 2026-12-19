@@ -2,8 +2,7 @@
 
 A Windows machine can be a workstation: the collector, the hooks, the CLI,
 the plugin and the channel run there and report to a hub on Linux. The hub
-runs on Linux only, as do `ccdash demo` (a hub), the DankMaterialShell
-plugin and niri.
+runs on Linux only, as do `ccdash demo` (a hub) and niri.
 
 Windows is kept working by the people who run it. ccdash is developed and
 used on NixOS; a [CI job](development.md#3-checks) builds and tests the
