@@ -92,7 +92,11 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         .context("web push")?;
     // NOTE: what notifies and after how long are shared settings: the core sets both
     // from them at its start and whenever one changes
-    let delays = Delays::new(cfg.notify.delay_secs, cfg.notify.focused_delay_secs);
+    let delays = Delays::new(
+        cfg.notify.delay_secs,
+        cfg.notify.delay_secs,
+        cfg.notify.focused_delay_secs,
+    );
     let (notes, due) = match &push_keys {
         Some(_) => {
             let web_url = cfg

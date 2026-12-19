@@ -596,8 +596,9 @@ pub struct Skills {
     pub plugin_dirs: Vec<PathBuf>,
 }
 
-/// Which prompts and turns notify the phone (through Web Push, `[push]`),
-/// and when; prompt notifications carry buttons that answer them.
+/// Which prompts and turns notify a device, a phone or a browser at the
+/// desk (through Web Push, `[push]`), and when; prompt notifications carry
+/// buttons that answer them.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Notify {
@@ -618,9 +619,10 @@ pub struct Notify {
     pub workspaces: Vec<String>,
 }
 
-/// Web Push (RFC 8030) to the panel installed on phones.
-/// Subscriptions come from the panel's pairing dialog; the hub signs
-/// (VAPID) and encrypts every message itself.
+/// Web Push (RFC 8030) to the panel installed on a phone or open in a
+/// desktop browser. Subscriptions come from the panel's settings
+/// (Notifications); the hub signs (VAPID) and encrypts every message
+/// itself.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Push {

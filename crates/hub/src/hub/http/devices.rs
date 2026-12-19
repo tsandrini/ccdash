@@ -52,7 +52,7 @@ pub(crate) struct TokenChange {
 
 /// A field whose `null` says something else than leaving it out: none
 /// when it was not given at all, else what it was given as.
-struct Said<T>(Option<Option<T>>);
+pub(super) struct Said<T>(pub(super) Option<Option<T>>);
 
 impl<T> Default for Said<T> {
     fn default() -> Self {

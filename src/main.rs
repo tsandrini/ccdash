@@ -206,6 +206,11 @@ enum Command {
         /// `just rig`.
         #[arg(long, value_name = "HOST")]
         collector: Option<String>,
+        /// Web Push on, with a key pair of the demo's own in its
+        /// directory: a browser that turns push on is notified of the
+        /// demo's sessions (`just rig up --push`).
+        #[arg(long)]
+        push: bool,
     },
     /// Ends Claude Code process PID and everything under it from inside its
     /// console, then turns off the terminal modes it left on (run by the
@@ -597,10 +602,11 @@ fn main() -> ExitCode {
             dir,
             listen,
             collector,
+            push,
         } => {
             logging();
             hub_here("ccdash demo, a hub,")
-                .and_then(|()| demo::run(dir, listen, collector.as_deref()))
+                .and_then(|()| demo::run(dir, listen, collector.as_deref(), push))
         }
     };
     match result {

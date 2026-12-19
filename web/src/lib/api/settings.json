@@ -315,7 +315,7 @@
 		},
 		{
 			"default": 15,
-			"help": "So a prompt answered at the desk in the meantime never notifies.",
+			"help": "So a prompt answered at the desk in the meantime never notifies a phone.",
 			"key": "notify.delay_secs",
 			"kind": {
 				"max": 3600,
@@ -324,6 +324,23 @@
 				"unit": "seconds"
 			},
 			"label": "Wait before notifying",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "notify",
+			"workspaces": false
+		},
+		{
+			"default": 3,
+			"help": "A browser on the computer you work at, marked so under Push on this device. Short, so that it stands in for a desktop notification; a prompt answered at once or a turn that goes on never shows.",
+			"key": "notify.desk_delay_secs",
+			"kind": {
+				"max": 3600,
+				"min": 0,
+				"type": "number",
+				"unit": "seconds"
+			},
+			"label": "Wait before notifying a device at the desk",
 			"scopes": [
 				"everywhere"
 			],

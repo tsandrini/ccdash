@@ -510,7 +510,7 @@ async fn world(name: &str) -> World {
         Arc::new(wshub::Repos::open(&dir.join("workspace"), wshub::Travels::UNITS).unwrap());
     // NOTE: the composer started long ago: what the seed opens notifies
     let (notes_tx, notes) = watch::channel(Vec::new());
-    let delays = Delays::new(15, 120);
+    let delays = Delays::new(3, 15, 120);
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
@@ -2020,10 +2020,12 @@ async fn prompt(hub: &Hub, id: &str, session: &str, cwd: &str) {
 }
 
 impl World {
-    /// Registers a device for notifications as `key`; its subscription.
-    async fn subscribes(&self, key: &str, name: &str) -> push::Subscription {
+    /// Registers a device for notifications as `key`, at the desk or
+    /// not; its subscription.
+    async fn subscribes(&self, key: &str, name: &str, desk: bool) -> push::Subscription {
         let body = json!({
             "endpoint": endpoint(name),
+            "desk": desk,
             "keys": {
                 "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
                 "auth": "BTBZMqHH6r4Tts7J_aSIgg",
@@ -2126,11 +2128,13 @@ async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
         )
         .await;
     let observer = minted["secret"].as_str().unwrap().to_owned();
-    let owner_sub = world.subscribes(&world.owner, "owner").await;
-    let limited_sub = world.subscribes(&world.limited, "limited").await;
-    let observer_sub = world.subscribes(&observer, "observer").await;
-    let witness_sub = world.subscribes("boot", "witness").await;
+    let owner_sub = world.subscribes(&world.owner, "owner", false).await;
+    // NOTE: at the desk: told at the desk's time, before the witness, and no more for it
+    let limited_sub = world.subscribes(&world.limited, "limited", true).await;
+    let observer_sub = world.subscribes(&observer, "observer", false).await;
+    let witness_sub = world.subscribes("boot", "witness", false).await;
     assert_eq!(limited_sub.token_id, Some(world.limited_id));
+    assert!(limited_sub.desk && !witness_sub.desk);
     assert_eq!(witness_sub.token_id, None, "the hub's own token has no row");
     // --- every session notifies, and at once
     world
@@ -2140,13 +2144,15 @@ async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
             json!({ "value": [] }),
         )
         .await;
-    world
-        .owner_puts(
-            Method::PUT,
-            "/settings/notify.delay_secs",
-            json!({ "value": 0 }),
-        )
-        .await;
+    for wait in ["notify.delay_secs", "notify.desk_delay_secs"] {
+        world
+            .owner_puts(
+                Method::PUT,
+                &format!("/settings/{wait}"),
+                json!({ "value": 0 }),
+            )
+            .await;
+    }
     let secret_cwd = format!("{ROOT}/{MINE}/{MINE}-secret");
     session(
         &world.hub,
@@ -2394,4 +2400,56 @@ async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
         .map(|(t, _)| t)
         .collect();
     assert!(closed.contains(&"ask-m1".to_owned()), "{closed:?}");
+}
+
+/// What a device sets of its own subscription (`PUT /push/prefs`): its
+/// kinds and whether it stands at the desk, each left as it is when the
+/// request leaves it out.
+#[tokio::test]
+async fn a_device_sets_its_kinds_and_where_it_stands_each_by_itself() {
+    let world = world("prefs").await;
+    let sub = world.subscribes(&world.owner, "desk", true).await;
+    assert!(sub.desk && sub.categories.is_none());
+    let put = |body: Value| world.send(&world.owner, Method::PUT, "/push/prefs", body);
+    let held = || async {
+        let all = world.store.exec(|conn| push::subscriptions(conn)).await;
+        let sub = all.unwrap().unwrap().remove(0);
+        (sub.categories.map(|kinds| kinds.join(",")), sub.desk)
+    };
+    let at = endpoint("desk");
+    // the kinds alone: it still stands at the desk
+    let (status, _) = put(json!({ "endpoint": at, "categories": ["permission"] })).await;
+    assert_eq!(
+        (status, held().await),
+        (200, (Some("permission".into()), true))
+    );
+    // the desk alone: its kinds stay
+    let (status, _) = put(json!({ "endpoint": at, "desk": false })).await;
+    assert_eq!(
+        (status, held().await),
+        (200, (Some("permission".into()), false))
+    );
+    // null is every kind, which leaving the field out is not
+    let (status, _) = put(json!({ "endpoint": at, "categories": null, "desk": true })).await;
+    assert_eq!((status, held().await), (200, (None, true)));
+    // the panel reads it back with the devices
+    let (_, listed) = world
+        .send(&world.owner, Method::GET, "/push", Value::Null)
+        .await;
+    let listed: Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(listed["subscriptions"][0]["desk"], json!(true));
+    // what is refused changes nothing
+    for (body, refused) in [
+        (json!({ "endpoint": endpoint("none"), "desk": false }), 404),
+        (
+            json!({ "endpoint": at, "categories": ["loud"], "desk": false }),
+            422,
+        ),
+        (json!({ "endpoint": at, "desk": "no" }), 422),
+        (json!({ "endpoint": at, "desks": false }), 422),
+    ] {
+        let (status, answer) = put(body.clone()).await;
+        assert_eq!(status, refused, "{body}: {answer}");
+    }
+    assert_eq!(held().await, (None, true));
 }

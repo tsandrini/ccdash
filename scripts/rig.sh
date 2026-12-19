@@ -2,7 +2,7 @@
 # The dev rig of this checkout: a hub, a collector and the built panel,
 # for trying a change end to end (docs/development.md §5).
 #
-#   rig.sh up [--from BACKUP.db]   start it (the demo's made-up data, or a copy of a backup)
+#   rig.sh up [--from BACKUP.db] [--push]   start it (the demo's made-up data, or a copy of a backup; --push: Web Push on)
 #   rig.sh down | restart | status
 #   rig.sh where                       the running rig's address and token, a line each (`just panel-live`)
 #   rig.sh emit [SCENARIO [SESSION]]   play recorded hook payloads into it
@@ -233,31 +233,39 @@ write_hub() {
 		[store]
 		path = "$dir/hub/ccdash.db"
 		[push]
-		enabled = false
+		enabled = $push
+		key_file = "$dir/hub/vapid.p8"
 		[workspaces]
 		dirs = [${dirs%, }]
 	EOF
 }
 
-# Sets `from` out of what `up` was given: the backup to copy, or nothing.
+# Sets `from` and `push` out of what `up` was given: the backup to copy
+# or nothing, and whether Web Push is on.
 up_args() {
 	from=
+	push=false
 	while [ $# -gt 0 ]; do
 		case $1 in
+		--push)
+			push=true
+			shift
+			;;
 		--from)
 			[ $# -ge 2 ] || die "--from takes a backup file (ccdash backup)"
 			[ -f "$2" ] || die "no backup at $2"
 			from=$(realpath "$2")
 			shift 2
 			;;
-		*) die "up takes --from BACKUP.db and nothing else, not '$1'" ;;
+		*) die "up takes --from BACKUP.db and --push, not '$1'" ;;
 		esac
 	done
 }
 
 up() {
-	local from
+	local from push demo_push=()
 	up_args "$@"
+	[ "$push" = false ] || demo_push=(--push)
 	mkdir -p "$dir"
 	slot_of take
 	if alive hub && alive collector; then
@@ -293,7 +301,7 @@ up() {
 		# NOTE: the demo fills $dir/hub itself, its token included
 		ln -sf hub/token "$dir/token"
 		setsid "$bin" demo --dir "$dir/hub" --listen "127.0.0.1:$port" --collector "$host" \
-			>"$dir/hub.log" 2>&1 &
+			"${demo_push[@]}" >"$dir/hub.log" 2>&1 &
 		printf "the demo's made-up workspaces" >"$dir/data"
 	fi
 	echo $! >"$dir/hub.pid"

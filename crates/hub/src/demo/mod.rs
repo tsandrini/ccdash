@@ -28,11 +28,18 @@ const MARKER: &str = ".ccdash-demo";
 
 /// Runs the demo hub in `dir` (made, or emptied when it is the demo's own)
 /// on `listen` until a signal. With `collector`, a real collector of that
-/// host name may link beside the stand-ins, with the demo's token.
-pub fn run(dir: Option<PathBuf>, listen: SocketAddr, collector: Option<&str>) -> Result<()> {
+/// host name may link beside the stand-ins, with the demo's token. With
+/// `push`, Web Push is on (its key pair in `dir`): a browser that turns
+/// push on is notified of the demo's sessions.
+pub fn run(
+    dir: Option<PathBuf>,
+    listen: SocketAddr,
+    collector: Option<&str>,
+    push: bool,
+) -> Result<()> {
     let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("ccdash-demo"));
     fresh(&dir)?;
-    let cfg = Arc::new(config(&dir, listen, collector)?);
+    let cfg = Arc::new(config(&dir, listen, collector, push)?);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -81,7 +88,12 @@ fn fresh(dir: &Path) -> Result<()> {
 }
 
 /// The demo hub's configuration, also left in `dir/hub.toml` to read.
-fn config(dir: &Path, listen: SocketAddr, collector: Option<&str>) -> Result<HubConfig> {
+fn config(
+    dir: &Path,
+    listen: SocketAddr,
+    collector: Option<&str>,
+    push: bool,
+) -> Result<HubConfig> {
     // NOTE: a JSON string is a valid TOML basic string
     let q = |s: String| serde_json::to_string(&s).unwrap_or_default();
     let path = |name: &str| q(dir.join(name).display().to_string());
@@ -93,7 +105,7 @@ fn config(dir: &Path, listen: SocketAddr, collector: Option<&str>) -> Result<Hub
         "host = \"homelab\"\n\
         [http]\nlisten = [{listen}]\ntoken_file = {token}\npublic_url = {url}\n\
         [store]\npath = {db}\n\
-        [push]\nenabled = false\n\
+        [push]\nenabled = {push}\nkey_file = {vapid}\n\
         [knowledge]\nreflect = false\n\
         [workspaces]\ndirs = [{dirs}]\n\
         [sync]\ndir = {sync}\n\
@@ -103,6 +115,7 @@ fn config(dir: &Path, listen: SocketAddr, collector: Option<&str>) -> Result<Hub
         token = path("token"),
         url = q(format!("http://{listen}")),
         db = path("ccdash.db"),
+        vapid = path("vapid.p8"),
         dirs = dirs.join(", "),
         sync = path("claude"),
         reports = path("reports"),
@@ -125,10 +138,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ccdash-demo-config-{}", std::process::id()));
         fresh(&dir).unwrap();
         let listen: SocketAddr = "127.0.0.1:7840".parse().unwrap();
-        let alone = config(&dir, listen, None).unwrap();
-        assert!(alone.collect.tokens.is_empty());
-        let with = config(&dir, listen, Some("rig-1")).unwrap();
+        let alone = config(&dir, listen, None, false).unwrap();
+        assert!(alone.collect.tokens.is_empty() && !alone.push.enabled);
+        let with = config(&dir, listen, Some("rig-1"), true).unwrap();
         assert_eq!(with.collect.tokens.get("rig-1"), Some(&dir.join("token")));
+        // NOTE: the key pair stays in the demo's directory, never the machine's state
+        assert!(with.push.enabled && with.push_key_file() == dir.join("vapid.p8"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

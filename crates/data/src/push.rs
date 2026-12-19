@@ -1,5 +1,6 @@
-//! Web Push (RFC 8030) from the hub. The panel installed on
-//! a phone hands its subscription to `/api/v1/push/subscriptions`; every
+//! Web Push (RFC 8030) from the hub. The panel, installed on a phone or
+//! open in a desktop browser, hands its subscription to
+//! `/api/v1/push/subscriptions`; every
 //! notification is then encrypted for that device (RFC 8291, `aes128gcm`),
 //! signed with the hub's VAPID key (RFC 8292) and posted to the push
 //! service. The service worker shows it with buttons that answer through
@@ -13,7 +14,10 @@
 //! about, and sees it (the workspaces the token is held to, the private
 //! projects its device shows). It carries the buttons the token may press,
 //! and their link is made for that one subscription ([`act_key`]): at the
-//! click the hub checks the token again ([`Press`]).
+//! click the hub checks the token again ([`Press`]). A subscription says
+//! whether its device stands at the desk ([`Subscription::desk`]): the
+//! notifier publishes to those and to the others at different times, and
+//! a note goes to a device once.
 
 mod send;
 
@@ -41,7 +45,7 @@ use tracing::{info, warn};
 use crate::{
     TS, config,
     fsx::ModeExt,
-    notify::{Category, Note},
+    notify::{Audience, Category, Note},
     permissions::{Grant, Permission},
     store::Store,
     tokens,
@@ -62,10 +66,11 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     last_failure_at INTEGER,
     last_failure TEXT,
     token_id INTEGER,
-    categories TEXT
+    categories TEXT,
+    desk INTEGER
 );
 ";
-// NOTE: `token_id` and `categories` are added to older databases by `store::ADDED_COLUMNS`
+// NOTE: `token_id`, `categories` and `desk` are added to older databases by `store::ADDED_COLUMNS`
 
 /// One record of the default size: 4096 bytes less the tag and the
 /// delimiter; push services take about that much per message.
@@ -265,6 +270,13 @@ fn topic(seq: &str) -> String {
 pub struct Subscribe {
     pub endpoint: String,
     pub keys: SubscribeKeys,
+    /// The panel's own guess of whether the device stands at a desk (a
+    /// browser that is no phone or tablet). It is the answer only until
+    /// the device has one: a choice made in the settings is never
+    /// overwritten by it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub desk: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -312,6 +324,10 @@ pub struct Subscription {
     /// The notification kinds the device wants (`Category::name`); None
     /// means every kind.
     pub categories: Option<Vec<String>>,
+    /// The device stands at the desk: it is notified after
+    /// `notify.desk_delay_secs`, every other after `notify.delay_secs`.
+    /// False until the device says otherwise.
+    pub desk: bool,
 }
 
 impl Subscription {
@@ -321,10 +337,15 @@ impl Subscription {
             .as_ref()
             .is_none_or(|list| list.iter().any(|c| c == category.name()))
     }
+
+    /// Whether the device is one of `audience`: at the desk, or not.
+    pub fn among(&self, audience: Audience) -> bool {
+        self.desk == (audience == Audience::Desk)
+    }
 }
 
 const COLUMNS: &str = "id, endpoint, p256dh, auth, user_agent, created_at, \
-    last_success_at, last_failure_at, last_failure, token_id, categories";
+    last_success_at, last_failure_at, last_failure, token_id, categories, desk";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
     Ok(Subscription {
@@ -341,6 +362,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
         categories: r
             .get::<_, Option<String>>(10)?
             .and_then(|j| serde_json::from_str(&j).ok()),
+        desk: r.get::<_, Option<bool>>(11)?.unwrap_or(false),
     })
 }
 
@@ -356,6 +378,46 @@ pub fn set_categories(
         "UPDATE push_subscriptions SET categories = ?2 WHERE endpoint = ?1",
         params![endpoint, json],
     )? > 0)
+}
+
+/// Whether the hub has a subscription at `endpoint`.
+pub fn subscribed(conn: &Connection, endpoint: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = ?1)",
+        [endpoint],
+        |r| r.get(0),
+    )?)
+}
+
+/// Sets whether the device at `endpoint` stands at the desk; `false` when
+/// the endpoint is unknown.
+pub fn set_desk(conn: &Connection, endpoint: &str, desk: bool) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE push_subscriptions SET desk = ?2 WHERE endpoint = ?1",
+        params![endpoint, desk],
+    )? > 0)
+}
+
+/// Sets what the device at `endpoint` chose for itself: its kinds
+/// (`categories`; none inside: every kind) and whether it stands at the
+/// desk. What is left out stays as it is. `false`, and nothing set, when
+/// the endpoint is unknown.
+pub fn set_prefs(
+    conn: &Connection,
+    endpoint: &str,
+    categories: Option<Option<&[String]>>,
+    desk: Option<bool>,
+) -> Result<bool> {
+    if !subscribed(conn, endpoint)? {
+        return Ok(false);
+    }
+    if let Some(kinds) = categories {
+        set_categories(conn, endpoint, kinds)?;
+    }
+    if let Some(desk) = desk {
+        set_desk(conn, endpoint, desk)?;
+    }
+    Ok(true)
 }
 
 pub fn subscriptions(conn: &Connection) -> Result<Vec<Subscription>> {
@@ -589,7 +651,9 @@ impl Press {
 }
 
 /// Adds the subscription, or refreshes the keys (and the device token) of
-/// a known endpoint.
+/// a known endpoint. Whether the device stands at the desk is taken from
+/// `sub` only while the hub has no answer: for a new subscription, and for
+/// one from before there was the question.
 pub fn subscribe(
     conn: &Connection,
     sub: &Subscribe,
@@ -598,10 +662,12 @@ pub fn subscribe(
     now: i64,
 ) -> Result<Subscription> {
     conn.execute(
-        "INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, created_at, token_id)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO push_subscriptions
+                (endpoint, p256dh, auth, user_agent, created_at, token_id, desk)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
                 user_agent = excluded.user_agent, token_id = excluded.token_id,
+                desk = COALESCE(push_subscriptions.desk, excluded.desk),
                 last_failure_at = NULL, last_failure = NULL",
         params![
             sub.endpoint,
@@ -609,7 +675,8 @@ pub fn subscribe(
             sub.keys.auth,
             user_agent,
             now,
-            token_id
+            token_id,
+            sub.desk
         ],
     )?;
     conn.query_row(
@@ -759,6 +826,12 @@ impl Push {
 
     pub fn public_key(&self) -> String {
         self.keys.public_key()
+    }
+
+    /// The subscriptions the note `seq` went to so far (their endpoints).
+    fn told(&self, seq: &str) -> HashSet<String> {
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.get(seq).cloned().unwrap_or_default()
     }
 
     fn send(&self, sub: &Subscription, plaintext: &[u8], urgent: bool, topic: &str) -> Outcome {

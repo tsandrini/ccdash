@@ -531,8 +531,10 @@ export const noteOp = (ws: string, slug: string, op: NoteOp) =>
 export type PushInfo = { enabled: boolean; key: string | null; subscriptions: Subscription[] };
 export const fetchPush = () => getJson<PushInfo>('push');
 
-export const subscribePush = (subscription: PushSubscriptionJSON) =>
-	postJson<{ subscription: Subscription }>('push/subscriptions', subscription);
+/** Hands the hub this browser's subscription, with the guess of whether
+ * the device stands at a desk (taken while the hub has no answer yet). */
+export const subscribePush = (subscription: PushSubscriptionJSON, desk: boolean) =>
+	postJson<{ subscription: Subscription }>('push/subscriptions', { ...subscription, desk });
 
 export const unsubscribePush = (endpoint: string) =>
 	deleteJson<{ removed: number }>('push/subscriptions', { endpoint });
@@ -545,8 +547,10 @@ export type PushTestResult = PushOutcome & {
 export const testPush = () => postJson<{ results: PushTestResult[] }>('push/test', {});
 
 /** Which kinds of notification a subscribed device gets (null: every kind). */
-export const setPushPrefs = (endpoint: string, categories: string[] | null) =>
-	putJson<{ ok: boolean }>('push/prefs', { endpoint, categories });
+export const setPushPrefs = (
+	endpoint: string,
+	prefs: { categories?: string[] | null; desk?: boolean }
+) => putJson<{ ok: boolean }>('push/prefs', { endpoint, ...prefs });
 
 /** Makes a project: its directory with an empty git repository on `host`. */
 export const createProject = (body: NewProject) =>

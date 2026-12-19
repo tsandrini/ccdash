@@ -943,9 +943,16 @@ rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
   [the demo's](#4-the-demo) made-up week, written anew at every start,
   and the token `demo`. `just rig up --from backup.db` starts a plain hub
   on a copy of a backup instead (`ccdash backup`; the token is `rig`,
-  Web Push is off, `CCDASH_RIG_WORKSPACES=/a:/b` names its workspace
+  `CCDASH_RIG_WORKSPACES=/a:/b` names its workspace
   directories). The copy is made at every `up --from`; the backup itself
   is only read.
+- **Web Push** is off unless the rig is started with `--push` (`just rig
+up --push`, `restart --push`): the hub then makes a key pair of its
+  own in `target/rig/hub` and notifies a browser that turns push on at
+  the rig's address (loopback is a secure context; a headless Chromium
+  gets a real subscription once the notification permission is granted
+  to its context, a second one at `http://localhost:<port>`, which is
+  another origin). The played sessions notify like real ones.
 - **The collector** is a real one, called `rig`, with everything that
   looks at this machine or starts something on it turned off (niri, the
   process poll, `/usage`, launches); it never calls `claude`. Its

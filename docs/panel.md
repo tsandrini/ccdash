@@ -541,10 +541,12 @@ The sections:
   graph is drawn (the same choices as under Display on the graph itself).
 - **Notifications**: what notifies at all and after how long, shared
   (permission prompts, questions, plans, finished turns; the wait before
-  a notification, and the longer one while the session's window has
-  focus; which workspaces notify). Then this device: push, the kinds it
-  wants of those, a test; and every device the hub sends to with how the
-  last one went.
+  a notification, the short one of a device at the desk and the longer
+  one while the session's window has focus; which workspaces notify).
+  Then this device: push, whether it stands at the desk (a desktop
+  browser, notified in the place of a desktop notification), the kinds
+  it wants of those, a test; and every device the hub sends to with how
+  the last one went.
 - **Knowledge**: whether every starting session is told to work in
   worktrees; whether memories nobody looked at are marked stale, and
   after how many days without being verified or recalled.

@@ -66,7 +66,13 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		key: 'device.push',
 		section: 'notifications',
 		label: 'Push notifications',
-		help: "A session that waits for you, a turn that ended: on this device's lock screen."
+		help: 'A session that waits for you, a turn that ended: as a notification of this device, a phone or a desktop browser, with the panel closed too.'
+	},
+	{
+		key: 'device.push_desk',
+		section: 'notifications',
+		label: 'This device is at my desk',
+		help: 'A browser on the computer you work at: it is notified within seconds, in the place of a desktop notification. Off for a phone, which waits longer, so that what you answer at the desk never reaches it.'
 	},
 	{
 		key: 'device.push_kinds',

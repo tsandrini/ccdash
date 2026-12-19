@@ -1801,9 +1801,15 @@ export type PushOutcome = { "outcome": "sent" } | { "outcome": "dropped", status
 
 export type PushPrefs = { endpoint: string, 
 /**
- * The kinds the device wants (`Category` names); null means every kind.
+ * The kinds the device wants (`Category` names); null means every
+ * kind. Left out, its kinds stay as they are.
  */
-categories: Array<string> | null, };
+categories?: Array<string> | null, 
+/**
+ * Whether the device stands at the desk (notified after
+ * `notify.desk_delay_secs`). Left out, it stays as it is.
+ */
+desk?: boolean, };
 
 /**
  * Pushes of one host in one bucket (from the event log).
@@ -2431,7 +2437,14 @@ description: string | null, started_at: number, tools: number, tool: ToolRun | n
 /**
  * What the browser's `PushSubscription.toJSON()` gives.
  */
-export type Subscribe = { endpoint: string, keys: SubscribeKeys, };
+export type Subscribe = { endpoint: string, keys: SubscribeKeys, 
+/**
+ * The panel's own guess of whether the device stands at a desk (a
+ * browser that is no phone or tablet). It is the answer only until
+ * the device has one: a choice made in the settings is never
+ * overwritten by it.
+ */
+desk?: boolean, };
 
 export type SubscribeKeys = { p256dh: string, auth: string, };
 
@@ -2445,7 +2458,13 @@ token_id: number | null,
  * The notification kinds the device wants (`Category::name`); None
  * means every kind.
  */
-categories: Array<string> | null, };
+categories: Array<string> | null, 
+/**
+ * The device stands at the desk: it is notified after
+ * `notify.desk_delay_secs`, every other after `notify.delay_secs`.
+ * False until the device says otherwise.
+ */
+desk: boolean, };
 
 /**
  * A conflict the hub recorded.

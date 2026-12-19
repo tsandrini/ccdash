@@ -167,6 +167,11 @@ Scan the code: the link pairs the phone with a token of its own (good for
 an hour). Then Settings › Notifications turns push on. More:
 [prompts and notifications](prompts-and-notifications.md).
 
+A workstation's browser is notified the same way, in the place of a
+desktop notification: open the panel in it and turn push on under
+Settings › Notifications. It is then told within seconds, the phone
+after its longer wait.
+
 ## 7. Optional features
 
 Everything beyond reporting and answering is off until you turn it on.

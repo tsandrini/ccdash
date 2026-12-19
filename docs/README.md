@@ -22,7 +22,7 @@ in step across machines. It runs on NixOS with flakes and Home Manager.
 
 | Page                                                      | About                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------- |
-| [The panel](panel.md)                                     | every page of the panel and the desktop plugin                |
+| [The panel](panel.md)                                     | every page of the panel                                       |
 | [Prompts and notifications](prompts-and-notifications.md) | answering prompts, Web Push, the channel, renaming            |
 | [Sessions](sessions.md)                                   | start, resume, resolve, kill, open, forget                    |
 | [Worktrees](worktrees.md)                                 | the worktrees of your repositories and the sessions in them   |

@@ -200,6 +200,7 @@ async fn sends_signed_encrypted_messages_and_drops_gone_subscriptions() {
             p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
             auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
         },
+        desk: None,
     };
     store
         .exec({
@@ -275,6 +276,7 @@ fn a_message_goes_to_no_subscription_of_a_dead_token() {
             p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4".into(),
             auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
         },
+        desk: None,
     }
     };
     let (device, _) = tokens::mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
@@ -322,6 +324,7 @@ fn subscription(endpoint: &str) -> Subscribe {
             p256dh: P256DH.into(),
             auth: "BTBZMqHH6r4Tts7J_aSIgg".into(),
         },
+        desk: None,
     }
 }
 
@@ -466,6 +469,260 @@ fn a_note_is_its_device_s_own() {
     assert_eq!(shaped(&acme, &held_sub, &held).unwrap(), None);
 }
 
+/// A subscription at `endpoint` as the panel sends it, with its guess of
+/// whether the device stands at the desk.
+fn guessing(endpoint: &str, desk: Option<bool>) -> Subscribe {
+    Subscribe {
+        desk,
+        ..subscription(endpoint)
+    }
+}
+
+/// The endpoints the recorder's messages of `kind` (`show`, `close`) went
+/// to, in the order they were sent.
+fn went(sent: &Recorder, kind: &str) -> Vec<String> {
+    let sent = sent.sent().into_iter();
+    sent.filter(|m| m.payload["type"] == kind)
+        .map(|m| m.endpoint)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_note_goes_to_the_desk_and_to_the_others_each_at_its_time_and_once() {
+    use crate::{fsx::Scratch, notify::Sink};
+
+    let dir = Scratch::new("ccdash-push-stages");
+    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    let (_private, private) = watch::channel(Private::default());
+    let (push, sent) = Push::recording(&dir, store.clone(), private, Workspaces::configured(&[]));
+    store
+        .exec(|conn| {
+            subscribe(conn, &guessing("https://p/desk", Some(true)), None, None, 1)?;
+            subscribe(
+                conn,
+                &guessing("https://p/phone", Some(false)),
+                None,
+                None,
+                1,
+            )?;
+            // one from before the panel said where it stands: not at the desk
+            subscribe(conn, &guessing("https://p/older", None), None, None, 1)?;
+            // at the desk, with permission prompts unticked
+            subscribe(
+                conn,
+                &guessing("https://p/quiet", Some(true)),
+                None,
+                None,
+                1,
+            )?;
+            set_categories(conn, "https://p/quiet", Some(&["turn".to_owned()]))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let note = prompt(None, false);
+
+    push.publish(&note, Audience::Desk).await.unwrap();
+    assert_eq!(went(&sent, "show"), ["https://p/desk"]);
+    // answered here, the others' wait never passes: the `close` goes where the note went
+    push.delete(&note.seq).await.unwrap();
+    assert_eq!(went(&sent, "close"), ["https://p/desk"]);
+    assert_eq!(went(&sent, "show").len(), 1, "nothing to the phone");
+
+    // a second prompt lives through both waits
+    let mut second = note.clone();
+    second.seq = "ask-a2".into();
+    push.publish(&second, Audience::Desk).await.unwrap();
+    push.publish(&second, Audience::Away).await.unwrap();
+    assert_eq!(
+        went(&sent, "show")[1..],
+        ["https://p/desk", "https://p/phone", "https://p/older"]
+    );
+    let shown = sent.sent();
+    assert_eq!(shown[2].payload["tag"], json!("ask-a2"));
+    assert_eq!(
+        shown[2].payload["buttons"], shown[3].payload["buttons"],
+        "the same notice at the desk and on the phone"
+    );
+    // a device that changed sides after it was told is not told again
+    store
+        .exec(|conn| set_desk(conn, "https://p/phone", true))
+        .await
+        .unwrap()
+        .unwrap();
+    push.publish(&second, Audience::Desk).await.unwrap();
+    assert_eq!(went(&sent, "show").len(), 4);
+    push.delete(&second.seq).await.unwrap();
+    assert_eq!(
+        went(&sent, "close")[1..],
+        ["https://p/desk", "https://p/phone", "https://p/older"]
+    );
+    // the quiet one hears of the kind it kept, at the desk's time
+    let mut turn = note.clone();
+    turn.seq = "turn-s1-9".into();
+    turn.content.category = Category::Turn;
+    push.publish(&turn, Audience::Desk).await.unwrap();
+    assert_eq!(
+        went(&sent, "show")[4..],
+        ["https://p/desk", "https://p/phone", "https://p/quiet"]
+    );
+}
+
+#[tokio::test]
+async fn a_desk_device_the_push_service_no_longer_knows_is_dropped() {
+    use crate::{fsx::Scratch, notify::Sink};
+
+    let dir = Scratch::new("ccdash-push-desk-gone");
+    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    let keys = Keys::load_or_create(&dir.join("vapid.p8")).unwrap();
+    let (_private, private) = watch::channel(Private::default());
+    let push = Push::new(
+        keys,
+        store.clone(),
+        &config::Push::default(),
+        "http://hub",
+        private,
+        Workspaces::configured(&[]),
+    );
+    let (gone_url, gone) = capture("410 Gone");
+    let (phone_url, phone) = capture("201 Created");
+    store
+        .exec({
+            let (gone_url, phone_url) = (gone_url.clone(), phone_url.clone());
+            move |conn| {
+                subscribe(conn, &guessing(&gone_url, Some(true)), None, None, 1)?;
+                subscribe(conn, &guessing(&phone_url, Some(false)), None, None, 1).map(drop)
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let note = prompt(None, false);
+    // the desk's turn: its one device is gone, which is no failure of the notifier
+    push.publish(&note, Audience::Desk).await.unwrap();
+    gone.join().unwrap();
+    let left = subscriptions(&store.reader().unwrap()).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].endpoint, phone_url);
+    // the others are told at their time all the same
+    push.publish(&note, Audience::Away).await.unwrap();
+    let (head, _) = phone.join().unwrap();
+    assert!(head.starts_with("POST /push/one HTTP/1.1"), "{head}");
+    // the `close` goes to the one that is left; its push service is away now: a failure, kept
+    let failed = push.delete(&note.seq).await.unwrap_err();
+    assert!(
+        format!("{failed:#}").contains("unknown device"),
+        "{failed:#}"
+    );
+    let [kept] = subscriptions(&store.reader().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(kept.last_failure.is_some() && kept.last_success_at.is_some());
+}
+
+#[tokio::test]
+async fn an_older_database_gets_the_desk_column_and_its_devices_stand_away() {
+    use crate::fsx::Scratch;
+
+    let dir = Scratch::new("ccdash-push-older");
+    let path = dir.join("t.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE push_subscriptions (
+                id INTEGER PRIMARY KEY,
+                endpoint TEXT NOT NULL UNIQUE,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT,
+                created_at INTEGER NOT NULL,
+                last_success_at INTEGER,
+                last_failure_at INTEGER,
+                last_failure TEXT,
+                token_id INTEGER,
+                categories TEXT
+            );
+            INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, categories)
+                VALUES ('https://p/old', 'k', 'a', 1, '[\"permission\"]');",
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path, Default::default()).unwrap();
+    let [old] = subscriptions(&store.reader().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(!old.desk && old.among(Audience::Away) && !old.among(Audience::Desk));
+    assert_eq!(
+        old.categories.as_deref(),
+        Some(&["permission".to_owned()][..])
+    );
+    // the panel's next start says where the device stands, and that is taken
+    let again = store
+        .exec(|conn| subscribe(conn, &guessing("https://p/old", Some(true)), None, None, 9))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(again.desk && again.among(Audience::Desk));
+    assert_eq!((again.id, again.created_at), (old.id, 1));
+}
+
+#[test]
+fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    // where the hub has the device after it subscribed with `guess`
+    let stands = |endpoint: &str, guess: Option<bool>| -> bool {
+        let sub = subscribe(&conn, &guessing(endpoint, guess), None, None, 1).unwrap();
+        sub.desk
+    };
+    let at = "https://p/browser";
+    // the guess of the browser that turns push on
+    assert!(stands(at, Some(true)));
+    // the panel sends its guess again at every start: the answer stays
+    assert!(stands(at, Some(false)) && stands(at, None));
+    // the device's own choice, which no later guess overwrites
+    assert!(set_desk(&conn, at, false).unwrap());
+    assert!(!stands(at, Some(true)));
+    // its kinds are another matter
+    assert!(set_categories(&conn, at, Some(&["turn".to_owned()])).unwrap());
+    assert!(set_desk(&conn, at, true).unwrap());
+    let [sub] = subscriptions(&conn).unwrap().try_into().unwrap();
+    assert!(sub.desk && sub.wants(Category::Turn) && !sub.wants(Category::Permission));
+    // what a device sets: one of the two leaves the other as it is
+    let prefs = |kinds: Option<Option<&[String]>>, desk: Option<bool>| {
+        assert!(set_prefs(&conn, at, kinds, desk).unwrap());
+        let [sub] = subscriptions(&conn).unwrap().try_into().unwrap();
+        (sub.categories.map(|kinds| kinds.join(",")), sub.desk)
+    };
+    assert_eq!(prefs(None, Some(false)), (Some("turn".into()), false));
+    assert_eq!(prefs(Some(None), None), (None, false), "every kind again");
+    let plan = ["plan".to_owned()];
+    assert_eq!(
+        prefs(Some(Some(&plan)), Some(true)),
+        (Some("plan".into()), true)
+    );
+    assert_eq!(prefs(None, None), (Some("plan".into()), true));
+    assert!(!set_prefs(&conn, "https://p/none", Some(None), Some(true)).unwrap());
+    // a panel that says nothing (an older one): not at the desk, until one says
+    let quiet = "https://p/quiet";
+    assert!(!stands(quiet, None) && stands(quiet, Some(true)));
+    // turned off and on: asked anew
+    assert!(unsubscribe(&conn, at).unwrap());
+    assert!(!stands(at, Some(false)));
+    assert!(subscribed(&conn, at).unwrap() && !subscribed(&conn, "https://p/none").unwrap());
+    assert!(!set_desk(&conn, "https://p/none", true).unwrap());
+    // what the browser hands over has no such field: read as no guess
+    let plain: Subscribe = serde_json::from_value(json!({
+        "endpoint": at,
+        "expirationTime": null,
+        "keys": { "p256dh": P256DH, "auth": "BTBZMqHH6r4Tts7J_aSIgg" },
+    }))
+    .unwrap();
+    assert_eq!(plain.desk, None);
+}
+
 #[test]
 fn a_button_s_key_is_one_subscription_s_and_one_prompt_s() {
     let conn = Connection::open_in_memory().unwrap();
@@ -546,6 +803,7 @@ fn subscriptions_are_validated_stored_and_settled() {
             p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4=".into(),
             auth: "BTBZMqHH6r4Tts7J+aSIgg".into(),
         },
+        desk: None,
     };
     sub.validate().unwrap();
     let bad = Subscribe {
@@ -558,6 +816,7 @@ fn subscriptions_are_validated_stored_and_settled() {
             p256dh: "AAAA".into(),
             ..sub.keys.clone()
         },
+        desk: None,
         ..sub.clone()
     };
     assert!(bad.validate().is_err());

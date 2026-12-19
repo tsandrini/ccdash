@@ -12,7 +12,7 @@ use tracing::info;
 
 use super::{Device, Outcome, Push, Subscription, devices, settle, shaped, summarize, topic};
 use crate::{
-    notify::{Note, Sink},
+    notify::{Audience, Note, Sink},
     permissions::Permission,
     util::now_ms,
 };
@@ -87,22 +87,25 @@ impl Push {
 impl Sink for Arc<Push> {
     const NAME: &'static str = "push";
 
-    async fn publish(&self, note: &Note) -> Result<()> {
+    async fn publish(&self, note: &Note, audience: Audience) -> Result<()> {
         let category = note.content.category;
+        let told = self.told(&note.seq);
         let mut to = Vec::new();
         for (sub, device) in self.devices().await? {
-            if !sub.wants(category) {
+            // NOTE: once per device: one that changed sides between the two waits has it
+            if !sub.among(audience) || !sub.wants(category) || told.contains(&sub.endpoint) {
                 continue;
             }
             if let Some(payload) = shaped(note, &sub, &device)? {
                 to.push((sub, payload));
             }
         }
-        let told = to.iter().map(|(sub, _)| sub.endpoint.clone()).collect();
         self.shown
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(note.seq.clone(), told);
+            .entry(note.seq.clone())
+            .or_default()
+            .extend(to.iter().map(|(sub, _)| sub.endpoint.clone()));
         summarize(
             &self
                 .deliver(to, note.content.urgent, &topic(&note.seq))

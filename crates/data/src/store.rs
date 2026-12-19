@@ -205,6 +205,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("ui_tokens", "preset", "TEXT DEFAULT 'owner'"),
     ("ui_tokens", "permissions", "TEXT"),
     ("ui_tokens", "workspaces", "TEXT"),
+    ("push_subscriptions", "desk", "INTEGER"),
 ];
 
 const UPSERT_SESSION: &str = "

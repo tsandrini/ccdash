@@ -655,6 +655,7 @@ impl Core {
         if let Some(notes) = &mut self.notes {
             let everywhere = Scope::everywhere();
             notes.delays.set(
+                settings.get("notify.desk_delay_secs", &everywhere),
                 settings.get("notify.delay_secs", &everywhere),
                 settings.get("notify.focused_delay_secs", &everywhere),
             );

@@ -34,8 +34,9 @@ workspace; more are in the [panel](docs/panel.md) guide.
   permission prompt, your turn, parked; with its conversation, shell
   output, files and cost. ([panel](docs/panel.md))
 - **Answer** permission prompts, questions and plans from the phone, also
-  from the notification's buttons; notifications wait 15 s, so a prompt
-  answered at the desk never sends one.
+  from the notification's buttons. A browser at the desk is notified
+  within seconds, the phone after 15 s, so a prompt answered at the desk
+  never reaches it.
   ([prompts and notifications](docs/prompts-and-notifications.md))
 - **Talk to** a running session, **stop** its turn when it heads the wrong
   way and tell it what you meant, **start** one in a known project,

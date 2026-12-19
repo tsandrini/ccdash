@@ -34,15 +34,31 @@ prompts only.
 
 ## 2. Notifications (Web Push)
 
-Served over HTTPS, the panel installs as an app and takes Web Push:
-Settings › Notifications → **Turn on**, then **Send a test**.
+Served over HTTPS, the panel takes Web Push, on a phone (where it
+installs as an app) and in a desktop browser, where it stands in for a
+desktop notification: Settings › Notifications → **Turn on**, then
+**Send a test**.
 
+- **In a desktop browser** (Chromium, Firefox) push is turned on in a
+  plain tab; nothing is installed. The browser has to run, the panel's
+  tab does not have to be open. The notification is the desktop's own,
+  shown by its notification daemon.
+- **A device at the desk** is notified after 3 s, every other device
+  after 15 s, so a prompt answered at the desk never reaches the phone;
+  while the session's own window has focus, both wait 2 minutes. A
+  browser that is no phone or tablet counts as at the desk when push is
+  turned on in it; **This device is at my desk**, under the push switch,
+  changes that for one device. The three waits are shared settings on
+  the same page.
 - A notification shows the prompt with as many buttons as the platform
-  allows (two on Android); tapping it opens the session. A watch mirroring
-  the phone can press the buttons too.
-- It waits 15 s (2 minutes while the session's window has focus), so a
-  prompt answered at the desk never sends one, and it closes once the
-  prompt is answered anywhere.
+  allows (two on Android and in Chromium, none in Firefox); tapping or
+  clicking it opens the session, in the panel's window when one is open.
+  Whether a click also raises that window is the desktop's choice. A
+  watch mirroring the phone can press the buttons too.
+- It closes once the prompt is answered anywhere, on every device that
+  showed it; a prompt answered before a device's wait has passed is
+  never sent to that device. A prompt's notification asks to stay until
+  then, a finished turn's goes away as the desktop's others do.
 - A finished turn of a session started from the panel notifies "Finished".
 - The hub generates its VAPID key pair on first start; messages are
   encrypted for the device (RFC 8291), so the push service sees only

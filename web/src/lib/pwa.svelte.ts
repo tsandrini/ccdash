@@ -5,12 +5,16 @@ import { browser, dev } from '$app/env';
 import { access } from './access.svelte';
 import { subscribePush, unsubscribePush } from './api';
 import { token } from './api/client';
+import { atDesk } from './notify';
 
 /** Chromium's deferred install prompt. */
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<unknown> };
 
 class Pwa {
 	installPrompt = $state<InstallPrompt | null>(null);
+	/** Counts the times the hub took this device's subscription anew: what
+	 * the hub holds of it may have changed (where the device stands). */
+	synced = $state(0);
 
 	get installed(): boolean {
 		return browser && matchMedia('(display-mode: standalone)').matches;
@@ -57,7 +61,9 @@ class Pwa {
 			await access.load();
 			if (!access.can('push:manage')) return;
 			const sub = await this.subscription();
-			if (sub) await subscribePush(sub.toJSON());
+			if (!sub) return;
+			await subscribePush(sub.toJSON(), guess());
+			this.synced += 1;
 		} catch {
 			// best effort
 		}
@@ -77,7 +83,7 @@ class Pwa {
 			userVisibleOnly: true,
 			applicationServerKey: keyBytes(key)
 		});
-		await subscribePush(sub.toJSON());
+		await subscribePush(sub.toJSON(), guess());
 		return sub;
 	}
 
@@ -86,6 +92,15 @@ class Pwa {
 		await sub.unsubscribe();
 	}
 }
+
+/** Whether this browser looks like one on a computer at a desk. */
+const guess = () =>
+	atDesk({
+		userAgent: navigator.userAgent,
+		mobile: (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
+			?.mobile,
+		touchPoints: navigator.maxTouchPoints
+	});
 
 /** `applicationServerKey` from the hub's base64url VAPID public key. */
 const keyBytes = (b64: string) =>

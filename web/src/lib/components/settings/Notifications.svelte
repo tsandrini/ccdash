@@ -1,8 +1,9 @@
 <script lang="ts">
 	// Settings › Notifications: what notifies at all and after how long
 	// (shared: the hub decides it once for every device), push on this
-	// device and the kinds it wants of those, and every device the hub
-	// sends to with how the last one went.
+	// device, whether it stands at the desk (told sooner) and the kinds it
+	// wants of those, and every device the hub sends to with how the last
+	// one went.
 	import { access, needs } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
@@ -15,11 +16,13 @@
 	} from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { fmtDuration } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { CATEGORIES, wants } from '#lib/notify.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { deviceName } from '#lib/settings.js';
+	import { shared } from '#lib/settings.svelte.js';
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingRow from './kit/SettingRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
@@ -54,6 +57,8 @@
 	}
 
 	$effect(() => {
+		// NOTE: read anew once the hub took the subscription again: it may hold a new answer
+		void pwa.synced;
 		if (live.ready) load();
 	});
 
@@ -66,7 +71,7 @@
 				: push && !push.enabled
 					? "Push is off in the hub's configuration (push.enabled)."
 					: Notification.permission === 'denied'
-						? 'Notifications are blocked for this site in the browser.'
+						? "Notifications are blocked for this site: allow them in the browser's settings for it (the icon beside the address), then reload."
 						: ''
 	);
 	/** This device's subscription as the hub has it. */
@@ -118,7 +123,9 @@
 		prefsBusy = true;
 		status = '';
 		try {
-			await setPushPrefs(mine.endpoint, next.length === CATEGORIES.length ? null : next);
+			await setPushPrefs(mine.endpoint, {
+				categories: next.length === CATEGORIES.length ? null : next
+			});
 			push = await fetchPush();
 		} catch (e) {
 			failed(e, (m) => (status = m));
@@ -126,6 +133,23 @@
 			prefsBusy = false;
 		}
 	}
+
+	/** Says whether this device stands at the desk: told sooner, or with the others. */
+	async function setDesk(desk: boolean) {
+		if (!mine) return;
+		prefsBusy = true;
+		status = '';
+		try {
+			await setPushPrefs(mine.endpoint, { desk });
+			push = await fetchPush();
+		} catch (e) {
+			failed(e, (m) => (status = m));
+		} finally {
+			prefsBusy = false;
+		}
+	}
+
+	const wait = (key: string) => fmtDuration(shared.get<number>(key) * 1000);
 
 	const labelOf = (tokenId: number | null) =>
 		devices?.tokens.find((t) => t.id === tokenId)?.label ?? null;
@@ -140,6 +164,7 @@
 	<SharedSetting key="notify.plans" />
 	<SharedSetting key="notify.turns" />
 	<SharedSetting key="notify.delay_secs" />
+	<SharedSetting key="notify.desk_delay_secs" />
 	<SharedSetting key="notify.focused_delay_secs" />
 	<SharedSetting key="notify.workspaces" />
 </SettingsGroup>
@@ -174,6 +199,22 @@
 		{/if}
 	</DeviceRow>
 	{#if sub && mine}
+		<DeviceRow key="device.push_desk">
+			{#snippet note()}
+				{mine.desk
+					? `Notified after ${wait('notify.desk_delay_secs')}.`
+					: `Notified after ${wait('notify.delay_secs')}, with the phones.`}
+				While the session's own window has focus, after {wait('notify.focused_delay_secs')}.
+			{/snippet}
+			<Switch
+				checked={mine.desk}
+				disabled={prefsBusy}
+				aria-label="This device is at my desk"
+				onCheckedChange={(on) => setDesk(on)}
+				data-testid="push-desk"
+				{...needs('push:manage')}
+			/>
+		</DeviceRow>
 		<DeviceRow key="device.push_kinds" wide>
 			{#snippet note()}
 				A kind turned off under What notifies reaches no device.
@@ -211,7 +252,8 @@
 			<SettingRow
 				label={(labelOf(d.token_id) ?? deviceName(d.user_agent)) +
 					(sub && d.endpoint === sub.endpoint ? ' (this device)' : '')}
-				help={d.categories ? `${d.categories.length} of ${CATEGORIES.length} kinds` : 'Every kind'}
+				help={(d.desk ? 'At the desk · ' : '') +
+					(d.categories ? `${d.categories.length} of ${CATEGORIES.length} kinds` : 'Every kind')}
 				small
 			>
 				<span class="text-sm {d.last_failure_at ? 'text-destructive' : 'text-muted-foreground'}">

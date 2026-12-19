@@ -329,7 +329,7 @@ pub fn all() -> Vec<Definition> {
         setting(
             "notify.delay_secs",
             "Wait before notifying",
-            "So a prompt answered at the desk in the meantime never notifies.",
+            "So a prompt answered at the desk in the meantime never notifies a phone.",
             Kind::Number {
                 min: 0,
                 max: 3600,
@@ -337,6 +337,17 @@ pub fn all() -> Vec<Definition> {
             },
         )
         .with_default(json!(15)),
+        setting(
+            "notify.desk_delay_secs",
+            "Wait before notifying a device at the desk",
+            "A browser on the computer you work at, marked so under Push on this device. Short, so that it stands in for a desktop notification; a prompt answered at once or a turn that goes on never shows.",
+            Kind::Number {
+                min: 0,
+                max: 3600,
+                unit: "seconds".into(),
+            },
+        )
+        .with_default(json!(3)),
         setting(
             "notify.focused_delay_secs",
             "Wait while the session's window has focus",

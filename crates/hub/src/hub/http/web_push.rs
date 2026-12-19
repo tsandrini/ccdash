@@ -12,7 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ApiError, App, Auth, user_agent};
+use super::{ApiError, App, Auth, devices::Said, user_agent};
 use crate::{
     TS,
     push::{self, Push},
@@ -106,17 +106,26 @@ pub(super) async fn push_test(State(app): State<App>) -> Result<Json<Value>, Api
 #[serde(deny_unknown_fields)]
 pub(crate) struct PushPrefs {
     endpoint: String,
-    /// The kinds the device wants (`Category` names); null means every kind.
-    categories: Option<Vec<String>>,
+    /// The kinds the device wants (`Category` names); null means every
+    /// kind. Left out, its kinds stay as they are.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Option<Vec<String>>>")]
+    categories: Said<Vec<String>>,
+    /// Whether the device stands at the desk (notified after
+    /// `notify.desk_delay_secs`). Left out, it stays as it is.
+    #[serde(default)]
+    #[ts(optional)]
+    desk: Option<bool>,
 }
 
-/// Sets which kinds of notification a subscribed device gets.
+/// Sets which kinds of notification a subscribed device gets, and whether
+/// it is notified as a device at the desk.
 pub(super) async fn push_prefs(
     State(app): State<App>,
     Json(body): Json<PushPrefs>,
 ) -> Result<Json<Value>, ApiError> {
     app.push()?;
-    if let Some(list) = &body.categories
+    if let Some(Some(list)) = &body.categories.0
         && let Some(bad) = list
             .iter()
             .find(|c| crate::notify::Category::parse(c).is_none())
@@ -128,7 +137,10 @@ pub(super) async fn push_prefs(
     }
     let found = app
         .store
-        .exec(move |conn| push::set_categories(conn, &body.endpoint, body.categories.as_deref()))
+        .exec(move |conn| {
+            let kinds = body.categories.0.as_ref().map(|kinds| kinds.as_deref());
+            push::set_prefs(conn, &body.endpoint, kinds, body.desk)
+        })
         .await??;
     if !found {
         return Err(ApiError(

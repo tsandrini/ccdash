@@ -4,11 +4,148 @@ use super::*;
 
 #[test]
 fn the_waits_can_change_while_notes_are_published() {
-    let delays = Delays::new(15, 120);
+    let delays = Delays::new(3, 15, 120);
     let held = delays.clone();
-    assert_eq!((held.of(false), held.of(true)), (15, 120));
-    delays.set(0, 30);
-    assert_eq!((held.of(false), held.of(true)), (0, 30));
+    let waits = |d: &Delays| {
+        [
+            d.of(Audience::Desk, false),
+            d.of(Audience::Away, false),
+            d.of(Audience::Desk, true),
+            d.of(Audience::Away, true),
+        ]
+    };
+    assert_eq!(waits(&held), [3, 15, 120, 120]);
+    delays.set(0, 5, 30);
+    assert_eq!(waits(&held), [0, 5, 30, 30]);
+}
+
+/// A finished turn's note opened at `opened_at`.
+fn waiting(seq: &str, opened_at: i64, focused: bool) -> Note {
+    Note {
+        seq: seq.into(),
+        opened_at,
+        focused,
+        place: None,
+        private: false,
+        content: Content {
+            title: "repo: your turn".into(),
+            body: "Done.".into(),
+            session: SID.into(),
+            url: format!("http://x/sessions/{SID}"),
+            secret: None,
+            buttons: Vec::new(),
+            more: false,
+            urgent: false,
+            category: Category::Turn,
+        },
+    }
+}
+
+#[test]
+fn a_device_at_the_desk_is_told_first_and_the_others_after_their_wait() {
+    let delays = Delays::new(3, 15, 120);
+    let mut stages = Stages::default();
+    let notes = [waiting("turn-a", 10_000, false)];
+    // nothing before the desk's wait has passed
+    let due = stages.step(&notes, &delays, 12_999);
+    assert!(due.ended.is_empty() && due.publish.is_empty());
+    assert_eq!(due.next, Some(13_000));
+    let due = stages.step(&notes, &delays, 13_000);
+    assert_eq!(due.publish, [(&notes[0], Audience::Desk)]);
+    assert_eq!(due.next, Some(25_000));
+    // once for each: the desk is not told again while the others wait
+    let due = stages.step(&notes, &delays, 24_999);
+    assert!(due.publish.is_empty());
+    assert_eq!(due.next, Some(25_000));
+    let due = stages.step(&notes, &delays, 25_000);
+    assert_eq!(due.publish, [(&notes[0], Audience::Away)]);
+    assert_eq!(due.next, None);
+    assert_eq!(stages.step(&notes, &delays, 99_000), Due::default());
+    // it ends: taken down, once
+    let due = stages.step(&[], &delays, 99_500);
+    assert_eq!(due.ended, ["turn-a"]);
+    assert!(due.publish.is_empty() && due.next.is_none());
+    assert_eq!(stages.step(&[], &delays, 99_600), Due::default());
+}
+
+#[test]
+fn a_note_answered_between_the_two_waits_goes_to_the_others_no_more() {
+    let delays = Delays::new(3, 15, 120);
+    let mut stages = Stages::default();
+    let notes = [
+        waiting("ask-a", 10_000, false),
+        waiting("ask-b", 12_000, false),
+    ];
+    let due = stages.step(&notes, &delays, 13_500);
+    assert_eq!(due.publish, [(&notes[0], Audience::Desk)]);
+    assert_eq!(due.next, Some(15_000), "the second one's desk wait");
+    // the first is answered at the desk, the second before anybody was told
+    let due = stages.step(&[], &delays, 14_000);
+    assert_eq!(due.ended, ["ask-a"], "taken down where it went");
+    assert!(due.publish.is_empty() && due.next.is_none());
+    // the others' wait passes: nothing is left to send or to take down
+    assert_eq!(stages.step(&[], &delays, 25_000), Due::default());
+    assert_eq!(stages.step(&[], &delays, 27_000), Due::default());
+}
+
+#[test]
+fn while_the_window_has_focus_every_device_waits_the_longer_time() {
+    let delays = Delays::new(3, 15, 120);
+    let mut stages = Stages::default();
+    let focused = [waiting("ask-a", 10_000, true)];
+    let due = stages.step(&focused, &delays, 26_000);
+    assert!(
+        due.publish.is_empty(),
+        "past both waits of a window without focus"
+    );
+    assert_eq!(due.next, Some(130_000));
+    let due = stages.step(&focused, &delays, 130_000);
+    assert_eq!(
+        due.publish,
+        [(&focused[0], Audience::Desk), (&focused[0], Audience::Away)]
+    );
+    assert_eq!(due.next, None);
+
+    // the focus moves away after 5 s: the desk at once, the others at their own time
+    let mut stages = Stages::default();
+    let due = stages.step(&focused, &delays, 15_000);
+    assert!(due.publish.is_empty());
+    let left = [waiting("ask-a", 10_000, false)];
+    let due = stages.step(&left, &delays, 15_000);
+    assert_eq!(due.publish, [(&left[0], Audience::Desk)]);
+    assert_eq!(due.next, Some(25_000));
+    // and comes back: the others wait the longer time, the desk is not told twice
+    let due = stages.step(&focused, &delays, 25_000);
+    assert!(due.publish.is_empty() && due.ended.is_empty());
+    assert_eq!(due.next, Some(130_000));
+    let due = stages.step(&focused, &delays, 130_000);
+    assert_eq!(due.publish, [(&focused[0], Audience::Away)]);
+}
+
+#[test]
+fn each_audience_has_its_own_wait_measured_anew_when_it_changes() {
+    // a desk that waits longer than the others: the others first
+    let delays = Delays::new(30, 15, 120);
+    let mut stages = Stages::default();
+    let notes = [waiting("turn-a", 10_000, false)];
+    let due = stages.step(&notes, &delays, 25_000);
+    assert_eq!(due.publish, [(&notes[0], Audience::Away)]);
+    assert_eq!(due.next, Some(40_000));
+    // the desk's wait is set to nothing while the note waits for it
+    delays.set(0, 15, 120);
+    let due = stages.step(&notes, &delays, 25_001);
+    assert_eq!(due.publish, [(&notes[0], Audience::Desk)]);
+    assert_eq!(due.next, None);
+    // no wait at all: both in the step the note appears in
+    let delays = Delays::new(0, 0, 0);
+    let mut stages = Stages::default();
+    let due = stages.step(&notes, &delays, 10_000);
+    assert_eq!(due.publish.len(), 2);
+    // a wait beyond what a clock holds is never due and overflows nothing
+    let delays = Delays::new(u64::MAX, u64::MAX, 0);
+    let due = Stages::default().step(&notes, &delays, i64::MAX - 1);
+    assert!(due.publish.is_empty());
+    assert_eq!(due.next, Some(i64::MAX));
 }
 use crate::{
     model::{Choice, Question},

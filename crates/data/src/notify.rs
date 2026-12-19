@@ -1,10 +1,15 @@
-//! Phone notifications. An open prompt or a finished turn notifies after a
-//! short wait unless it ends first, and its notification is taken down once
-//! it ends. Prompt notifications carry buttons that answer through
-//! `/act/{key}/{action}` on the hub, so the phone (or a watch mirroring it)
-//! answers without opening anything. The [`Composer`] turns the live state
-//! into notes; a [`Sink`] delivers them (Web Push, in `push`), each to the
-//! devices that see what it is about, with the buttons each may press
+//! Notifications, on the phone and in a browser at the desk. An open
+//! prompt or a finished turn notifies after a wait unless it ends first,
+//! and its notification is taken down once it ends. The wait is a device's
+//! own ([`Audience`]): a few seconds for one at the desk, which stands in
+//! for a desktop notification, longer for every other, so that a prompt
+//! answered at the desk never reaches the phone; while the session's own
+//! window has focus, the longest for both ([`Delays`], [`Stages`]). Prompt
+//! notifications carry buttons that answer through `/act/{key}/{action}`
+//! on the hub, so the phone (or a watch mirroring it) answers without
+//! opening anything. The [`Composer`] turns the live state into notes; a
+//! [`Sink`] delivers them (Web Push, in `push`), each to the devices that
+//! see what it is about, with the buttons each may press
 //! ([`button_code`]).
 
 mod run;
@@ -439,10 +444,29 @@ pub fn label(s: &Session) -> String {
     truncate(&label, LABEL_LEN)
 }
 
+/// The devices a note is due for at one time: each of the two has its own
+/// wait ([`Delays`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Audience {
+    /// The devices at the desk (`push::Subscription::desk`): a browser on
+    /// the computer the owner works at.
+    Desk,
+    /// Every other device: a phone, a tablet.
+    Away,
+}
+
+impl Audience {
+    /// Both, in the order a note is published to them when it is due for
+    /// both at once.
+    pub const ALL: [Audience; 2] = [Self::Desk, Self::Away];
+}
+
 /// A notification backend.
 pub trait Sink: Send + 'static {
     const NAME: &'static str;
-    fn publish(&self, note: &Note) -> impl Future<Output = Result<()>> + Send;
+    /// Sends `note` to the devices of `to` that were not sent it yet.
+    fn publish(&self, note: &Note, to: Audience) -> impl Future<Output = Result<()>> + Send;
+    /// Takes the note `seq` down wherever it was sent.
     fn delete(&self, seq: &str) -> impl Future<Output = Result<()>> + Send;
 }
 
@@ -450,27 +474,97 @@ pub trait Sink: Send + 'static {
 /// changes it while the notes are being published.
 #[derive(Debug, Clone)]
 pub struct Delays {
+    desk: Arc<AtomicU64>,
     normal: Arc<AtomicU64>,
     focused: Arc<AtomicU64>,
 }
 
 impl Delays {
-    pub fn new(normal: u64, focused: u64) -> Self {
+    /// The waits of a device at the desk (`notify.desk_delay_secs`), of
+    /// every other (`notify.delay_secs`) and of both while the session's
+    /// window has focus (`notify.focused_delay_secs`).
+    pub fn new(desk: u64, normal: u64, focused: u64) -> Self {
         Self {
+            desk: Arc::new(AtomicU64::new(desk)),
             normal: Arc::new(AtomicU64::new(normal)),
             focused: Arc::new(AtomicU64::new(focused)),
         }
     }
 
     /// The waits from now on; a note already waiting is measured anew.
-    pub fn set(&self, normal: u64, focused: u64) {
+    pub fn set(&self, desk: u64, normal: u64, focused: u64) {
+        self.desk.store(desk, Ordering::Relaxed);
         self.normal.store(normal, Ordering::Relaxed);
         self.focused.store(focused, Ordering::Relaxed);
     }
 
-    fn of(&self, focused: bool) -> u64 {
-        let wait = if focused { &self.focused } else { &self.normal };
+    fn of(&self, to: Audience, focused: bool) -> u64 {
+        let wait = match (focused, to) {
+            (true, _) => &self.focused,
+            (false, Audience::Desk) => &self.desk,
+            (false, Audience::Away) => &self.normal,
+        };
         wait.load(Ordering::Relaxed)
+    }
+
+    /// When `note` is due for `to`, in milliseconds.
+    fn due(&self, note: &Note, to: Audience) -> i64 {
+        let wait = i64::try_from(self.of(to, note.focused)).unwrap_or(i64::MAX);
+        note.opened_at.saturating_add(wait.saturating_mul(1000))
+    }
+}
+
+/// The notifier's bookkeeping, apart from the sink it publishes to: whom
+/// each live note went out to so far.
+#[derive(Debug, Default)]
+pub struct Stages {
+    /// The audiences each live note was published to, by its `seq`.
+    shown: HashMap<String, Vec<Audience>>,
+}
+
+/// What [`Stages::step`] found to do.
+#[derive(Debug, Default, PartialEq)]
+pub struct Due<'a> {
+    /// Notes that were published and are no more: to take down.
+    pub ended: Vec<String>,
+    /// Notes whose wait for an audience has passed, each with that
+    /// audience: to publish, in this order.
+    pub publish: Vec<(&'a Note, Audience)>,
+    /// When the next wait passes, in milliseconds; none when nothing waits.
+    pub next: Option<i64>,
+}
+
+impl Stages {
+    /// What is to be done at `now` (milliseconds) for the notes as they
+    /// are, under `delays`, and marks it done. A note is due for each
+    /// audience once, after that audience's wait; one that ended between
+    /// two of them goes to the later one no more and is taken down where
+    /// it went.
+    pub fn step<'a>(&mut self, notes: &'a [Note], delays: &Delays, now: i64) -> Due<'a> {
+        let mut due = Due::default();
+        self.shown.retain(|seq, _| {
+            let live = notes.iter().any(|n| &n.seq == seq);
+            if !live {
+                due.ended.push(seq.clone());
+            }
+            live
+        });
+        due.ended.sort();
+        for note in notes {
+            for to in Audience::ALL {
+                if self.shown.get(&note.seq).is_some_and(|s| s.contains(&to)) {
+                    continue;
+                }
+                let at = delays.due(note, to);
+                if at <= now {
+                    self.shown.entry(note.seq.clone()).or_default().push(to);
+                    due.publish.push((note, to));
+                } else {
+                    due.next = Some(due.next.map_or(at, |next| next.min(at)));
+                }
+            }
+        }
+        due
     }
 }
 
