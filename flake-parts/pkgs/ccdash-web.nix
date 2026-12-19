@@ -27,7 +27,7 @@ let
     inherit (packageJson) version;
     inherit src nodejs;
     sourceRoot = "${src.name}/web";
-    npmDepsHash = "sha256-NeAXKrKjGXFaJiJ485Qh3EuMIuHd9xV8wOuff5NFPZI=";
+    npmDepsHash = "sha256-ho4wWGb01eK8oAFO62WZfoxpHvSpDM8DizkNPKwwHwg=";
     meta = {
       homepage = "https://github.com/tsandrini/ccdash";
       license = lib.licenses.eupl12;

@@ -19,9 +19,17 @@
 	} from 'd3-force';
 	import type { GraphEdge, GraphNode, LinkKind } from '#lib/api/types.js';
 	import { fmtDate, plural } from '#lib/format.js';
-	import { degree, edgeKey, placeLabels, type Adjacency } from '#lib/graph.js';
+	import {
+		degree,
+		edgeKey,
+		outline,
+		placeLabels,
+		type Adjacency,
+		type GraphShape
+	} from '#lib/graph.js';
+	import { fitted as sized, paintScene, type FilmScene, type Rgb } from '#lib/graph-paint.js';
 	import { KIND_LABEL } from '#lib/notes.js';
-	import type { GraphLayout, GraphPhysics } from '#lib/prefs.svelte.js';
+	import type { GraphLayout, GraphMarks, GraphPhysics } from '#lib/prefs.svelte.js';
 
 	type N = SimulationNodeDatum & { id: number; node: GraphNode; r: number };
 	type L = SimulationLinkDatum<N> & { kind: LinkKind };
@@ -46,6 +54,11 @@
 	const TIMELINE_STRETCH = 1.6;
 	const CLUSTER_RING = 0.42;
 	const REVEAL_MS = 350;
+	const CLUSTER_PULL = 0.2;
+	/** The share of the way to the whole graph the camera goes in a tick. */
+	const FOLLOW_EASE = 0.05;
+	/** The most steps a layout is given to come to rest at once (`settle`). */
+	const SETTLE_TICKS = 400;
 
 	let {
 		nodes,
@@ -58,6 +71,12 @@
 		selected = null,
 		layout = 'force',
 		physics,
+		shape = null,
+		fresh = null,
+		marks = { nodes: 1, links: 1, labels: 1 },
+		follow = false,
+		born = null,
+		gather = null,
 		onselect,
 		onopen
 	}: {
@@ -73,6 +92,19 @@
 		selected?: number | null;
 		layout?: GraphLayout;
 		physics: GraphPhysics;
+		/** What of the graph's structure is drawn over it. Null: nothing. */
+		shape?: GraphShape | null;
+		/** The notes that have just appeared, while the growth plays. */
+		fresh?: Set<number> | null;
+		/** How strongly links and titles are drawn, factors of the usual. */
+		marks?: GraphMarks;
+		/** The camera keeps everything in view, while the layout moves under the growth. */
+		follow?: boolean;
+		/** The notes that are there by now, while the growth plays in place:
+		 * the others keep their place in the layout and are not drawn. Null: all. */
+		born?: Set<number> | null;
+		/** Groups of notes the layout draws together (the outlined clusters). */
+		gather?: number[][] | null;
 		onselect: (node: GraphNode | null) => void;
 		onopen: (node: GraphNode) => void;
 	} = $props();
@@ -80,10 +112,21 @@
 	let width = $state(600);
 	let height = $state(400);
 	let view = $state({ k: 1, x: 0, y: 0 });
-	let dots = $state.raw<Dot[]>([]);
-	let lines = $state.raw<Line[]>([]);
+	/** Every note and link of the layout, where the simulation has them. */
+	let spots = $state.raw<Dot[]>([]);
+	let wires = $state.raw<Line[]>([]);
+	/** What is drawn of them: the notes that are there by now, at the size
+	 * they have now. */
+	const dots = $derived(
+		spots.filter((d) => !born || born.has(d.id)).map((d) => ({ ...d, r: radius(d.node) }))
+	);
+	const lines = $derived(born ? wires.filter((l) => born.has(l.a) && born.has(l.b)) : wires);
 	let hovered = $state<Dot | null>(null);
 	let svg = $state<SVGSVGElement | null>(null);
+
+	/** Which notes the layout draws together, as a word: the layout is
+	 * made again when it changes, not with every new list of the same. */
+	const grouping = $derived(gather?.map((g) => `${g[0]}:${g.length}`).join(' ') ?? '');
 
 	let sim: Simulation<N, L> | null = null;
 	/** Positions survive filter changes. */
@@ -102,15 +145,79 @@
 		);
 	}
 
+	/** Pulls the notes of each outlined cluster towards their middle, so
+	 * the outlines come apart instead of lying over one another. */
+	function together(groups: number[][], strength: number) {
+		let at = new Map<number, N>();
+		const force = (alpha: number) => {
+			for (const g of groups) {
+				const members = g.map((id) => at.get(id)).filter((n) => n !== undefined);
+				if (members.length < 2) continue;
+				const x = members.reduce((sum, n) => sum + (n.x ?? 0), 0) / members.length;
+				const y = members.reduce((sum, n) => sum + (n.y ?? 0), 0) / members.length;
+				for (const n of members) {
+					n.vx = (n.vx ?? 0) + (x - (n.x ?? 0)) * strength * alpha;
+					n.vy = (n.vy ?? 0) + (y - (n.y ?? 0)) * strength * alpha;
+				}
+			}
+		};
+		force.initialize = (list: N[]) => {
+			at = new Map(list.map((n) => [n.id, n]));
+		};
+		return force;
+	}
+
+	/** Where a note without a place starts in a layout that has places:
+	 * beside the placed notes it links to, else in the middle. Left to the
+	 * simulation's own start it would fly in from a corner. */
+	function beside(id: number): { x: number; y: number } {
+		const linked = [...(adj.get(id) ?? [])]
+			.map((other) => placed[other])
+			.filter((n) => n?.x !== undefined);
+		const middle = linked.length
+			? [
+					linked.reduce((sum, n) => sum + (n.x ?? 0), 0) / linked.length,
+					linked.reduce((sum, n) => sum + (n.y ?? 0), 0) / linked.length
+				]
+			: [width / 2, height / 2];
+		// the golden angle: the notes of one neighbour fan out around it
+		const turn = id * 2.399963;
+		const reach = linked.length ? 14 : 40;
+		return { x: middle[0] + Math.cos(turn) * reach, y: middle[1] + Math.sin(turn) * reach };
+	}
+
+	/** The simulation's notes and links, to read their places from. */
+	let laid: { ns: N[]; ls: L[] } = { ns: [], ls: [] };
+
+	/** Takes the places the simulation has now. */
+	function publish() {
+		spots = laid.ns.map((n) => ({ id: n.id, x: n.x ?? 0, y: n.y ?? 0, r: n.r, node: n.node }));
+		wires = laid.ls.map((l) => {
+			const s = l.source as N;
+			const t = l.target as N;
+			return {
+				key: `${s.id}-${t.id}-${l.kind}`,
+				a: s.id,
+				b: t.id,
+				x1: s.x ?? 0,
+				y1: s.y ?? 0,
+				x2: t.x ?? 0,
+				y2: t.y ?? 0,
+				kind: l.kind
+			};
+		});
+	}
+
 	function rebuild() {
 		sim?.stop();
 		// a changed node set fits itself once more, unless the user pans or zooms first
 		fitted = false;
+		const known = nodes.some((node) => placed[node.id]?.x !== undefined);
 		const ns: N[] = nodes.map((node) => {
 			const old = placed[node.id];
 			const n: N = old
 				? { ...old, node, r: radius(node), fx: null, fy: null }
-				: { id: node.id, node, r: radius(node) };
+				: { id: node.id, node, r: radius(node), ...(known && beside(node.id)) };
 			placed[node.id] = n;
 			return n;
 		});
@@ -154,8 +261,10 @@
 				.force('y', forceY<N>(height / 2).strength(0.06))
 				.force('center', null);
 		}
+		if (gather) sim.force('together', together(gather, CLUSTER_PULL));
+		laid = { ns, ls };
 		sim
-			.alpha(ns.some((n) => n.x === undefined) ? 1 : 0.5)
+			.alpha(known ? 0.5 : 1)
 			.on('end', () => {
 				if (!fitted) {
 					fitted = true;
@@ -163,22 +272,25 @@
 				}
 			})
 			.on('tick', () => {
-				dots = ns.map((n) => ({ id: n.id, x: n.x ?? 0, y: n.y ?? 0, r: n.r, node: n.node }));
-				lines = ls.map((l) => {
-					const s = l.source as N;
-					const t = l.target as N;
-					return {
-						key: `${s.id}-${t.id}-${l.kind}`,
-						a: s.id,
-						b: t.id,
-						x1: s.x ?? 0,
-						y1: s.y ?? 0,
-						x2: t.x ?? 0,
-						y2: t.y ?? 0,
-						kind: l.kind
-					};
-				});
+				publish();
+				if (follow && !pointer) trail();
 			});
+	}
+
+	/**
+	 * Brings the layout to its rest at once instead of over the next
+	 * seconds: a film starts from the graph as it ends up.
+	 */
+	export function settle() {
+		if (!sim || sim.alpha() <= sim.alphaMin()) return;
+		sim.stop();
+		for (let i = 0; i < SETTLE_TICKS && sim.alpha() > sim.alphaMin(); i++) sim.tick();
+		publish();
+		// NOTE: a stopped simulation never ends: its first fit is taken here
+		if (!fitted) {
+			fitted = true;
+			fit();
+		}
 	}
 
 	$effect(() => {
@@ -188,16 +300,31 @@
 		void physics.repulsion;
 		void physics.distance;
 		void physics.gravity;
+		void grouping;
 		untrack(rebuild);
 		return () => sim?.stop();
 	});
 
-	// A new size changes what "fit" means, as entering full screen does.
+	// Following starts from the fit of what there is, then only moves away.
 	$effect(() => {
-		void width;
-		void height;
+		if (follow) untrack(fit);
+	});
+
+	// A new size changes what "fit" means, as entering full screen does; a
+	// view the user set keeps what is in its middle.
+	let sizeWas = { width: 0, height: 0 };
+	$effect(() => {
+		const size = { width, height };
 		untrack(() => {
 			if (fitted && !userMoved) fit();
+			else if (sizeWas.width && sizeWas.height) {
+				view = {
+					k: view.k,
+					x: view.x + (size.width - sizeWas.width) / 2,
+					y: view.y + (size.height - sizeWas.height) / 2
+				};
+			}
+			sizeWas = size;
 		});
 	});
 
@@ -243,17 +370,43 @@
 		view = { k, x: cx - ((cx - view.x) * k) / view.k, y: cy - ((cy - view.y) * k) / view.k };
 	}
 
-	export function fit() {
-		userMoved = false;
-		if (!dots.length) return void (view = { k: 1, x: 0, y: 0 });
-		const xs = dots.map((d) => d.x);
-		const ys = dots.map((d) => d.y);
+	/** The view that shows every note of the layout, the ones the growth
+	 * has not reached yet too: the middle of them in graph units, and the
+	 * scale they fit at. */
+	function whole(): { k: number; cx: number; cy: number } {
+		if (!spots.length) return { k: 1, cx: width / 2, cy: height / 2 };
+		const xs = spots.map((d) => d.x);
+		const ys = spots.map((d) => d.y);
 		const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
 		const k = Math.min(
 			3,
 			0.9 * Math.min(width / Math.max(40, x1 - x0), height / Math.max(40, y1 - y0))
 		);
-		view = { k, x: width / 2 - ((x0 + x1) / 2) * k, y: height / 2 - ((y0 + y1) / 2) * k };
+		return { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+	}
+	const centred = (k: number, cx: number, cy: number) => ({
+		k,
+		x: width / 2 - cx * k,
+		y: height / 2 - cy * k
+	});
+
+	export function fit() {
+		userMoved = false;
+		const { k, cx, cy } = whole();
+		view = centred(k, cx, cy);
+	}
+
+	/** A step of the camera towards the view that shows every note. It
+	 * only ever moves away: a layout that still moves grows and shrinks,
+	 * and a camera that did both would pump. */
+	function trail() {
+		const { k, cx, cy } = whole();
+		const to = centred(Math.min(view.k, k), cx, cy);
+		view = {
+			k: view.k + (to.k - view.k) * FOLLOW_EASE,
+			x: view.x + (to.x - view.x) * FOLLOW_EASE,
+			y: view.y + (to.y - view.y) * FOLLOW_EASE
+		};
 	}
 
 	/** A point in the SVG's own coordinates. */
@@ -399,17 +552,34 @@
 		if (bright && !bright.has(d.id)) return 0.12;
 		return d.node.status === 'archived' || d.node.status === 'superseded' ? 0.45 : 1;
 	};
+	const inSkeleton = (l: Line) => shape?.skeleton?.has(edgeKey(l.a, l.b)) ?? false;
 	const lineOpacity = (l: Line) => {
 		if (path?.has(edgeKey(l.a, l.b))) return 1;
 		if (bright) return bright.has(l.a) && bright.has(l.b) ? 0.8 : 0.05;
-		return l.kind === 'mentions' ? 0.3 : 0.6;
+		if (shape?.skeleton) return inSkeleton(l) ? 0.9 : Math.min(1, 0.07 * marks.links);
+		return Math.min(1, (l.kind === 'mentions' ? 0.3 : 0.6) * marks.links);
 	};
 	const lineColour = (l: Line) => {
 		if (path?.has(edgeKey(l.a, l.b))) return 'var(--primary)';
 		return l.kind === 'blocks' ? 'var(--critical)' : 'var(--muted-foreground)';
 	};
 	const lineWidth = (l: Line) =>
-		path?.has(edgeKey(l.a, l.b)) ? 3 : l.kind === 'supersedes' ? 2 : 1.2;
+		path?.has(edgeKey(l.a, l.b)) ? 3 : inSkeleton(l) ? 2.2 : l.kind === 'supersedes' ? 2 : 1.2;
+
+	/** The clusters' outlines around their notes, where they stand now. */
+	const hulls = $derived.by(() => {
+		if (!shape?.groups) return [];
+		const at = new Map(dots.map((d) => [d.id, d]));
+		return shape.groups
+			.map((g) => {
+				const points = g.members
+					.map((id) => at.get(id))
+					.filter((d) => d !== undefined)
+					.map((d): [number, number] => [d.x, d.y]);
+				return { key: g.key, colour: g.colour, points: outline(points) };
+			})
+			.filter((h) => h.points.length > 1);
+	});
 
 	const labelled = $derived(
 		placeLabels(
@@ -426,12 +596,16 @@
 					x: d.x * view.k + view.x,
 					y: d.y * view.k + view.y - d.r - 3,
 					text: titleOf(d),
-					rank: degree(adj, d.id) * 2 + d.r + (bright?.has(d.id) ? 100 : 0),
+					rank:
+						degree(adj, d.id) * 2 +
+						d.r +
+						(bright?.has(d.id) ? 100 : 0) +
+						(shape?.hubs?.has(d.id) ? 1000 : 0),
 					must: d.id === hovered?.id || d.id === selected
 				})),
 			width,
 			height,
-			MAX_LABELS
+			Math.round(MAX_LABELS * marks.labels)
 		)
 	);
 	function titleOf(d: Dot) {
@@ -440,6 +614,80 @@
 			: d.node.title;
 	}
 	const screen = (d: Dot) => [d.x * view.k + view.x, d.y * view.k + view.y] as const;
+
+	/**
+	 * Paints what the view shows now into a picture, a frame of a film:
+	 * the same part of the graph, as large as it fits. In a picture larger
+	 * than the view the notes, links and titles keep their own size, so
+	 * the graph has more room than the view gives it, whatever the size of
+	 * the window; in a smaller one they shrink with it.
+	 *
+	 * @param ctx - The picture, `w` by `h`.
+	 * @param ink - CSS colours as numbers (`inkWell`).
+	 * @param font - The page's font family.
+	 */
+	export function draw(
+		ctx: CanvasRenderingContext2D,
+		w: number,
+		h: number,
+		ink: (css: string) => Rgb,
+		font: string
+	) {
+		const to = sized({ width, height }, w, h);
+		// NOTE: in a picture smaller than the view the marks shrink with it, or they would crowd
+		const mark = Math.min(1, to.scale);
+		const at = (x: number, y: number): [number, number] => [
+			((x * view.k + view.x) * to.scale + to.x) / mark,
+			((y * view.k + view.y) * to.scale + to.y) / mark
+		];
+		const scene: FilmScene = {
+			width: w / mark,
+			height: h / mark,
+			hulls: hulls.map((hull) => ({
+				colour: hull.colour,
+				points: hull.points.map(([x, y]) => at(x, y))
+			})),
+			lines: lines.map((l) => {
+				const [x1, y1] = at(l.x1, l.y1);
+				const [x2, y2] = at(l.x2, l.y2);
+				return {
+					x1,
+					y1,
+					x2,
+					y2,
+					colour: lineColour(l),
+					opacity: lineOpacity(l),
+					width: lineWidth(l),
+					dash: dash[l.kind]?.split(' ').map(Number) ?? []
+				};
+			}),
+			dots: dots.map((d) => {
+				const [x, y] = at(d.x, d.y);
+				return {
+					x,
+					y,
+					r: d.r,
+					colour: colour(d.node),
+					opacity: opacityOf(d),
+					diamond: d.node.kind === 'progress',
+					ring:
+						d.id === selected
+							? 'var(--primary)'
+							: shape?.hubs?.has(d.id)
+								? 'var(--foreground)'
+								: null,
+					halo: d.id !== selected && (fresh?.has(d.id) ?? false)
+				};
+			}),
+			labels: dots
+				.filter((d) => labelled.has(d.id))
+				.map((d) => {
+					const [x, y] = at(d.x, d.y);
+					return { x, y: y - d.r - 3, text: titleOf(d), opacity: 0.85 };
+				})
+		};
+		paintScene(ctx, scene, w, h, ink, font);
+	}
 </script>
 
 <div class="absolute inset-0" bind:clientWidth={width} bind:clientHeight={height}>
@@ -457,6 +705,19 @@
 	>
 		<!-- NOTE: marks keep their size through `--k`, so a zoom touches one element -->
 		<g transform="translate({view.x} {view.y}) scale({view.k})" style:--k={view.k}>
+			{#each hulls as h (h.key)}
+				<!-- NOTE: the wide stroke is the outline's padding; one opacity for fill and stroke -->
+				<polygon
+					points={h.points.map((p) => p.join(',')).join(' ')}
+					fill={h.colour}
+					stroke={h.colour}
+					stroke-width="34"
+					stroke-linejoin="round"
+					opacity="0.13"
+					vector-effect="non-scaling-stroke"
+					class="pointer-events-none"
+				/>
+			{/each}
 			{#each lines as l (l.key)}
 				<line
 					x1={l.x1}
@@ -488,6 +749,17 @@
 					<g class="graph-mark">
 						{#if d.id === selected}
 							<circle r={d.r + 4} fill="none" stroke="var(--primary)" stroke-width="2"></circle>
+						{:else if fresh?.has(d.id)}
+							<circle
+								r={d.r + 5}
+								fill={colour(d.node)}
+								fill-opacity="0.25"
+								stroke={colour(d.node)}
+								stroke-width="1.5"
+							></circle>
+						{:else if shape?.hubs?.has(d.id)}
+							<circle r={d.r + 3.5} fill="none" stroke="var(--foreground)" stroke-width="1.5"
+							></circle>
 						{/if}
 						{#if d.node.kind === 'progress'}
 							<rect

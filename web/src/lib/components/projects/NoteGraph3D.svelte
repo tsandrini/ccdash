@@ -5,9 +5,10 @@
 	// pans; a click selects and a double click opens. `onfail` says why it
 	// cannot draw (no WebGL, or the chunk would not load).
 	import type { GraphEdge, GraphNode, LinkKind } from '#lib/api/types.js';
-	import { degree, edgeKey, type Adjacency } from '#lib/graph.js';
+	import { degree, edgeKey, type Adjacency, type GraphShape } from '#lib/graph.js';
 	import { KIND_LABEL } from '#lib/notes.js';
-	import type { GraphPhysics } from '#lib/prefs.svelte.js';
+	import { fitted } from '#lib/graph-paint.js';
+	import type { GraphMarks, GraphPhysics } from '#lib/prefs.svelte.js';
 
 	type N = {
 		id: number;
@@ -43,9 +44,16 @@
 		onBackgroundClick(fn: () => void): Graph3D;
 		cameraPosition(at?: object, lookAt?: object, ms?: number): { x: number; y: number; z: number };
 		zoomToFit(ms?: number, padding?: number): Graph3D;
+		getGraphBbox(): Record<'x' | 'y' | 'z', [number, number]> | null;
+		camera(): { fov: number; aspect: number };
+		nodeVisibility(of: (n: N) => boolean): Graph3D;
+		linkVisibility(of: (l: L) => boolean): Graph3D;
+		renderer(): { getPixelRatio(): number; setPixelRatio(ratio: number): void };
+		postProcessingComposer(): { setPixelRatio(ratio: number): void };
 		d3Force(name: string): { strength(v: number): void; distance(v: number): void } | undefined;
 		d3Force(name: string, force: unknown): Graph3D;
 		d3ReheatSimulation(): Graph3D;
+		onEngineTick(then: () => void): Graph3D;
 		_destructor(): void;
 	};
 
@@ -56,8 +64,22 @@
 	const FLIGHT_DISTANCE = 240;
 	const SPHERE_SEGMENTS = 20;
 	const CLICK_MS = 280;
+	/** How often the camera takes the growing graph back into view. */
+	const FOLLOW_MS = 600;
+	/** How much wider the graph has to get before the camera moves away again. */
+	const OUTGROWN = 1.1;
+	/** How much farther than the closest fit the camera stays: the room around the graph. */
+	const FIT_ROOM = 1.1;
+	/** The most pixels a film may ask of the view for each of its own. */
+	const MAX_RATIO = 4;
 	/** The library's radius follows the cube root of this. */
 	const VAL_PER_PX = 0.35;
+	/** How many times its volume a note has while it is new. */
+	const FRESH_POP = 4;
+	/** The longest a film waits for the layout to come to rest. */
+	const REST_MS = 6000;
+	/** A layout that has not moved for this long is at rest. */
+	const STILL_MS = 300;
 
 	let {
 		nodes,
@@ -69,6 +91,12 @@
 		path = null,
 		selected = null,
 		physics,
+		clear = false,
+		shape = null,
+		fresh = null,
+		marks = { nodes: 1, links: 1, labels: 1 },
+		follow = false,
+		born = null,
 		onselect,
 		onopen,
 		onfail
@@ -82,6 +110,19 @@
 		path?: Set<string> | null;
 		selected?: number | null;
 		physics: GraphPhysics;
+		/** Nothing behind the notes, so what is under the view shows through. */
+		clear?: boolean;
+		/** What of the graph's structure is drawn over it. Null: nothing. */
+		shape?: GraphShape | null;
+		/** The notes that have just appeared, while the growth plays. */
+		fresh?: Set<number> | null;
+		/** How strongly links and titles are drawn, factors of the usual. */
+		marks?: GraphMarks;
+		/** The camera keeps everything in view, while the layout moves under the growth. */
+		follow?: boolean;
+		/** The notes that are there by now, while the growth plays in place:
+		 * the others keep their place in the layout and are not drawn. Null: all. */
+		born?: Set<number> | null;
 		onselect: (node: GraphNode | null) => void;
 		onopen: (node: GraphNode) => void;
 		onfail: (why: string) => void;
@@ -90,6 +131,8 @@
 	let host = $state<HTMLDivElement | null>(null);
 	let graph = $state.raw<Graph3D | null>(null);
 	let loading = $state(true);
+	/** When the layout last moved. */
+	let movedAt = 0;
 	let Sprite: (new (text: string) => SpriteLabel) | null = null;
 	type SpriteLabel = {
 		color: string;
@@ -157,15 +200,21 @@
 		return force;
 	}
 
-	const titled = $derived(
-		new Set(
-			[...nodes]
+	let titledWas = new Set<number>();
+	const titled = $derived.by(() => {
+		const now = new Set([
+			...(marks.labels > 0 ? (shape?.hubs ?? []) : []),
+			...[...nodes]
 				.filter((n) => n.id === selected || !lit || lit.has(n.id))
 				.sort((a, b) => degree(adj, b.id) - degree(adj, a.id))
-				.slice(0, TITLES)
+				.slice(0, Math.round(TITLES * marks.labels))
 				.map((n) => n.id)
-		)
-	);
+		]);
+		// NOTE: the same notes are the same set: a new one makes the library build every note again
+		if (now.size === titledWas.size && [...now].every((id) => titledWas.has(id))) return titledWas;
+		return (titledWas = now);
+	});
+	const inSkeleton = (l: L) => shape?.skeleton?.has(edgeKey(endId(l.source), endId(l.target)));
 
 	function label(n: N) {
 		if (!Sprite || !titled.has(n.id)) return null;
@@ -181,16 +230,31 @@
 		return sprite;
 	}
 
-	function paint(g: Graph3D) {
-		g.backgroundColor(resolved('var(--card)'))
+	/** The notes' looks: cheap, and they change with every note that appears. */
+	function paintNodes(g: Graph3D) {
+		g.backgroundColor(resolved('var(--card)', clear ? 0 : 1))
 			.nodeColor((n) => resolved(colour(n.node), lit && !lit.has(n.id) ? 0.1 : 1))
-			.nodeThreeObject(label)
+			// a note that has just appeared is larger for a moment
+			.nodeVal((n) => radius(n.node) * VAL_PER_PX * (fresh?.has(n.id) ? FRESH_POP : 1));
+	}
+
+	/** The skeleton's links by their ends, as one text: the same links are the same text. */
+	const bones = $derived([...(shape?.skeleton ?? [])].sort().join(' '));
+
+	/** The links' looks. NOTE: a new width makes the library build every link again. */
+	function paintLinks(g: Graph3D) {
+		g.linkOpacity(Math.min(1, 0.3 * marks.links))
+			// NOTE: a link's own transparency multiplies the common one
 			.linkColor((l) =>
 				path?.has(edgeKey(endId(l.source), endId(l.target)))
 					? resolved('var(--primary)')
-					: resolved('var(--muted-foreground)')
+					: shape?.skeleton
+						? resolved('var(--foreground)', inSkeleton(l) ? 1 : 0.2)
+						: resolved('var(--muted-foreground)')
 			)
-			.linkWidth((l) => (path?.has(edgeKey(endId(l.source), endId(l.target))) ? 1.2 : 0))
+			.linkWidth((l) =>
+				path?.has(edgeKey(endId(l.source), endId(l.target))) ? 1.2 : inSkeleton(l) ? 0.5 : 0
+			)
 			.linkDirectionalParticles((l) =>
 				path?.has(edgeKey(endId(l.source), endId(l.target))) ? 4 : 0
 			);
@@ -213,9 +277,14 @@
 				]);
 				if (gone) return;
 				Sprite = SpriteText as unknown as typeof Sprite;
-				instance = new (ForceGraph3D as unknown as new (el: HTMLElement) => Graph3D)(el);
+				instance = new (
+					ForceGraph3D as unknown as new (el: HTMLElement, options: object) => Graph3D
+				)(el, {
+					// NOTE: `preserveDrawingBuffer` lets a film's frame copy the picture (`draw`)
+					rendererConfig: { antialias: true, alpha: true, preserveDrawingBuffer: true }
+				});
 				instance
-					.nodeVal((n) => radius(n.node) * VAL_PER_PX)
+					.onEngineTick(() => (movedAt = performance.now()))
 					.nodeLabel(tooltip)
 					.nodeOpacity(0.95)
 					.nodeResolution(SPHERE_SEGMENTS)
@@ -279,11 +348,39 @@
 		if (!g) return;
 		void palette;
 		void lit;
-		void path;
-		void selected;
-		void titled;
 		void colour;
-		paint(g);
+		void radius;
+		void clear;
+		void fresh;
+		paintNodes(g);
+	});
+
+	$effect(() => {
+		const g = graph;
+		if (!g) return;
+		void palette;
+		void path;
+		void bones;
+		void marks.links;
+		paintLinks(g);
+	});
+
+	// NOTE: on its own: a new way to title the notes makes the library build every note again
+	$effect(() => {
+		const g = graph;
+		if (!g) return;
+		void palette;
+		void titled;
+		g.nodeThreeObject(label);
+	});
+
+	$effect(() => {
+		const g = graph;
+		if (!g) return;
+		const there = born;
+		g.nodeVisibility((n) => !there || there.has(n.id)).linkVisibility(
+			(l) => !there || (there.has(endId(l.source)) && there.has(endId(l.target)))
+		);
 	});
 
 	$effect(() => {
@@ -293,6 +390,23 @@
 		g.d3Force('link')?.distance(physics.distance + 10);
 		g.d3Force('gravity', gravity(physics.gravity));
 		g.d3ReheatSimulation();
+	});
+
+	$effect(() => {
+		const g = graph;
+		if (!g || !follow) return;
+		// NOTE: only when the graph has outgrown the view: a layout that still
+		// moves grows and shrinks, and a camera that did both would pump
+		let widest = 0;
+		const again = setInterval(() => {
+			const box = g.getGraphBbox();
+			if (!box) return;
+			const reach = Math.max(...[box.x, box.y, box.z].map(([from, to]) => to - from));
+			if (reach <= widest * OUTGROWN) return;
+			widest = reach;
+			fit(FOLLOW_MS * 2);
+		}, FOLLOW_MS);
+		return () => clearInterval(again);
 	});
 
 	/** Flies to a note. */
@@ -317,8 +431,84 @@
 		);
 	}
 
-	export function fit() {
-		graph?.zoomToFit(FLIGHT_MS, 40);
+	/**
+	 * Brings every note of the layout into view, the ones the growth has
+	 * not reached yet too, as large as the view's shape takes them from
+	 * any side: the camera keeps its direction and looks at the middle.
+	 *
+	 * @param ms - How long the camera takes; 0 is at once.
+	 */
+	export function fit(ms = FLIGHT_MS) {
+		const g = graph;
+		if (!g) return;
+		let reach = 0;
+		for (const { id } of nodes) {
+			const n = placed[id];
+			if (n?.x !== undefined) reach = Math.max(reach, Math.hypot(n.x, n.y ?? 0, n.z ?? 0));
+		}
+		// NOTE: before the layout's first step there are no places to go by
+		if (!reach) return void g.zoomToFit(ms, 40);
+		const { fov, aspect } = g.camera();
+		const half = (fov * Math.PI) / 360;
+		// the narrower of the view's two angles decides
+		const angle = Math.min(half, Math.atan(Math.tan(half) * aspect));
+		const distance = (reach * FIT_ROOM) / Math.sin(angle);
+		const at = g.cameraPosition();
+		const far = Math.hypot(at.x, at.y, at.z) || 1;
+		g.cameraPosition(
+			{ x: (at.x / far) * distance, y: (at.y / far) * distance, z: (at.z / far) * distance },
+			{ x: 0, y: 0, z: 0 },
+			ms
+		);
+	}
+
+	/**
+	 * Resolves once the layout has come to rest, at the latest after a few
+	 * seconds: a film starts from the graph as it ends up.
+	 */
+	export function rest(): Promise<void> {
+		const since = performance.now();
+		return new Promise((resolve) => {
+			const look = () => {
+				const now = performance.now();
+				if (!graph || now - movedAt > STILL_MS || now - since > REST_MS) resolve();
+				else setTimeout(look, STILL_MS / 2);
+			};
+			look();
+		});
+	}
+
+	/**
+	 * Draws the view with more pixels than the screen needs, for a film
+	 * that is larger than the view.
+	 *
+	 * @param ratio - The film's pixels for each of the view's.
+	 * @returns The way back to the screen's own.
+	 */
+	export function sharpen(ratio: number): () => void {
+		const g = graph;
+		if (!g) return () => {};
+		const before = g.renderer().getPixelRatio();
+		const set = (to: number) => {
+			g.renderer().setPixelRatio(to);
+			g.postProcessingComposer().setPixelRatio(to);
+		};
+		set(Math.max(before, Math.min(MAX_RATIO, ratio)));
+		return () => set(before);
+	}
+
+	/**
+	 * Paints what the view shows now into a picture, as large as it fits:
+	 * a frame of a film. The picture is as sharp as the view is large.
+	 *
+	 * @param ctx - The picture, `w` by `h`.
+	 */
+	export function draw(ctx: CanvasRenderingContext2D, w: number, h: number) {
+		const shot = host?.querySelector('canvas');
+		if (!shot?.width || !shot.height) return;
+		const { scale, x, y } = fitted(shot, w, h);
+		ctx.imageSmoothingQuality = 'high';
+		ctx.drawImage(shot, x, y, shot.width * scale, shot.height * scale);
 	}
 </script>
 

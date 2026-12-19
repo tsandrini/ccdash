@@ -141,6 +141,247 @@ export function rankScale(values: number[]): (value: number) => string {
 	};
 }
 
+// --- structure ---------------------------------------------------------------
+// The shape of the graph: the notes it hangs on, the links that hold it
+// together, the groups it falls into.
+
+/**
+ * The best connected notes.
+ *
+ * @param ids - The notes on show.
+ * @param adj - Their links.
+ * @param count - How many at most.
+ * @returns Their ids, the most links first (equal: the lower id); a note
+ *   without a link is never one.
+ */
+export function hubs(ids: number[], adj: Adjacency, count: number): number[] {
+	if (count <= 0) return [];
+	return ids
+		.filter((id) => degree(adj, id) > 0)
+		.sort((a, b) => degree(adj, b) - degree(adj, a) || a - b)
+		.slice(0, count);
+}
+
+/**
+ * The links that hold the graph together: of every connected part a tree
+ * that reaches each of its notes, built from the links between the best
+ * connected notes first (a maximum spanning forest by the links at both
+ * ends). Every note stays reachable through it; nothing in it is a detour.
+ *
+ * @param ids - The notes on show.
+ * @param edges - The links on show.
+ * @param adj - The same links, by note.
+ * @returns The keys (`edgeKey`) of the links in it.
+ */
+export function skeleton(
+	ids: number[],
+	edges: Pick<GraphEdge, 'src' | 'dst'>[],
+	adj: Adjacency
+): Set<string> {
+	const root = new Map(ids.map((id) => [id, id]));
+	const find = (id: number): number => {
+		let at = id;
+		while (root.get(at) !== at) at = root.get(at)!;
+		// NOTE: path compression, or a long chain makes every later find walk it
+		for (let step = id; step !== at;) {
+			const next = root.get(step)!;
+			root.set(step, at);
+			step = next;
+		}
+		return at;
+	};
+	const weight = (e: Pick<GraphEdge, 'src' | 'dst'>) => degree(adj, e.src) + degree(adj, e.dst);
+	const kept = new Set<string>();
+	const ordered = edges
+		.filter((e) => e.src !== e.dst && root.has(e.src) && root.has(e.dst))
+		.sort(
+			(a, b) => weight(b) - weight(a) || edgeKey(a.src, a.dst).localeCompare(edgeKey(b.src, b.dst))
+		);
+	for (const e of ordered) {
+		const [a, b] = [find(e.src), find(e.dst)];
+		if (a === b) continue;
+		root.set(a, b);
+		kept.add(edgeKey(e.src, e.dst));
+	}
+	return kept;
+}
+
+/** A group of notes that link to one another more than to the rest. */
+export type Cluster = {
+	/** Its place by size: 0 is the biggest. */
+	rank: number;
+	members: number[];
+	/** Its best connected note, which names it. */
+	hub: number;
+};
+
+/** How often every note may change its group in one pass, at most. */
+const ROUNDS = 30;
+/** How many times groups are taken as notes and moved again, at most. */
+const LEVELS = 12;
+/** Two gains closer than this are the same gain. */
+const SAME = 1e-9;
+
+/**
+ * One pass of moving every note to the neighbouring group that gains the
+ * most modularity, until none moves.
+ *
+ * @param links - Per note, the weight of the link to each other note; under
+ *   its own index, the weight of the links inside it (a group taken as a note).
+ * @param total - Twice the weight of all links.
+ * @returns The group of every note, or null when no note moved.
+ */
+function settle(links: Map<number, number>[], total: number): number[] | null {
+	const group = links.map((_, i) => i);
+	const weight = links.map((own, i) => {
+		let sum = 0;
+		for (const [j, w] of own) sum += j === i ? 2 * w : w;
+		return sum;
+	});
+	const inGroup = [...weight];
+	let moved = false;
+	for (let round = 0; round < ROUNDS; round++) {
+		let changed = false;
+		for (let i = 0; i < links.length; i++) {
+			const own = group[i];
+			const towards = new Map<number, number>();
+			for (const [j, w] of links[i]) {
+				if (j !== i) towards.set(group[j], (towards.get(group[j]) ?? 0) + w);
+			}
+			inGroup[own] -= weight[i];
+			const gain = (g: number) => (towards.get(g) ?? 0) - (inGroup[g] * weight[i]) / total;
+			let best = own;
+			let most = gain(own);
+			for (const g of towards.keys()) {
+				const here = gain(g);
+				// NOTE: the lower group on a tie, so the links' order never decides
+				if (here > most + SAME || (best !== own && Math.abs(here - most) <= SAME && g < best)) {
+					best = g;
+					most = here;
+				}
+			}
+			inGroup[best] += weight[i];
+			if (best !== own) {
+				group[i] = best;
+				changed = true;
+			}
+		}
+		if (!changed) break;
+		moved = true;
+	}
+	return moved ? group : null;
+}
+
+/**
+ * The groups the graph falls into, by modularity (the Louvain method):
+ * every note moves to the neighbouring group that gains the most, the
+ * groups are then taken as notes and moved again, until nothing gains.
+ * The same graph gives the same groups, in whatever order it comes.
+ *
+ * @param ids - The notes on show.
+ * @param adj - Their links.
+ * @returns The groups of two notes or more, the biggest first, and which
+ *   group a note is in; a note without a group is in neither.
+ */
+export function clusters(
+	ids: number[],
+	adj: Adjacency
+): { all: Cluster[]; of: Map<number, Cluster> } {
+	const sorted = [...ids].sort((a, b) => a - b);
+	const place = new Map(sorted.map((id, i) => [id, i]));
+	let members = sorted.map((id) => [id]);
+	let links = sorted.map((id) => {
+		const own = new Map<number, number>();
+		for (const other of adj.get(id) ?? []) {
+			const j = place.get(other);
+			if (j !== undefined && other !== id) own.set(j, 1);
+		}
+		return own;
+	});
+	const total = links.reduce((sum, own) => sum + own.size, 0);
+	for (let level = 0; level < LEVELS && total > 0; level++) {
+		const group = settle(links, total);
+		if (!group) break;
+		const index = new Map<number, number>();
+		for (const g of group) if (!index.has(g)) index.set(g, index.size);
+		const merged = Array.from({ length: index.size }, () => [] as number[]);
+		const between = Array.from({ length: index.size }, () => new Map<number, number>());
+		links.forEach((own, i) => {
+			const a = index.get(group[i])!;
+			merged[a].push(...members[i]);
+			for (const [j, w] of own) {
+				const b = index.get(group[j])!;
+				// NOTE: a link inside a group is met from both its ends
+				const add = i !== j && a === b ? w / 2 : w;
+				between[a].set(b, (between[a].get(b) ?? 0) + add);
+			}
+		});
+		members = merged;
+		links = between;
+	}
+	const all = members
+		.filter((m) => m.length > 1)
+		.map((m) => m.sort((a, b) => a - b))
+		.sort((a, b) => b.length - a.length || a[0] - b[0])
+		.map((m, rank) => ({ rank, members: m, hub: hubs(m, adj, 1)[0] ?? m[0] }));
+	const of = new Map<number, Cluster>();
+	for (const c of all) for (const id of c.members) of.set(id, c);
+	return { all, of };
+}
+
+/** What of the graph's structure a view draws over it; null is "not this". */
+export type GraphShape = {
+	/** The keys (`edgeKey`) of the links that hold the graph together. */
+	skeleton: Set<string> | null;
+	/** The notes to mark and always title. */
+	hubs: Set<number> | null;
+	/** The clusters to outline. */
+	groups: { key: number; colour: string; members: number[] }[] | null;
+};
+
+/** A cluster's colour: the series' in order, the rest fold into one. */
+export const clusterColour = (cluster: Cluster | undefined) =>
+	cluster ? (SERIES[cluster.rank] ?? OTHER) : OTHER;
+
+/**
+ * The legend of a colouring by cluster.
+ *
+ * @param all - The clusters, the biggest first.
+ * @param name - What a cluster is called: its best connected note's title.
+ */
+export function clusterLegend(all: Cluster[], name: (cluster: Cluster) => string): Swatch[] {
+	const legend = all.slice(0, SERIES.length).map((c) => ({
+		label: `${name(c)} (${c.members.length})`,
+		colour: SERIES[c.rank]
+	}));
+	if (all.length > SERIES.length) legend.push({ label: 'Smaller ones', colour: OTHER });
+	return legend;
+}
+
+/**
+ * The convex outline around points (Andrew's monotone chain).
+ *
+ * @param points - Any number of them, in any order.
+ * @returns The corners, counter-clockwise; fewer than three points come
+ *   back as they are.
+ */
+export function outline(points: [number, number][]): [number, number][] {
+	const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	if (sorted.length < 3) return sorted;
+	const cross = (o: [number, number], a: [number, number], b: [number, number]) =>
+		(a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+	const half = (list: [number, number][]) => {
+		const out: [number, number][] = [];
+		for (const p of list) {
+			while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+			out.push(p);
+		}
+		out.pop();
+		return out;
+	};
+	return [...half(sorted), ...half(sorted.reverse())];
+}
+
 // --- labels ------------------------------------------------------------------
 
 /** A title that may be drawn, with its anchor on screen. */

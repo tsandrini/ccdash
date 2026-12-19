@@ -8,6 +8,7 @@
 
 import { browser } from '$app/env';
 import type { HostStatus, Palette } from './api/types';
+import { access } from './access.svelte';
 import { shared } from './settings.svelte';
 import { WALLPAPER, isScheme, resolveScheme } from './theme';
 
@@ -101,10 +102,41 @@ export const REPORT_SIZES: readonly ReportSize[] = ['small', 'normal', 'big'];
 export const isReportSize = (x: unknown): x is ReportSize =>
 	typeof x === 'string' && (REPORT_SIZES as readonly string[]).includes(x);
 
-export type GraphColour = 'kind' | 'project' | 'age' | 'links' | 'recalls';
+export type GraphColour = 'kind' | 'project' | 'age' | 'links' | 'recalls' | 'cluster';
 export type GraphSize = 'recalls' | 'links' | 'same';
 export type GraphLayout = 'force' | 'clusters' | 'timeline';
 export type GraphPhysics = { repulsion: number; distance: number; gravity: number };
+/** How the growth over time plays: how long one run takes, whether it
+ * starts over, whether what is new is lit for a moment. */
+export type GraphPlay = {
+	seconds: number;
+	repeat: boolean;
+	fresh: boolean;
+	/** What moves evenly: the calendar, or the notes (no still stretches). */
+	pace: 'time' | 'notes';
+	/** The camera keeps the whole graph in view while it grows. */
+	follow: boolean;
+	/** The notes appear where they end up; off: the layout moves as they arrive. */
+	still: boolean;
+};
+/** How a film of the growth is made: its title, its picture size
+ * (`FILM_SIZES`), its file type ('' is the browser's best), what it says. */
+export type GraphFilm = {
+	title: string;
+	size: 'hd' | 'full' | 'square' | 'tall';
+	kind: '' | 'mp4' | 'webm';
+	date: boolean;
+	counts: boolean;
+	titles: boolean;
+};
+export type GraphBackdropKind = 'plain' | 'dots' | 'grid' | 'glow' | 'stars';
+/** What is behind the graph, and how strongly (0 to 1). */
+export type GraphBackdrop = { kind: GraphBackdropKind; strength: number };
+/** What of the graph's structure is drawn over it: the links that hold it
+ * together, its best connected notes (how many), its clusters. */
+export type GraphStructure = { skeleton: boolean; hubs: number; clusters: boolean };
+/** How strongly notes, links and titles are drawn, each a factor of the usual. */
+export type GraphMarks = { nodes: number; links: number; labels: number };
 /** How the note graph is drawn, not what it is filtered to. */
 export type GraphLook = {
 	view: '2d' | '3d';
@@ -112,7 +144,22 @@ export type GraphLook = {
 	size: GraphSize;
 	layout: GraphLayout;
 	physics: GraphPhysics;
+	play: GraphPlay;
+	backdrop: GraphBackdrop;
+	structure: GraphStructure;
+	marks: GraphMarks;
+	film: GraphFilm;
 };
+/** The parts of the look that are no shared setting yet, as they start. */
+export const GRAPH_OWN: Pick<GraphLook, 'play' | 'backdrop' | 'structure' | 'marks' | 'film'> = {
+	play: { seconds: 8, repeat: false, fresh: true, pace: 'time', follow: true, still: true },
+	film: { title: '', size: 'full', kind: '', date: true, counts: true, titles: true },
+	backdrop: { kind: 'plain', strength: 0.5 },
+	structure: { skeleton: false, hubs: 0, clusters: false },
+	marks: { nodes: 1, links: 1, labels: 1 }
+};
+const GRAPH_OWN_KEY = 'ccdash.graph.own';
+const GRAPH_SHARED = ['view', 'colour', 'size', 'layout', 'physics'] as const;
 
 /** The wallpaper colours in use: kept, so the theme is there before the
  * hub answers and when no machine reports. */
@@ -367,28 +414,56 @@ class Prefs {
 		void shared.set('appearance.grid', on);
 	}
 
+	/** The graph's look as this device keeps it: the parts that are no
+	 * shared setting yet, and all of it where the device's key may not set
+	 * settings (a look is no one else's business, so it is not refused). */
+	#graphOwn = $state.raw<Partial<GraphLook>>(load<Partial<GraphLook>>(GRAPH_OWN_KEY, {}));
+
 	/** How the note graph is drawn. */
 	get graph(): GraphLook {
+		const own = this.#graphOwn;
+		// NOTE: the device's own value of a shared part counts only while it cannot set the shared one
+		const mine = access.can('settings:write') ? {} : own;
 		return {
-			view: shared.get<GraphLook['view']>('graph.view'),
-			colour: shared.get<GraphColour>('graph.colour'),
-			size: shared.get<GraphSize>('graph.size'),
-			layout: shared.get<GraphLayout>('graph.layout'),
-			physics: shared.get<GraphPhysics>('graph.physics')
+			view: mine.view ?? shared.get<GraphLook['view']>('graph.view'),
+			colour: mine.colour ?? shared.get<GraphColour>('graph.colour'),
+			size: mine.size ?? shared.get<GraphSize>('graph.size'),
+			layout: mine.layout ?? shared.get<GraphLayout>('graph.layout'),
+			physics: mine.physics ?? shared.get<GraphPhysics>('graph.physics'),
+			// NOTE: part by part, so a look kept before a part gained a field has the field
+			play: { ...GRAPH_OWN.play, ...own.play },
+			backdrop: { ...GRAPH_OWN.backdrop, ...own.backdrop },
+			structure: { ...GRAPH_OWN.structure, ...own.structure },
+			marks: { ...GRAPH_OWN.marks, ...own.marks },
+			film: { ...GRAPH_OWN.film, ...own.film }
 		};
+	}
+
+	#keepGraph(own: Partial<GraphLook>) {
+		this.#graphOwn = own;
+		if (browser) localStorage.setItem(GRAPH_OWN_KEY, JSON.stringify(own));
 	}
 
 	/** The graph's display back to its defaults, in the view it is in. */
 	resetGraph() {
+		const { view, play, film } = this.#graphOwn;
+		this.#keepGraph({ ...(view && { view }), ...(play && { play }), ...(film && { film }) });
+		if (!access.can('settings:write')) return;
 		for (const key of ['graph.colour', 'graph.size', 'graph.layout', 'graph.physics'])
 			void shared.reset(key);
 	}
 
 	setGraph(changes: Partial<GraphLook>) {
-		const { physics, ...rest } = changes;
-		for (const [field, value] of Object.entries(rest)) void shared.set(`graph.${field}`, value);
-		// NOTE: the sliders change it many times in a second
-		if (physics) shared.setSoon('graph.physics', physics);
+		const own = { ...this.#graphOwn };
+		const everywhere = access.can('settings:write');
+		for (const [field, value] of Object.entries(changes)) {
+			const isShared = (GRAPH_SHARED as readonly string[]).includes(field);
+			if (!isShared || !everywhere) Object.assign(own, { [field]: value });
+			// NOTE: the sliders change the physics many times in a second
+			else if (field === 'physics') shared.setSoon('graph.physics', value);
+			else void shared.set(`graph.${field}`, value);
+		}
+		this.#keepGraph(own);
 	}
 
 	setStart(choice: StartChoice) {
