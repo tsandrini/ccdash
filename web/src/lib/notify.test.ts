@@ -2,7 +2,7 @@
 // "This device is at my desk" when push is turned on.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { atDesk } from './notify.ts';
+import { atDesk, subscribeRefused } from './notify.ts';
 
 const ua = (userAgent: string, more: { mobile?: boolean; touchPoints?: number } = {}) =>
 	atDesk({ userAgent, touchPoints: 0, ...more });
@@ -75,5 +75,50 @@ test('a phone or a tablet does not', () => {
 	// whatever the address bar's "desktop site" makes of the rest
 	assert.ok(
 		!ua('Mozilla/5.0 (X11; Linux x86_64) Chrome/143.0.0.0 Safari/537.36', { mobile: true })
+	);
+});
+
+test("Firefox's push service failure says what to set, its message last", () => {
+	const said = subscribeRefused(
+		new DOMException('Error retrieving push subscription.', 'AbortError')
+	);
+	assert.equal(
+		said,
+		'The browser could not register with its push service. In Firefox, dom.push.connection.enabled has to be true in about:config, and a private window cannot subscribe. (Error retrieving push subscription.)'
+	);
+	// by its text, whatever the case and the full stop
+	assert.match(
+		subscribeRefused(new Error('error retrieving push subscription')),
+		/^The browser could not register .* \(error retrieving push subscription\)$/
+	);
+});
+
+test("any other refusal is given as the browser's", () => {
+	assert.equal(
+		subscribeRefused(
+			new DOMException('Registration failed - push service not available', 'AbortError')
+		),
+		'The browser refused the subscription: Registration failed - push service not available'
+	);
+	// an AbortError alone is no sign of Firefox's push service
+	assert.doesNotMatch(
+		subscribeRefused(new DOMException('Registration failed - push service error', 'AbortError')),
+		/Firefox/
+	);
+	assert.equal(subscribeRefused('nope'), 'The browser refused the subscription: nope');
+	assert.equal(
+		subscribeRefused(new Error('')),
+		'The browser refused the subscription: no reason given'
+	);
+	assert.equal(
+		subscribeRefused(undefined),
+		'The browser refused the subscription: no reason given'
+	);
+});
+
+test('a refusal that is no Error of this page is read by its message', () => {
+	assert.match(
+		subscribeRefused({ name: 'AbortError', message: 'Error retrieving push subscription.' }),
+		/^The browser could not register with its push service\./
 	);
 });

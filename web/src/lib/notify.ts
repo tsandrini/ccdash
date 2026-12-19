@@ -44,3 +44,25 @@ export function atDesk(browser: Browser): boolean {
 	// NOTE: iPadOS says it is a Mac; no Mac has a touch screen
 	return !(/Macintosh/.test(browser.userAgent) && browser.touchPoints > 1);
 }
+
+/**
+ * What to say when the browser refuses a push subscription
+ * (`pushManager.subscribe()` rejects): what a person can do about it where
+ * that is known, with the browser's own message at the end. For the
+ * browser's refusals only, never for an error of the hub.
+ *
+ * @param error - what `subscribe()` rejected with
+ * @returns one line for the push row
+ *
+ * @example
+ * subscribeRefused(new DOMException('Error retrieving push subscription.', 'AbortError'))
+ * // 'The browser could not register with its push service. In Firefox, … (Error retrieving push subscription.)'
+ */
+export function subscribeRefused(error: unknown): string {
+	const message = (error as { message?: unknown } | null)?.message;
+	const said = (typeof message === 'string' ? message : String(error ?? '')).trim();
+	// NOTE: Firefox's one message for every failure of its push service (dom/push/Push.sys.mjs)
+	if (/retrieving push subscription/i.test(said))
+		return `The browser could not register with its push service. In Firefox, dom.push.connection.enabled has to be true in about:config, and a private window cannot subscribe. (${said})`;
+	return `The browser refused the subscription: ${said || 'no reason given'}`;
+}

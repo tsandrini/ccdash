@@ -5,7 +5,7 @@ import { browser, dev } from '$app/env';
 import { access } from './access.svelte';
 import { subscribePush, unsubscribePush } from './api';
 import { token } from './api/client';
-import { atDesk } from './notify';
+import { atDesk, subscribeRefused } from './notify';
 
 /** Chromium's deferred install prompt. */
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<unknown> };
@@ -79,10 +79,15 @@ class Pwa {
 		if ((await Notification.requestPermission()) !== 'granted')
 			throw new Error('Notification permission was not granted.');
 		const registration = await navigator.serviceWorker.ready;
-		const sub = await registration.pushManager.subscribe({
-			userVisibleOnly: true,
-			applicationServerKey: keyBytes(key)
-		});
+		let sub: PushSubscription;
+		try {
+			sub = await registration.pushManager.subscribe({
+				userVisibleOnly: true,
+				applicationServerKey: keyBytes(key)
+			});
+		} catch (e) {
+			throw new Error(subscribeRefused(e), { cause: e });
+		}
 		await subscribePush(sub.toJSON(), guess());
 		return sub;
 	}

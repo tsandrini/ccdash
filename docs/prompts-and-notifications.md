@@ -42,7 +42,14 @@ desktop notification: Settings › Notifications → **Turn on**, then
 - **In a desktop browser** (Chromium, Firefox) push is turned on in a
   plain tab; nothing is installed. The browser has to run, the panel's
   tab does not have to be open. The notification is the desktop's own,
-  shown by its notification daemon.
+  shown by its notification daemon. Firefox needs two things. The hub's
+  address has to be allowed to ask: where a hardened profile blocks the
+  requests of every site, the push row says notifications are blocked,
+  until the site is allowed in Page Info (Ctrl+I) › Permissions or the
+  block is lifted in Settings › Privacy & Security › Notifications. And
+  `dom.push.connection.enabled` has to be true in about:config: with it
+  off, as in a private window, **Turn on** fails with "The browser could
+  not register with its push service".
 - **A device at the desk** is notified after 3 s, every other device
   after 15 s, so a prompt answered at the desk never reaches the phone;
   while the session's own window has focus, both wait 2 minutes. A

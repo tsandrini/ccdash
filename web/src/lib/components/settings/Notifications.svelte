@@ -71,7 +71,7 @@
 				: push && !push.enabled
 					? "Push is off in the hub's configuration (push.enabled)."
 					: Notification.permission === 'denied'
-						? "Notifications are blocked for this site: allow them in the browser's settings for it (the icon beside the address), then reload."
+						? "Notifications are blocked for this site: allow them in the browser's settings for it (the icon beside the address), then reload. Nothing about notifications there means the browser blocks every site: in Firefox, allow this one in Page Info (Ctrl+I) › Permissions, or lift the block in Settings › Privacy & Security › Notifications."
 						: ''
 	);
 	/** This device's subscription as the hub has it. */
