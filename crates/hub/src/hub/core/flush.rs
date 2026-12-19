@@ -49,9 +49,9 @@ impl Core {
             return;
         };
         if let Some(conn) = &self.reader {
-            for id in &fx.created {
-                match store::restored(conn, id) {
-                    Ok(saved) => state.restore(id, saved),
+            for id in fx.created.clone() {
+                match store::restored(conn, host, &id) {
+                    Ok(saved) => state.restore(&id, saved, &mut fx),
                     Err(e) => warn!("restoring {id}: {e:#}"),
                 }
             }

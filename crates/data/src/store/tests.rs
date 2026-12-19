@@ -496,7 +496,7 @@ fn writes_and_restores() {
     assert_eq!(host, "testhost");
     let mut saved = Restored::default();
     for _ in 0..100 {
-        saved = restored(&reader, "s1").unwrap();
+        saved = restored(&reader, "testhost", "s1").unwrap();
         if saved.title.is_some()
             && saved.tasks.len() == 1
             && saved.tasks[0].status == TaskStatus::Completed
@@ -569,4 +569,110 @@ fn writes_and_restores() {
     );
     assert!(ended_session(&reader, "x", &workspaces).unwrap().is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
+    const HOUR: i64 = 3_600_000;
+    let conn = memory();
+    let add = |ts: i64, session: &str, kind: &str, data: Value| {
+        conn.execute(
+            "INSERT INTO events VALUES (?1, 'h', ?2, ?3, ?4)",
+            params![ts, session, kind, data.to_string()],
+        )
+        .unwrap();
+    };
+    let to = |from: &str, to: &str| json!({ "from": from, "to": to });
+    let (prompted, handed_over) = (10 * HOUR, 11 * HOUR);
+    let turn = |session: &str| {
+        add(prompted, session, "prompt", json!({ "text": "go" }));
+        add(prompted, session, "activity", to("idle", "working"));
+        add(handed_over, session, "reply", json!({ "text": "done" }));
+        add(handed_over, session, "activity", to("working", "your_turn"));
+    };
+    let read = |session: &str| {
+        let saved = restored(&conn, "h", session).unwrap();
+        (saved.last_event_at, saved.waiting)
+    };
+
+    turn("handed");
+    assert_eq!(
+        read("handed"),
+        (Some(handed_over), Some((Activity::YourTurn, handed_over)))
+    );
+
+    // as hubs wrote until 2026-12-19: at every start, the session found anew
+    turn("stamped");
+    let parked_at = handed_over + HOUR;
+    add(parked_at, "stamped", "activity", to("your_turn", "parked"));
+    let (first, second) = (500 * HOUR, 600 * HOUR);
+    add(first, "stamped", "activity", to("idle", "parked"));
+    add(second, "stamped", "activity", to("idle", "your_turn"));
+    add(
+        second + HOUR,
+        "stamped",
+        "activity",
+        to("your_turn", "parked"),
+    );
+    // the owner's marks are not the session's doing either
+    add(
+        second + 2 * HOUR,
+        "stamped",
+        "resolved",
+        json!({ "keep": true }),
+    );
+    assert_eq!(
+        read("stamped"),
+        (Some(handed_over), Some((Activity::Parked, handed_over)))
+    );
+    // the texts gone by age: the times are read from what outlives them
+    conn.execute("DELETE FROM events WHERE session = 'stamped'", [])
+        .unwrap();
+    assert_eq!(
+        read("stamped"),
+        (Some(handed_over), Some((Activity::Parked, handed_over)))
+    );
+
+    // first seen waiting by a poll: that is all the store knows of its hand-over
+    add(first, "found", "activity", to("idle", "parked"));
+    add(second, "found", "activity", to("idle", "parked"));
+    assert_eq!(read("found"), (None, Some((Activity::Parked, first))));
+
+    turn("working");
+    add(12 * HOUR, "working", "prompt", json!({ "text": "more" }));
+    add(12 * HOUR, "working", "activity", to("your_turn", "working"));
+    assert_eq!(read("working"), (Some(12 * HOUR), None));
+
+    turn("ended");
+    add(13 * HOUR, "ended", "activity", to("your_turn", "gone"));
+    add(13 * HOUR, "ended", "end", json!({ "reason": "exited" }));
+    assert_eq!(read("ended"), (Some(handed_over), None));
+    assert_eq!(read("never"), (None, None));
+
+    // resumed on another machine: this one's copy stays where it was
+    turn("moved");
+    conn.execute(
+        "INSERT INTO events VALUES
+            (?1, 'other', 'moved', 'prompt', '{}'),
+            (?1, 'other', 'moved', 'activity', ?2)",
+        params![20 * HOUR, to("idle", "working").to_string()],
+    )
+    .unwrap();
+    assert_eq!(
+        read("moved"),
+        (Some(handed_over), Some((Activity::YourTurn, handed_over)))
+    );
+
+    // a session only the store has left: its last own event, not the hub's last row
+    conn.execute(
+        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES
+            ('stamped', 'h', '/w', 'background', ?1)",
+        [prompted],
+    )
+    .unwrap();
+    let workspaces = Workspaces::new(&["/w".into()], "/home");
+    let left = ended_session(&conn, "stamped", &workspaces)
+        .unwrap()
+        .unwrap();
+    assert_eq!(left.last_event_at, handed_over);
 }

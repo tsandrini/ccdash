@@ -1733,12 +1733,133 @@ fn what_a_session_runs_on_is_stored_when_it_changes() {
             },
             ..Restored::default()
         },
+        &mut Effects::default(),
     );
     let s = session(&st);
     assert_eq!(
         (s.model.as_deref(), s.effort.as_deref()),
         (Some("Haiku 5.5"), Some("max"))
     );
+}
+
+/// What the store kept of a session handed over at 5 000: its last own
+/// event then, and the waiting state it was left in.
+fn kept(waiting: Option<Activity>) -> Restored {
+    Restored {
+        started_at: Some(1_000),
+        hooked: true,
+        last_event_at: Some(5_000),
+        waiting: waiting.map(|activity| (activity, 5_000)),
+        ..Restored::default()
+    }
+}
+
+/// A reducer after a hub restart: the store has the session's job open.
+fn restarted() -> State {
+    state().with_open_jobs(HashSet::from([SID.to_owned()]))
+}
+
+fn activity_events(fx: &Effects) -> usize {
+    kinds(fx).iter().filter(|k| **k == "activity").count()
+}
+
+#[test]
+fn a_session_a_poll_finds_after_a_restart_keeps_its_own_times() {
+    const RESTART: i64 = 90_000_000;
+    let times = |st: &State| {
+        let s = session(st);
+        (s.activity, s.activity_since, s.last_event_at)
+    };
+    // a job found done is parked straight away: from its hand-over, with nothing to store
+    for stored in [Activity::Parked, Activity::YourTurn] {
+        let mut st = restarted();
+        let mut fx = Effects::default();
+        st.agents(&[job("done", None)], RESTART, &mut fx);
+        assert_eq!(times(&st), (Activity::Parked, RESTART, RESTART));
+        assert_eq!(activity_events(&fx), 1);
+        st.restore(SID, kept(Some(stored)), &mut fx);
+        assert_eq!(times(&st), (stored, 5_000, 5_000));
+        assert_eq!(activity_events(&fx), 0, "nothing changed: nothing stored");
+        // the parking the hub was down for is written as it would have been
+        let mut fx = Effects::default();
+        st.tick(RESTART + 1_000, &mut fx);
+        assert_eq!(times(&st), (Activity::Parked, 5_000, 5_000));
+        assert_eq!(
+            activity_events(&fx),
+            usize::from(stored == Activity::YourTurn)
+        );
+    }
+    // a terminal's session, waiting or with nothing said of it
+    for status in ["waiting", "idle"] {
+        let mut st = state();
+        let mut fx = agents(&mut st, RESTART, "interactive", status);
+        assert_eq!(times(&st).1, RESTART, "the poll alone: since it came back");
+        st.restore(SID, kept(Some(Activity::Parked)), &mut fx);
+        assert_eq!(times(&st), (Activity::Parked, 5_000, 5_000), "{status}");
+        assert_eq!(activity_events(&fx), 0, "{status}");
+    }
+    // what the poll finds otherwise stands, from when it found it
+    let mut st = state();
+    let mut fx = agents(&mut st, RESTART, "interactive", "busy");
+    st.restore(SID, kept(Some(Activity::Parked)), &mut fx);
+    assert_eq!(times(&st), (Activity::Working, RESTART, 5_000));
+    assert_eq!(activity_events(&fx), 1);
+    // the store last had it working: the poll is the first to see it wait
+    let mut st = restarted();
+    let mut fx = Effects::default();
+    st.agents(&[job("done", None)], RESTART, &mut fx);
+    st.restore(SID, kept(None), &mut fx);
+    assert_eq!(times(&st), (Activity::Parked, RESTART, 5_000));
+    assert_eq!(activity_events(&fx), 1);
+    // a session the store never had: when it was found is all that is known
+    let mut st = state();
+    let mut fx = Effects::default();
+    st.agents(&[job("blocked", None)], RESTART, &mut fx);
+    st.restore(SID, Restored::default(), &mut fx);
+    assert_eq!(times(&st), (Activity::Parked, RESTART, RESTART));
+    assert_eq!(activity_events(&fx), 1);
+}
+
+#[test]
+fn a_hook_after_a_restart_is_the_session_s_own_word() {
+    const RESTART: i64 = 90_000_000;
+    // a turn that ends now is handed over now
+    let mut st = state();
+    let mut fx = hook(&mut st, RESTART, "Stop", json!({}));
+    st.restore(SID, kept(Some(Activity::Parked)), &mut fx);
+    let s = session(&st);
+    assert_eq!(
+        (s.activity, s.activity_since, s.last_event_at),
+        (Activity::YourTurn, RESTART, RESTART)
+    );
+    assert_eq!(activity_events(&fx), 1);
+    // a hook that says nothing of the turn leaves it waiting as it was
+    let mut st = state();
+    let mut fx = hook(
+        &mut st,
+        RESTART,
+        "SessionStart",
+        json!({"source": "resume"}),
+    );
+    st.restore(SID, kept(Some(Activity::Parked)), &mut fx);
+    let s = session(&st);
+    assert_eq!(
+        (s.activity, s.activity_since, s.last_event_at),
+        (Activity::Parked, 5_000, RESTART)
+    );
+}
+
+#[test]
+fn a_finished_job_asleep_for_a_week_is_let_go_across_a_restart_too() {
+    let handed_over = 5_000;
+    let found = handed_over + ASLEEP_KEEP_MS + 1_000;
+    let mut st = restarted();
+    let mut fx = Effects::default();
+    st.agents(&[job("done", None)], found, &mut fx);
+    st.restore(SID, kept(Some(Activity::Parked)), &mut fx);
+    assert!(session(&st).asleep);
+    st.tick(found + 1_000, &mut fx);
+    assert_eq!(session(&st).activity, Activity::Gone);
 }
 
 #[test]

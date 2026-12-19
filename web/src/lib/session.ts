@@ -3,6 +3,9 @@
 
 import type { Activity, Exchange, Session } from './api/types';
 import { basePath } from './format';
+import { older, orders, type SessionSort } from './session-order';
+
+export { SESSION_SORTS, type SessionSort } from './session-order';
 
 export type Shown = Activity | 'finished';
 
@@ -80,7 +83,9 @@ export const busy = (s: Session) => s.activity === 'working' || s.activity === '
 
 export function byAttention(a: Session, b: Session): number {
 	return (
-		ACTIVITY[a.activity].rank - ACTIVITY[b.activity].rank || a.activity_since - b.activity_since
+		ACTIVITY[a.activity].rank - ACTIVITY[b.activity].rank ||
+		a.activity_since - b.activity_since ||
+		older(a, b)
 	);
 }
 
@@ -94,26 +99,7 @@ export type Groups = {
 	gone: Session[];
 };
 
-/** The orders the Sessions page offers for the sessions of a group. */
-export const SESSION_SORTS = [
-	['latest', 'Latest activity'],
-	['longest', 'Longest in its state'],
-	['newest', 'Newest'],
-	['oldest', 'Oldest'],
-	['name', 'Name'],
-	['machine', 'Machine']
-] as const;
-export type SessionSort = (typeof SESSION_SORTS)[number][0];
-
-const byName = (a: Session, b: Session) => label(a).localeCompare(label(b));
-const ORDERS: Record<SessionSort, (a: Session, b: Session) => number> = {
-	latest: (a, b) => b.last_event_at - a.last_event_at,
-	longest: (a, b) => a.activity_since - b.activity_since,
-	newest: (a, b) => b.started_at - a.started_at,
-	oldest: (a, b) => a.started_at - b.started_at,
-	name: byName,
-	machine: (a, b) => a.host.localeCompare(b.host) || byName(a, b)
-};
+const ORDERS = orders(label);
 
 /**
  * The sessions in the groups the pages show.

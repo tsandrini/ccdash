@@ -2466,3 +2466,135 @@ async fn drafts_are_kept_and_edited_on_a_machine() {
     assert!(hub.snapshot().await.unwrap().drafts.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_hub_restart_keeps_when_a_session_last_spoke_and_was_handed_over() {
+    const HOUR: i64 = 3_600_000;
+    let dir = crate::fsx::Scratch::new("ccdash-restart-times");
+    let spawn = || {
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            Workspaces::new(&["/w".into()], "/home"),
+            store.clone(),
+            None,
+            0,
+            None,
+            BTreeMap::new(),
+            false,
+        );
+        (hub, store)
+    };
+    let link = async |hub: &Hub| {
+        let (tx, rx) = mpsc::channel(64);
+        hub.send(Cmd::CollectorOpen {
+            protocol: VERSION,
+            unknown_keys: Vec::new(),
+            host: "navi".into(),
+            conn: 1,
+            terminals: Vec::new(),
+            features: HostFeatures::default(),
+            place: Place::default(),
+            addr: None,
+            tx,
+        })
+        .await
+        .unwrap();
+        rx
+    };
+    // a job that sleeps since its turn ended, and a session open in a terminal
+    let (job, desk) = (
+        "aaaa0000-0000-4000-8000-000000000000",
+        "bbbb0000-0000-4000-8000-000000000000",
+    );
+    let polled = |started: i64| {
+        let entry = |id: &str, kind: &str| AgentEntry {
+            session_id: id.into(),
+            cwd: Some("/w".into()),
+            kind: Some(kind.into()),
+            started_at: Some(started),
+            ..AgentEntry::default()
+        };
+        let asleep = AgentEntry {
+            id: Some("aaaa0000".into()),
+            state: Some("done".into()),
+            ..entry(job, "background")
+        };
+        let waiting = AgentEntry {
+            pid: Some(std::process::id()),
+            status: Some("waiting".into()),
+            ..entry(desk, "interactive")
+        };
+        Cmd::Input(
+            "navi".into(),
+            Input::Agents(vec![asleep, waiting], now_ms(), Vec::new()),
+        )
+    };
+    let now = now_ms();
+    let (started, prompted, handed_over) = (now - 30 * HOUR, now - 29 * HOUR, now - 28 * HOUR);
+    let times = async |hub: &Hub, id: &str| {
+        let s = hub.resolve(id).await.unwrap().unwrap();
+        (s.activity, s.activity_since, s.last_event_at)
+    };
+
+    let (hub, saved) = spawn();
+    let _rx = link(&hub).await;
+    for id in [job, desk] {
+        for (ts, event) in [
+            (started, "SessionStart"),
+            (prompted, "UserPromptSubmit"),
+            (handed_over, "Stop"),
+        ] {
+            let hook = Envelope {
+                ts,
+                pid: None,
+                ..envelope(
+                    Source::Hook,
+                    None,
+                    json!({"session_id": id, "cwd": "/w", "hook_event_name": event,
+                        "prompt": "go", "last_assistant_message": "done"}),
+                )
+            };
+            hub.send(Cmd::Input("navi".into(), Input::Envelope(hook)))
+                .await
+                .unwrap();
+        }
+    }
+    hub.send(polled(started)).await.unwrap();
+    hub.send(Cmd::Tick(now)).await.unwrap();
+    let before = (Activity::Parked, handed_over, handed_over);
+    assert_eq!(times(&hub, job).await, before);
+    assert_eq!(times(&hub, desk).await, before);
+    saved.exec(|_| ()).await.unwrap();
+    drop((hub, saved, _rx));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // twice: what the first restart writes must not mislead the second
+    for restart in 1..=2 {
+        let (hub, saved) = spawn();
+        let _rx = link(&hub).await;
+        hub.send(polled(started)).await.unwrap();
+        hub.send(Cmd::Tick(now_ms())).await.unwrap();
+        assert_eq!(times(&hub, job).await, before, "the job, restart {restart}");
+        assert_eq!(
+            times(&hub, desk).await,
+            before,
+            "the terminal's, restart {restart}"
+        );
+        saved.exec(|_| ()).await.unwrap();
+        // prompt, hand-over, parking: finding it again is no transition
+        let transitions: i64 = saved
+            .reader()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind = 'activity' AND session IN (?1, ?2)",
+                [job, desk],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(transitions, 6, "restart {restart}");
+        drop((hub, saved, _rx));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

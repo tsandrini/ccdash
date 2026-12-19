@@ -968,7 +968,17 @@ pub fn open_background(conn: &Connection, host: &str) -> Result<HashSet<String>>
     .map_err(Into::into)
 }
 
-pub fn restored(conn: &Connection, session: &str) -> Result<Restored> {
+/// What the store kept of `session`, for the copy of it `host` holds.
+///
+/// Its texts, title, tasks and marks are the session's wherever it ran.
+/// When it last did something and the waiting state it was left in are
+/// read from what `host` wrote of it: a session resumed on another
+/// machine goes on there, and this copy stays where it was.
+///
+/// # Errors
+///
+/// The database cannot be read.
+pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored> {
     let conn = conn.unchecked_transaction()?;
     let last_text = |kind: &str| -> Result<Option<Stamped>> {
         let row = conn
@@ -1044,9 +1054,60 @@ pub fn restored(conn: &Connection, session: &str) -> Result<Restored> {
         continues,
         continued_as: continued_as(&conn, session)?,
         ran_on,
+        last_event_at: last_own_event(&conn, host, session)?,
+        waiting: waiting_since(&conn, host, session)?,
     };
     conn.finish()?;
     Ok(restored)
+}
+
+/// The kinds of event the hub writes by itself or for the owner (a state
+/// it derived, an end it found, a mark or an answer from the panel): not
+/// the session's own doing, so never when it "last did something".
+const HUB_KINDS: &str = "'activity', 'end', 'resolved', 'answered', 'interrupted', 'continues'";
+
+/// When the session itself last did something on `host` that the store
+/// kept: its newest event written by one of its own hooks, none without
+/// one. Read from `event_facts`, which outlives the texts.
+fn last_own_event(conn: &Connection, host: &str, session: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT max(ts) FROM event_facts
+                WHERE session = ?1 AND host = ?2 AND kind NOT IN ({HUB_KINDS})"
+        ))?
+        .query_row([session, host], |r| r.get(0))?)
+}
+
+/// The waiting state the transitions stored for `host`'s copy end in, and
+/// its hand-over.
+///
+/// The state is the last transition's (`YourTurn` or `Parked`). The
+/// hand-over is the first of the transitions into a waiting state since
+/// the session last did anything else: a turn's end, whatever followed
+/// (the parking an hour on, what a hub that came back wrote on finding
+/// the session again, as hubs did until 2026-12-19).
+///
+/// # Returns
+///
+/// None when the last transition is to another state (it works, it
+/// ended), or when the store has none.
+fn waiting_since(conn: &Connection, host: &str, session: &str) -> Result<Option<(Activity, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT ts, json_extract(data, '$.to') FROM event_facts
+            WHERE session = ?1 AND host = ?2 AND kind = 'activity' ORDER BY ts DESC, event DESC",
+    )?;
+    let mut rows = stmt.query([session, host])?;
+    let mut found = None;
+    while let Some(row) = rows.next()? {
+        let (ts, to): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
+        let to = match to.as_deref() {
+            Some("your_turn") => Activity::YourTurn,
+            Some("parked") => Activity::Parked,
+            _ => break,
+        };
+        found = Some((found.map_or(to, |(last, _)| last), ts));
+    }
+    Ok(found)
 }
 
 /// What the store keeps of a session to name it beside another: its title
@@ -1200,14 +1261,14 @@ pub fn ended_session(
         }
     };
     let (id, host, cwd, name, title, kind, started_at) = found;
-    let (ended_at, last_event_at): (Option<i64>, Option<i64>) = conn.query_row(
+    let (ended_at, last_stored): (Option<i64>, Option<i64>) = conn.query_row(
         "SELECT (SELECT ended_at FROM sessions WHERE id = ?1),
                 (SELECT max(ts) FROM events WHERE session = ?1)",
         [&id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let saved = restored(conn, &id)?;
-    let last = last_event_at.unwrap_or(started_at).max(started_at);
+    let saved = restored(conn, &host, &id)?;
+    let last = last_stored.unwrap_or(started_at).max(started_at);
     let (workspace, project) = match workspaces.locate(&cwd) {
         Some((ws, project)) => (Some(ws), project),
         None => (None, None),
@@ -1237,7 +1298,7 @@ pub fn ended_session(
     session.model = saved.ran_on.model;
     session.effort = saved.ran_on.effort;
     session.started_at = started_at;
-    session.last_event_at = last;
+    session.last_event_at = saved.last_event_at.unwrap_or(last);
     Ok(Some(session))
 }
 

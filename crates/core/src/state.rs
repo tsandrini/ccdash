@@ -247,6 +247,13 @@ pub struct Restored {
     pub continued_as: Option<String>,
     /// What it last ran on: a hub restart keeps it until the next hook.
     pub ran_on: RanOn,
+    /// When the session itself last did something the store kept: the
+    /// last event a hook of its own wrote, none without one.
+    pub last_event_at: Option<i64>,
+    /// The waiting state the store left it in (`YourTurn` or `Parked`) and
+    /// its hand-over, the time that state counts from; none when it last
+    /// worked, ended or was never seen waiting.
+    pub waiting: Option<(Activity, i64)>,
 }
 
 #[derive(Debug, Default)]
@@ -389,13 +396,43 @@ impl State {
         }
     }
 
-    pub fn restore(&mut self, id: &str, saved: Restored) {
+    /// Gives a session this reducer just created what the store kept of
+    /// it, so a hub restart reads as none.
+    ///
+    /// A session a poll found takes its own last event from the store
+    /// instead of the poll's time; one no hook ever spoke for has none and
+    /// keeps the time it was found. One the step left idle or, by a poll's
+    /// word, waiting goes on in the waiting state the store has it in,
+    /// from its hand-over, and the step's own transitions of it are not
+    /// stored: nothing changed. What a hook said in this step stands.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The session, one of the step's `fx.created`.
+    /// * `saved` - What the store kept of it.
+    /// * `fx` - The step's effects, before they are stored.
+    pub fn restore(&mut self, id: &str, saved: Restored, fx: &mut Effects) {
         if let Some(s) = self.sessions.get_mut(id) {
+            // NOTE: before `hooked` is restored: a hook or its status line made it just now
+            let spoke = s.hooked;
             s.prompt = s.prompt.take().or(saved.prompt);
             s.reply = s.reply.take().or(saved.reply);
             s.title = s.title.take().or(saved.title);
             if let Some(t) = saved.started_at {
                 s.started_at = s.started_at.min(t);
+            }
+            if !spoke && let Some(at) = saved.last_event_at {
+                s.last_event_at = at;
+            }
+            let found_waiting = matches!(s.activity, Activity::YourTurn | Activity::Parked);
+            if let Some((activity, since)) = saved.waiting
+                && (s.activity == Activity::Idle || (found_waiting && !spoke))
+            {
+                s.activity = activity;
+                s.activity_since = since;
+                fx.store.retain(|msg| {
+                    !matches!(msg, StoreMsg::Event { session, kind: "activity", .. } if session == id)
+                });
             }
             s.hooked |= saved.hooked;
             s.turn = s.turn.take().or(saved.turn);
