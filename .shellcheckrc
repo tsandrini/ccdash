@@ -1,0 +1,2 @@
+# scripts/rig.sh and scripts/live.sh source scripts/slot.sh: followed also when it is not among the files checked
+external-sources=true

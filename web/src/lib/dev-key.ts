@@ -1,4 +1,4 @@
-// The key `just panel-live` gives the panel's dev server: which requests
+// The key `just live` gives a dev server of the panel: which requests
 // its proxy signs with it, and the ones it answers itself because they
 // would end that key. The key itself is in `vite.config.ts` only and never
 // reaches the browser; the panel learns no more than that a signed

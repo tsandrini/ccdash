@@ -1,4 +1,4 @@
-// Which requests the dev server signs with its key (`just panel-live`):
+// Which requests the dev server signs with its key (`just live`):
 // this machine's own, made to the dev server itself, and no other; and
 // that the requests that would end that key (Sign out, a Revoke of its
 // own row) are never among them.

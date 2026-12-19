@@ -87,43 +87,13 @@ _all-files-known:
     exit 1
   fi
 
-# The panel's dev server against a hub, signed in on this machine with a key that stays in the server's process: [HUB [KEY]], else CCDASH_HUB and CCDASH_KEY, else this checkout's rig with its token; more after `--` goes to Vite
+# The live stack of this checkout, detached dev servers of its panel with hot reload, `demo` on its rig and `real` on a hub in use (CCDASH_HUB, CCDASH_KEY): up [demo] [real] [-- VITE ARGS], down [demo] [real], restart [demo] [real], status, where, open [--print]
+[no-exit-message]
 [positional-arguments]
-panel-live *args: _node-modules
-  #!/usr/bin/env bash
-  set -euo pipefail
-  # NOTE: the key goes on in the environment only: never echoed, never an argument of what is started here
-  named=()
-  while [ $# -gt 0 ] && [ "$1" != "--" ]; do
-    named+=("$1")
-    shift
-  done
-  [ $# -eq 0 ] || shift
-  if [ ${#named[@]} -gt 2 ]; then
-    echo "panel-live: [HUB [KEY]] [-- VITE ARGUMENTS]" >&2
-    exit 2
-  fi
-  [ ${#named[@]} -lt 1 ] || export CCDASH_HUB=${named[0]}
-  [ ${#named[@]} -lt 2 ] || export CCDASH_KEY=${named[1]}
-  if [ -z "${CCDASH_HUB:-}" ]; then
-    # NOTE: no hub named: this checkout's rig, signed in with its own (well-known) token unless a key is given
-    rig=$(scripts/rig.sh where) || {
-      echo "panel-live: no hub named, so this checkout's rig is meant, and that is not up: \`just rig up\` first, or name a hub" >&2
-      exit 1
-    }
-    export CCDASH_HUB=${rig%%$'\n'*}
-    [ -n "${CCDASH_KEY:-}" ] || export CCDASH_KEY=${rig##*$'\n'}
-    echo "panel-live: this checkout's rig"
-  fi
-  if [ -n "${CCDASH_KEY:-}" ]; then
-    echo "panel-live: $CCDASH_HUB, this machine's requests signed with the key"
-  else
-    echo "panel-live: $CCDASH_HUB, no key: sign in with a token of this browser's own"
-  fi
-  cd web
-  exec npm run dev -- "$@"
+live *args: _node-modules
+  @scripts/live.sh "$@"
 
-# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES] [--do STEP]… [--scene FILE[/SCENE]]…, scenes
+# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down (with the `demo` dev server on it), restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES] [--do STEP]… [--scene FILE[/SCENE]]…, scenes
 [positional-arguments]
 rig *args: _node-modules
   @scripts/rig.sh "$@"

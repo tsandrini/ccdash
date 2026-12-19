@@ -35,6 +35,7 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { areas } from '#lib/nav.js';
+	import { keepMarked } from '#lib/live-mark.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -104,6 +105,8 @@
 	});
 
 	onMount(() => {
+		// NOTE: every page sets its own title; the dev servers of `just live` are marked here, once
+		if (dev && __CCDASH_LIVE__) keepMarked(__CCDASH_LIVE__);
 		prefs.applyTheme();
 		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => prefs.applyTheme());
 		takeHash();

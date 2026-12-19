@@ -1,6 +1,11 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
 declare global {
+	/** What the tab's title starts with in a dev server of `just live`
+	 * (`vite.config.ts`: a mark, the checkout, the data); empty in every
+	 * other server and in the build. */
+	const __CCDASH_LIVE__: string;
+
 	namespace App {
 		// interface Error {}
 		// interface Locals {}

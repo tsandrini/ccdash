@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import { connect } from 'node:net';
 import { defineConfig, type Connect, type Plugin, type ProxyOptions } from 'vite';
@@ -13,8 +14,8 @@ import {
 	verdict
 } from './src/lib/dev-key.ts';
 
-/** The slot of this checkout's rig (`just rig`, `target/rig/slot`); 0
- * for a checkout that never had one. */
+/** The slot of this checkout's rig and dev servers (`just rig`, `just
+ * live`: `target/rig/slot`); 0 for a checkout that never had one. */
 function rigSlot(): number {
 	try {
 		const dir = process.env.CCDASH_RIG_DIR || new URL('../target/rig', import.meta.url).pathname;
@@ -25,11 +26,22 @@ function rigSlot(): number {
 	}
 }
 
-/** The ports of this checkout's dev server and of `vite preview`: ccdash's
+/** Which dev server of the checkout's live stack this is (`just live`,
+ * `scripts/live.sh`): `demo` on its rig, `real` on a hub in use. None for
+ * a plain `npm run dev`. */
+const live = (['demo', 'real'] as const).find((name) => name === process.env.CCDASH_LIVE);
+
+/** What a tab of that dev server starts its title with
+ * (`src/lib/live-mark.ts`): a mark, the checkout's directory, the data.
+ * Empty for every other server and for the build. */
+const LIVE_MARK = live ? `◆ ${basename(new URL('..', import.meta.url).pathname)} ${live}` : '';
+
+/** The ports of this checkout's dev servers and of `vite preview`: ccdash's
  * own instead of Vite's 5173 and 4173, which other projects take, and one
- * per checkout by its rig's slot. NOTE: a stopgap until ports are given
- * out per worktree; the one place they are decided. */
-const DEV_PORT = 5180 + rigSlot();
+ * per checkout by its slot; `real` has a range of its own, so both run at
+ * once. NOTE: the one place they are decided; `scripts/slot.sh` repeats
+ * the two ranges only to tell a slot that is taken. */
+const DEV_PORT = (live === 'real' ? 5230 : 5180) + rigSlot();
 const PREVIEW_PORT = 4180 + rigSlot();
 
 /** Whether something on this machine answers on `port` at `host`. */
@@ -45,30 +57,41 @@ const answers = (host: string, port: number) =>
 		socket.once('error', () => done(false));
 	});
 
+/** The ports this process listens on, kept beyond one reading of this
+ * file: when it changes, Vite builds the new server beside the running
+ * one, which is no other program on its port. */
+const OWN_PORTS = Symbol.for('ccdash.own-ports');
+const ownPorts = ((globalThis as { [OWN_PORTS]?: Set<number> })[OWN_PORTS] ??= new Set<number>());
+
 /** Refuses to start on a port something else has. NOTE: `strictPort`
  * sees only the address Vite binds itself: beside a server on the other
  * address family `localhost` would be two servers. */
 const ownPort = (): Plugin => {
-	const refuseTaken = async (port: number) => {
+	type Listens = { once(event: 'listening', then: () => void): unknown } | null;
+	const refuseTaken = async (port: number, http: Listens) => {
+		if (ownPorts.has(port)) return;
 		for (const host of ['127.0.0.1', '::1'])
 			if (await answers(host, port))
 				throw new Error(
 					`ccdash: port ${port} is taken (something answers on ${host}): stop it, or pass another port after \`--\` (--port)`
 				);
+		http?.once('listening', () => ownPorts.add(port));
 	};
 	return {
 		name: 'ccdash-own-port',
-		configureServer: (server) => refuseTaken(server.config.server.port ?? DEV_PORT),
-		configurePreviewServer: (server) => refuseTaken(server.config.preview.port ?? PREVIEW_PORT)
+		configureServer: (server) =>
+			refuseTaken(server.config.server.port ?? DEV_PORT, server.httpServer),
+		configurePreviewServer: (server) =>
+			refuseTaken(server.config.preview.port ?? PREVIEW_PORT, server.httpServer)
 	};
 };
 
 /** The hub `npm run dev` proxies to: a dev hub on this machine, or the
  * real one by its public URL (`CCDASH_HUB=https://ccdash.example.org`);
- * `just panel-live` without one names this checkout's rig. */
+ * `just live` names this checkout's rig for `demo`. */
 const hub = process.env.CCDASH_HUB || 'http://127.0.0.1:7837';
 
-/** A key of that hub (`just panel-live`): this machine's requests to the
+/** A key of that hub (`just live`): this machine's requests to the
  * API are signed with it, so the panel is signed in with nothing in the
  * browser. NOTE: it stays in this process: never logged, never in an
  * address, never sent to a client. */
@@ -244,10 +267,15 @@ export default defineConfig({
 	],
 	// NOTE: xterm.js breaks when its modules are minified again for an older target
 	build: { target: 'es2022' },
+	define: { __CCDASH_LIVE__: JSON.stringify(LIVE_MARK) },
+	// NOTE: two dev servers of one web/ would rewrite each other's optimized dependencies; .svelte-kit they share, written only where it differs and the same from both
+	...(live ? { cacheDir: `node_modules/.vite-${live}` } : {}),
 	preview: { port: PREVIEW_PORT, strictPort: true },
 	server: {
 		port: DEV_PORT,
 		strictPort: true,
+		// NOTE: `just rig up` builds the panel beside a running dev server, whose pages would reload with build/index.html
+		watch: { ignored: [`${new URL('./build', import.meta.url).pathname}/**`] },
 		// The API with the live stream, notification buttons, the view links
 		// of reports and attachments (`/reports/<ws>/…` is a page), and the
 		// shells' sockets

@@ -3,8 +3,8 @@
 # for trying a change end to end (docs/development.md §5).
 #
 #   rig.sh up [--from BACKUP.db] [--push]   start it (the demo's made-up data, or a copy of a backup; --push: Web Push on)
-#   rig.sh down | restart | status
-#   rig.sh where                       the running rig's address and token, a line each (`just panel-live`)
+#   rig.sh down | restart | status     down also stops the `demo` dev server on it (`just live`), restart leaves it
+#   rig.sh where                       the running rig's address and token, a line each (`just live`)
 #   rig.sh emit [SCENARIO [SESSION]]   play recorded hook payloads into it
 #   rig.sh shot [ROUTE…] [--only VIEWPORTS] [--full] [--as PRESET|CODES] [--out DIR]   screenshots at the standard viewports
 #   rig.sh shot ROUTE --do STEP [--do STEP]…   with steps before the picture: 'click data-testid=key-new'
@@ -14,6 +14,7 @@
 # Environment:
 #   CCDASH_RIG_SLOT        the number of a rig about to start: its port is 7850 + slot.
 #                          Unset: the one this checkout had last, else the lowest free one.
+#                          The checkout's dev servers (scripts/live.sh) share it: scripts/slot.sh.
 #   CCDASH_RIG_DIR         where it keeps its files (default: target/rig).
 #   CCDASH_RIG_WORKSPACES  with --from: the hub's workspace directories, `:` between them.
 #
@@ -21,92 +22,13 @@
 
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-dir=${CCDASH_RIG_DIR:-$root/target/rig}
-bin=$root/target/debug/ccdash
+me=rig
+# shellcheck source-path=SCRIPTDIR source=slot.sh
+. "$(dirname "${BASH_SOURCE[0]}")/slot.sh"
 scenarios=$root/scripts/rig-scenarios
-base_port=7850
-max_slot=49
 host=rig
 
-die() {
-	printf 'rig: %s\n' "$*" >&2
-	exit 1
-}
-
-# --- the slot: what keeps the rigs of several checkouts apart ---
-
-run_dir() {
-	printf '%s/ccdash-rig-%s' "${XDG_RUNTIME_DIR:-/tmp}" "$1"
-}
-
-port_open() {
-	(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
-}
-
-# Whether slot $1 is this checkout's to take: its own, or one nothing
-# listens on (what a rig that was killed left behind does not count).
-slot_free() {
-	[ "$(cat "$(run_dir "$1")/owner" 2>/dev/null)" = "$dir" ] || ! port_open $((base_port + $1))
-}
-
-# Refuses a CCDASH_RIG_SLOT that is no slot or that another rig holds; $1
-# is the slot this checkout's own running rig is on, if one runs.
-asked_slot() {
-	[ -n "${CCDASH_RIG_SLOT:-}" ] || return 0
-	[[ $CCDASH_RIG_SLOT =~ ^[0-9]+$ ]] && [ "$CCDASH_RIG_SLOT" -le "$max_slot" ] ||
-		die "CCDASH_RIG_SLOT is a number from 0 to $max_slot, not '$CCDASH_RIG_SLOT'"
-	[ "$CCDASH_RIG_SLOT" = "${1:-}" ] || slot_free "$CCDASH_RIG_SLOT" ||
-		die "slot $CCDASH_RIG_SLOT is taken: something listens on port $((base_port + CCDASH_RIG_SLOT)), another checkout's rig most likely"
-}
-
-# Sets slot, port, run and url: the slot the checkout's rig has. With
-# `take`, for a rig about to start: CCDASH_RIG_SLOT, else the slot it had
-# last while that is free, else the lowest free one.
-slot_of() {
-	local take=${1:-} n
-	slot=$(cat "$dir/slot" 2>/dev/null || true)
-	if [ -n "$take" ] && ! alive hub; then
-		if [ -n "${CCDASH_RIG_SLOT:-}" ]; then
-			asked_slot
-			slot=$CCDASH_RIG_SLOT
-		elif [ -z "$slot" ] || ! slot_free "$slot"; then
-			slot=
-			for n in $(seq 0 "$max_slot"); do
-				if slot_free "$n"; then
-					slot=$n
-					break
-				fi
-			done
-			[ -n "$slot" ] || die "no free slot from 0 to $max_slot"
-		fi
-	fi
-	[ -n "$slot" ] || die "no rig here yet: just rig up"
-	port=$((base_port + slot))
-	run=$(run_dir "$slot")
-	url="http://127.0.0.1:$port"
-}
-
 # --- the two processes ---
-
-pid_of() {
-	[ -f "$dir/$1.pid" ] && cat "$dir/$1.pid"
-}
-
-# The program the rig's hub or collector ($1) runs, as the kernel names it.
-exe_of() {
-	local pid
-	pid=$(pid_of "$1") && readlink "/proc/$pid/exe" 2>/dev/null
-}
-
-# Whether the rig's hub or collector ($1) runs: its pid is alive and is
-# still a ccdash of this checkout.
-alive() {
-	local exe
-	exe=$(exe_of "$1") || return 1
-	# NOTE: a `cargo build` replaces the file; the kernel then calls the running one deleted
-	[ "${exe% (deleted)}" = "$bin" ]
-}
 
 # Whether the hub or collector ($1) runs a binary that was built anew since.
 outdated() {
@@ -123,23 +45,6 @@ stop() {
 		sleep 0.1
 	done
 	kill -KILL "$pid" 2>/dev/null || true
-}
-
-# Waits up to $1 seconds for the command after it to succeed.
-within() {
-	local n tenths=$(($1 * 10))
-	shift
-	for n in $(seq "$tenths"); do
-		"$@" && return 0
-		sleep 0.1
-	done
-	return 1
-}
-
-# The last lines of a log, for a start that failed.
-tail_of() {
-	printf -- '--- %s ---\n' "$1" >&2
-	tail -n 15 "$1" >&2 || true
 }
 
 # ccdash as a hook or a client of the rig's collector. Nothing of the
@@ -319,13 +224,18 @@ up() {
 	echo $! >"$dir/collector.pid"
 	within 15 grep -q "collector $host connected" "$dir/hub.log" || {
 		tail_of "$dir/collector.log"
-		down
+		halt
 		die "the collector did not link to the hub"
 	}
+	# NOTE: a dev server signs with the token it was started with
+	if serving demo && [ "$(cat "$dir/live-demo.token" 2>/dev/null)" != "$(cat "$dir/token")" ]; then
+		echo "rig: the dev server on it (demo) still signs with the token of the rig before: just live restart demo"
+	fi
 	status
 }
 
-down() {
+# Stops the hub, the collector and the played sessions.
+halt() {
 	slot_of
 	stop collector
 	stop hub
@@ -334,6 +244,12 @@ down() {
 	if [ "$(cat "$run/owner" 2>/dev/null)" = "$dir" ]; then
 		rm -rf "$run"
 	fi
+}
+
+# NOTE: with the `demo` dev server on it: after `rig down` nothing of the rig runs
+down() {
+	halt
+	! live_stop demo || echo "rig: stopped the dev server on it (just live: demo)"
 	echo "rig: down (its files stay in $dir)"
 }
 
@@ -352,7 +268,7 @@ status() {
 }
 
 # The running rig's address and its token, a line each, for what signs in
-# to it by itself (`just panel-live`). The token is the demo's or `rig`:
+# to it by itself (`just live`). The token is the demo's or `rig`:
 # well known, no secret.
 where() {
 	[ -f "$dir/slot" ] || die "no rig here yet: just rig up"
@@ -514,7 +430,8 @@ restart)
 	(up_args "$@")
 	asked_slot "$(alive hub && cat "$dir/slot")"
 	build
-	[ ! -f "$dir/slot" ] || down
+	# NOTE: the `demo` dev server stays: the new rig has the same address
+	[ ! -f "$dir/slot" ] || halt
 	up "$@"
 	;;
 status) status ;;

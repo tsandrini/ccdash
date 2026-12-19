@@ -111,7 +111,7 @@ class Live {
 		document.addEventListener('visibilitychange', () => {
 			if (document.visibilityState === 'visible') this.reconnectIfStale();
 		});
-		// NOTE: the dev server may hold a key and sign this machine's requests (`just panel-live`)
+		// NOTE: the dev server may hold a key and sign this machine's requests (`just live`)
 		if (!token() && !dev) {
 			this.needToken = true;
 			this.setConn('offline', 'token needed');

@@ -23,7 +23,7 @@ class Access {
 	/** The first question is on its way: the pages wait for its answer. */
 	pending = $state(false);
 	/** The dev server signs this machine's requests with a key of its own
-	 * (`just panel-live`): `me` is that key, which is not this browser's
+	 * (`just live`): `me` is that key, which is not this browser's
 	 * to end, whatever token the browser holds. */
 	devKey = $state(false);
 	#codes = $derived(new Set<Permission>(this.me?.codes));

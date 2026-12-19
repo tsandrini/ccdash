@@ -59,8 +59,8 @@ Node and npm are in the devshell.
 ```sh
 cd web && npm ci
 npm run dev                   # Vite on :5180; /api and /act go to CCDASH_HUB (127.0.0.1:7837)
-just panel-live               # the same on this checkout's rig, signed in with its token
-just panel-live <hub>         # or against a hub in use, signed in with a key: "On real data" below
+just live up                  # the same detached, on this checkout's rig: "The live stack" below
+just live up real             # and on a hub in use, signed in with a key (CCDASH_HUB, CCDASH_KEY)
 just web                      # svelte-check, prettier, eslint, npm test (Node's own runner, for helpers
                               # that import nothing: web/tests, and *.test.ts beside the code in src/lib)
 npm run build                 # → web/build, what a hub started in the checkout serves
@@ -80,13 +80,13 @@ npm run build                 # → web/build, what a hub started in the checkou
   `prefetch-npm-deps web/package-lock.json` prints into
   `flake-parts/pkgs/ccdash-web.nix`.
 - The dev server has a port of ccdash's own, not Vite's 5173 that every
-  other project takes: 5180 plus the slot of the checkout's
-  [rig](#5-the-rig) (5180 for a checkout that never had one), so each
-  worktree's dev server has its own. It does not move on to the next port
+  other project takes: 5180 plus the checkout's [slot](#5-the-rig) (5180
+  for a checkout that never had one), so each worktree's dev server has
+  its own; the one `just live` starts on a hub in use is on 5230 plus
+  the slot, so both run at once. It does not move on to the next port
   when that one is taken: it says so and stops. `vite preview` is on 4180
-  plus the slot in the same way. Both are decided in `web/vite.config.ts`
-  (a stopgap until a worktree's whole stack gets its ports in one place);
-  `-- --port N` after `just panel-live` overrides it.
+  plus the slot in the same way. All are decided in `web/vite.config.ts`;
+  `-- --port N` after `just live up <name>` overrides it.
 - The service worker only registers in the built app, so push and the
   offline shell are checked against `web/build` served by a hub.
 
@@ -219,40 +219,85 @@ What is decided once and then the same everywhere:
   places it. What is put at a prompt for the user goes through its
   `place`, never as typed bytes, and never with a line break at its end.
 
-### On real data
+### The live stack
 
-The dev server works against a hub that is in use, so a change shows on
-real sessions a second after it is saved, with nothing deployed:
+`just live` runs the panel's dev server detached, so a change to `web/`
+shows in the browser a second after it is saved, with nothing deployed,
+while the shell that started it does something else or is gone. A
+checkout has up to two, side by side, and every checkout and worktree
+its own:
+
+| Name   | Address                          | Data                                                                                 |
+| ------ | -------------------------------- | ------------------------------------------------------------------------------------ |
+| `demo` | `http://localhost:<5180 + slot>` | this checkout's [rig](#5-the-rig): made up, writable, `just rig emit` plays sessions |
+| `real` | `http://localhost:<5230 + slot>` | a hub in use: `CCDASH_HUB`, signed in with `CCDASH_KEY`                              |
 
 ```sh
-just panel-live https://ccdash.example.org    # the hub's public URL (or CCDASH_HUB), the key from CCDASH_KEY
-just panel-live                               # no hub named: this checkout's rig, with its token
-just panel-live <hub> -- --port 5199          # what follows `--` goes to Vite
+just live up                     # demo; the rig comes up first when it is not
+just live up demo real           # both (real: CCDASH_HUB and CCDASH_KEY, below)
+just live status                 # per server its address, pid, log and what it is on
+just live where                  # for a script: a line per running server, <name><TAB><address>
+just live open                   # the running servers as tabs of one new browser window (--print: the addresses)
+just live restart [demo] [real]  # none named: the ones that run
+just live down [demo] [real]     # none named: both, and the rig
+just live up real -- --host      # what follows `--` goes to Vite
 ```
 
-Open the address it prints (<http://localhost:5180>, plus the rig's slot).
-Everything goes through Vite's proxy: the API, the live stream, the view
-links of reports and attachments.
+- **`up`** is back once each server it started answers on its address,
+  with a line per server: its name, its address and what it is on. One
+  that runs already is left as it is, and it says so. One that does not
+  come up within 30 s is stopped, with the end of its log, and the
+  command fails; what came up before it stays. The servers are detached
+  like the rig's processes: a pid, a log (`target/rig/live-<name>.log`)
+  and the Vite arguments of each are in the rig's directory, and
+  `restart` goes on with those arguments unless others follow a `--`.
+- **`demo`** needs the rig and brings it up as `just rig up` does. It is
+  signed in with the rig's own token. `just rig restart` leaves it
+  running, on the new rig's fresh data; `just rig down` stops it with the
+  rig, so that nothing of the rig is left.
+- **`real`** needs no rig and builds no Rust: `CCDASH_HUB` and
+  `CCDASH_KEY` in the environment are all it takes, and with either
+  missing it says which and starts nothing. The rig itself can be that
+  hub: with its address and a read-only key made on it, `real` shows the
+  panel as such a key sees it.
+- **A tab says which server it is**: in a dev server of `just live` every
+  title starts with a mark, the checkout's directory and the data
+  (`◆ ccdash real · Sessions · ccdash`), so two worktrees' tabs and the
+  deployed panel's are told apart. Only there: `web/src/lib/live-mark.ts`,
+  and nothing of it in the build.
+- **`open`** starts `$BROWSER` when that names a command, else the
+  desktop's default browser (`xdg-settings`, else `xdg-mime`, its entry's
+  `Exec`). Firefox and Chromium and what is built on them get one new
+  window with a tab per server; any other browser gets each address
+  through `xdg-open`. Without a display (`DISPLAY`, `WAYLAND_DISPLAY`) it
+  prints the addresses and says so.
+- **Two servers from one `web/`** have a dependency cache each
+  (`node_modules/.vite-<name>`). They share `.svelte-kit`, which
+  SvelteKit writes only where it differs, and both write the same. A
+  change to `vite.config.ts` restarts a server in its place.
 
-- **With no hub named** (no argument, no `CCDASH_HUB`) it is this
-  checkout's rig: its address and its token come from the rig's own files
-  (`just rig where`), so `just rig up` and `just panel-live` are the whole
-  loop for a change to the panel. With no rig up it says so and stops. A
-  `CCDASH_KEY` given beside it is used in the place of the rig's token:
-  a read-only key made on the rig shows the panel as such a key sees it.
+### On real data
+
+`real` works against a hub that is in use, so a change shows on real
+sessions, with nothing deployed:
+
+```sh
+export CCDASH_HUB=https://ccdash.example.org        # the hub's public URL
+export CCDASH_KEY=$(cat ~/.config/ccdash/dev-key)   # a key of that hub
+just live up real
+just live up real -- --port 5299                    # what follows `--` goes to Vite
+```
+
+Open the address it prints (<http://localhost:5230>, plus the slot), or
+`just live open`. Everything goes through Vite's proxy: the API, the live
+stream, the view links of reports and attachments.
 
 - **With a key** the panel comes up signed in, with no dialog. Make one
   in the real panel (Settings › Devices › New key; read-only, its
-  default, is enough to look at a change), keep it in a file only you
-  read, and give it as
-  `CCDASH_KEY`:
-
-  ```sh
-  CCDASH_KEY=$(cat ~/.config/ccdash/dev-key) just panel-live https://ccdash.example.org
-  ```
-
-  It can be the second argument too (`just panel-live <hub> <key>`), where
-  the shell's history and the process list then have it.
+  default, is enough to look at a change) and keep it in a file only you
+  read. It is taken from the environment and nowhere else: never an
+  argument, which the shell's history and the process list would have,
+  and it is in no file, log or line that `just live` writes.
 
 - **The key stays in the dev server's process.** The proxy puts it on a
   request to `/api`, in the place of whatever token the browser sent,
@@ -270,18 +315,19 @@ links of reports and attachments.
   panel, Settings › Devices, where the row's Revoke is off for the same
   reason. Until the hub has said which row the key's is, it revokes none
   (502).
-- **From another device** (`just panel-live <hub> -- --host` listens on
+- **From another device** (`just live up real -- --host` listens on
   every address; reach it by the machine's IP address, the dev server's
   port open in its firewall) nothing is added: that browser signs in with
   a token of its own, as below.
-- **Without a key** it is `CCDASH_HUB=… npm run dev`: the dev origin
-  keeps a token of its own. Mint a link under Settings › Devices in the
-  real panel and paste it into the sign-in dialog (or open
+- **Without a key** it is `CCDASH_HUB=… npm run dev`, in the foreground:
+  the dev origin keeps a token of its own. Mint a link under Settings ›
+  Devices in the real panel and paste it into the sign-in dialog (or open
   `http://localhost:5180/#token=…`).
 - The dev server says at its start whom the key signs in as, that the hub
   refused it, that the hub is from before there were keys (older than
-  this panel), or that no hub answers. With a refused key the panel says
-  so where the sign-in dialog would be; with no hub it keeps reconnecting.
+  this panel), or that no hub answers; `just live up` and `status` repeat
+  that line. With a refused key the panel says so where the sign-in
+  dialog would be; with no hub it keeps reconnecting.
 - The buttons are real as far as the key goes: with an owner's, Stop
   stops a session and Remove removes a worktree; with a read-only one
   they are switched off, each with the permission it lacks as its
@@ -918,7 +964,7 @@ just rig emit start              # play one: a session starts and works
 just rig shot /sessions          # screenshots at the standard viewports → target/rig/shots
 just rig shot --scene devices    # the same of what opens on a click: an area's kept scenes
 just rig restart                 # after a change to the Rust code
-just rig down
+just rig down                    # with the dev server on it (`just live`), if one runs
 ```
 
 `just rig up` runs `just build`, builds the panel when `web/src` is
@@ -933,12 +979,15 @@ binary. `just rig restart` takes the new binary and starts from fresh
 data; it builds first, so a compile error leaves the running rig as it
 is.
 
-- **Slots.** A rig has a number: its port is 7850 plus the slot, its
-  sockets are in `$XDG_RUNTIME_DIR/ccdash-rig-<slot>`, its files (database,
-  logs, pids) in `target/rig` of the checkout. `up` takes the lowest slot
-  nothing listens on and keeps it for the checkout; `CCDASH_RIG_SLOT=3 just
-rig up` names one, and fails when it is taken. `CCDASH_RIG_DIR` moves the
-  files.
+- **Slots.** A checkout has a number, shared by its rig and its
+  [dev servers](#the-live-stack): the rig's port is 7850 plus the slot,
+  the dev servers' 5180 and 5230 plus it. The rig's sockets are in
+  `$XDG_RUNTIME_DIR/ccdash-rig-<slot>`, its files (database, logs, pids,
+  the dev servers' too) in `target/rig` of the checkout. `just rig up`
+  and `just live up` take the lowest slot with nothing listening on any
+  of its three ports and keep it for the checkout, which changes slot
+  only while nothing of it runs; `CCDASH_RIG_SLOT=3 just rig up` names
+  one, and fails when it is taken. `CCDASH_RIG_DIR` moves the files.
 - **Data.** By default the hub is `ccdash demo --collector rig`:
   [the demo's](#4-the-demo) made-up week, written anew at every start,
   and the token `demo`. `just rig up --from backup.db` starts a plain hub
@@ -1009,7 +1058,12 @@ up --push`, `restart --push`): the hub then makes a key pair of its
   [steps and scenes](#what-opens-on-a-click-steps-and-scenes), below.
 - **`just rig scenes`** lists the kept scenes.
 - **`just rig where`** prints the running rig's address and token, a
-  line each: what `just panel-live` reads.
+  line each, for what signs in to it by itself.
+- **`just rig down`** also stops the `demo` dev server of
+  [`just live`](#the-live-stack), which is on the rig; `just rig restart`
+  leaves it, since the new rig has the same address. After a restart
+  onto other data (`--from`), whose token is another, it says to restart
+  that server too.
 
 A rig on a backup shows real sessions and notes on loopback with a
 well-known token: keep it on this machine, and `just rig down` when done.

@@ -14,12 +14,12 @@ let devKeySigned = false;
 let devKeyRefused = false;
 
 /** Whether the dev server signed the last request with its key
- * (`just panel-live`): the hub then answers for that key, whatever token
+ * (`just live`): the hub then answers for that key, whatever token
  * this browser holds. */
 export const signedByDevKey = () => devKeySigned;
 
 /** Whether the hub refused the key the dev server signs this machine's
- * requests with (`just panel-live`): no token typed here would change it. */
+ * requests with (`just live`): no token typed here would change it. */
 export const refusedDevKey = () => devKeyRefused;
 
 export const token = () => (browser ? (localStorage.getItem(TOKEN_KEY) ?? '') : '');

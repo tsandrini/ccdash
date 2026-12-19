@@ -37,8 +37,9 @@
 					This dev server signs this machine's requests with its key (<code class="font-mono"
 						>CCDASH_KEY</code
 					>), and the hub did not accept it: it is revoked, has expired, or is another hub's. Make
-					one under Settings › Devices on the hub and start
-					<code class="font-mono">just panel-live</code> again with it.
+					one under Settings › Devices on the hub and start the server again with it (<code
+						class="font-mono">just live restart real</code
+					>).
 				</Dialog.Description>
 			</Dialog.Header>
 			<Dialog.Footer>

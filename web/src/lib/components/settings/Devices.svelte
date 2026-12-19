@@ -152,8 +152,8 @@
 				It is on the hub's configured token, shared with whoever has it, which cannot be revoked by
 				itself.
 			{:else if access.me && access.devKey}
-				The dev server signs this machine's requests with this key (<code>just panel-live</code>):
-				it is not this browser's to sign out with.
+				The dev server signs this machine's requests with this key (<code>just live</code>): it is
+				not this browser's to sign out with.
 			{:else if access.me?.kind === 'key'}
 				Signing out ends this key, wherever it is used: a new one is made in these settings by
 				someone who may.
@@ -280,7 +280,7 @@
 <SettingsGroup id="devices-key" title="Make a key">
 	{#snippet description()}
 		A key is for a program rather than a device: the panel's dev server (<code class="font-mono"
-			>just panel-live</code
+			>just live</code
 		>), a script. It works at once, is shown one time, and the hub keeps only its hash.
 	{/snippet}
 	<SettingRow
