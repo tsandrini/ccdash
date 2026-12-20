@@ -427,6 +427,7 @@ pub(crate) fn routes() -> Routes {
         .get("/notes/{workspace}/{slug}", P::NotesRead, note)
         .put("/notes/{workspace}/{slug}", P::NotesWrite, put_note)
         .post("/notes/{workspace}/{slug}/op", P::NotesWrite, note_op)
+        .get("/reports", P::NotesRead, reports_list)
         // NOTE: a POST that changes nothing: it hands out the link a report is read by
         .post(
             "/reports/{workspace}/{slug}/view",

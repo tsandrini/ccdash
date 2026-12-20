@@ -239,7 +239,7 @@
 					{#if tab === 'docs'}<DocsTab {ws} {docs} showProject={project === null} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="reports">
-					{#if tab === 'reports'}<ReportsTab {reports} showProject={project === null} />{/if}
+					{#if tab === 'reports'}<ReportsTab {ws} {project} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="memories">
 					{#if tab === 'memories'}<MemoriesTab

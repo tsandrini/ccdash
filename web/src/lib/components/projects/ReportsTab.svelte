@@ -1,38 +1,44 @@
 <script lang="ts">
-	// Reports of a project: hot first (published or recalled lately), then
-	// the rest, newest first; each opens in the viewer.
-	import type { Doc } from '#lib/api/types.js';
-	import ReportRow from '#lib/components/reports/ReportRow.svelte';
+	// The reports of a workspace, or of one project of it, in the Reports
+	// table: searched, filtered, sorted and paged as in the Reports area,
+	// with the view kept while the page is open.
+	import ReportsTable from '#lib/components/reports/ReportsTable.svelte';
+	import { Reports } from '#lib/reports.svelte.js';
 
-	let { reports, showProject }: { reports: Doc[]; showProject: boolean } = $props();
+	let { ws, project }: { ws: string; project: string | null } = $props();
 
-	const hot = $derived(reports.filter((d) => d.hot));
-	const rest = $derived(reports.filter((d) => !d.hot));
+	let search = $state('');
+	let sort = $state('-made');
+	let page = $state(1);
+	let size = $state(25);
+	let projects = $state<string[]>([]);
+	let periods = $state<string[]>([]);
+	let archived = $state(false);
+	let hidden = $state<string[]>(['size', 'host', 'version']);
+
+	const reports = new Reports(() => ({ workspace: ws, project: project ?? undefined }));
 </script>
 
-{#snippet list(title: string, items: Doc[])}
-	{#if items.length}
-		<section>
-			<h3 class="mb-1 text-sm font-semibold">
-				{title} <span class="font-normal text-muted-foreground">{items.length}</span>
-			</h3>
-			<ul class="divide-y rounded-lg border bg-card">
-				{#each items as d (d.slug)}
-					<li><ReportRow card={d} project={showProject} /></li>
-				{/each}
-			</ul>
-		</section>
+<section class="flex min-w-0 flex-col gap-3" data-testid="reports-place">
+	{#if reports.error}
+		<p class="rounded-md border border-critical/50 p-2 text-sm text-critical" role="alert">
+			{reports.error}
+		</p>
 	{/if}
-{/snippet}
-
-{#if !reports.length}
-	<p class="text-sm text-muted-foreground">
-		No reports yet. A session publishes one with the <code>ccdash:report</code> skill (<code
-			>report_publish</code
-		>); it then shows here and under Reports.
-	</p>
-{/if}
-<div class="flex flex-col gap-4">
-	{@render list('Hot', hot)}
-	{@render list(hot.length ? 'Others' : 'Reports', rest)}
-</div>
+	<ReportsTable
+		reports={reports.list ?? []}
+		loading={!reports.list && !reports.error}
+		oneProject={project !== null}
+		emptyText={reports.error && !reports.list
+			? 'The hub did not list the reports: see above.'
+			: `No reports yet. A session publishes one with the ccdash:report skill (report_publish); it then shows here and under Reports.`}
+		bind:search
+		bind:sort
+		bind:page
+		bind:size
+		bind:projects
+		bind:periods
+		bind:archived
+		bind:hidden
+	/>
+</section>

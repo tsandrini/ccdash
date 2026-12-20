@@ -115,6 +115,8 @@ const PROBES: &[&str] = &[
     "/notes?workspace={ws}",
     "/notes?q={ws}",
     "/notes?project={ws}-app",
+    "/reports?workspace={ws}",
+    "/reports?project={ws}-app",
     "/projects?workspace={ws}",
     "/settings?workspace={ws}",
     "/settings?workspace={ws}&project={ws}-app",

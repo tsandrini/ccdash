@@ -807,7 +807,18 @@ pub struct Filter<'a> {
     pub sight: &'a Sight,
 }
 
+/// The notes of `workspace` the filter covers as cards, newest first.
 pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<Vec<Card>> {
+    Ok(list_notes(conn, workspace, filter)?
+        .iter()
+        .map(Note::card)
+        .collect())
+}
+
+/// The notes of `workspace` the filter covers, newest first, with their
+/// `extra` and bodies: for a list that shows what a card leaves out. A
+/// `limit` of 0 is 10 000.
+pub fn list_notes(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<Vec<Note>> {
     let kinds = serde_json::to_string(&filter.kinds.iter().map(|k| k.name()).collect::<Vec<_>>())?;
     let statuses =
         serde_json::to_string(&filter.statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
@@ -833,7 +844,7 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
             row_note,
         )?
         .collect::<rusqlite::Result<Vec<Note>>>()?;
-    Ok(notes.iter().map(Note::card).collect())
+    Ok(notes)
 }
 
 /// The live notes of a workspace, bodies included: what collectors cache.

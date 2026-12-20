@@ -1,5 +1,5 @@
 //! The demo's week of history, written through the hub's own reducer
-//! (`State`) into a fresh store, with the notes, the report, the files
+//! (`State`) into a fresh store, with the notes, the reports, the files
 //! and the harness.
 
 use std::{
@@ -14,7 +14,10 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
-    script::{CLOSED, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES, REPORT},
+    script::{
+        CLOSED, DemoReport, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES,
+        REPORTS,
+    },
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
@@ -31,6 +34,9 @@ use crate::{
 };
 
 const MINUTE: i64 = 60_000;
+/// The last line of a demo report's abstract.
+const MADE_UP: &str = "Made up for the demo: the figures, the machines and the names are not real.";
+const DAY: i64 = 24 * 60 * MINUTE;
 
 enum Item {
     Hook(Envelope),
@@ -95,15 +101,25 @@ pub async fn seed(
         }
     }
 
-    let (ws, slug, title, summary, ago, body) = REPORT;
-    let published = now - ago * MINUTE;
-    let date = knowledge::ymd(published);
-    let html = report::build(&Meta { title, date: &date }, body);
-    reports
-        .stage(ws, slug, html.as_bytes())
-        .context("the demo report")?
-        .commit()?;
-    let bytes = html.len();
+    let mut published = Vec::with_capacity(REPORTS.len());
+    for r in REPORTS {
+        let at = now - r.ago * MINUTE;
+        let made = r.made.map(|days| knowledge::ymd(now - days * DAY));
+        let body = r.body.map_or_else(|| report_body(r), str::to_owned);
+        let date = made.clone().unwrap_or_else(|| knowledge::ymd(at));
+        let html = report::build(
+            &Meta {
+                title: r.title,
+                date: &date,
+            },
+            &body,
+        );
+        reports
+            .stage(r.workspace, r.slug, html.as_bytes())
+            .with_context(|| format!("the demo report {}", r.slug))?
+            .commit()?;
+        published.push((r, at, made, html.len()));
+    }
     let files = files.to_owned();
     store
         .exec(move |conn| -> Result<()> {
@@ -142,32 +158,54 @@ pub async fn seed(
                     now - ago * MINUTE,
                 )?;
             }
-            let up = Upsert {
-                slug: slug.to_owned(),
-                kind: NoteKind::Report,
-                project: None,
-                title: title.to_owned(),
-                summary: Some(summary.to_owned()),
-                status: Status::Active,
-                extra: json!({
-                    "bytes": bytes,
-                    "sha256": Value::Null,
-                    "host": "desk",
-                    "path": Value::Null,
-                    "published_at": published,
-                    "date": date,
-                }),
-                body: summary.to_owned(),
-                links: Vec::new(),
-                created_at: Some(published),
-                updated_at: Some(published),
-                verified: true,
-            };
-            knowledge::upsert(conn, ws, &up, None, published)?;
+            for (r, at, made, bytes) in published {
+                let up = Upsert {
+                    slug: r.slug.to_owned(),
+                    kind: NoteKind::Report,
+                    project: r.project.map(str::to_owned),
+                    title: r.title.to_owned(),
+                    summary: Some(r.summary.to_owned()),
+                    status: if r.archived {
+                        Status::Archived
+                    } else {
+                        Status::Active
+                    },
+                    extra: json!({
+                        "bytes": bytes,
+                        "sha256": Value::Null,
+                        "host": if r.workspace == "personal" { "laptop" } else { "desk" },
+                        "path": Value::Null,
+                        "published_at": at,
+                        "date": made,
+                    }),
+                    body: format!(
+                        "{}\n\n- How: {}, measured and written up by a session.\n- {MADE_UP}",
+                        r.summary, r.title
+                    ),
+                    links: Vec::new(),
+                    created_at: Some(at),
+                    updated_at: Some(at),
+                    verified: true,
+                };
+                knowledge::upsert(conn, r.workspace, &up, None, at)?;
+            }
             Ok(())
         })
         .await??;
     Ok(())
+}
+
+/// The body of a demo report that has none of its own: its summary and
+/// two short sections.
+fn report_body(r: &DemoReport) -> String {
+    format!(
+        r#"<p class="lead">{summary}</p>
+<h2>What was looked at</h2>
+<p>The figures behind the summary above. They are made up: this is the demo's data.</p>
+<h2>What to do</h2>
+<p>Nothing; the demo publishes it so the Reports table has pages, projects and periods to filter by.</p>"#,
+        summary = r.summary
+    )
 }
 
 /// Keeps [`FILES`] as the hub keeps an upload: each a plain file
@@ -350,7 +388,11 @@ mod tests {
         let [sessions, ended, notes, asks, samples, procs] = counts;
         assert_eq!(sessions, HISTORY.len() as i64);
         assert_eq!(ended, sessions, "every past session ends");
-        assert_eq!(notes, NOTES.len() as i64 + 1, "the notes and the report");
+        assert_eq!(
+            notes,
+            (NOTES.len() + REPORTS.len()) as i64,
+            "the notes and the reports"
+        );
         assert!(asks > 0 && samples > 0 && procs > 0, "{counts:?}");
         assert!(
             dir.join("reports/acme/dependency-audit--2026-11.html")

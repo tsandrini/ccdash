@@ -49,6 +49,7 @@ import type {
 	Prompt,
 	PushOutcome,
 	PutNote,
+	ReportList,
 	PastConversation,
 	PastDetail,
 	PastPage,
@@ -501,6 +502,10 @@ export const fetchNotes = (params: {
 	status?: string;
 	limit?: number;
 }) => getJson<{ hits: Hit[] }>(`notes${query(params)}`);
+
+/** Every report of the workspaces (of one project) with its file's facts; `status` as for notes. */
+export const fetchReports = (params: { workspace?: string; project?: string; status?: string }) =>
+	getJson<ReportList>(`reports${query(params)}`);
 
 export const fetchProjects = (params: { workspace?: string }) =>
 	getJson<Projects>(`projects${query(params)}`);

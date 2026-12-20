@@ -107,18 +107,31 @@ afterwards in the panel when the abstract should say more.
 
 ![A report in the panel: its title, workspace, date, size and machine above, Download, open in a tab and archive, and the report itself with its contents, search and text size](images/report.png)
 
-**Reports** in the sidebar lists every report in the scope, newest first,
-by day, with the one note search narrowed to reports (title, summary and
-abstract). A report's page frames the document, full height, with its
-abstract and facts in a drawer (`▣`), **Download** (the HTML file, to send
-on by hand), **Open in a new tab**, **Load again**; a new version
-published while the page is open reloads it; **Archive** takes a report
-out of the lists (the file stays; "archived too" on the Reports page
-shows them, **Restore** brings one back). Each project's page has a
-**Reports** tab; the Projects overview counts them; `Ctrl K` finds them
-(kind `report`) and opens the viewer; the note itself (the abstract, its
-links, the graph) is one click away and has **Open the report**. The
-notes export puts a report's `.html` next to its `.md`.
+**Reports** in the sidebar is a table of every report in the scope
+(`GET /api/v1/reports`: no limit, abstracts included, since the panel
+searches, sorts and pages them itself; read again shortly after notes of
+a workspace in view change). A row reads as the report's overview: its
+title, its one-line summary, and while searching the stretch of the
+abstract with the words the title and summary do not show. The search
+takes every word as it is typed, anywhere in the title, summary, project,
+machine or abstract; the filters are the workspace, the project and when
+it was made (today, this week, this month, earlier). **Made** is
+when it was published, or the day its publisher named for an older file
+brought in later (`--date`, `report import`), with the publish under it;
+**Recalled** counts the sessions' `recall`s; size, machine and version
+are in **Columns**. The view (search, filters, sorting, page) stays in
+the address. Each workspace's and project's page has the same table in
+its **Reports** tab.
+
+A report's page frames the document, full height, with its abstract and
+facts in a drawer (`▣`), **Download** (the HTML file, to send on by
+hand), **Open in a new tab**, **Load again**; a new version published
+while the page is open reloads it; **Archive** takes a report out of the
+lists (the file stays; the **Archived** switch of a Reports table lists
+them, **Restore** brings one back). The Projects overview counts them;
+`Ctrl K` finds them (kind `report`) and opens the viewer; the note itself
+(the abstract, its links, the graph) is one click away and has **Open the
+report**. The notes export puts a report's `.html` next to its `.md`.
 
 ## 5. Storage
 

@@ -8,12 +8,13 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{ApiError, App, MAX_EXPORT, Seen, unknown_workspace};
 use crate::{
     TS,
+    hub::reports::{ReportCard, list as list_reports},
     knowledge::{
         self, Filter, NoteKind, NoteOp, Status, Upsert,
         export::NoteRef,
@@ -40,21 +41,30 @@ pub(super) struct NotesQuery {
 }
 
 impl NotesQuery {
-    /// The workspaces asked about: those named, or every one in sight. 400
-    /// for one the hub does not have, and the same for one out of sight.
     fn workspaces(&self, all: &Workspaces, seen: &Seen) -> Result<Vec<String>, ApiError> {
-        match self.workspace.as_deref().filter(|w| !w.is_empty()) {
-            None => Ok(seen.workspaces(all.names())),
-            Some(names) => names
-                .split(',')
-                .map(|name| {
-                    all.dir(name)
-                        .filter(|_| seen.sight.sees_workspace(name))
-                        .map(|_| name.to_owned())
-                        .ok_or_else(|| unknown_workspace(name))
-                })
-                .collect(),
-        }
+        asked_workspaces(self.workspace.as_deref(), all, seen)
+    }
+}
+
+/// The workspaces a `workspace=` names (comma-separated), or every one in
+/// sight without it. 400 for one the hub does not have, and the same for
+/// one out of sight.
+fn asked_workspaces(
+    names: Option<&str>,
+    all: &Workspaces,
+    seen: &Seen,
+) -> Result<Vec<String>, ApiError> {
+    match names.filter(|w| !w.is_empty()) {
+        None => Ok(seen.workspaces(all.names())),
+        Some(names) => names
+            .split(',')
+            .map(|name| {
+                all.dir(name)
+                    .filter(|_| seen.sight.sees_workspace(name))
+                    .map(|_| name.to_owned())
+                    .ok_or_else(|| unknown_workspace(name))
+            })
+            .collect(),
     }
 }
 
@@ -196,6 +206,56 @@ pub(super) async fn notes(
     .await
     .map_err(anyhow::Error::from)??;
     Ok(Json(json!({ "hits": hits })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReportsQuery {
+    /// Comma-separated workspace names; every workspace in sight when empty.
+    workspace: Option<String>,
+    project: Option<String>,
+    /// Comma-separated statuses; default active and stale.
+    status: Option<String>,
+}
+
+/// What `GET /reports` answers.
+#[derive(Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct ReportList {
+    /// Newest published first, across the workspaces asked about; with
+    /// their abstracts, for the panel searches them itself.
+    reports: Vec<ReportCard>,
+}
+
+/// Every report of the given workspaces (of one project with `project=`)
+/// with what the hub keeps of its file: the panel's Reports table, which
+/// searches, sorts and pages them itself, so there is no limit short of
+/// the store's.
+pub(super) async fn reports_list(
+    State(app): State<App>,
+    seen: Seen,
+    Query(query): Query<ReportsQuery>,
+) -> Result<Json<ReportList>, ApiError> {
+    let names = asked_workspaces(query.workspace.as_deref(), &app.workspaces, &seen)?;
+    let statuses = parse_statuses(query.status.as_deref())?;
+    let store = app.store.clone();
+    let reports = tokio::task::spawn_blocking(move || -> Result<Vec<ReportCard>> {
+        let conn = store.reader()?;
+        let mut all = Vec::new();
+        for ws in &names {
+            all.extend(list_reports(
+                &conn,
+                ws,
+                &statuses,
+                query.project.as_deref().filter(|p| !p.is_empty()),
+                &seen.sight,
+            )?);
+        }
+        all.sort_by_key(|r| std::cmp::Reverse(r.published_at.unwrap_or(r.card.updated_at)));
+        Ok(all)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(ReportList { reports }))
 }
 
 #[derive(Deserialize, TS)]

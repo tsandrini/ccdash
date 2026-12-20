@@ -471,8 +471,7 @@
 					found.length,
 					noun,
 					nouns
-				)}{#if found.length !== rows.length}
-					· {rows.length - found.length} hidden by the search{/if}
+				)}{#if found.length !== rows.length}{` · ${rows.length - found.length} hidden by the search`}{/if}
 			</span>
 			{#if found.length > PAGE_SIZES[0]}
 				<div class="flex items-center gap-1.5">

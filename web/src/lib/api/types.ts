@@ -2274,6 +2274,48 @@ export type RepoWorktrees = { workspace: string, project: string | null, made: n
  */
 files: number, };
 
+/**
+ * A report as the panel lists it: its note's card and what the hub keeps
+ * of its file (the note's `extra`, written at each publish).
+ */
+export type ReportCard = { 
+/**
+ * The day it was made (`YYYY-MM-DD`) when its publisher said so, as
+ * an import of an older file does; None: the day it was published.
+ */
+date: string | null, 
+/**
+ * When the file was last published (ms).
+ */
+published_at: number | null, 
+/**
+ * The file's size in bytes.
+ */
+bytes: number | null, 
+/**
+ * The machine it was published from.
+ */
+host: string | null, 
+/**
+ * The abstract (the note's body, markdown): what the panel's search
+ * reads besides the title and the summary.
+ */
+body: string, workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
+/**
+ * The issue a progress entry is on.
+ */
+issue: string | null, excerpt: string, };
+
+/**
+ * What `GET /reports` answers.
+ */
+export type ReportList = { 
+/**
+ * Newest published first, across the workspaces asked about; with
+ * their abstracts, for the panel searches them itself.
+ */
+reports: Array<ReportCard>, };
+
 export type Resolve = { keep: Keep, };
 
 /**

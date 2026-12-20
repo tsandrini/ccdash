@@ -68,3 +68,38 @@ export function highlightParts(text: string, words: readonly string[]): Part[] {
 	}
 	return parts;
 }
+
+/**
+ * The stretch of a text around the first place one of the words is in it.
+ *
+ * @param text - The text as it is shown.
+ * @param words - The search's words ({@link searchWords}).
+ * @param width - About how many characters to keep.
+ * @returns The stretch, cut at spaces, with `…` where it was cut; null when
+ *   no word is in the text.
+ *
+ * @example
+ * passage('one two three four five', ['four'], 10) // '…three four five'
+ */
+export function passage(text: string, words: readonly string[], width = 160): string | null {
+	const { folded: plain, from } = fold(text);
+	let first = -1;
+	for (const word of words) {
+		const at = word ? plain.indexOf(word) : -1;
+		if (at !== -1 && (first === -1 || at < first)) first = at;
+	}
+	if (first === -1) return null;
+	const center = from[first];
+	let start = Math.max(0, center - Math.floor(width / 3));
+	let end = Math.min(text.length, start + width);
+	start = Math.max(0, end - width);
+	if (start > 0) {
+		const space = text.indexOf(' ', start);
+		if (space !== -1 && space < center) start = space + 1;
+	}
+	if (end < text.length) {
+		const space = text.lastIndexOf(' ', end);
+		if (space > center) end = space;
+	}
+	return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
+}

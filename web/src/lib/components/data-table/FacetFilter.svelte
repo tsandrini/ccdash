@@ -107,7 +107,7 @@
 							{#if on}<CheckIcon class="size-3" />{/if}
 						</span>
 						{@render mark?.(option)}
-						<span class="min-w-0 flex-1 truncate">{option.label}</span>
+						<span class="min-w-0 flex-1 truncate" title={option.label}>{option.label}</span>
 						{#if option.count !== undefined}
 							<span class="text-xs text-muted-foreground tabular-nums">{option.count}</span>
 						{/if}
