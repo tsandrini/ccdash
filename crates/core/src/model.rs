@@ -216,6 +216,56 @@ pub enum AskKind {
     Question { questions: Vec<Question> },
     /// `ExitPlanMode`: a plan to approve, as markdown.
     Plan { plan: String },
+    /// A session asks for a project in ccdash (`project_request`): the hub's
+    /// own prompt, held by no hook, and answered by a token that manages
+    /// projects.
+    Project {
+        workspace: String,
+        name: String,
+        request: ProjectAsk,
+        /// Why, in Claude's words, when it said.
+        why: Option<String>,
+        /// When the project was removed (a restore).
+        removed_at: Option<i64>,
+        /// The notes archived at its removal that a restore brings back.
+        notes: u32,
+    },
+}
+
+impl AskKind {
+    /// Whether the hub itself holds the prompt: no hook waits on it, and it
+    /// stays open across the session's turns until the hub closes it.
+    pub fn held_by_hub(&self) -> bool {
+        matches!(self, Self::Project { .. })
+    }
+}
+
+/// What a session asks of a project that ccdash does not list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectAsk {
+    /// A directory of the workspace becomes a project.
+    Add,
+    /// A removed project comes back.
+    Restore,
+}
+
+impl ProjectAsk {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Restore => "restore",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "add" => Some(Self::Add),
+            "restore" => Some(Self::Restore),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -767,7 +817,7 @@ pub enum Update {
 }
 
 /// Where a session can start: a connected host and, per workspace whose
-/// directory it has, the projects that have notes and a directory there.
+/// directory it has, the projects that have a directory there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct LaunchTarget {

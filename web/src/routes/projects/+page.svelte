@@ -1,17 +1,23 @@
 <script lang="ts">
-	// The Projects overview: per workspace in scope, the flagged notes and
-	// a card per project; a search box over every note with kind, sort
-	// and retired-notes toggles. Results can be picked across searches and
-	// exported as an archive for someone without ccdash.
+	// The Projects overview: the projects sessions ask for, then per
+	// workspace in scope the flagged notes, a card per project (one without
+	// notes too) and the removed projects, each to be restored; a search box
+	// over every note with kind, sort and retired-notes toggles. Results can
+	// be picked across searches and exported as an archive for someone
+	// without ccdash.
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { exportNotes, type Hit } from '#lib/api/index.js';
+	import type { Ask, ProjectRequest, Tombstone } from '#lib/api/types.js';
+	import AskCard from '#lib/components/app/AskCard.svelte';
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
 	import NewProjectDialog from '#lib/components/projects/NewProjectDialog.svelte';
 	import ProjectCard from '#lib/components/projects/ProjectCard.svelte';
+	import RestoreProjectDialog from '#lib/components/projects/RestoreProjectDialog.svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -20,6 +26,9 @@
 	import { needs } from '#lib/access.svelte.js';
 	import { newNoteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
+	import { privacy } from '#lib/private.svelte.js';
+	import { removalText } from '#lib/project-registry.js';
+	import { label } from '#lib/session.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { projects } from '#lib/projects.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
@@ -75,7 +84,37 @@
 		if (live.ready) projects.schedule(workspace);
 	});
 
-	const workspaces = $derived((projects.data?.workspaces ?? []).filter((w) => w.total > 0));
+	const workspaces = $derived(
+		(projects.data?.workspaces ?? []).filter(
+			(w) => w.total > 0 || w.projects.length || w.removed.length
+		)
+	);
+	const requests = $derived(projects.data?.requests ?? []);
+
+	/** A request as the prompt its session shows. */
+	const askOf = (r: ProjectRequest): Ask => ({
+		id: r.ask,
+		agent_id: null,
+		at: r.at,
+		kind: 'project',
+		workspace: r.workspace,
+		name: r.name,
+		request: r.kind,
+		why: r.why,
+		removed_at: r.removed_at,
+		notes: r.notes
+	});
+	const sessionOf = (id: string) => live.list.find((s) => s.id === id);
+
+	/** The Restore dialog, with the removed project it was opened for. */
+	let restoring = $state(false);
+	let restoreIn = $state('');
+	let restored = $state<Tombstone | null>(null);
+	function restore(ws: string, stone: Tombstone) {
+		restoreIn = ws;
+		restored = stone;
+		restoring = true;
+	}
 
 	/** The New project dialog, with the workspace it was opened for. */
 	let creating = $state(false);
@@ -87,6 +126,7 @@
 </script>
 
 <NewProjectDialog bind:open={creating} workspace={createIn} />
+<RestoreProjectDialog bind:open={restoring} ws={restoreIn} stone={restored} />
 
 <div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<div class="flex flex-col gap-2">
@@ -163,10 +203,34 @@
 		<p class="text-sm text-muted-foreground">Loading…</p>
 	{:else if !workspaces.length}
 		<p class="text-sm text-muted-foreground">
-			No notes yet. Sessions write them with the ccdash tools; <code>ccdash import memory</code> brings
-			in memory files.
+			No projects and no notes yet. New project makes a project or adds a directory a machine has;
+			sessions write notes with the ccdash tools, and <code>ccdash import memory</code> brings in memory
+			files.
 		</p>
 	{:else}
+		{#if requests.length}
+			<section class="flex flex-col gap-2" data-testid="project-requests">
+				<div class="flex flex-wrap items-baseline gap-2">
+					<h2 class="text-base font-semibold">Requests</h2>
+					<span class="text-xs text-muted-foreground"
+						>{plural(requests.length, 'session asks', 'sessions ask')} for a project</span
+					>
+				</div>
+				<div class="grid grid-cols-1 gap-2 lg:grid-cols-2">
+					{#each requests as r (r.id)}
+						{@const s = sessionOf(r.session)}
+						<div class="flex flex-col gap-1">
+							<AskCard session={r.session} ask={askOf(r)} />
+							<a
+								class="truncate px-1 text-xs text-muted-foreground hover:underline"
+								href="/sessions/{r.session}"
+								>Asked by {s ? label(s) : `session ${r.session.slice(0, 8)}`} on {r.host}</a
+							>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/if}
 		{#each workspaces as w (w.name)}
 			<section class="flex flex-col gap-2">
 				<div class="flex flex-wrap items-baseline gap-2">
@@ -235,6 +299,39 @@
 						<ProjectCard ws={w.name} project={p} />
 					{/each}
 				</div>
+				{#if w.removed.length}
+					<details class="rounded-lg border bg-card" data-testid="removed-projects">
+						<summary class="cursor-pointer px-3 py-2 text-sm select-none">
+							Removed <span class="text-muted-foreground">{w.removed.length}</span>
+							<span class="text-xs text-muted-foreground">
+								· no longer projects in ccdash: each can be restored</span
+							>
+						</summary>
+						<ul class="divide-y border-t">
+							{#each w.removed as r (r.name)}
+								<li class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
+									<span class="font-medium">{r.name}</span>
+									{#if privacy.isPrivate(w.name, r.name)}
+										<LockIcon
+											class="size-3.5 shrink-0 text-muted-foreground"
+											aria-label="Private"
+										/>
+									{/if}
+									<span class="text-xs text-muted-foreground"
+										>{removalText(r.removed_at, r.notes, live.now)}</span
+									>
+									<Button
+										variant="outline"
+										size="xs"
+										class="ml-auto"
+										needs="projects:manage"
+										onclick={() => restore(w.name, r)}>Restore…</Button
+									>
+								</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
 			</section>
 		{/each}
 	{/if}

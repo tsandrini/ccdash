@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use super::{ApiError, App, MAX_EXPORT, Seen, unknown_workspace};
 use crate::{
     TS,
-    hub::reports::{ReportCard, list as list_reports},
+    hub::{
+        projects::{self as registry, Standing},
+        reports::{ReportCard, list as list_reports},
+    },
     knowledge::{
         self, Filter, NoteKind, NoteOp, Status, Upsert,
         export::NoteRef,
@@ -71,8 +74,11 @@ fn asked_workspaces(
 /// What the Projects pages show: every workspace's live notes grouped by
 /// project, the issues with their derived state (from the live sessions'
 /// claims and the recent writes), plus the notes the lifecycle pass
-/// flagged. Which session works on an issue or logged an entry is said
-/// only to a token that reads sessions.
+/// flagged; every project has its entry, one without notes too, and the
+/// removed ones are listed to be restored. Which session works on an issue
+/// or logged an entry is said only to a token that reads sessions, and so
+/// are the projects sessions ask for: each on a session the caller sees,
+/// for a name it sees.
 pub(super) async fn projects_view(
     State(app): State<App>,
     seen: Seen,
@@ -81,6 +87,13 @@ pub(super) async fn projects_view(
     let names = query.workspaces(&app.workspaces, &seen)?;
     let (snapshot, _) = seen.snapshot(app.hub.snapshot().await?);
     let sessions = snapshot.sessions;
+    let mut requests = app.hub.requests().await?;
+    requests.retain(|r| {
+        seen.may(Permission::SessionsRead)
+            && names.contains(&r.workspace)
+            && seen.sight.sees(&r.workspace, Some(&r.name))
+            && sessions.iter().any(|s| s.id == r.session)
+    });
     let store = app.store.clone();
     let now = now_ms();
     let workspaces = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -98,7 +111,10 @@ pub(super) async fn projects_view(
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(Json(Projects { workspaces }))
+    Ok(Json(Projects {
+        workspaces,
+        requests,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -371,6 +387,16 @@ pub(super) async fn put_note(
             {
                 return Ok(Err(ApiError(StatusCode::NOT_FOUND, "no such note".into())));
             }
+            // NOTE: a note keeps the project it has, a removed one too; a new one is a project
+            if let Some(p) = project
+                && old.as_ref().and_then(|o| o.project.as_deref()) != Some(p)
+                && registry::standing(conn, &ws, p)? != Standing::Listed
+            {
+                return Ok(Err(ApiError(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    not_listed(p, &ws),
+                )));
+            }
             if let (Some(old), Some(base)) = (&old, body.base_version)
                 && old.version != base
             {
@@ -411,6 +437,11 @@ pub(super) async fn put_note(
     Ok(Json(json!({ "note": note })))
 }
 
+/// What the panel is told of a note filed under a name that is no project.
+fn not_listed(project: &str, workspace: &str) -> String {
+    format!("{project} is not a project of {workspace}: add it under Projects first")
+}
+
 /// Runs a tool operation (verify, issue_update, …) from the panel on the
 /// note; `slug` in the path wins over one in the body.
 pub(super) async fn note_op(
@@ -436,6 +467,12 @@ pub(super) async fn note_op(
         .store
         .exec(
             move |conn| -> Result<(knowledge::Written, Vec<knowledge::Note>)> {
+                if let Some(p) = op.project().filter(|p| !p.is_empty())
+                    && seen.sight.sees(&ws, Some(p))
+                    && registry::standing(conn, &ws, p)? != Standing::Listed
+                {
+                    anyhow::bail!(not_listed(p, &ws));
+                }
                 let w = knowledge::apply(conn, &ws, None, Some("panel"), &op, &seen.sight, now)?;
                 let mut notes = Vec::new();
                 for s in [

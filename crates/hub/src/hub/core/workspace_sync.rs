@@ -574,10 +574,12 @@ impl Core {
         let Some(notes) = &self.notes else {
             return;
         };
+        let requests: Vec<(String, &str)> = self.request_keys().collect();
         let keys: HashMap<&str, &str> = self
             .pending
             .iter()
             .map(|(id, p)| (id.as_str(), p.key.as_str()))
+            .chain(requests.iter().map(|(id, key)| (id.as_str(), *key)))
             .collect();
         let now = now_ms();
         let mut next: Vec<Note> = self
@@ -586,6 +588,7 @@ impl Core {
             .flat_map(|state| notes.composer.notes(state, &keys, now))
             .collect();
         next.extend(self.workspace_notes(now));
+        next.extend(self.added_notes());
         next.sort_by(|a, b| a.seq.cmp(&b.seq));
         notes.tx.send_if_modified(|current| {
             let changed = *current != next;

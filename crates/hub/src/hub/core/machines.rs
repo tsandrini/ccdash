@@ -160,6 +160,11 @@ impl Core {
         let state = &self.states[&host];
         let mut sessions: Vec<Session> = state.sessions().cloned().collect();
         sessions.sort_by_key(|s| s.started_at);
+        if protocol < crate::protocol::HUB_ASKS {
+            for s in &mut sessions {
+                s.asks.retain(|a| !a.kind.held_by_hub());
+            }
+        }
         let welcome = ToCollector::Welcome {
             v: VERSION,
             host: self.host.clone(),
@@ -193,6 +198,7 @@ impl Core {
         }
         info!("collector {host} disconnected");
         self.links.remove(host);
+        self.requests_unlinked(host);
         let waiting: Vec<String> = self
             .stops
             .keys()

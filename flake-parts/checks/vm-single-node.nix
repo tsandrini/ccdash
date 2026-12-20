@@ -129,6 +129,8 @@ in
         ).strip() == "alice:ccdash 440"
         assert solo.succeed("stat -c '%U:%G %a' /var/lib/ccdash-hub/ui-token").strip() == "ccdash:ccdash 400"
         before = solo.succeed("cat /var/lib/ccdash-hub-local/collector.token")
+        # NOTE: made before the collector links again, so the hub hears of it then
+        solo.succeed("runuser -u alice -- mkdir -p /home/alice/code/proj /home/alice/elsewhere")
         seen = links()
         # NOTE: restarts the hub too (Requires=): a new token must be read again
         solo.systemctl("restart ccdash-hub-tokens.service")
@@ -211,11 +213,22 @@ in
         solo.succeed("test -e /home/alice/.claude/skills/ccdash/skills/wrap-up/SKILL.md")
 
     with subtest("knowledge tools: refused outside the workspace, answered inside"):
-        solo.succeed("runuser -u alice -- mkdir -p /home/alice/code/proj /home/alice/elsewhere")
         out = mcp("/home/alice/elsewhere", "recall", {"query": "x"})
         assert out["isError"], out
         assert "outside every ccdash workspace" in out["content"][0]["text"], out
-        out = mcp("/home/alice/code/proj", "remember", {"title": "VM test", "body": "From the VM."})
+
+        # a directory is no project until the owner adds it: the write says how to ask
+        manage = "http://127.0.0.1:7837/api/v1/manage"
+        solo.wait_until_succeeds(
+            f"{call} -f -o /tmp/dirs.json '{manage}/directories/code?host=solo' "
+            "&& grep -q '\"name\":\"proj\",\"standing\":\"none\"' /tmp/dirs.json"
+        )
+        note = {"title": "VM test", "body": "From the VM."}
+        out = mcp("/home/alice/code/proj", "remember", note)
+        assert out["isError"] and "project_request" in out["content"][0]["text"], out
+        add = {"workspace": "code", "name": "proj", "host": "solo", "existing": True}
+        solo.succeed(f"{call} -f -d '{json.dumps(add)}' {manage}/projects")
+        out = mcp("/home/alice/code/proj", "remember", note)
         assert not out["isError"], out
         out = mcp("/home/alice/code/proj", "recall", {"query": "VM test"})
         assert not out["isError"] and "VM test" in out["content"][0]["text"], out

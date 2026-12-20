@@ -95,6 +95,12 @@
 		<SharedSetting key="knowledge.worktrees" />
 	</SettingsGroup>
 
+	{#if !project}
+		<SettingsGroup id="place-projects" title="Projects" where="shared">
+			<SharedSetting key="projects.claude_adds" />
+		</SettingsGroup>
+	{/if}
+
 	<SettingsGroup id="place-notify" title="Notifications" where="shared">
 		{#snippet description()}
 			Which events of the sessions here notify. The waits, and which devices are notified, are under

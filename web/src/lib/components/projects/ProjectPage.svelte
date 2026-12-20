@@ -17,6 +17,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { newNoteHref, PRIORITY_RANK, projectHref } from '#lib/notes.js';
 	import { prefs } from '#lib/prefs.svelte.js';
+	import { standingOf } from '#lib/project-registry.js';
 	import { projects } from '#lib/projects.svelte.js';
 	import { starter } from '#lib/starter.svelte.js';
 	import BoardTab from './BoardTab.svelte';
@@ -24,6 +25,7 @@
 	import GraphTab from './GraphTab.svelte';
 	import HarnessTab from './HarnessTab.svelte';
 	import MemoriesTab from './MemoriesTab.svelte';
+	import NotAProject from './NotAProject.svelte';
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
@@ -62,6 +64,17 @@
 	});
 
 	const data = $derived(projects.workspace(ws));
+	/** The page was asked for a name that is no project (a directory, a removed one). */
+	const missing = $derived(
+		project !== null &&
+			data !== undefined &&
+			standingOf(
+				project,
+				data.projects.map((p) => p.project),
+				data.removed
+			) !== 'listed'
+	);
+	const stone = $derived(data?.removed.find((r) => r.name === project) ?? null);
 	const parts = $derived(
 		(data?.projects ?? []).filter((p) => project === null || p.project === project)
 	);
@@ -139,11 +152,11 @@
 					<h2 class="truncate text-base font-semibold">{ws}</h2>
 				{/if}
 			</nav>
-			<span class="text-xs text-muted-foreground">{facts.join(' · ')}</span>
+			{#if !missing}<span class="text-xs text-muted-foreground">{facts.join(' · ')}</span>{/if}
 			<Button
 				size="sm"
 				class="ml-auto"
-				disabled={!live.hosts.some((h) => h.connected)}
+				disabled={!live.hosts.some((h) => h.connected) || missing}
 				needs="sessions:launch"
 				title={live.hosts.some((h) => h.connected)
 					? 'Start a Claude Code session here'
@@ -193,7 +206,10 @@
 		{#if projects.error}
 			<p class="text-sm text-critical" role="alert">{projects.error}</p>
 		{/if}
-		<Tabs.Root value={tab} onValueChange={setTab} class="gap-3">
+		{#if missing && project}
+			<NotAProject {ws} name={project} {stone} />
+		{/if}
+		<Tabs.Root value={tab} onValueChange={setTab} class={missing ? 'hidden' : 'gap-3'}>
 			<div>
 				<Tabs.List
 					class="w-fit flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto"

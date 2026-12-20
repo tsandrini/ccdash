@@ -1,0 +1,240 @@
+use rusqlite::Connection;
+use serde_json::json;
+
+use super::*;
+use crate::{
+    knowledge::{self, NoteOp, ProjectNotes, Status},
+    settings::{self, Scope},
+    visibility::Sight,
+};
+
+fn remember(conn: &Connection, project: &str, title: &str, at: i64) -> String {
+    knowledge::apply(
+        conn,
+        "ws",
+        Some(project),
+        Some("s"),
+        &NoteOp::Remember {
+            title: title.into(),
+            body: "x".into(),
+            slug: None,
+            project: None,
+            summary: None,
+            supersedes: None,
+            status: None,
+        },
+        &Sight::everything(),
+        at,
+    )
+    .unwrap()
+    .slug
+}
+
+fn status(conn: &Connection, slug: &str) -> Status {
+    knowledge::get(conn, "ws", slug).unwrap().unwrap().status
+}
+
+#[test]
+fn a_project_is_a_listed_row_and_a_removed_one_a_tombstone() {
+    let conn = crate::store::memory();
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::None);
+    assert!(add(&conn, "ws", "cv", "panel:phone", Origin::Existing, 1).unwrap());
+    assert!(!add(&conn, "ws", "cv", "session:s", Origin::Session, 2).unwrap());
+    add(&conn, "other", "cv", "panel", Origin::Created, 1).unwrap();
+    add(&conn, "ws", "blog", "panel", Origin::Created, 1).unwrap();
+    assert_eq!(listed(&conn, "ws").unwrap(), ["blog", "cv"]);
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
+
+    remove(&conn, "ws", "cv", &[], 5).unwrap();
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Removed);
+    assert_eq!(listed(&conn, "ws").unwrap(), ["blog"]);
+    assert_eq!(listed(&conn, "other").unwrap(), ["cv"]);
+    // a write never brings a removed project back
+    assert!(!add(&conn, "ws", "cv", "session:s", Origin::Session, 6).unwrap());
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Removed);
+    assert_eq!(
+        removed(&conn, "ws").unwrap(),
+        [Tombstone {
+            name: "cv".into(),
+            removed_at: 5,
+            notes: 0
+        }]
+    );
+    assert!(restore(&conn, "ws", "blog", true, "panel", 7).is_err());
+    assert_eq!(restore(&conn, "ws", "cv", true, "panel", 7).unwrap(), 0);
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
+    assert!(removed(&conn, "ws").unwrap().is_empty());
+}
+
+#[test]
+fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
+    let conn = crate::store::memory();
+    add(&conn, "ws", "cv", "panel", Origin::Created, 1).unwrap();
+    let (one, two, three) = (
+        remember(&conn, "cv", "One", 10),
+        remember(&conn, "cv", "Two", 10),
+        remember(&conn, "cv", "Three", 10),
+    );
+    // archived before the removal, for a reason of its own
+    conn.execute(
+        "UPDATE notes SET status = 'archived' WHERE slug = ?1",
+        [&three],
+    )
+    .unwrap();
+    let retired =
+        knowledge::retire_project(&conn, "ws", "cv", &ProjectNotes::Archive, "panel", 20).unwrap();
+    assert_eq!(retired.archived, [one.clone(), two.clone()]);
+    remove(&conn, "ws", "cv", &retired.archived, 20).unwrap();
+    assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 2);
+    // one of them moved away since: it stays where it went
+    conn.execute("UPDATE notes SET project = NULL WHERE slug = ?1", [&two])
+        .unwrap();
+    assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 1);
+
+    assert_eq!(restore(&conn, "ws", "cv", true, "panel", 30).unwrap(), 1);
+    assert_eq!(status(&conn, &one), Status::Active);
+    assert_eq!(status(&conn, &two), Status::Archived);
+    assert_eq!(status(&conn, &three), Status::Archived);
+
+    // without its notes, they stay archived
+    let retired =
+        knowledge::retire_project(&conn, "ws", "cv", &ProjectNotes::Archive, "panel", 40).unwrap();
+    remove(&conn, "ws", "cv", &retired.archived, 40).unwrap();
+    assert_eq!(restore(&conn, "ws", "cv", false, "panel", 50).unwrap(), 0);
+    assert_eq!(status(&conn, &one), Status::Archived);
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
+}
+
+#[test]
+fn a_rename_takes_the_row_and_its_open_request() {
+    let conn = crate::store::memory();
+    add(&conn, "ws", "old", "panel", Origin::Created, 1).unwrap();
+    rename(&conn, "ws", "old", "new").unwrap();
+    assert_eq!(listed(&conn, "ws").unwrap(), ["new"]);
+}
+
+#[test]
+fn what_was_a_project_before_becomes_a_row() {
+    let conn = crate::store::memory();
+    let now = 100 * 86_400_000;
+    let day = 86_400_000;
+    let note = |slug: &str, kind: &str, project: Option<&str>, status: &str, at: i64, extra| {
+        conn.execute(
+            "INSERT INTO notes (workspace, slug, kind, project, title, status, created_at,
+                updated_at, extra, body) VALUES ('ws', ?1, ?2, ?3, 'T', ?4, ?5, ?5, jsonb(?6), 'x')",
+            params![slug, kind, project, status, at, serde_json::to_string(&extra).unwrap()],
+        )
+        .unwrap();
+    };
+    let none = || json!({});
+    note("a", "memory", Some("live"), "active", now, none());
+    note("b", "memory", Some("flagged"), "stale", now, none());
+    note("c", "memory", None, "active", now, none());
+    note(
+        "d",
+        "issue",
+        Some("done"),
+        "archived",
+        now - 30 * day,
+        json!({ "closed_at": now - day }),
+    );
+    note(
+        "e",
+        "issue",
+        Some("long-done"),
+        "archived",
+        now - 30 * day,
+        json!({ "closed_at": now - 20 * day }),
+    );
+    note(
+        "f",
+        "memory",
+        Some("retired"),
+        "archived",
+        now - 5 * day,
+        none(),
+    );
+    note(
+        "g",
+        "memory",
+        Some("retired"),
+        "superseded",
+        now - 9 * day,
+        none(),
+    );
+    settings::set(
+        &conn,
+        crate::visibility::SETTING,
+        &Scope::project("ws", "quiet"),
+        json!(true),
+        None,
+        now,
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(migrate(&conn, now, 7 * day).unwrap(), (4, 2));
+    assert_eq!(
+        listed(&conn, "ws").unwrap(),
+        ["done", "flagged", "live", "quiet"]
+    );
+    let gone: Vec<(String, i64)> = removed(&conn, "ws")
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.name, t.removed_at))
+        .collect();
+    assert_eq!(
+        gone,
+        [
+            ("retired".to_owned(), now - 5 * day),
+            ("long-done".to_owned(), now - 30 * day)
+        ]
+    );
+    // run again, it adds nothing
+    assert_eq!(migrate(&conn, now, 7 * day).unwrap(), (0, 0));
+}
+
+fn asked(id: &str, name: &str, session: &str) -> Request {
+    Request {
+        id: id.into(),
+        workspace: "ws".into(),
+        name: name.into(),
+        kind: ProjectAsk::Add,
+        session: session.into(),
+        host: "navi".into(),
+        also: Vec::new(),
+        why: Some("its notes".into()),
+        at: 1,
+    }
+}
+
+#[test]
+fn one_request_waits_per_name_and_a_second_session_joins_it() {
+    let conn = crate::store::memory();
+    let first = request_open(&conn, &asked("r1", "cv", "s1")).unwrap();
+    assert_eq!(first.id, "r1");
+    let joined = request_open(&conn, &asked("r2", "cv", "s2")).unwrap();
+    assert_eq!(joined.id, "r1");
+    assert_eq!(joined.also, [("s2".to_owned(), "navi".to_owned())]);
+    // asked twice by the same session, it is one request still
+    let again = request_open(&conn, &asked("r3", "cv", "s2")).unwrap();
+    assert_eq!(again.also.len(), 1);
+    request_open(&conn, &asked("r4", "blog", "s1")).unwrap();
+    let pending = requests_pending(&conn).unwrap();
+    assert_eq!(
+        pending.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["r1", "r4"]
+    );
+    let view = request_view(&conn, &pending[0]).unwrap();
+    assert_eq!((view.ask.as_str(), view.notes), ("hub-r1", 0));
+    assert_eq!(request_of_ask(&view.ask), Some("r1"));
+    assert_eq!(request_of_ask("17"), None);
+
+    assert!(request_close(&conn, "r1", RequestState::Refused, Some("phone"), 9).unwrap());
+    assert!(!request_close(&conn, "r1", RequestState::Approved, Some("phone"), 9).unwrap());
+    // a closed one frees the name
+    assert_eq!(
+        request_open(&conn, &asked("r5", "cv", "s3")).unwrap().id,
+        "r5"
+    );
+}

@@ -5,7 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::{
     drafts,
-    hub::removals,
+    hub::{projects as registry, removals},
     knowledge::{self, Query},
     machine::{MachineReport, Power, Wake},
     model::{Kind, LaunchState},
@@ -18,7 +18,7 @@ use crate::{
     worktrees::{UnitSync, WorktreeAsk, WorktreeView},
 };
 
-fn envelope(source: Source, launch: Option<&str>, payload: Value) -> Envelope {
+pub(super) fn envelope(source: Source, launch: Option<&str>, payload: Value) -> Envelope {
     Envelope {
         v: 1,
         source,
@@ -80,7 +80,7 @@ fn cost_counters_fold_into_deltas_and_survive_restarts() {
 }
 
 /// The next message of a kind the test waits for, skipping the rest.
-async fn next(
+pub(super) async fn next(
     rx: &mut mpsc::Receiver<ToCollector>,
     want: impl Fn(&ToCollector) -> bool,
 ) -> ToCollector {
@@ -354,11 +354,28 @@ async fn one_session_runs_on_one_machine() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Lists `names` as projects of workspace `w` in the store under `dir`.
+pub(super) fn listed(dir: &std::path::Path, names: &[&str]) {
+    let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+    for name in names {
+        registry::add(&conn, "w", name, "test", registry::Origin::Created, 1).unwrap();
+    }
+}
+
 /// A hub with host `navi` connected, knowing workspace `w`'s project `p`.
-async fn hub_on_navi(name: &str) -> (Hub, mpsc::Receiver<ToCollector>, std::path::PathBuf) {
+pub(super) async fn hub_on_navi(
+    name: &str,
+) -> (Hub, mpsc::Receiver<ToCollector>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let (hub, rx) = navi_at(&dir).await;
+    (hub, rx, dir)
+}
+
+/// The same on the store under `dir`, which may hold one from before.
+pub(super) async fn navi_at(dir: &std::path::Path) -> (Hub, mpsc::Receiver<ToCollector>) {
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    listed(dir, &["p"]);
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
@@ -390,7 +407,7 @@ async fn hub_on_navi(name: &str) -> (Hub, mpsc::Receiver<ToCollector>, std::path
     })
     .await
     .unwrap();
-    (hub, rx, dir)
+    (hub, rx)
 }
 
 #[tokio::test]
@@ -594,6 +611,7 @@ async fn a_private_project_is_out_of_other_sessions_and_machines_reach() {
     const INSIDE: &str = "aaaa3333-0000-4000-8000-000000000000";
     const BESIDE: &str = "bbbb3333-0000-4000-8000-000000000000";
     let (hub, mut rx, dir) = hub_on_navi("private-project").await;
+    listed(&dir, &["q"]);
     hub.send(Cmd::Dirs {
         host: "navi".into(),
         dirs: Dirs::from([("w".to_owned(), vec!["p".to_owned(), "q".to_owned()])]),
@@ -1353,6 +1371,7 @@ async fn launches_link_their_session_and_stops_answer() {
     let dir = std::env::temp_dir().join(format!("ccdash-launch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    listed(&dir, &["p"]);
     let saved = store.clone();
     let hub = Hub::spawn(
         "hub".into(),
@@ -1816,6 +1835,7 @@ async fn claims_place_a_root_session_under_a_project() {
     let dir = std::env::temp_dir().join(format!("ccdash-claimproj-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    listed(&dir, &["p"]);
     let reader = store.clone();
     let hub = Hub::spawn(
         "hub".into(),

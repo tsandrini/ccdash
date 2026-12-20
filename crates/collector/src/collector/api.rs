@@ -63,6 +63,11 @@ use crate::{
 /// How long a tool waits for the hub before it answers from the cache or
 /// reports the write unconfirmed; the channel gives up at 5 s.
 const TOOL_WAIT: Duration = Duration::from_millis(4000);
+/// A tool that waits for the owner: the hub answers by its own budget,
+/// with the request still open when the owner did not; a little longer
+/// than that, the hub is taken for gone.
+const OWNER_WAIT: Duration =
+    Duration::from_millis(crate::protocol::REQUEST_BUDGET_MS as u64 + 15_000);
 /// Hooks run with a 5 s timeout; `ccdash emit` waits a little longer than this.
 const START_WAIT: Duration = Duration::from_millis(2500);
 const HOOK_WAIT: Duration = Duration::from_millis(1200);
@@ -348,6 +353,9 @@ async fn tool(
         Ok(call) => call,
         Err(e) => return Ok(tool_reply(false, format!("{e:#}"))),
     };
+    if let Call::ProjectRequest { .. } = &call {
+        return owner_tool(local, call).await;
+    }
     let write = tools::is_write(&call);
     let connected = local.connected().await?;
     if !connected && write {
@@ -379,6 +387,29 @@ async fn tool(
         Err(e) if e == NOT_CONNECTED || e == TIMED_OUT => Ok(cached(local, &who, call).await?),
         Err(e) => Ok(tool_reply(false, e)),
     }
+}
+
+/// A tool whose answer is the owner's: never queued (nobody would hear the
+/// answer) and never taken from the cache; the hub holds the call until
+/// the owner answers or its budget runs out.
+async fn owner_tool(local: &Local, call: Call) -> Result<Value> {
+    if !local.connected().await? {
+        return Ok(tool_reply(
+            false,
+            "the ccdash hub is offline, so the owner cannot be asked: try again later, or file \
+                the note workspace-wide",
+        ));
+    }
+    Ok(match local.call_within(call, OWNER_WAIT).await? {
+        Ok(reply) => tool_reply(true, tools::text_of(&reply, "")),
+        Err(e) if e == NOT_CONNECTED || e == TIMED_OUT => tool_reply(
+            false,
+            "the hub stopped answering while the request waited. If it reached the owner, it \
+                stays open in ccdash and the answer comes with a later prompt; carry on without \
+                the project for now",
+        ),
+        Err(e) => tool_reply(false, e),
+    })
 }
 
 async fn cached(local: &Local, who: &Who, call: Call) -> Result<Value> {

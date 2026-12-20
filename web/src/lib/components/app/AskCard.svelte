@@ -2,7 +2,9 @@
 	// An open prompt with its answers; the terminal dialog closes with it.
 	// Tool calls: Allow / Deny / Always allow. Questions: options, several
 	// for multi-select, or free text. Plans: Approve / Keep planning. A note
-	// turns a denial into feedback Claude carries on with.
+	// turns a denial into feedback Claude carries on with. A project
+	// request (the hub's own prompt): Add / Add as private / Refuse, or
+	// Restore with its notes / without; answering it takes `projects:manage`.
 	import { access, needs } from '#lib/access.svelte.js';
 	import type { Answer, Ask } from '#lib/api/types.js';
 	import { answerAsk } from '#lib/api/index.js';
@@ -11,13 +13,20 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { toolName } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { requestAnswers, requestLine } from '#lib/project-registry.js';
+	import { projects } from '#lib/projects.svelte.js';
 	import Clock from './Clock.svelte';
 	import QuestionForm from './QuestionForm.svelte';
 	import StateBadge from './StateBadge.svelte';
 
 	let { session, ask, count = 1 }: { session: string; ask: Ask; count?: number } = $props();
 
-	const TITLES = { tool: 'Needs permission', question: 'Claude asks', plan: 'Plan ready' };
+	const TITLES = {
+		tool: 'Needs permission',
+		question: 'Claude asks',
+		plan: 'Plan ready',
+		project: 'Claude asks for a project'
+	};
 
 	let busy = $state(false);
 	let error = $state('');
@@ -30,6 +39,8 @@
 		try {
 			const { session: s } = await answerAsk(session, ask.id, answer);
 			live.put(s);
+			// NOTE: the board and its Requests strip are read again at once
+			if (ask.kind === 'project') void projects.reload();
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
 			else error = (e as Error).message;
@@ -74,6 +85,37 @@
 				needs="sessions:answer"
 				onclick={() => send({ action: 'deny' })}>Dismiss</Button
 			>
+		</div>
+	{:else if ask.kind === 'project'}
+		{@const [before, after] = requestLine(
+			{ kind: ask.request, removed_at: ask.removed_at, notes: ask.notes },
+			live.now
+		)}
+		<p data-testid="project-request">
+			{before} <strong class="font-semibold">{ask.name}</strong>{after}.
+			<span class="text-xs text-muted-foreground">Workspace {ask.workspace}.</span>
+		</p>
+		{#if ask.why}
+			<p class="rounded-md bg-muted px-2 py-1.5 text-xs whitespace-pre-wrap">{ask.why}</p>
+		{/if}
+		<div class="flex flex-wrap items-center justify-end gap-2">
+			{#if !noteOpen}
+				<button
+					type="button"
+					class="mr-auto text-xs text-muted-foreground underline disabled:opacity-50"
+					onclick={() => (noteOpen = true)}
+					{...needs('projects:manage')}>Refuse with a note</button
+				>
+			{/if}
+			{#each requestAnswers(ask.request, ask.notes).toReversed() as choice (choice.label)}
+				<Button
+					variant={choice.main ? 'default' : 'outline'}
+					size="sm"
+					disabled={busy}
+					needs={access.can('sessions:answer') ? 'projects:manage' : 'sessions:answer'}
+					onclick={() => send(choice.answer)}>{choice.label}</Button
+				>
+			{/each}
 		</div>
 	{:else if ask.kind === 'plan'}
 		<pre
@@ -150,14 +192,18 @@
 				bind:value={note}
 				rows={2}
 				maxlength={2000}
-				placeholder="What should Claude do instead?"
+				placeholder={ask.kind === 'project'
+					? 'Why not, or where the notes should go instead'
+					: 'What should Claude do instead?'}
 				aria-label="Note for Claude"
 			/>
 			<div class="flex justify-end">
 				<Button
 					size="sm"
 					disabled={busy || !note.trim()}
-					needs="sessions:answer"
+					needs={ask.kind === 'project' && access.can('sessions:answer')
+						? 'projects:manage'
+						: 'sessions:answer'}
 					onclick={() => send({ action: 'deny', message: note })}>Send note</Button
 				>
 			</div>

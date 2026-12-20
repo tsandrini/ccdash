@@ -6,8 +6,8 @@
 //! of the notes and of the repository can be taken before.
 
 use axum::{
-    Json,
-    extract::{Path, State},
+    Extension, Json,
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -18,7 +18,8 @@ use tracing::{info, warn};
 
 use super::{
     core::Cmd,
-    http::{ApiError, App, Seen},
+    http::{ApiError, App, Caller, Seen},
+    projects::{self as registry, Origin, Standing},
     removals,
     routes::Routes,
 };
@@ -41,6 +42,16 @@ pub(crate) fn api() -> Routes {
     use Permission::ProjectsManage;
     Routes::new()
         .post("/manage/projects", ProjectsManage, create)
+        .get(
+            "/manage/directories/{workspace}",
+            ProjectsManage,
+            directories,
+        )
+        .post(
+            "/manage/projects/{workspace}/{name}/restore",
+            ProjectsManage,
+            restore,
+        )
         .get(
             "/manage/projects/{workspace}/{name}",
             ProjectsManage,
@@ -101,15 +112,44 @@ pub(crate) struct NewProject {
     #[serde(default)]
     #[ts(optional)]
     private: Option<bool>,
+    /// The directory is there on `host` already: nothing is made, it
+    /// becomes a project as it is (a git repository or not), and the
+    /// workspace sync carries it or not as before.
+    #[serde(default)]
+    #[ts(optional)]
+    existing: Option<bool>,
+}
+
+/// How `name` stands in `workspace`.
+async fn standing_of(app: &App, workspace: &str, name: &str) -> Result<Standing, ApiError> {
+    let (store, ws, n) = (app.store.clone(), workspace.to_owned(), name.to_owned());
+    Ok(
+        tokio::task::spawn_blocking(move || registry::standing(&store.reader()?, &ws, &n))
+            .await
+            .map_err(anyhow::Error::from)??,
+    )
+}
+
+/// A project of the workspace: for what is done to one (removed, renamed).
+/// A directory that is none answers as one that does not exist.
+async fn listed(app: &App, workspace: &str, name: &str) -> Result<(), ApiError> {
+    match standing_of(app, workspace, name).await? {
+        Standing::Listed => Ok(()),
+        Standing::Removed | Standing::None => Err(refuse(StatusCode::NOT_FOUND, "no such project")),
+    }
 }
 
 /// Makes a project: its directory with an empty git repository on one
-/// machine. A name some machine has as a directory, or that notes carry,
-/// is refused; a workspace out of the caller's sight as one the hub does
+/// machine, or (`existing`) the directory a machine has already, as it is.
+/// Either way the name becomes a row of the registry, and only then a
+/// project. A name that is a project is refused, and so is a removed one
+/// (it is restored); a new directory also where some machine has one of
+/// that name; a workspace out of the caller's sight as one the hub does
 /// not have.
 async fn create(
     State(app): State<App>,
     seen: Seen,
+    Extension(caller): Extension<Caller>,
     Json(body): Json<NewProject>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let NewProject {
@@ -117,7 +157,9 @@ async fn create(
         name,
         host,
         private,
+        existing,
     } = body;
+    let existing = existing == Some(true);
     if app.workspaces.dir(&workspace).is_none() || !seen.sight.sees_workspace(&workspace) {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -126,25 +168,42 @@ async fn create(
     }
     projects::dir_of(std::path::Path::new("/"), &name)
         .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    // NOTE: a private project out of sight is taken as any name is: by its directory
+    match standing_of(&app, &workspace, &name).await? {
+        Standing::None => {}
+        Standing::Listed => {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{workspace} has a project {name} already"),
+            ));
+        }
+        Standing::Removed => {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{name} is a removed project of {workspace}: restore it instead"),
+            ));
+        }
+    }
     let places = app.hub.project_places(&workspace, &name).await?;
-    if let Some(there) = places.hosts.iter().find(|h| h.has_dir == Some(true)) {
+    let there = places.hosts.iter().find(|h| h.has_dir == Some(true));
+    if existing {
+        if !places
+            .hosts
+            .iter()
+            .any(|h| h.host == host && h.has_dir == Some(true))
+        {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{host} reports no directory {name} in {workspace}"),
+            ));
+        }
+    } else if let Some(there) = there {
         return Err(refuse(
             StatusCode::CONFLICT,
             format!(
-                "{} has a directory {name} in {workspace} already",
+                "{} has a directory {name} in {workspace} already: add it as an existing directory",
                 there.host
             ),
-        ));
-    }
-    let (ws, n) = (workspace.clone(), name.clone());
-    let noted = app
-        .store
-        .exec(move |conn| knowledge::has_project(conn, &ws, &n))
-        .await??;
-    if noted {
-        return Err(refuse(
-            StatusCode::CONFLICT,
-            format!("notes of {workspace} carry the project {name} already: pick another name"),
         ));
     }
     let private = private == Some(true);
@@ -160,33 +219,27 @@ async fn create(
             .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:?}")))?;
         app.hub.settings_changed().await?;
     }
+    let by = caller.signed();
+    if existing {
+        list(&app, &workspace, &name, &by, Origin::Existing).await?;
+        info!("project {workspace}/{name} added from its directory on {host}");
+        return Ok((
+            StatusCode::CREATED,
+            Json(json!({ "done": "added", "workspace": workspace, "name": name })),
+        ));
+    }
     let (ws, n) = (workspace.clone(), name.clone());
     app.store
         .exec(move |conn| removals::cancel(conn, &ws, &n))
         .await??;
-    // NOTE: a removed project's unit stays excluded; one made again travels
-    if let Some(unit) = &places.unit {
-        let (u, op) = (
-            unit.clone(),
-            wshub::UnitOp {
-                op: "override".into(),
-                value: Some(UnitOverride::default()),
-            },
-        );
-        if let Ok(Ok(true)) = app
-            .store
-            .exec(move |conn| wshub::unit_op(conn, &u, &op, now_ms()))
-            .await?
-        {
-            app.hub.send(Cmd::WorkspaceSetupChanged).await?;
-        }
-    }
+    include_unit(&app, places.unit.as_deref()).await?;
     match app
         .hub
         .project_ask(&host, &workspace, &name, ProjectOp::Create)
         .await?
     {
         Ok(ProjectReply::Done(done)) => {
+            list(&app, &workspace, &name, &by, Origin::Created).await?;
             info!("project {workspace}/{name} made on {host}");
             Ok((
                 StatusCode::CREATED,
@@ -208,6 +261,226 @@ async fn create(
             Err(refuse(StatusCode::CONFLICT, why))
         }
     }
+}
+
+/// Lists `name` as a project of `workspace` and tells the open panels.
+async fn list(
+    app: &App,
+    workspace: &str,
+    name: &str,
+    by: &str,
+    origin: Origin,
+) -> Result<(), ApiError> {
+    let (ws, n, by) = (workspace.to_owned(), name.to_owned(), by.to_owned());
+    app.store
+        .exec(move |conn| -> anyhow::Result<()> {
+            // NOTE: a directory made again where one was removed "everywhere" stays
+            removals::cancel(conn, &ws, &n)?;
+            registry::add(conn, &ws, &n, &by, origin, now_ms())?;
+            Ok(())
+        })
+        .await??;
+    app.hub.projects_changed(workspace).await?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct DirectoriesQuery {
+    /// The machine whose directories are listed; the first connected one
+    /// of the workspace without it.
+    host: Option<String>,
+}
+
+/// A directory under a workspace on one machine.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Directory {
+    name: String,
+    standing: Standing,
+}
+
+/// `GET /manage/directories/{workspace}`: what New project offers to add.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Directories {
+    workspace: String,
+    /// The machine these are the directories of; none when no connected
+    /// machine has the workspace.
+    host: Option<String>,
+    /// The connected machines that have the workspace.
+    hosts: Vec<String>,
+    /// The machine's directories directly under the workspace, by name:
+    /// each a project, a removed one, or neither yet.
+    directories: Vec<Directory>,
+}
+
+/// The directories a machine has under a workspace, each with how it stands
+/// in ccdash: what New project's "Existing directory" picks from. A private
+/// project's directory is left out for a device that hides them, whether it
+/// is listed or removed; a workspace out of sight is one the hub lacks.
+async fn directories(
+    State(app): State<App>,
+    seen: Seen,
+    Path(workspace): Path<String>,
+    Query(query): Query<DirectoriesQuery>,
+) -> Result<Json<Directories>, ApiError> {
+    if app.workspaces.dir(&workspace).is_none() || !seen.sight.sees_workspace(&workspace) {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            format!("unknown workspace {workspace:?}"),
+        ));
+    }
+    let mut having: Vec<(String, Vec<String>)> = app
+        .hub
+        .host_dirs()
+        .await?
+        .into_iter()
+        .filter_map(|(host, mut dirs)| Some((host, dirs.remove(&workspace)?)))
+        .collect();
+    let hosts: Vec<String> = having.iter().map(|(host, _)| host.clone()).collect();
+    let picked = match &query.host {
+        Some(host) => having.iter().position(|(h, _)| h == host),
+        None => (!having.is_empty()).then_some(0),
+    };
+    let Some((host, mut names)) = picked.map(|i| having.swap_remove(i)) else {
+        return match query.host {
+            Some(host) => Err(refuse(
+                StatusCode::CONFLICT,
+                format!("{host} is not connected, or has no directory of {workspace}"),
+            )),
+            None => Ok(Json(Directories {
+                workspace,
+                host: None,
+                hosts,
+                directories: Vec::new(),
+            })),
+        };
+    };
+    names.retain(|name| projects::valid_name(name) && seen.sight.sees(&workspace, Some(name)));
+    names.sort();
+    let (store, ws) = (app.store.clone(), workspace.clone());
+    let directories = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Directory>> {
+        let conn = store.reader()?;
+        names
+            .into_iter()
+            .map(|name| {
+                Ok(Directory {
+                    standing: registry::standing(&conn, &ws, &name)?,
+                    name,
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(Directories {
+        workspace,
+        host: Some(host),
+        hosts,
+        directories,
+    }))
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestoreProject {
+    /// With the notes its removal archived, as far as they are still
+    /// archived; false leaves them archived.
+    notes: bool,
+    /// A machine that makes the directory anew, when none has it any more.
+    #[serde(default)]
+    #[ts(optional)]
+    host: Option<String>,
+}
+
+/// What a restore did.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct Restored {
+    /// How many notes came back.
+    notes: usize,
+    /// What the machine said of the directory it made, when it made one.
+    directory: Option<String>,
+}
+
+/// Brings a removed project back: its row is a project again, with the
+/// notes its removal archived when asked. What that removal moved or
+/// deleted does not come back. A machine still waiting to delete its
+/// directory keeps it; with `host`, and no machine holding the directory,
+/// that machine makes it anew.
+async fn restore(
+    State(app): State<App>,
+    seen: Seen,
+    Extension(caller): Extension<Caller>,
+    Path((workspace, name)): Path<(String, String)>,
+    Json(body): Json<RestoreProject>,
+) -> Result<Json<Restored>, ApiError> {
+    checked(&app, &seen, &workspace, &name)?;
+    if standing_of(&app, &workspace, &name).await? != Standing::Removed {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{name} is not a removed project of {workspace}"),
+        ));
+    }
+    let (ws, n) = (workspace.clone(), name.clone());
+    app.store
+        .exec(move |conn| removals::cancel(conn, &ws, &n))
+        .await??;
+    let places = app.hub.project_places(&workspace, &name).await?;
+    let held = places.hosts.iter().any(|h| h.has_dir == Some(true));
+    let mut directory = None;
+    if let Some(host) = body.host.as_deref().filter(|_| !held) {
+        include_unit(&app, places.unit.as_deref()).await?;
+        match app
+            .hub
+            .project_ask(host, &workspace, &name, ProjectOp::Create)
+            .await?
+        {
+            Ok(reply) => directory = Some(said(reply)),
+            Err(why) => return Err(refuse(StatusCode::CONFLICT, format!("{host}: {why}"))),
+        }
+    }
+    let (ws, n, by, notes) = (workspace.clone(), name.clone(), caller.signed(), body.notes);
+    let back = app
+        .store
+        .exec(move |conn| -> anyhow::Result<usize> {
+            let tx = conn.unchecked_transaction()?;
+            let back = registry::restore(&tx, &ws, &n, notes, &by, now_ms())?;
+            tx.commit()?;
+            Ok(back)
+        })
+        .await?
+        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{e:#}")))?;
+    app.hub.projects_changed(&workspace).await?;
+    info!("project {workspace}/{name} restored: {back} note(s) back, directory {directory:?}");
+    Ok(Json(Restored {
+        notes: back,
+        directory,
+    }))
+}
+
+/// Has the workspace sync carry `unit` again: a removed project's unit
+/// stays excluded, one made again travels.
+async fn include_unit(app: &App, unit: Option<&str>) -> Result<(), ApiError> {
+    let Some(unit) = unit else {
+        return Ok(());
+    };
+    let (u, op) = (
+        unit.to_owned(),
+        wshub::UnitOp {
+            op: "override".into(),
+            value: Some(UnitOverride::default()),
+        },
+    );
+    if let Ok(Ok(true)) = app
+        .store
+        .exec(move |conn| wshub::unit_op(conn, &u, &op, now_ms()))
+        .await?
+    {
+        app.hub.send(Cmd::WorkspaceSetupChanged).await?;
+    }
+    Ok(())
 }
 
 /// One machine of a project's workspace, as the removal dialog shows it.
@@ -318,7 +591,7 @@ async fn view(
     let (notes, pending, projects) = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
-            let names = knowledge::projects::names(conn, &ws, &sight, now_ms())?;
+            let names = knowledge::projects::names(conn, &ws, &sight)?;
             Ok((
                 knowledge::project_counts(conn, &ws, &n)?,
                 removals::of_project(conn, &ws, &n)?,
@@ -408,10 +681,12 @@ pub(crate) struct Removed {
 async fn remove(
     State(app): State<App>,
     seen: Seen,
+    Extension(caller): Extension<Caller>,
     Path((workspace, name)): Path<(String, String)>,
     Json(body): Json<RemoveProject>,
 ) -> Result<Json<Removed>, ApiError> {
     checked(&app, &seen, &workspace, &name)?;
+    listed(&app, &workspace, &name).await?;
     if body.confirm.trim() != name {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -427,6 +702,14 @@ async fn remove(
     }
     if let ProjectNotes::Move { to: Some(to) } = &body.notes
         && (!projects::valid_name(to) || !seen.sight.sees(&workspace, Some(to)))
+    {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("{to:?} is no project to move the notes to"),
+        ));
+    }
+    if let ProjectNotes::Move { to: Some(to) } = &body.notes
+        && standing_of(&app, &workspace, to).await? != Standing::Listed
     {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -454,20 +737,27 @@ async fn remove(
         }
     }
     let (ws, n, action) = (workspace.clone(), name.clone(), body.notes.clone());
-    let (count, reports) = app
+    let by = caller.signed();
+    let retired = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
-            let retired = knowledge::retire_project(conn, &ws, &n, &action, "panel", now_ms())?;
-            conn.execute(
-                "DELETE FROM settings WHERE scope = 'project' AND scope_id = ?1",
-                [format!("{ws}/{n}")],
+            let now = now_ms();
+            let tx = conn.unchecked_transaction()?;
+            let retired = knowledge::retire_project(&tx, &ws, &n, &action, &by, now)?;
+            // NOTE: the private mark stays with the tombstone: its name and its
+            // archived notes stay out of sight, and it comes back private
+            tx.execute(
+                "DELETE FROM settings WHERE scope = 'project' AND scope_id = ?1 AND key != ?2",
+                [format!("{ws}/{n}").as_str(), visibility::SETTING],
             )?;
+            registry::remove(&tx, &ws, &n, &retired.archived, now)?;
+            tx.commit()?;
             Ok(retired)
         })
         .await?
         .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")))?;
-    out.notes = count;
-    for slug in reports {
+    out.notes = retired.notes;
+    for slug in retired.reports {
         if let Some(file) = app.reports.path(&workspace, &slug)
             && let Err(e) = std::fs::remove_file(&file)
             && e.kind() != std::io::ErrorKind::NotFound
@@ -717,6 +1007,7 @@ async fn rename(
     Json(body): Json<RenameProject>,
 ) -> Result<Json<Renamed>, ApiError> {
     checked(&app, &seen, &workspace, &name)?;
+    listed(&app, &workspace, &name).await?;
     let to = body.to.trim().to_owned();
     projects::dir_of(std::path::Path::new("/"), &to)
         .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -736,7 +1027,10 @@ async fn rename(
                 [format!("{ws}/{t}")],
                 |r| r.get(0),
             )?;
-            Ok(settings || knowledge::has_project(conn, &ws, &t)?)
+            // NOTE: a removed project holds its name too: it can be restored
+            Ok(settings
+                || knowledge::has_project(conn, &ws, &t)?
+                || registry::standing(conn, &ws, &t)? != Standing::None)
         })
         .await??;
     if noted || target.hosts.iter().any(|h| h.has_dir == Some(true)) {

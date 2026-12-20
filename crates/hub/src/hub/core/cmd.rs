@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Dirs, LaunchReq, Located, ProjectPlaces, WorkspaceState};
+use super::{Decision, Dirs, LaunchReq, Located, Opened, ProjectPlaces, Waiter, WorkspaceState};
 use crate::{
     ask::Answer,
     harness,
@@ -89,6 +89,36 @@ pub enum Cmd {
         answer: Answer,
         reply: oneshot::Sender<Result<Session, String>>,
     },
+    /// The owner's answer to a prompt the hub itself holds on a session: a
+    /// project request (`ask` is its prompt's id). `by` names who answers.
+    AnswerRequest {
+        ask: String,
+        answer: Answer,
+        by: String,
+        reply: oneshot::Sender<Result<Session, String>>,
+    },
+    /// What the store made of a session's `project_request`.
+    ProjectRequested {
+        waiter: Waiter,
+        name: String,
+        result: Result<Opened, String>,
+    },
+    /// What the store made of the owner's answer to request `id`.
+    ProjectDecided {
+        id: String,
+        decision: Decision,
+        result: Result<usize, String>,
+        reply: Option<oneshot::Sender<Result<Session, String>>>,
+    },
+    /// The projects of `workspace` changed: one made, added, removed,
+    /// renamed or restored. `added` names one a session's write added by
+    /// itself, with the session.
+    ProjectsChanged {
+        workspace: String,
+        added: Option<(String, Option<String>)>,
+    },
+    /// The project requests the owner has not answered.
+    Requests(oneshot::Sender<Vec<crate::hub::projects::ProjectRequest>>),
     /// A notification button pressed on a device: its action on the ask
     /// its key was made for, when the device's token may and sees the
     /// session.

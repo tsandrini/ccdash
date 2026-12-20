@@ -178,6 +178,8 @@ impl Hub {
             stops: HashMap::new(),
             refused_projects: HashMap::new(),
             dirs: HashMap::new(),
+            requests: HashMap::new(),
+            added: Vec::new(),
             worktrees: HashMap::new(),
             worktree_waits: HashMap::new(),
             next_worktree_ask: 0,
@@ -200,6 +202,7 @@ impl Hub {
             core.refresh_wake(&name);
         }
         core.apply_settings();
+        core.load_requests();
         let (placing, known) = (core.store.clone(), core.workspaces.clone());
         tokio::spawn(async move {
             match placing
@@ -334,6 +337,42 @@ impl Hub {
         })
         .await?;
         rx.await.context("hub stopped")
+    }
+
+    /// The owner's answer to a prompt the hub itself holds on a session
+    /// (a project request); the session as it is afterwards.
+    pub async fn answer_request(
+        &self,
+        ask: &str,
+        answer: Answer,
+        by: String,
+    ) -> Result<Result<Session, String>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::AnswerRequest {
+            ask: ask.to_owned(),
+            answer,
+            by,
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// The project requests the owner has not answered, the oldest first.
+    pub async fn requests(&self) -> Result<Vec<crate::hub::projects::ProjectRequest>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::Requests(reply)).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Tells the core that the projects of `workspace` changed: the open
+    /// panels read the board again.
+    pub async fn projects_changed(&self, workspace: &str) -> Result<()> {
+        self.send(Cmd::ProjectsChanged {
+            workspace: workspace.to_owned(),
+            added: None,
+        })
+        .await
     }
 
     pub async fn answer(

@@ -446,6 +446,21 @@
 		},
 		{
 			"default": false,
+			"help": "A session that writes a note into a directory that is no project yet makes it one. Off: it asks, and you answer on its session or on the Projects page. A removed project comes back only when you say so.",
+			"key": "projects.claude_adds",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Claude adds projects without asking",
+			"scopes": [
+				"everywhere",
+				"workspace"
+			],
+			"section": "projects",
+			"workspaces": false
+		},
+		{
+			"default": false,
 			"help": "Other projects' sessions never see its notes or sessions, and a device shows it only when it shows private projects. Its own sessions still read the workspace; what they write stays in the project.",
 			"key": "private.project",
 			"kind": {

@@ -209,8 +209,10 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
         .unwrap();
     }
     assert_eq!(project_counts(&conn, "ws", "gone").unwrap()["memory"], 2);
-    let (n, _) = retire_project(&conn, "ws", "gone", &ProjectNotes::Archive, "panel", now).unwrap();
-    assert_eq!(n, 2);
+    let retired =
+        retire_project(&conn, "ws", "gone", &ProjectNotes::Archive, "panel", now).unwrap();
+    assert_eq!(retired.notes, 2);
+    assert_eq!(retired.archived, ["one", "two"]);
     assert_eq!(
         get(&conn, "ws", "one").unwrap().unwrap().status,
         Status::Archived
@@ -219,7 +221,7 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
     assert_eq!(
         retire_project(&conn, "ws", "gone", &to_root, "panel", now)
             .unwrap()
-            .0,
+            .notes,
         2
     );
     assert_eq!(get(&conn, "ws", "one").unwrap().unwrap().project, None);
@@ -230,7 +232,7 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
     assert_eq!(
         retire_project(&conn, "ws", "other", &ProjectNotes::Delete, "panel", now)
             .unwrap()
-            .0,
+            .notes,
         1
     );
     assert!(get(&conn, "ws", "kept").unwrap().is_none());

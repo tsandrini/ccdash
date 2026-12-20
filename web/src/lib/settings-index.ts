@@ -26,6 +26,7 @@ const SHARED_IN: Record<string, Section> = {
 	graph: 'appearance',
 	notify: 'notifications',
 	knowledge: 'knowledge',
+	projects: 'knowledge',
 	private: 'devices'
 };
 /** Shared settings set where they are used, with no row in Settings. */

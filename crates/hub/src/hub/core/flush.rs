@@ -9,7 +9,7 @@ use super::Core;
 use crate::{
     hub::chats,
     model::{Activity, Update},
-    protocol::ToCollector,
+    protocol::{HUB_ASKS, ToCollector},
     state::{Effects, StoreMsg},
     store,
 };
@@ -45,6 +45,13 @@ impl Core {
     /// candidates and closes the sessions that wrapped up.
     pub(super) fn flush(&mut self, host: &str, mut fx: Effects) {
         let close = std::mem::take(&mut fx.close);
+        self.hold_requests(host, &mut fx);
+        // NOTE: a collector from before the hub held prompts of its own cannot read one
+        let knows = self
+            .hosts
+            .get(host)
+            .and_then(|h| h.protocol)
+            .is_none_or(|p| p >= HUB_ASKS);
         let Some(state) = self.states.get_mut(host) else {
             return;
         };
@@ -104,9 +111,13 @@ impl Core {
             let key = (host.to_owned(), id.clone());
             if self.published.get(&key) != Some(session) {
                 self.published.insert(key, session.clone());
+                let mut sent = session.clone();
+                if !knows {
+                    sent.asks.retain(|a| !a.kind.held_by_hub());
+                }
                 down.push(ToCollector::Update {
                     update: Box::new(Update::Session {
-                        session: Box::new(session.clone()),
+                        session: Box::new(sent),
                     }),
                 });
                 changed.push(id);
@@ -178,5 +189,6 @@ impl Core {
         for id in close {
             self.close_resolved(host, &id);
         }
+        self.requests_after(host);
     }
 }

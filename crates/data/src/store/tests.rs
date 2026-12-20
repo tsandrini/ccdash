@@ -143,7 +143,7 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     let done: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(done, 5);
+    assert_eq!(done, 6);
     // the numbers followed every rewrite, and hold no text
     let facts: Vec<(String, String)> = conn
         .prepare("SELECT kind, data FROM event_facts ORDER BY event")

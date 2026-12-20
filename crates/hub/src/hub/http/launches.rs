@@ -17,7 +17,6 @@ use crate::{
     hub::core::{Cmd, Dirs, LaunchIssue, LaunchReq},
     knowledge::{self, NoteKind, Status, projects},
     model::{Activity, Kind, LaunchTarget, TargetWorkspace},
-    util::now_ms,
     visibility::Sight,
     workspace::Workspaces,
 };
@@ -279,7 +278,7 @@ pub(super) async fn launch(
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose
-/// directory they have, and the projects with notes and a directory there.
+/// directory they have, and the projects with a directory there.
 pub(super) async fn launch_targets(
     State(app): State<App>,
     seen: Seen,
@@ -340,10 +339,9 @@ async fn targets_of(app: &App, sight: &Sight) -> Result<Vec<LaunchTarget>, ApiEr
     let (store, sight) = (app.store.clone(), sight.clone());
     let projects = tokio::task::spawn_blocking(move || -> Result<Vec<(String, Vec<String>)>> {
         let conn = store.reader()?;
-        let now = now_ms();
         names
             .into_iter()
-            .map(|ws| Ok((ws.clone(), projects::names(&conn, &ws, &sight, now)?)))
+            .map(|ws| Ok((ws.clone(), projects::names(&conn, &ws, &sight)?)))
             .collect()
     })
     .await
@@ -352,7 +350,7 @@ async fn targets_of(app: &App, sight: &Sight) -> Result<Vec<LaunchTarget>, ApiEr
 }
 
 /// Each host's workspaces (in the configured order) with the projects
-/// that have notes and a directory on that host.
+/// that have a directory on that host.
 pub(super) fn launch_targets_from(
     hosts: Vec<(String, Dirs)>,
     projects: &[(String, Vec<String>)],

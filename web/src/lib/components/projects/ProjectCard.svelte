@@ -24,6 +24,15 @@
 	const low = $derived(p.issues.filter((i) => i.priority === 'low').length);
 	const hot = $derived(p.docs.filter((d) => d.hot).slice(0, 3));
 	const last = $derived(p.progress[0]);
+	/** A project nothing was filed under yet: a row of the registry alone. */
+	const empty = $derived(
+		!p.issues.length &&
+			!p.closed.length &&
+			!p.memories.length &&
+			!p.docs.length &&
+			!p.reports.length &&
+			!p.progress.length
+	);
 	const facts = $derived(
 		[
 			p.closed.length ? `${p.closed.length} closed this week` : null,
@@ -42,15 +51,21 @@
 		{/if}
 		{#if !p.project}<span class="text-xs text-muted-foreground">notes without a project</span>{/if}
 	</a>
-	<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-		<span
-			><strong class="tabular-nums">{p.issues.length}</strong> open{#if high}
-				· <span class="text-permission">{high} high</span>{/if}{#if low}
-				· <span class="text-muted-foreground">{low} low</span>{/if}</span
-		>
-		{#if inProgress}<span class="text-working">{inProgress} in progress</span>{/if}
-		{#each facts as f (f)}<span class="text-muted-foreground">{f}</span>{/each}
-	</div>
+	{#if empty}
+		<p class="text-xs text-muted-foreground" data-testid="project-empty">
+			No notes yet: sessions working in it file them here.
+		</p>
+	{:else}
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+			<span
+				><strong class="tabular-nums">{p.issues.length}</strong> open{#if high}
+					· <span class="text-permission">{high} high</span>{/if}{#if low}
+					· <span class="text-muted-foreground">{low} low</span>{/if}</span
+			>
+			{#if inProgress}<span class="text-working">{inProgress} in progress</span>{/if}
+			{#each facts as f (f)}<span class="text-muted-foreground">{f}</span>{/each}
+		</div>
+	{/if}
 	{#if sessions.length}
 		<ul class="flex flex-col gap-1">
 			{#each sessions as s (s.id)}

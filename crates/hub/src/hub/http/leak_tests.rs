@@ -35,11 +35,14 @@ use super::{
 use crate::{
     fsx::Scratch,
     harness,
-    hub::core::{Cmd, Input, Notes},
+    hub::{
+        core::{Cmd, Input, Notes},
+        projects as registry,
+    },
     knowledge::{self, Upsert},
     model::{HostFeatures, Skill, SkillScope, Update},
     notify::{self, Composer, Delays, Note},
-    protocol::ToCollector,
+    protocol::{Call, ToCollector, Who},
     push,
     visibility::{Private, Viewer},
     wire::{Envelope, Source},
@@ -274,6 +277,7 @@ impl World {
                     .refused(404)
             }
             "/manage/projects/{workspace}/{name}" => Ask::named("/manage/projects/{ws}/{ws}-app").refused(404),
+            "/manage/directories/{workspace}" => Ask::named("/manage/directories/{ws}").refused(404),
             // NOTE: the hub's repository of the unit is empty: git has nothing to bundle
             "/manage/projects/{workspace}/{name}/bundle" => {
                 Ask::named("/manage/projects/{ws}/{ws}-app/bundle").answers(409).refused(404)
@@ -535,6 +539,15 @@ fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
 async fn world(name: &str) -> World {
     let dir = Scratch::new(&format!("ccdash-leak-{name}"));
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    {
+        // NOTE: each workspace's project and its private one
+        let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+        for ws in [MINE, THEIRS] {
+            for name in [app(ws), format!("{ws}-secret")] {
+                registry::add(&conn, ws, &name, "test", registry::Origin::Created, 1).unwrap();
+            }
+        }
+    }
     let workspaces = Workspaces::configured(&[MINE.into(), THEIRS.into()]);
     let repos =
         Arc::new(wshub::Repos::open(&dir.join("workspace"), wshub::Travels::UNITS).unwrap());
@@ -2729,4 +2742,359 @@ async fn a_device_sets_its_kinds_and_where_it_stands_each_by_itself() {
         assert_eq!(status, refused, "{body}: {answer}");
     }
     assert_eq!(held().await, (None, true));
+}
+
+#[tokio::test]
+async fn a_project_request_is_seen_and_answered_only_within_sight() {
+    let world = world("requests").await;
+    let both = [(MINE, MINE_LIVE), (THEIRS, THEIRS_LIVE)];
+    // a directory in each workspace that is no project, and a session asking for it
+    world
+        .hub
+        .send(Cmd::Dirs {
+            host: HOST.into(),
+            dirs: both
+                .iter()
+                .map(|(ws, _)| ((*ws).to_owned(), vec![app(ws), format!("{ws}-extra")]))
+                .collect(),
+        })
+        .await
+        .unwrap();
+    for (n, (ws, live)) in both.iter().enumerate() {
+        world
+            .hub
+            .send(Cmd::Call {
+                host: HOST.into(),
+                id: 900 + n as u64,
+                call: Call::ProjectRequest {
+                    who: Who {
+                        session: Some((*live).to_owned()),
+                        pid: None,
+                        cwd: Some(cwd(ws)),
+                    },
+                    project: format!("{ws}-extra"),
+                    why: Some(format!("{ws} notes belong there")),
+                },
+            })
+            .await
+            .unwrap();
+    }
+    // two devices: one that only answers prompts, and the limited key's, which also
+    // manages projects (subscribed last: the one waited for)
+    let minted = world
+        .owner_puts(
+            Method::POST,
+            "/tokens",
+            json!({ "label": "answers", "kind": "key",
+                "codes": ["sessions:read", "sessions:answer", "push:manage"] }),
+        )
+        .await;
+    let answers = minted["secret"].as_str().unwrap().to_owned();
+    world.subscribes(&answers, "answers", false).await;
+    world.subscribes(&world.limited, "limited", false).await;
+    for wait in ["notify.delay_secs", "notify.desk_delay_secs"] {
+        world
+            .owner_puts(
+                Method::PUT,
+                &format!("/settings/{wait}"),
+                json!({ "value": 0 }),
+            )
+            .await;
+    }
+    let mut open = Vec::new();
+    for _ in 0..100 {
+        open = world.hub.requests().await.unwrap();
+        if open.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(open.len(), 2, "{open:?}");
+    let ask_of = |ws: &str| {
+        open.iter()
+            .find(|r| r.workspace == ws)
+            .map(|r| r.ask.clone())
+            .unwrap()
+    };
+
+    // the Projects page: the owner reads both requests, the limited key its own
+    let requests = |body: &str| -> Vec<String> {
+        serde_json::from_str::<Value>(body).unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (status, all) = world.get(&world.owner, "/projects").await;
+    assert_eq!(status, 200, "{all}");
+    assert_eq!(requests(&all).len(), 2);
+    let (status, body) = world.get(&world.limited, "/projects").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(requests(&body), [format!("{MINE}-extra")]);
+    if let Some(found) = world.leak(&body) {
+        panic!("LEAK in GET /projects: the limited key reads {found:?}");
+    }
+    // the prompt on the session, and the directories New project offers
+    let (status, body) = world
+        .get(&world.limited, &format!("/sessions/{MINE_LIVE}"))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&format!("{MINE}-extra")), "{body}");
+    let (status, body) = world
+        .get(
+            &world.limited,
+            &format!("/manage/directories/{MINE}?host={HOST}"),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        listed["directories"],
+        json!([
+            { "name": app(MINE), "standing": "listed" },
+            { "name": format!("{MINE}-extra"), "standing": "none" },
+        ])
+    );
+    let (status, _) = world
+        .get(
+            &world.limited,
+            &format!("/manage/directories/{THEIRS}?host={HOST}"),
+        )
+        .await;
+    assert_eq!(status, 404);
+
+    // answering: not the other workspace's, and not without managing projects
+    let allow = json!({ "action": "allow" });
+    let (status, body) = world
+        .send(
+            &world.limited,
+            Method::POST,
+            &format!("/sessions/{THEIRS_LIVE}/asks/{}", ask_of(THEIRS)),
+            allow.clone(),
+        )
+        .await;
+    assert_eq!(status, 404, "{body}");
+    // its own session with the other's prompt: no such prompt there
+    let (status, body) = world
+        .send(
+            &world.limited,
+            Method::POST,
+            &format!("/sessions/{MINE_LIVE}/asks/{}", ask_of(THEIRS)),
+            allow.clone(),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert!(world.leak(&body).is_none(), "{body}");
+    let mine = format!("/sessions/{MINE_LIVE}/asks/{}", ask_of(MINE));
+    let (status, body) = world
+        .send(&answers, Method::POST, &mine, allow.clone())
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("projects:manage"), "{body}");
+    assert_eq!(world.hub.requests().await.unwrap().len(), 2);
+
+    // the notification: its buttons only for the device that manages projects, and
+    // the other workspace's request for neither
+    let tag = format!("ask-{}", ask_of(MINE));
+    world.waits("limited", "show", &[&tag]).await;
+    let buttons = |name: &str| world.notice(name, &tag)["buttons"].clone();
+    assert_eq!(
+        buttons("limited"),
+        json!([
+            { "label": "Add", "action": "project_allow" },
+            { "label": "Refuse", "action": "project_deny" },
+        ])
+    );
+    assert_eq!(buttons("answers"), json!([]));
+    assert_eq!(
+        world.notice("limited", &tag)["title"],
+        json!(format!("Claude wants a new project: {MINE}-extra"))
+    );
+    let other = format!("ask-{}", ask_of(THEIRS));
+    assert!(
+        world
+            .told("limited", "show")
+            .iter()
+            .all(|(t, _)| *t != other)
+    );
+    // an action of another prompt's does not answer it
+    let key = world.key("limited", &tag);
+    let (status, body) = world.press(&key, "allow").await;
+    assert!(status >= 400, "{status} {body}");
+    assert_eq!(world.hub.requests().await.unwrap().len(), 2);
+
+    // the limited key manages projects in its workspace: its button adds the directory
+    let (status, body) = world.press(&key, "project_allow").await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    for _ in 0..100 {
+        if world.hub.requests().await.unwrap().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // answered: the panel's answer to the same prompt finds none
+    let (status, body) = world.send(&world.limited, Method::POST, &mine, allow).await;
+    assert_eq!(status, 409, "{body}");
+    let left = world.hub.requests().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].workspace, THEIRS);
+    let (status, body) = world
+        .get(
+            &world.limited,
+            &format!("/manage/directories/{MINE}?host={HOST}"),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(
+        body.contains(&format!(r#"{{"name":"{MINE}-extra","standing":"listed"}}"#)),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_is_added_from_its_directory_removed_and_restored() {
+    let world = world("registry").await;
+    let extra = format!("{MINE}-extra");
+    let add = json!({ "workspace": MINE, "name": extra, "host": HOST, "existing": true });
+    let post = |path: String, body: Value| {
+        let world = &world;
+        async move { world.send(&world.owner, Method::POST, &path, body).await }
+    };
+    let projects = || async {
+        let (status, body) = world.get(&world.owner, "/projects").await;
+        assert_eq!(status, 200, "{body}");
+        let all: Value = serde_json::from_str(&body).unwrap();
+        let mine = all["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["name"] == MINE)
+            .unwrap()
+            .clone();
+        let names = |list: &Value, key: &str| -> Vec<String> {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|p| p[key].as_str().map(str::to_owned))
+                .collect()
+        };
+        (
+            names(&mine["projects"], "project"),
+            names(&mine["removed"], "name"),
+        )
+    };
+
+    // only a directory the machine reports is added
+    let (status, body) = post("/manage/projects".into(), add.clone()).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("reports no directory"), "{body}");
+    world
+        .hub
+        .send(Cmd::Dirs {
+            host: HOST.into(),
+            dirs: [MINE, THEIRS]
+                .iter()
+                .map(|ws| ((*ws).to_owned(), vec![app(ws), format!("{ws}-extra")]))
+                .collect(),
+        })
+        .await
+        .unwrap();
+    // a new directory of that name is refused: the machine has one
+    let fresh = json!({ "workspace": MINE, "name": extra, "host": HOST });
+    let (status, body) = post("/manage/projects".into(), fresh).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("existing directory"), "{body}");
+    assert!(!projects().await.0.contains(&extra));
+
+    let (status, body) = post("/manage/projects".into(), add.clone()).await;
+    assert_eq!(status, 201, "{body}");
+    // a project without a note has its entry, and sessions start in it
+    assert!(projects().await.0.contains(&extra));
+    let (_, targets) = world.get(&world.owner, "/launch-targets").await;
+    assert!(targets.contains(&extra), "{targets}");
+    let (status, body) = post("/manage/projects".into(), add.clone()).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("already"), "{body}");
+
+    // a note under it, then it is removed: a tombstone, its note archived
+    let slug = format!("{MINE}-extra-note");
+    world
+        .owner_puts(
+            Method::PUT,
+            &format!("/notes/{MINE}/{slug}"),
+            json!({ "kind": "memory", "title": "kept", "body": "what is kept", "project": extra }),
+        )
+        .await;
+    let remove = format!("/manage/projects/{MINE}/{extra}/remove");
+    let (status, body) = post(
+        remove.clone(),
+        json!({ "confirm": extra, "directory": { "where": "keep" },
+            "notes": { "action": "archive" } }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (listed, removed) = projects().await;
+    assert!(
+        !listed.contains(&extra) && removed.contains(&extra),
+        "{listed:?} {removed:?}"
+    );
+    let (_, targets) = world.get(&world.owner, "/launch-targets").await;
+    assert!(!targets.contains(&extra), "{targets}");
+    // what is done to a project is not done to a removed one
+    let (status, _) = post(
+        remove,
+        json!({ "confirm": extra, "directory": { "where": "keep" },
+        "notes": { "action": "archive" } }),
+    )
+    .await;
+    assert_eq!(status, 404);
+    // its name is taken: not made again, not renamed onto, no note filed under it
+    let (status, body) = post("/manage/projects".into(), add).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("restore it"), "{body}");
+    let (status, body) = post(
+        format!("/manage/projects/{MINE}/{}/rename", app(MINE)),
+        json!({ "to": extra }),
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    let (status, body) = world
+        .send(
+            &world.owner,
+            Method::PUT,
+            &format!("/notes/{MINE}/{MINE}-other-note"),
+            json!({ "kind": "memory", "title": "new", "body": "x", "project": extra }),
+        )
+        .await;
+    assert_eq!(status, 422, "{body}");
+
+    // restored with its notes
+    let restore = format!("/manage/projects/{MINE}/{extra}/restore");
+    let (status, body) = world
+        .send(
+            &world.limited,
+            Method::POST,
+            &restore.replace(MINE, THEIRS),
+            json!({ "notes": true }),
+        )
+        .await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = post(restore.clone(), json!({ "notes": true })).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({ "notes": 1, "directory": null })
+    );
+    let (listed, removed) = projects().await;
+    assert!(
+        listed.contains(&extra) && !removed.contains(&extra),
+        "{listed:?} {removed:?}"
+    );
+    let (_, note) = world
+        .get(&world.owner, &format!("/notes/{MINE}/{slug}"))
+        .await;
+    assert!(note.contains(r#""status":"active""#), "{note}");
+    let (status, body) = post(restore, json!({ "notes": true })).await;
+    assert_eq!(status, 409, "{body}");
 }

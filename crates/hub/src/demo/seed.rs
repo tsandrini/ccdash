@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::{
     script::{
         CLOSED, DemoReport, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES,
-        REPORTS,
+        PROJECTS, REMOVED, REMOVED_NOTES, REPORTS,
     },
     timeline::{self, Built, Limits, POLL_MS},
     usage,
@@ -25,7 +25,7 @@ use crate::{
     attachments::{self, Attachment, ID_LEN},
     fsx::ModeExt,
     harness,
-    hub::reports::Reports,
+    hub::{projects as registry, reports::Reports},
     knowledge::{self, NoteKind, NoteOp, Status, Upsert},
     report::{self, Meta},
     state::{Effects, ProcPoll, State},
@@ -142,6 +142,7 @@ pub async fn seed(
         .exec(move |conn| -> Result<()> {
             keep_files(conn, &files, now)?;
             keep_harness(conn, now)?;
+            keep_projects(conn, now)?;
             // NOTE: on the earliest session, which no figure counts twice
             usage::keep(conn, &usage, earliest.id, earliest.host)?;
             let mut slugs = HashMap::new();
@@ -211,6 +212,54 @@ pub async fn seed(
             Ok(())
         })
         .await??;
+    Ok(())
+}
+
+/// The registry: every project of [`PROJECTS`] a row, and the removed one a
+/// tombstone that keeps the notes archived with it.
+fn keep_projects(conn: &Connection, now: i64) -> Result<()> {
+    let made = now - 60 * DAY;
+    for (workspace, names) in PROJECTS {
+        for name in *names {
+            registry::add(
+                conn,
+                workspace,
+                name,
+                "panel",
+                registry::Origin::Created,
+                made,
+            )?;
+        }
+    }
+    let (workspace, name, days) = REMOVED;
+    let at = now - days * DAY;
+    registry::add(
+        conn,
+        workspace,
+        name,
+        "panel",
+        registry::Origin::Created,
+        made,
+    )?;
+    let mut archived = Vec::new();
+    for title in REMOVED_NOTES {
+        let up = Upsert {
+            slug: knowledge::slugify(title),
+            kind: NoteKind::Memory,
+            project: Some(name.to_owned()),
+            title: (*title).to_owned(),
+            summary: None,
+            status: Status::Archived,
+            extra: json!({}),
+            body: format!("{title}.\n\n{MADE_UP}"),
+            links: Vec::new(),
+            created_at: Some(at - 20 * DAY),
+            updated_at: Some(at),
+            verified: false,
+        };
+        archived.push(knowledge::upsert(conn, workspace, &up, None, at)?.slug);
+    }
+    registry::remove(conn, workspace, name, &archived, at)?;
     Ok(())
 }
 
@@ -409,8 +458,8 @@ mod tests {
         assert_eq!(ended, sessions, "every past session ends");
         assert_eq!(
             notes,
-            (NOTES.len() + REPORTS.len()) as i64,
-            "the notes and the reports"
+            (NOTES.len() + REPORTS.len() + REMOVED_NOTES.len()) as i64,
+            "the notes, the reports and what a removed project left archived"
         );
         assert!(asks > 0 && samples > 0 && procs > 0, "{counts:?}");
         assert!(

@@ -26,8 +26,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::{
-    ECHO_MAX, Frame, MIN_COLLECTOR, MIN_HUB, ToCollector, ToHub, Unknown, VERSION,
-    collector_refused, decode, echo_of, first_time, hub_refused, not_supported,
+    Call, ECHO_MAX, Frame, MIN_COLLECTOR, MIN_HUB, Reply, ToCollector, ToHub, Unknown, VERSION,
+    Who, collector_refused, decode, echo_of, first_time, hub_refused, not_supported,
 };
 use crate::{
     hub::core::{UNAWAITED, unsupported_answer},
@@ -110,15 +110,35 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 .cloned()
                 .unwrap(),
         },
+        ToHub::Call {
+            id: 41,
+            call: Call::ProjectRequest {
+                who: Who {
+                    session: Some("s-storefront".into()),
+                    pid: None,
+                    cwd: None,
+                },
+                project: "storefront".into(),
+                why: Some("the notes on its checkout belong under it".into()),
+            },
+        },
     ]
 }
 
 /// The same for what a hub sends.
 fn fresh_to_collector() -> Vec<ToCollector> {
-    vec![ToCollector::Result {
-        id: 40,
-        result: Err(not_supported("the hub", VERSION, VERSION + 1)),
-    }]
+    vec![
+        ToCollector::Result {
+            id: 40,
+            result: Err(not_supported("the hub", VERSION, VERSION + 1)),
+        },
+        ToCollector::Result {
+            id: 41,
+            result: Ok(Reply::Said(
+                "storefront is a project in ccdash now: the owner added it.".into(),
+            )),
+        },
+    ]
 }
 
 /// The current number's file for `direction`, as this build writes it: the

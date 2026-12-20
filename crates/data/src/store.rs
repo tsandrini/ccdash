@@ -465,6 +465,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::workspace::hub::SCHEMA)?;
     conn.execute_batch(crate::worktrees::log::SCHEMA)?;
     conn.execute_batch(crate::hub::removals::SCHEMA)?;
+    conn.execute_batch(crate::hub::projects::SCHEMA)?;
     conn.execute_batch(crate::harness::SCHEMA)?;
     migrate(conn)?;
     rewrite(conn)
@@ -857,6 +858,22 @@ fn rewrite(conn: &Connection) -> Result<()> {
             info!("store: the numbers of {copied} events copied apart from their texts");
         }
         tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+    }
+    if done < 6 {
+        let tx = conn.unchecked_transaction()?;
+        // A project was whatever notes named; now it is a row.
+        let (listed, removed) = crate::hub::projects::migrate(
+            &tx,
+            crate::util::now_ms(),
+            knowledge::projects::DONE_MS,
+        )?;
+        if listed + removed > 0 {
+            info!(
+                "store: {listed} projects listed from their notes and settings, {removed} more kept as removed"
+            );
+        }
+        tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
     // NOTE: at every open (an import or an older hub writes none), in one transaction

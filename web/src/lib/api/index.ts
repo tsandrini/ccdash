@@ -10,6 +10,9 @@ import type {
 	HarnessWritten,
 	NewHarnessEntry,
 	NewProject,
+	Directories,
+	RestoreProject,
+	Restored,
 	Renamed,
 	RemovalView,
 	RemoveProject,
@@ -564,9 +567,23 @@ export const setPushPrefs = (
 	prefs: { categories?: string[] | null; desk?: boolean }
 ) => putJson<{ ok: boolean }>('push/prefs', { endpoint, ...prefs });
 
-/** Makes a project: its directory with an empty git repository on `host`. */
+/** Makes a project: its directory with an empty git repository on `host`,
+ * or with `existing` the directory `host` has already, as it is. */
 export const createProject = (body: NewProject) =>
 	postJson<{ done: string; workspace: string; name: string }>('manage/projects', body);
+
+/** The directories `host` has under a workspace (without `host`: the first
+ * connected machine that has it), each a project, a removed one or neither. */
+export const fetchDirectories = (workspace: string, host?: string) =>
+	getJson<Directories>(`manage/directories/${encodeURIComponent(workspace)}${query({ host })}`);
+
+/** Brings a removed project back, with the notes its removal archived or
+ * without; `host` makes its directory anew when no machine has it. */
+export const restoreProject = (workspace: string, name: string, body: RestoreProject) =>
+	postJson<Restored>(
+		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/restore`,
+		body
+	);
 
 /** What removing a project would touch, asked of every machine now. */
 export const fetchRemoval = (workspace: string, name: string) =>

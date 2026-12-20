@@ -356,6 +356,24 @@ impl Core {
         });
     }
 
+    /// A message of the hub's own to `session` on `host`, for its next
+    /// prompt: the answer to something it asked and no longer waits for.
+    pub(super) fn tell_from_hub(&self, workspace: &str, session: &str, host: &str, text: &str) {
+        let out = Stored {
+            workspace: workspace.to_owned(),
+            from_session: None,
+            from_host: None,
+            from_label: "ccdash".into(),
+            text: text.to_owned(),
+        };
+        let target = Some((session.to_owned(), host.to_owned()));
+        self.store_message(target, None, out, now_ms(), |result| {
+            if let Err(e) = result {
+                warn!("a message of the hub's own was not kept: {e}");
+            }
+        });
+    }
+
     /// Shows the messages waiting for `session`, wherever it runs.
     pub(super) fn set_inbox(&mut self, session: &str, inbox: Vec<Message>) {
         let host = self

@@ -1,26 +1,55 @@
 <script lang="ts">
-	// Projects › New project: a directory with an empty git repository on
-	// one machine (the workspace sync carries it to the others), private
-	// from the start when asked.
+	// Projects › New project: a new directory with an empty git repository
+	// on one machine (the workspace sync carries it to the others), or a
+	// directory a machine has already, added as it is; private from the
+	// start when asked. A removed project's directory is offered to be
+	// restored instead.
 	import { goto } from '$app/navigation';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { createProject, fetchTargets, type LaunchTarget } from '#lib/api/index.js';
+	import {
+		createProject,
+		fetchDirectories,
+		fetchTargets,
+		restoreProject,
+		type LaunchTarget
+	} from '#lib/api/index.js';
+	import type { Directory } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
 	import { privacy } from '#lib/private.svelte.js';
+	import { candidates } from '#lib/project-registry.js';
+	import { projects } from '#lib/projects.svelte.js';
 
-	let { open = $bindable(false), workspace = '' }: { open?: boolean; workspace?: string } =
-		$props();
+	let {
+		open = $bindable(false),
+		workspace = '',
+		existing = '',
+		machine = ''
+	}: {
+		open?: boolean;
+		workspace?: string;
+		/** A directory to add: the dialog opens on "Existing directory" with it picked. */
+		existing?: string;
+		/** The machine picked at first; without one, the machine this device sits on. */
+		machine?: string;
+	} = $props();
 
+	const uid = $props.id();
 	let targets = $state<LaunchTarget[] | null>(null);
+	let mode = $state<'new' | 'existing'>('new');
 	let ws = $state('');
 	let host = $state('');
 	let name = $state('');
+	/** The machine's directories under the workspace; null while they are asked for. */
+	let directories = $state<Directory[] | null>(null);
+	let dir = $state('');
+	let withNotes = $state(true);
 	let makePrivate = $state(false);
 	let busy = $state(false);
 	let error = $state('');
@@ -31,7 +60,11 @@
 	$effect(() => {
 		if (!open) return;
 		ws = workspace;
+		mode = existing ? 'existing' : 'new';
 		name = '';
+		dir = existing;
+		host = machine;
+		withNotes = true;
 		makePrivate = false;
 		error = '';
 		targets = null;
@@ -62,33 +95,69 @@
 				hint: t.workspaces.find((w) => w.name === ws)?.dir ?? undefined
 			}))
 	);
+	const where = $derived(hosts.find((h) => h.value === host)?.hint);
+
+	// the machine's directories, asked again whenever the place changes
+	$effect(() => {
+		if (!open || mode !== 'existing' || !ws || !host) return;
+		const [w, h] = [ws, host];
+		directories = null;
+		fetchDirectories(w, h)
+			.then((found) => {
+				if (w !== ws || h !== host) return;
+				directories = found.directories;
+				if (!found.directories.some((d) => d.name === dir && d.standing !== 'listed')) dir = '';
+			})
+			.catch((e) => {
+				if (e instanceof Unauthorized) live.needToken = true;
+				else error = (e as Error).message;
+				directories = [];
+			});
+	});
+
+	const removed = $derived(projects.workspace(ws)?.removed ?? []);
+	const offered = $derived(candidates(directories ?? [], removed, live.now));
+	const picked = $derived((directories ?? []).find((d) => d.name === dir));
+	const restoring = $derived(mode === 'existing' && picked?.standing === 'removed');
+	const stone = $derived(restoring ? removed.find((r) => r.name === dir) : undefined);
+
+	/** A directory of that name on some machine, or a project: no new one is made. */
 	const taken = $derived(
 		(targets ?? []).some((t) =>
 			t.workspaces.some((w) => w.name === ws && w.projects.includes(name.trim()))
 		)
 	);
-	const valid = $derived(NAME.test(name.trim()) && !taken);
-	const where = $derived(hosts.find((h) => h.value === host)?.hint);
+	const valid = $derived(mode === 'new' ? NAME.test(name.trim()) && !taken : Boolean(picked));
 
 	function pickHost() {
 		if (hosts.some((h) => h.value === host)) return;
-		host = hosts.find((h) => h.value === live.here)?.value ?? hosts[0]?.value ?? '';
+		host =
+			hosts.find((h) => h.value === machine)?.value ??
+			hosts.find((h) => h.value === live.here)?.value ??
+			hosts[0]?.value ??
+			'';
 	}
 
-	async function create() {
+	async function submit() {
 		if (!valid || !ws || !host) return;
 		busy = true;
 		error = '';
-		const project = name.trim();
+		const project = mode === 'new' ? name.trim() : dir;
 		try {
-			await createProject({
-				workspace: ws,
-				name: project,
-				host,
-				private: makePrivate || undefined
-			});
+			if (restoring) {
+				await restoreProject(ws, project, { notes: withNotes });
+			} else {
+				await createProject({
+					workspace: ws,
+					name: project,
+					host,
+					private: makePrivate || undefined,
+					existing: mode === 'existing' || undefined
+				});
+			}
 			open = false;
-			if (makePrivate && !privacy.shown) {
+			void projects.reload();
+			if (makePrivate && !restoring && !privacy.shown) {
 				await privacy.load();
 				await goto('/projects');
 			} else {
@@ -108,18 +177,34 @@
 		<Dialog.Header>
 			<Dialog.Title>New project</Dialog.Title>
 			<Dialog.Description>
-				A directory in the workspace with an empty git repository (<code class="font-mono"
-					>git init</code
-				>, no commit). With the workspace sync on, it reaches the other machines by itself.
+				{#if mode === 'new'}
+					A directory in the workspace with an empty git repository (<code class="font-mono"
+						>git init</code
+					>, no commit). With the workspace sync on, it reaches the other machines by itself.
+				{:else}
+					A directory the machine has in the workspace becomes a project as it is: nothing is made
+					or changed in it. Sessions then start in it and file their notes under it.
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
 			class="flex flex-col gap-3"
 			onsubmit={(e) => {
 				e.preventDefault();
-				void create();
+				void submit();
 			}}
 		>
+			<fieldset class="flex flex-wrap gap-x-5 gap-y-1 text-sm" data-testid="new-project-mode">
+				<legend class="sr-only">What becomes the project</legend>
+				<label class="flex items-center gap-2">
+					<input type="radio" name="{uid}-mode" value="new" bind:group={mode} />
+					New directory
+				</label>
+				<label class="flex items-center gap-2">
+					<input type="radio" name="{uid}-mode" value="existing" bind:group={mode} />
+					Existing directory
+				</label>
+			</fieldset>
 			<div class="grid grid-cols-2 gap-3">
 				<label class="flex flex-col gap-1 text-sm">
 					Workspace
@@ -136,39 +221,80 @@
 					<SmartSelect label="Machine" bind:value={host} options={hosts} disabled={!targets} />
 				</label>
 			</div>
-			<label class="flex flex-col gap-1 text-sm">
-				Name
-				<Input bind:value={name} placeholder="my-project" autocomplete="off" spellcheck={false} />
-				<span class="text-xs text-muted-foreground">
-					{#if taken}
-						<span class="text-destructive">{ws} has a project {name.trim()} already.</span>
-					{:else if name && !NAME.test(name.trim())}
-						<span class="text-destructive"
-							>Letters, digits, '.', '_' and '-', not starting with '.' or '-'.</span
-						>
-					{:else if where && name}
-						{where}/{name.trim()}
-					{:else}
-						One directory name.
-					{/if}
-				</span>
-			</label>
-			<label class="flex items-start gap-2 text-sm">
-				<Switch bind:checked={makePrivate} aria-label="Private project" class="mt-0.5" />
-				<span class="flex flex-col gap-0.5">
-					<span class="font-medium">Private</span>
+			{#if mode === 'new'}
+				<label class="flex flex-col gap-1 text-sm">
+					Name
+					<Input bind:value={name} placeholder="my-project" autocomplete="off" spellcheck={false} />
 					<span class="text-xs text-muted-foreground">
-						Marked private before the directory exists: other projects' sessions never see it{privacy.shown
-							? '.'
-							: ', and this device shows it only after Shift P.'}
+						{#if taken}
+							<span class="text-destructive">{ws} has a project {name.trim()} already.</span>
+						{:else if name && !NAME.test(name.trim())}
+							<span class="text-destructive"
+								>Letters, digits, '.', '_' and '-', not starting with '.' or '-'.</span
+							>
+						{:else if where && name}
+							{where}/{name.trim()}
+						{:else}
+							One directory name.
+						{/if}
 					</span>
-				</span>
-			</label>
+				</label>
+			{:else}
+				<label class="flex flex-col gap-1 text-sm">
+					Directory
+					<SmartSelect
+						label="Directory"
+						bind:value={dir}
+						options={offered}
+						placeholder={directories === null ? 'Asking the machine…' : 'Pick a directory'}
+						searchPlaceholder="Type to filter the directories"
+						empty="No such directory."
+						disabled={!offered.length}
+					/>
+					<span class="text-xs text-muted-foreground">
+						{#if directories !== null && !offered.length}
+							Every directory of {ws} on {host} is a project already.
+						{:else if restoring}
+							{dir} was a project and was removed: it is restored, not added anew.
+						{:else if where && dir}
+							{where}/{dir}; the project takes the directory's name.
+						{:else}
+							The directories of {ws} on {host || 'the machine'} that are no project.
+						{/if}
+					</span>
+				</label>
+			{/if}
+			{#if restoring}
+				{#if stone?.notes}
+					<label class="flex items-start gap-2 text-sm">
+						<Switch bind:checked={withNotes} aria-label="With its notes" class="mt-0.5" />
+						<span class="flex flex-col gap-0.5">
+							<span class="font-medium">With its notes</span>
+							<span class="text-xs text-muted-foreground">
+								The {plural(stone.notes, 'note')} archived at its removal become active again, as far
+								as they are still archived.
+							</span>
+						</span>
+					</label>
+				{/if}
+			{:else}
+				<label class="flex items-start gap-2 text-sm">
+					<Switch bind:checked={makePrivate} aria-label="Private project" class="mt-0.5" />
+					<span class="flex flex-col gap-0.5">
+						<span class="font-medium">Private</span>
+						<span class="text-xs text-muted-foreground">
+							Marked private before it is a project: other projects' sessions never see it{privacy.shown
+								? '.'
+								: ', and this device shows it only after Shift P.'}
+						</span>
+					</span>
+				</label>
+			{/if}
 			{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button variant="outline" type="button" onclick={() => (open = false)}>Cancel</Button>
 				<Button type="submit" disabled={!valid || !host || busy} needs="projects:manage"
-					>Make it</Button
+					>{restoring ? 'Restore it' : mode === 'new' ? 'Make it' : 'Add it'}</Button
 				>
 			</Dialog.Footer>
 		</form>

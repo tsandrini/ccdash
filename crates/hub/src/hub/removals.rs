@@ -177,7 +177,8 @@ pub fn renamed(
 }
 
 /// Moves everything the hub keeps under the project `from` to `to`: its
-/// notes, its settings, the sessions placed in it, waiting removals; and
+/// row of the registry, its notes, its settings, the sessions placed in
+/// it, waiting removals and requests; and
 /// notes the old name as an alias, for what is placed by an old directory
 /// (past sessions' transcripts). Returns how many notes moved.
 pub fn relabel(
@@ -208,6 +209,7 @@ pub fn relabel(
         "UPDATE project_removals SET project = ?3 WHERE workspace = ?1 AND project = ?2",
         params![workspace, from, to],
     )?;
+    crate::hub::projects::rename(&tx, workspace, from, to)?;
     // NOTE: an alias of an alias follows the newest name
     tx.execute(
         "UPDATE project_aliases SET new = ?3 WHERE workspace = ?1 AND new = ?2",

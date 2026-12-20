@@ -324,13 +324,21 @@ fn a_device_gets_the_buttons_its_token_may_press() {
 
     for action in ["allow", "deny", "always", "o0", "o12"] {
         assert_eq!(
-            button_code(action),
-            Some(Permission::SessionsAnswer),
+            button_codes(action),
+            Some(&[Permission::SessionsAnswer][..]),
+            "{action}"
+        );
+    }
+    // a project a session asks for: the device answers prompts and manages projects
+    for action in [PROJECT_ALLOW, PROJECT_DENY] {
+        assert_eq!(
+            button_codes(action),
+            Some(&[Permission::SessionsAnswer, Permission::ProjectsManage][..]),
             "{action}"
         );
     }
     for action in ["", "o", "ox", "o-1", "open", "stop", "reply", "Allow"] {
-        assert_eq!(button_code(action), None, "{action}");
+        assert_eq!(button_codes(action), None, "{action}");
     }
     assert_eq!(Category::Permission.reads(), Permission::SessionsRead);
     assert_eq!(Category::Turn.reads(), Permission::SessionsRead);

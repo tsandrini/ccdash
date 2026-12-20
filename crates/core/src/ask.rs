@@ -163,6 +163,20 @@ pub enum Answer {
     /// joined with ", ".
     #[serde(rename = "answer")]
     Choose { answers: BTreeMap<String, String> },
+    /// The owner's yes to a project a session asked for
+    /// ([`AskKind::Project`]); `Allow` is the same with nothing set, `Deny`
+    /// refuses.
+    Project {
+        /// The added project is private from the start.
+        #[serde(default)]
+        #[ts(optional)]
+        private: Option<bool>,
+        /// A restored project gets the notes archived at its removal back
+        /// (the default) or comes back without them.
+        #[serde(default)]
+        #[ts(optional)]
+        notes: Option<bool>,
+    },
 }
 
 impl Answer {
@@ -201,6 +215,7 @@ impl Answer {
             Self::Deny { .. } => "deny",
             Self::Always => "always",
             Self::Choose { .. } => "answer",
+            Self::Project { .. } => "project",
         }
     }
 }

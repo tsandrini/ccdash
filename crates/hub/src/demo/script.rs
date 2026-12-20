@@ -12,6 +12,27 @@ pub const PROJECTS: &[(&str, &[&str])] = &[
     ("personal", &["dotfiles", "plant-monitor"]),
 ];
 
+/// Directories under each workspace that are no projects in ccdash: what
+/// New project offers to add as they are.
+pub const DIRECTORIES: &[(&str, &[&str])] = &[
+    ("acme", &["design-system", "playground"]),
+    ("personal", &["recipes"]),
+];
+/// A project the owner removed (workspace, name, days ago), its directory
+/// still on the machines, with the titles of the notes archived with it.
+pub const REMOVED: (&str, &str, i64) = ("acme", "old-checkout", 12);
+pub const REMOVED_NOTES: &[&str] = &[
+    "The old checkout posts the cart twice on a slow network",
+    "Old checkout: the coupon field is validated on the client only",
+];
+/// What an open session asks the owner for: its id, the directory, why.
+pub const REQUEST: (&str, &str, &str) = (
+    "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
+    "design-system",
+    "The badge takes its colours from design-system's tokens; what I learn about them belongs \
+        under that project.",
+);
+
 pub struct Session {
     pub id: &'static str,
     pub host: &'static str,

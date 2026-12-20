@@ -70,6 +70,7 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::Tick(now) => {
                 core.expire_launches(now);
                 core.expire_waking(now);
+                core.expire_requests(now);
                 core.workspace_flush(now);
                 let hosts: Vec<String> = core.states.keys().cloned().collect();
                 for host in hosts {
@@ -119,6 +120,36 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 reply,
             } => {
                 let _ = reply.send(core.answer_session(&key, &ask, &answer, "web"));
+            }
+            Cmd::AnswerRequest {
+                ask,
+                answer,
+                by,
+                reply,
+            } => core.answer_request(&ask, &answer, by, reply),
+            Cmd::ProjectRequested {
+                waiter,
+                name,
+                result,
+            } => core.project_requested(waiter, &name, result),
+            Cmd::ProjectDecided {
+                id,
+                decision,
+                result,
+                reply,
+            } => core.request_decided(&id, &decision, result, reply),
+            Cmd::ProjectsChanged { workspace, added } => match added {
+                Some((name, session)) => {
+                    core.project_added(&workspace, &name, session);
+                    core.requests_settle(&workspace);
+                }
+                None => {
+                    core.requests_settle(&workspace);
+                    core.notes_resync(Some(workspace));
+                }
+            },
+            Cmd::Requests(reply) => {
+                let _ = reply.send(core.requests_view());
             }
             Cmd::Button { press, reply } => {
                 let _ = reply.send(core.button(&press));

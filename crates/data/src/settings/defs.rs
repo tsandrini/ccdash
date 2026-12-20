@@ -21,6 +21,8 @@ const ANYWHERE: &[ScopeKind] = &[
 ];
 /// Only a project has it.
 const PROJECT: &[ScopeKind] = &[ScopeKind::Project];
+/// A workspace can have its own; a project cannot.
+const WORKSPACES: &[ScopeKind] = &[ScopeKind::Everywhere, ScopeKind::Workspace];
 
 /// What the composer's vim starts with: the habits of a Neovim user, as
 /// far as the panel's emulation follows.
@@ -74,6 +76,13 @@ impl Definition {
     /// sessions working there, never for how the panel looks or behaves.
     fn per_project(mut self) -> Self {
         self.scopes = ANYWHERE;
+        self
+    }
+
+    /// A workspace can set its own, a project cannot: for what is about a
+    /// workspace's projects as a whole.
+    fn per_workspace(mut self) -> Self {
+        self.scopes = WORKSPACES;
         self
     }
 
@@ -409,6 +418,17 @@ pub fn all() -> Vec<Definition> {
             },
         )
         .with_default(json!(60)),
+        // --- Projects: which directories of a workspace are projects is the owner's to say.
+        setting(
+            "projects.claude_adds",
+            "Claude adds projects without asking",
+            "A session that writes a note into a directory that is no project yet makes it one. \
+            Off: it asks, and you answer on its session or on the Projects page. A removed \
+            project comes back only when you say so.",
+            Kind::Switch,
+        )
+        .with_default(json!(false))
+        .per_workspace(),
         // --- Private projects: kept from other projects' sessions and, unless shown, from screens.
         setting(
             "private.project",

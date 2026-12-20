@@ -1,0 +1,72 @@
+# Projects as rows of the registry: a session's request for one, the
+# directories New project adds, the removed projects and their restore
+viewports phone,laptop
+
+# What a session asks for stands above the board, with the owner's answers
+scene requests /projects
+	see data-testid=project-requests "Claude wants to add the project"
+	see data-testid=project-requests >> role=button[name="Add as private"]
+	shot requests
+	click data-testid=project-requests >> text=Refuse with a note
+	see data-testid=project-requests >> role=textbox[name="Note for Claude"]
+	shot refuse-with-a-note
+
+# The same prompt on the asking session, which works on meanwhile
+scene request-on-session /sessions/7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e
+	see data-testid=project-request "design-system"
+	see role=button[name="Add"]
+	shot prompt
+
+# New project: a directory a machine has, added as it is
+scene existing /projects
+	click role=button[name="New project"]
+	see data-testid=new-project "empty git repository"
+	shot new-directory
+	click data-testid=new-project-mode >> text=Existing directory
+	see data-testid=new-project "becomes a project as it is"
+	click data-testid=new-project >> role=combobox[name="Directory"]
+	see role=option[name=/design-system/]
+	see role=option[name=/old-checkout/]
+	shot directories
+	click role=option[name=/playground/]
+	see data-testid=new-project >> role=button[name="Add it"]
+	shot picked
+
+# A removed project's directory is restored, not added anew
+scene existing-removed /projects
+	click role=button[name="New project"]
+	click data-testid=new-project-mode >> text=Existing directory
+	click data-testid=new-project >> role=combobox[name="Directory"]
+	click role=option[name=/old-checkout/]
+	see data-testid=new-project "it is restored, not added anew"
+	see data-testid=new-project >> role=button[name="Restore it"]
+	shot restore-in-dialog
+
+# The board's Removed section and its Restore dialog
+scene removed /projects
+	click data-testid=removed-projects >> text=Removed
+	see data-testid=removed-projects "old-checkout"
+	shot removed
+	click data-testid=removed-projects >> role=button[name="Restore…"]
+	see data-testid=restore-project "With its notes"
+	wait data-testid=restore-directory >> text=Still on
+	shot restore
+
+# A directory that is no project, opened as one
+scene unlisted /projects/acme/playground
+	wait data-testid=not-a-project >> role=button[name="Add it"]
+	see data-testid=not-a-project "is a directory, not a project in ccdash"
+	shot directory
+	click data-testid=not-a-project >> role=button[name="Add it"]
+	see data-testid=new-project >> role=button[name="Add it"]
+	shot add
+
+# A removed project, opened as one
+scene unlisted-removed /projects/acme/old-checkout
+	see data-testid=not-a-project "was a project of acme"
+	shot removed
+
+# The switch that lets sessions add projects by themselves
+scene setting /settings/knowledge
+	see text=Claude adds projects without asking
+	shot knowledge

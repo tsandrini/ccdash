@@ -213,6 +213,15 @@ impl Caller {
         }
     }
 
+    /// Who a row names as the one that wrote it from the panel:
+    /// `panel:<its token's label>`.
+    pub(crate) fn signed(&self) -> String {
+        match self.token.as_deref() {
+            None => "panel".to_owned(),
+            Some(token) => format!("panel:{}", token.label),
+        }
+    }
+
     /// How the log names it: its kind with its token's id and label,
     /// never the secret (`key 7 "dev panel"`).
     pub(crate) fn named(&self) -> String {

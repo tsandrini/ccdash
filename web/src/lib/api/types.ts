@@ -92,7 +92,16 @@ failing: Array<ToolStat>, slowest: Array<SlowCall>, };
 /**
  * An answer from the web UI, the CLI or a notification button.
  */
-export type Answer = { "action": "allow" } | { "action": "deny", message?: string, } | { "action": "always" } | { "action": "answer", answers: { [key in string]: string }, };
+export type Answer = { "action": "allow" } | { "action": "deny", message?: string, } | { "action": "always" } | { "action": "answer", answers: { [key in string]: string }, } | { "action": "project", 
+/**
+ * The added project is private from the start.
+ */
+private?: boolean, 
+/**
+ * A restored project gets the notes archived at its removal back
+ * (the default) or comes back without them.
+ */
+notes?: boolean, };
 
 /**
  * A prompt Claude Code holds open, relayed by `ccdash ask` (the
@@ -115,7 +124,19 @@ input: Array<[string, string]>,
 /**
  * What "always allow" would allow, from Claude Code's suggestions.
  */
-always: string | null, } | { "kind": "question", questions: Array<Question>, } | { "kind": "plan", plan: string, });
+always: string | null, } | { "kind": "question", questions: Array<Question>, } | { "kind": "plan", plan: string, } | { "kind": "project", workspace: string, name: string, request: ProjectAsk, 
+/**
+ * Why, in Claude's words, when it said.
+ */
+why: string | null, 
+/**
+ * When the project was removed (a restore).
+ */
+removed_at: number | null, 
+/**
+ * The notes archived at its removal that a restore brings back.
+ */
+notes: number, });
 
 /**
  * A file kept on the hub for a prompt.
@@ -498,6 +519,30 @@ export type DecisionUse = { source: string, decision: string, count: number, };
  * those of them the token lacks.
  */
 export type Denied = { message: string, required: Array<Permission>, missing: Array<Permission>, };
+
+/**
+ * `GET /manage/directories/{workspace}`: what New project offers to add.
+ */
+export type Directories = { workspace: string, 
+/**
+ * The machine these are the directories of; none when no connected
+ * machine has the workspace.
+ */
+host: string | null, 
+/**
+ * The connected machines that have the workspace.
+ */
+hosts: Array<string>, 
+/**
+ * The machine's directories directly under the workspace, by name:
+ * each a project, a removed one, or neither yet.
+ */
+directories: Array<Directory>, };
+
+/**
+ * A directory under a workspace on one machine.
+ */
+export type Directory = { name: string, standing: Standing, };
 
 /**
  * Where the directory goes.
@@ -1380,7 +1425,7 @@ private?: boolean, };
 
 /**
  * Where a session can start: a connected host and, per workspace whose
- * directory it has, the projects that have notes and a directory there.
+ * directory it has, the projects that have a directory there.
  */
 export type LaunchTarget = { host: string, workspaces: Array<TargetWorkspace>, };
 
@@ -1683,7 +1728,13 @@ host: string,
 /**
  * Private from the start: marked before the directory exists.
  */
-private?: boolean, };
+private?: boolean, 
+/**
+ * The directory is there on `host` already: nothing is made, it
+ * becomes a project as it is (a git repository or not), and the
+ * workspace sync carries it or not as before.
+ */
+existing?: boolean, };
 
 /**
  * `POST /tokens`: a new device or a new key, and what it may do.
@@ -2104,6 +2155,11 @@ progress: Array<Entry>,
  */
 memories: Array<Card>, };
 
+/**
+ * What a session asks of a project that ccdash does not list.
+ */
+export type ProjectAsk = "add" | "restore";
+
 export type ProjectCount = { 
 /**
  * `workspace/project`, `workspace/` for the workspace itself, `-` for
@@ -2147,6 +2203,25 @@ export type ProjectNotes = { "action": "archive" } | { "action": "move", to: str
  */
 export type ProjectOp = { "op": "create" } | { "op": "inspect" } | { "op": "delete", force: boolean, } | { "op": "rename", to: string, };
 
+/**
+ * A pending request as the panel shows it, on its session and on the
+ * Projects page.
+ */
+export type ProjectRequest = { id: string, 
+/**
+ * The prompt on its session that answers it
+ * (`POST /sessions/{session}/asks/{ask}`).
+ */
+ask: string, workspace: string, name: string, kind: ProjectAsk, session: string, host: string, why: string | null, at: number, 
+/**
+ * When the project was removed (a restore).
+ */
+removed_at: number | null, 
+/**
+ * The notes a restore brings back.
+ */
+notes: number, };
+
 export type ProjectUse = { cwd: string, sessions: number, working_ms: number, permission_ms: number, 
 /**
  * Waits on you; parked time is apart.
@@ -2156,7 +2231,12 @@ your_turn_ms: number, parked_ms: number, prompts: number, cost_usd: number, line
 /**
  * `GET /projects`.
  */
-export type Projects = { workspaces: Array<WorkspaceProjects>, };
+export type Projects = { workspaces: Array<WorkspaceProjects>, 
+/**
+ * What sessions asked of the owner and wait for: a project added, a
+ * removed one restored.
+ */
+requests: Array<ProjectRequest>, };
 
 /**
  * A prompt as typed, for the composer's history.
@@ -2411,6 +2491,30 @@ mem_bytes: number, procs: number,
  * Busiest processes of the tree, Claude itself included.
  */
 top: Array<ProcInfo>, };
+
+export type RestoreProject = { 
+/**
+ * With the notes its removal archived, as far as they are still
+ * archived; false leaves them archived.
+ */
+notes: boolean, 
+/**
+ * A machine that makes the directory anew, when none has it any more.
+ */
+host?: string, };
+
+/**
+ * What a restore did.
+ */
+export type Restored = { 
+/**
+ * How many notes came back.
+ */
+notes: number, 
+/**
+ * What the machine said of the directory it made, when it made one.
+ */
+directory: string | null, };
 
 export type Reveal = { 
 /**
@@ -2791,6 +2895,11 @@ heatmap: [[number, number, number, number, number, number, number, number, numbe
 export type Stamped = { at: number, text: string, };
 
 /**
+ * How a name stands in a workspace.
+ */
+export type Standing = "listed" | "removed" | "none";
+
+/**
  * One part of the state (a kind of file, or a project's sessions) with
  * what it grew by.
  */
@@ -3138,6 +3247,16 @@ workspaces?: Array<string> | null, };
  */
 export type TokenKind = "device" | "key";
 
+/**
+ * A removed project, as the board's Removed section and a restore show it.
+ */
+export type Tombstone = { name: string, removed_at: number, 
+/**
+ * The notes its removal archived that are still archived: what a
+ * restore with its notes brings back.
+ */
+notes: number, };
+
 export type ToolCount = { name: string, calls: number, failed: number, };
 
 export type ToolRun = { name: string, summary: string, started_at: number, 
@@ -3420,9 +3539,14 @@ rtt_ms: number | null, status: WorkspaceStatus | null, };
 
 export type WorkspaceProjects = { name: string, 
 /**
- * By project name; the workspace-wide notes come first (`project` None).
+ * Every project of the workspace by name, one without notes too; the
+ * workspace-wide notes come first (`project` None) when there are any.
  */
 projects: Array<Project>, 
+/**
+ * The projects removed, the latest first: each can be restored.
+ */
+removed: Array<Tombstone>, 
 /**
  * Notes the lifecycle pass flagged stale, any project.
  */

@@ -54,11 +54,17 @@
 		narrow
 			? originOf(place.from(key), place.scope)
 			: def.scopes.length > 1
-				? {
-						text: 'Per workspace or project',
-						own: false,
-						title: 'A workspace or a project can have its own value, on its Settings tab'
-					}
+				? def.scopes.includes('project')
+					? {
+							text: 'Per workspace or project',
+							own: false,
+							title: 'A workspace or a project can have its own value, on its Settings tab'
+						}
+					: {
+							text: 'Per workspace',
+							own: false,
+							title: 'A workspace can have its own value, on its Settings tab'
+						}
 				: undefined
 	);
 </script>

@@ -37,13 +37,16 @@ use tracing::info;
 
 use super::{
     collect::Tokens,
+    core::Cmd,
     http::{ApiError, App, Seen},
+    projects as registry,
 };
 use crate::{
     fsx,
     knowledge::{self, NoteKind, Status, Upsert, slugify, valid_slug},
     protocol::Who,
     report::{self, valid_date},
+    settings,
     state::StoreMsg,
     sync::hub::{Host, collector_auth},
     util::now_ms,
@@ -267,10 +270,10 @@ pub(crate) async fn upload(
     let project = match body.project.as_deref().map(str::trim) {
         Some("") => None,
         Some(p) => {
-            if !sight.sees(&workspace, Some(p)) || !known_project(&app, &workspace, p).await? {
+            if !sight.sees(&workspace, Some(p)) {
                 return Err(refuse(format!(
                     "{p:?} is not a project of {workspace}: no such directory under the \
-                        workspace on any host, and no notes under it"
+                        workspace on any host"
                 )));
             }
             Some(p.to_owned())
@@ -284,6 +287,12 @@ pub(crate) async fn upload(
             }
             None => "no such project in this workspace".into(),
         }));
+    }
+    // NOTE: the session's own directory too: a report is a note under its project
+    if let Some(p) = &project
+        && let Err(why) = listed_project(&app, &workspace, p, located.session.clone()).await?
+    {
+        return Err(refuse(why));
     }
     let slug = match clean(body.slug) {
         Some(s) if !valid_slug(&s) => {
@@ -386,24 +395,45 @@ pub(crate) async fn upload(
     })))
 }
 
-/// Whether `project` is a directory under the workspace on some host, or
-/// already has notes (what the knowledge tools accept).
-async fn known_project(app: &App, workspace: &str, project: &str) -> Result<bool> {
-    if app
+/// Whether a session's report may stand under `project`, as its notes may
+/// ([`registry::place_write`]): `Err` is what the session is told. A
+/// directory that becomes a project by it is announced.
+async fn listed_project(
+    app: &App,
+    workspace: &str,
+    project: &str,
+    session: Option<String>,
+) -> Result<std::result::Result<(), String>> {
+    let is_dir = app
         .hub
         .host_dirs()
         .await?
         .iter()
         .filter_map(|(_, dirs)| dirs.get(workspace))
-        .any(|dirs| dirs.iter().any(|d| d == project))
-    {
-        return Ok(true);
+        .any(|dirs| dirs.iter().any(|d| d == project));
+    let (ws, p, by) = (workspace.to_owned(), project.to_owned(), session.clone());
+    let placed = app
+        .store
+        .exec(move |conn| {
+            let adds: bool = settings::Effective::load(conn)?
+                .get("projects.claude_adds", &settings::Scope::workspace(&ws));
+            let by = format!("session:{}", by.as_deref().unwrap_or("?"));
+            registry::place_write(conn, &ws, &p, is_dir, adds, &by, "report", now_ms())
+        })
+        .await?;
+    match placed {
+        Ok(true) => {
+            app.hub
+                .send(Cmd::ProjectsChanged {
+                    workspace: workspace.to_owned(),
+                    added: Some((project.to_owned(), session)),
+                })
+                .await?;
+            Ok(Ok(()))
+        }
+        Ok(false) => Ok(Ok(())),
+        Err(why) => Ok(Err(format!("{why:#}"))),
     }
-    let store = app.store.clone();
-    let (ws, p) = (workspace.to_owned(), project.to_owned());
-    tokio::task::spawn_blocking(move || knowledge::has_project(&store.reader()?, &ws, &p))
-        .await
-        .map_err(anyhow::Error::from)?
 }
 
 async fn report_note(

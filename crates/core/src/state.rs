@@ -752,7 +752,7 @@ impl State {
                 s.message = None;
                 s.tool = None;
                 s.waiting_for = None;
-                s.asks.clear();
+                s.asks.retain(|a| a.kind.held_by_hub());
                 s.interrupting = None;
                 aux.interrupted_at = None;
                 s.turn = Some(Turn {
@@ -1417,7 +1417,7 @@ impl State {
         s.interrupting = None;
         s.tool = None;
         s.waiting_for = None;
-        s.asks.clear();
+        s.asks.retain(|a| a.kind.held_by_hub());
         s.resolved = None;
         if let Some(turn) = &mut s.turn {
             turn.ended_at = Some(at);
@@ -1455,6 +1455,25 @@ impl State {
         let excess = s.asks.len().saturating_sub(MAX_ASKS);
         s.asks.drain(..excess);
         fx.touched.insert(session.to_owned());
+        true
+    }
+
+    /// Shows a prompt the hub itself holds ([`AskKind::held_by_hub`]) on a
+    /// live session, once; false if the session is unknown or ended. No
+    /// event of the session closes it: the hub takes it off again
+    /// ([`State::remove_ask`]).
+    pub fn hold_ask(&mut self, session: &str, ask: Ask, fx: &mut Effects) -> bool {
+        let Some(s) = self
+            .sessions
+            .get_mut(session)
+            .filter(|s| s.activity != Activity::Gone)
+        else {
+            return false;
+        };
+        if !s.asks.iter().any(|a| a.id == ask.id) {
+            s.asks.push(ask);
+            fx.touched.insert(session.to_owned());
+        }
         true
     }
 
@@ -1566,7 +1585,7 @@ impl State {
             }
             // NOTE: an open ask means a live hook holds the prompt, whatever the poll says
             if quiet
-                && s.asks.is_empty()
+                && s.asks.iter().all(|a| a.kind.held_by_hub())
                 && let Some(to) = agent_activity(e, s)
             {
                 if to == Activity::Permission {
@@ -2010,7 +2029,7 @@ fn end_permission(
     ts: i64,
     store: &mut Vec<StoreMsg>,
 ) {
-    let Some(next) = s.asks.first() else {
+    let Some(next) = s.asks.iter().find(|a| !a.kind.held_by_hub()) else {
         s.waiting_for = None;
         set_activity(s, Activity::Working, ts, store);
         return;
@@ -2028,8 +2047,11 @@ fn end_permission(
 /// Closes the asks of `agent` (None = main thread), only those of `tool`
 /// when given.
 fn close_asks(s: &mut Session, agent: Option<&str>, tool: Option<&str>) {
-    s.asks
-        .retain(|a| a.agent_id.as_deref() != agent || tool.is_some_and(|t| t != ask_tool(&a.kind)));
+    s.asks.retain(|a| {
+        a.kind.held_by_hub()
+            || a.agent_id.as_deref() != agent
+            || tool.is_some_and(|t| t != ask_tool(&a.kind))
+    });
 }
 
 /// The tool behind an ask.
@@ -2038,6 +2060,7 @@ pub fn ask_tool(kind: &AskKind) -> &str {
         AskKind::Tool { tool, .. } => tool,
         AskKind::Question { .. } => "AskUserQuestion",
         AskKind::Plan { .. } => "ExitPlanMode",
+        AskKind::Project { .. } => "project_request",
     }
 }
 
@@ -2230,7 +2253,7 @@ fn set_activity(s: &mut Session, to: Activity, ts: i64, store: &mut Vec<StoreMsg
         return;
     }
     if !matches!(to, Activity::Permission | Activity::Working) {
-        s.asks.clear();
+        s.asks.retain(|a| a.kind.held_by_hub());
         s.interrupting = None;
     }
     record(

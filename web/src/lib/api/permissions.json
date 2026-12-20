@@ -72,7 +72,7 @@
 		},
 		{
 			"code": "projects:manage",
-			"description": "Make, rename and remove projects with their directories, and download them",
+			"description": "Make, add, rename, remove and restore projects with their directories, download them, and answer a session that asks for one",
 			"hint": "escalation"
 		},
 		{

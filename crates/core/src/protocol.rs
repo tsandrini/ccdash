@@ -42,6 +42,9 @@ use crate::{
 /// side skips what it does not know. A change an older peer cannot live
 /// with raises [`MIN_COLLECTOR`] or [`MIN_HUB`] as well.
 ///
+/// 30: a session asks the owner for a project (`Call::ProjectRequest`, its
+/// `Reply::Said`), and the hub's own prompt on a session
+/// (`AskKind::Project`), which a collector below 30 is not sent.
 /// 29: hub and collector of different numbers work together (the two
 /// minimums; `Unsupported` up, a `Call` the hub does not know answered
 /// with an `Err`), and the keys of its configuration file a collector does
@@ -93,7 +96,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -618,7 +621,26 @@ pub enum Call {
     Guard {
         who: Who,
     },
+    /// Asks the owner to add a directory of the workspace as a project, or
+    /// to bring a removed one back. Answered when the owner did, or after
+    /// [`REQUEST_BUDGET_MS`] with the request still open.
+    ProjectRequest {
+        who: Who,
+        project: String,
+        #[serde(default)]
+        why: Option<String>,
+    },
 }
+
+/// The number from which a collector reads a prompt the hub itself holds
+/// on a session ([`crate::model::AskKind::held_by_hub`]); one below it is
+/// sent the session without.
+pub const HUB_ASKS: u32 = 30;
+
+/// How long the hub lets a `Call::ProjectRequest` wait for the owner before
+/// it answers that the request stays open; whoever waits for the hub waits
+/// a little longer.
+pub const REQUEST_BUDGET_MS: i64 = 600_000;
 
 /// What a `Call` returns.
 // NOTE: adjacently tagged: internally tagged enums cannot hold lists or plain values
@@ -644,6 +666,8 @@ pub enum Reply {
     Sent,
     /// Why the session must not go on here; none when it may.
     Guard(Option<String>),
+    /// What the hub says to the tool that asked, as it is to be read.
+    Said(String),
 }
 
 /// A configured workspace, so collectors can scope offline reads.

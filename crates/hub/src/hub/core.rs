@@ -11,6 +11,7 @@ mod knowledge_calls;
 mod launches;
 mod machine_asks;
 mod machines;
+mod project_requests;
 mod replies;
 mod run;
 mod workspace_sync;
@@ -65,6 +66,7 @@ use crate::{
 
 pub use self::cmd::*;
 pub use self::handle::*;
+pub use self::project_requests::{Decision, Opened, Waiter};
 use self::run::*;
 
 /// A unit failing for this long notifies.
@@ -293,6 +295,12 @@ struct Core {
     refused_projects: HashMap<String, String>,
     /// The project directories each host reported.
     dirs: HashMap<String, Dirs>,
+    /// What sessions asked the owner about a project and wait for, by
+    /// request id (see `project_requests`).
+    requests: HashMap<String, project_requests::Held>,
+    /// The projects sessions added by themselves of late, for the owner's
+    /// notification.
+    added: Vec<project_requests::Added>,
     /// The worktrees each machine last reported, and when; kept while it
     /// is offline, gone with a hub restart until it reports again.
     worktrees: HashMap<String, (i64, Vec<Worktree>)>,
@@ -729,3 +737,6 @@ fn session_ref(s: &Session, host: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod project_tests;

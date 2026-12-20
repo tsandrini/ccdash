@@ -42,6 +42,10 @@ const RECONNECT: Duration = Duration::from_secs(2);
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a tool run on this machine may take: git checks a tree out.
 const LOCAL_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+/// A tool that waits for the owner's answer: the hub's own budget, and
+/// time for the collector to say that the hub never answered.
+const OWNER_TOOL_TIMEOUT: Duration =
+    Duration::from_millis(crate::protocol::REQUEST_BUDGET_MS as u64 + 30_000);
 
 pub fn run() -> Result<()> {
     tokio::runtime::Builder::new_current_thread()
@@ -99,7 +103,12 @@ async fn tool_call(id: Value, params: &Value, pid: u32) -> Value {
             Err(_) => (false, "git did not finish in time".into()),
         }
     } else {
-        match tokio::time::timeout(TOOL_TIMEOUT, run_tool(name, &args, pid)).await {
+        let limit = if tools::waits_for_owner(name) {
+            OWNER_TOOL_TIMEOUT
+        } else {
+            TOOL_TIMEOUT
+        };
+        match tokio::time::timeout(limit, run_tool(name, &args, pid)).await {
             Ok(Ok((ok, text))) => (ok, text),
             Ok(Err(e)) => (
                 false,
@@ -107,7 +116,10 @@ async fn tool_call(id: Value, params: &Value, pid: u32) -> Value {
             ),
             Err(_) => (
                 false,
-                "ccdash did not answer within 5 s; the hub may be unreachable".into(),
+                format!(
+                    "ccdash did not answer within {} s; the hub may be unreachable",
+                    limit.as_secs()
+                ),
             ),
         }
     };

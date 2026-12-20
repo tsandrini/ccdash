@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use super::{
-    script::{LIVE, Now, PROJECTS},
+    script::{DIRECTORIES, LIVE, Now, PROJECTS, REMOVED, REQUEST},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     hub::core::{Cmd, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
     model::{HostFeatures, ScopedLimit},
+    protocol::{Call, Who},
     util::now_ms,
     wire::Source,
 };
@@ -61,13 +62,14 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
             tx: link,
         })
         .await?;
-        let dirs: BTreeMap<String, Vec<String>> = PROJECTS
-            .iter()
-            .map(|(ws, projects)| {
-                let projects = projects.iter().map(|p| (*p).to_owned()).collect();
-                ((*ws).to_owned(), projects)
-            })
-            .collect();
+        // NOTE: the projects, the removed one's directory, and what is no project yet
+        let mut dirs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let removed: &[(&str, &[&str])] = &[(REMOVED.0, &[REMOVED.1])];
+        for (ws, names) in PROJECTS.iter().chain(DIRECTORIES).chain(removed) {
+            dirs.entry((*ws).to_owned())
+                .or_default()
+                .extend(names.iter().map(|p| (*p).to_owned()));
+        }
         tx.send(Cmd::Dirs {
             host: (*host).to_owned(),
             dirs,
@@ -115,6 +117,24 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
             .await?;
         }
         open.push((s, built));
+    }
+    // NOTE: one session waits for the owner's word on a directory that is no project
+    let (session, project, why) = REQUEST;
+    if let Some(live) = LIVE.iter().find(|live| live.session.id == session) {
+        tx.send(Cmd::Call {
+            host: live.session.host.to_owned(),
+            id: 9_000,
+            call: Call::ProjectRequest {
+                who: Who {
+                    session: Some(session.to_owned()),
+                    pid: None,
+                    cwd: None,
+                },
+                project: project.to_owned(),
+                why: Some(why.to_owned()),
+            },
+        })
+        .await?;
     }
     let (_, (week_pct, week_resets)) = limits.spend(now, 0.0);
     for host in HOSTS {

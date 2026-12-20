@@ -35,6 +35,8 @@ fn db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(crate::store::SCHEMA).unwrap();
     conn.execute_batch(super::super::SCHEMA).unwrap();
+    conn.execute_batch(registry::SCHEMA).unwrap();
+    registry::add(&conn, "ws", "repo", "panel", registry::Origin::Created, 0).unwrap();
     conn
 }
 

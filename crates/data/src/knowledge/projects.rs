@@ -13,13 +13,14 @@ use serde::{Deserialize, Serialize};
 use super::{COLUMNS, Card, LinkKind, LinkRef, Note, NoteKind, Status, row_note};
 use crate::{
     TS,
+    hub::projects::{self as registry, ProjectRequest, Tombstone},
     model::{Activity, Session},
     visibility::{SQL_NOTE_SEEN, Sight},
 };
 
 const DAY_MS: i64 = 86_400_000;
 /// Closed issues stay on the board this long.
-const DONE_MS: i64 = 7 * DAY_MS;
+pub const DONE_MS: i64 = 7 * DAY_MS;
 /// A document is hot when it was written or recalled within this.
 const HOT_MS: i64 = 7 * DAY_MS;
 const PROGRESS_PER_PROJECT: usize = 60;
@@ -29,14 +30,20 @@ const PROGRESS_PER_PROJECT: usize = 60;
 #[ts(export_to = "types.ts")]
 pub struct Projects {
     pub workspaces: Vec<WorkspaceProjects>,
+    /// What sessions asked of the owner and wait for: a project added, a
+    /// removed one restored.
+    pub requests: Vec<ProjectRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct WorkspaceProjects {
     pub name: String,
-    /// By project name; the workspace-wide notes come first (`project` None).
+    /// Every project of the workspace by name, one without notes too; the
+    /// workspace-wide notes come first (`project` None) when there are any.
     pub projects: Vec<Project>,
+    /// The projects removed, the latest first: each can be restored.
+    pub removed: Vec<Tombstone>,
     /// Notes the lifecycle pass flagged stale, any project.
     pub flagged: Vec<Card>,
     /// Live notes in the workspace.
@@ -139,30 +146,30 @@ pub struct Doc {
     pub hot: bool,
 }
 
-/// The projects of a workspace's live notes and recently closed issues,
-/// the workspace-wide notes (None) first.
-fn project_names(live: &[Note], closed: &[Note]) -> Vec<Option<String>> {
-    let mut names: Vec<Option<String>> = live
-        .iter()
-        .chain(closed)
-        .map(|n| n.project.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+/// What the board has a card for: the workspace-wide notes first (None)
+/// when there are any, then every project in sight, with notes or without.
+fn project_names(
+    conn: &Connection,
+    workspace: &str,
+    sight: &Sight,
+    live: &[Note],
+    closed: &[Note],
+) -> Result<Vec<Option<String>>> {
+    let wide = live.iter().chain(closed).any(|n| n.project.is_none());
+    Ok(wide
+        .then_some(None)
+        .into_iter()
+        .chain(names(conn, workspace, sight)?.into_iter().map(Some))
+        .collect())
 }
 
-/// The projects `GET /projects` lists for `workspace` (not the
-/// workspace-wide entry).
-pub fn names(conn: &Connection, workspace: &str, sight: &Sight, now: i64) -> Result<Vec<String>> {
-    let live = notes(conn, workspace, &[Status::Active, Status::Stale], sight)?;
-    let closed: Vec<Note> = notes(conn, workspace, &[Status::Archived], sight)?
+/// The projects of `workspace` the caller sees: the listed rows of the
+/// registry ([`crate::hub::projects`]), by name. What `GET /projects`
+/// lists, where a session can start, where a note or a claim may go.
+pub fn names(conn: &Connection, workspace: &str, sight: &Sight) -> Result<Vec<String>> {
+    Ok(registry::listed(conn, workspace)?
         .into_iter()
-        .filter(|n| n.kind == NoteKind::Issue && closed_at(n) >= now - DONE_MS)
-        .collect();
-    Ok(project_names(&live, &closed)
-        .into_iter()
-        .flatten()
+        .filter(|p| sight.sees(workspace, Some(p)))
         .collect())
 }
 
@@ -262,7 +269,7 @@ pub fn build(
         .filter(|n| n.status == Status::Stale)
         .map(Note::card)
         .collect();
-    let projects = project_names(&live, &closed)
+    let projects = project_names(conn, workspace, sight, &live, &closed)?
         .into_iter()
         .map(|project| {
             let of = |kind: NoteKind| -> Vec<&Note> {
@@ -333,9 +340,14 @@ pub fn build(
             }
         })
         .collect();
+    let removed = registry::removed(conn, workspace)?
+        .into_iter()
+        .filter(|t| sight.sees(workspace, Some(&t.name)))
+        .collect();
     Ok(WorkspaceProjects {
         name: workspace.to_owned(),
         projects,
+        removed,
         flagged,
         total: live.len(),
     })

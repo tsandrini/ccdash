@@ -33,6 +33,12 @@ class ProjectsStore {
 		this.#timer = setTimeout(() => this.load(workspace), 300);
 	}
 
+	/** Loads again at once, for the scope it holds. */
+	reload() {
+		if (this.#timer) clearTimeout(this.#timer);
+		return this.load(this.#key || undefined);
+	}
+
 	async load(workspace?: string) {
 		// NOTE: read on other areas' pages too (Now, a session): nothing for a token without notes
 		if (!access.can('notes:read')) return;

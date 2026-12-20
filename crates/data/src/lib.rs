@@ -46,6 +46,7 @@ pub mod workspace {
 }
 
 pub mod hub {
+    pub mod projects;
     pub mod removals;
     pub mod reports;
 }

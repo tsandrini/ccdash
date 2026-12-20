@@ -8,8 +8,6 @@
 //! async code again, a line added below them does not
 //! (`docs/development.md`, "Where a change lands in a file").
 
-use std::collections::BTreeSet;
-
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use tracing::{info, warn};
@@ -17,6 +15,7 @@ use tracing::{info, warn};
 use super::{Around, Caller, ClaimSpec, Cmd, Core, MINUTE_MS, session_ref};
 use crate::{
     claims,
+    hub::projects::{self as registry, Origin, Standing},
     knowledge::{self, Query},
     messages,
     model::{Activity, Session},
@@ -86,6 +85,7 @@ impl Core {
             | Call::Inject { who, .. }
             | Call::Tell { who, .. }
             | Call::Claim { who, .. }
+            | Call::ProjectRequest { who, .. }
             | Call::Release { who } => Some(who),
             _ => None,
         };
@@ -101,7 +101,10 @@ impl Core {
             && self.is_chat(c)
             && matches!(
                 call,
-                Call::Note { .. } | Call::Claim { .. } | Call::Tell { .. }
+                Call::Note { .. }
+                    | Call::Claim { .. }
+                    | Call::Tell { .. }
+                    | Call::ProjectRequest { .. }
             )
         {
             return answer(Err(
@@ -116,25 +119,28 @@ impl Core {
             Call::Note { op, .. } => {
                 let c = caller.expect("located above");
                 let by = c.session.clone();
-                let known = self.known_projects(&c.workspace);
+                let session = c.session.clone();
+                let replayed = id.is_none();
+                let dirs = self.dirs_of(&c.workspace);
+                let adds: bool = self
+                    .settings
+                    .get("projects.claude_adds", &Scope::workspace(&c.workspace));
                 let sight = self.sight_of(&c);
                 tokio::spawn(async move {
+                    let workspace = c.workspace.clone();
                     let result = store
                         .exec(move |conn| {
                             // NOTE: a private project out of sight is no project at all
                             if let Some(p) = op.project()
-                                && (!sight.sees(&c.workspace, Some(p))
-                                    || !known.contains(p)
-                                        && !knowledge::has_project(conn, &c.workspace, p)?)
+                                && !sight.sees(&c.workspace, Some(p))
                             {
-                                bail!(
-                                    "{p:?} is not a project of {}: no such directory under the \
-                                        workspace on any host, and no notes under it",
-                                    c.workspace
-                                );
+                                bail!(registry::no_directory(p, &c.workspace));
                             }
+                            // NOTE: the note first, then where it landed: its project may be
+                            // the session's, the issue's or the note's own from before
+                            let tx = conn.unchecked_transaction()?;
                             let w = knowledge::apply(
-                                conn,
+                                &tx,
                                 &c.workspace,
                                 c.project.as_deref(),
                                 by.as_deref(),
@@ -142,6 +148,35 @@ impl Core {
                                 &sight,
                                 at,
                             )?;
+                            let landed =
+                                knowledge::get(&tx, &c.workspace, &w.slug)?.and_then(|n| n.project);
+                            let mut listed = None;
+                            if let Some(p) = landed {
+                                let author = format!("session:{}", by.as_deref().unwrap_or("?"));
+                                let is_dir = dirs.contains(&p);
+                                let placed = registry::place_write(
+                                    &tx,
+                                    &c.workspace,
+                                    &p,
+                                    is_dir,
+                                    adds,
+                                    &author,
+                                    "note",
+                                    at,
+                                );
+                                match placed {
+                                    Ok(true) => listed = Some(p),
+                                    Ok(false) => {}
+                                    // NOTE: a write made offline has nobody to refuse: kept under
+                                    // that name, on the board once the owner makes it a project
+                                    Err(e) if replayed => warn!(
+                                        "replayed write {} of {} kept under {p}: {e:#}",
+                                        w.slug, c.workspace
+                                    ),
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                            tx.commit()?;
                             let mut slugs = vec![w.slug.clone()];
                             if let knowledge::NoteOp::Remember {
                                 supersedes: Some(target),
@@ -156,13 +191,21 @@ impl Core {
                                     notes.push(n);
                                 }
                             }
-                            Ok::<_, anyhow::Error>((w, notes))
+                            Ok::<_, anyhow::Error>((w, notes, listed))
                         })
                         .await;
                     match result {
-                        Ok(Ok((w, notes))) => {
+                        Ok(Ok((w, notes, listed))) => {
                             answer(Ok(Reply::Written(w)));
                             let _ = cmds.send(Cmd::NotesChanged { notes }).await;
+                            if let Some(name) = listed {
+                                let _ = cmds
+                                    .send(Cmd::ProjectsChanged {
+                                        workspace,
+                                        added: Some((name, session)),
+                                    })
+                                    .await;
+                            }
                         }
                         Ok(Err(e)) => answer(Err(format!("{e:#}"))),
                         Err(e) => answer(Err(format!("{e:#}"))),
@@ -235,14 +278,11 @@ impl Core {
                 let mut c = caller.expect("located above");
                 if let Some(p) = project {
                     // NOTE: only the owner places a session in a private project
-                    if !self.known_projects(&c.workspace).contains(&p)
-                        || !self.sight_of(&c).sees(&c.workspace, Some(&p))
-                    {
-                        return answer(Err(format!(
-                            "{p:?} is not a project of {}: no such directory under the workspace \
-                                on any host",
-                            c.workspace
-                        )));
+                    if !self.sight_of(&c).sees(&c.workspace, Some(&p)) {
+                        return answer(Err(registry::no_directory(&p, &c.workspace)));
+                    }
+                    if let Err(e) = self.is_project(&c.workspace, &p) {
+                        return answer(Err(e));
                     }
                     let Some(session) = c.session.clone() else {
                         return answer(Err("cannot tell which session is claiming".into()));
@@ -266,6 +306,10 @@ impl Core {
                 let c = caller.expect("located above");
                 answer(self.claim(&c, None, id.is_none(), at));
             }
+            Call::ProjectRequest { project, why, .. } => {
+                let c = caller.expect("located above");
+                self.project_request(&c, id, &project, why, at);
+            }
             Call::Import { dir, notes } => {
                 let Some((workspace, _)) = self.workspaces.locate(&dir) else {
                     return answer(Err(self.workspaces.outside(&dir)));
@@ -279,6 +323,10 @@ impl Core {
                             for up in &notes {
                                 let w = knowledge::upsert(&tx, &ws, up, Some("import"), at)
                                     .with_context(|| format!("importing {}", up.slug))?;
+                                // NOTE: the owner runs an import: what it files under is a project
+                                if let Some(p) = up.project.as_deref().filter(|p| !p.is_empty()) {
+                                    registry::add(&tx, &ws, p, "import", Origin::Import, at)?;
+                                }
                                 match (w.created, w.changed, w.kept) {
                                     (true, _, _) => added += 1,
                                     (false, true, _) => updated += 1,
@@ -386,15 +434,24 @@ impl Core {
         }
     }
 
-    /// The projects a session of `workspace` may be placed under: the
-    /// directories directly under it on any host that reported them.
-    fn known_projects(&self, workspace: &str) -> BTreeSet<String> {
-        self.dirs
-            .values()
-            .filter_map(|dirs| dirs.get(workspace))
-            .flatten()
-            .cloned()
-            .collect()
+    /// Whether `name` is a project of `workspace` (a listed row of the
+    /// registry), or why a session cannot be placed or claim there.
+    fn is_project(&self, workspace: &str, name: &str) -> Result<(), String> {
+        let standing = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| "the hub's store cannot be read".to_owned())
+            .and_then(|conn| {
+                registry::standing(conn, workspace, name).map_err(|e| format!("{e:#}"))
+            })?;
+        match standing {
+            Standing::Listed => Ok(()),
+            Standing::Removed => Err(registry::was_removed(name, "note")),
+            Standing::None if self.dirs_of(workspace).contains(name) => {
+                Err(registry::unlisted(name, "note"))
+            }
+            Standing::None => Err(registry::no_directory(name, workspace)),
+        }
     }
 
     /// Pins the project of the session `key` names (None: the directory's
@@ -412,12 +469,8 @@ impl Core {
             .workspace
             .clone()
             .ok_or("the session runs outside every ccdash workspace")?;
-        if let Some(p) = &project
-            && !self.known_projects(&workspace).contains(p)
-        {
-            return Err(format!(
-                "{p:?} is not a project of {workspace}: no such directory under it on any host"
-            ));
+        if let Some(p) = &project {
+            self.is_project(&workspace, p)?;
         }
         let mut fx = Effects::default();
         if let Some(state) = self.states.get_mut(&host) {

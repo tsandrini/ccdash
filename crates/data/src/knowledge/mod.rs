@@ -112,8 +112,18 @@ pub fn project_counts(
     Ok(out)
 }
 
-/// Does `action` to every note of `project`; how many it touched, and the
-/// slugs of the reports deleted (their files go too).
+/// What [`retire_project`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Retired {
+    /// How many notes it touched.
+    pub notes: usize,
+    /// The slugs of the reports deleted (their files go too).
+    pub reports: Vec<String>,
+    /// The slugs it archived: what a restore of the project brings back.
+    pub archived: Vec<String>,
+}
+
+/// Does `action` to every note of `project`. Run it in a transaction.
 pub fn retire_project(
     conn: &Connection,
     workspace: &str,
@@ -121,45 +131,50 @@ pub fn retire_project(
     action: &ProjectNotes,
     by: &str,
     now: i64,
-) -> Result<(usize, Vec<String>)> {
-    let tx = conn.unchecked_transaction()?;
-    let reports: Vec<String> = tx
-        .prepare(
-            "SELECT slug FROM notes WHERE workspace = ?1 AND project = ?2 AND kind = 'report'",
-        )?
-        .query_map(params![workspace, project], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let n = match action {
-        ProjectNotes::Archive => tx.execute(
-            "UPDATE notes SET status = 'archived', updated_at = ?3, updated_by = ?4,
-                version = version + 1
-                WHERE workspace = ?1 AND project = ?2 AND status IN ('active', 'stale')",
-            params![workspace, project, now, by],
-        )?,
+) -> Result<Retired> {
+    let slugs = |sql: &str| -> Result<Vec<String>> {
+        Ok(conn
+            .prepare(sql)?
+            .query_map(params![workspace, project], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let mut out = Retired::default();
+    out.notes = match action {
+        ProjectNotes::Archive => {
+            out.archived = slugs(
+                "SELECT slug FROM notes WHERE workspace = ?1 AND project = ?2
+                    AND status IN ('active', 'stale') ORDER BY slug",
+            )?;
+            conn.execute(
+                "UPDATE notes SET status = 'archived', updated_at = ?3, updated_by = ?4,
+                    version = version + 1
+                    WHERE workspace = ?1 AND project = ?2 AND status IN ('active', 'stale')",
+                params![workspace, project, now, by],
+            )?
+        }
         ProjectNotes::Move { to } => {
             let to = to.as_deref().filter(|t| !t.is_empty());
             if to == Some(project) {
                 bail!("the notes are in {project} already");
             }
-            tx.execute(
+            conn.execute(
                 "UPDATE notes SET project = ?3, updated_at = ?4, updated_by = ?5,
                     version = version + 1
                     WHERE workspace = ?1 AND project = ?2",
                 params![workspace, project, to, now, by],
             )?
         }
-        ProjectNotes::Delete => tx.execute(
-            "DELETE FROM notes WHERE workspace = ?1 AND project = ?2",
-            params![workspace, project],
-        )?,
+        ProjectNotes::Delete => {
+            out.reports = slugs(
+                "SELECT slug FROM notes WHERE workspace = ?1 AND project = ?2 AND kind = 'report'",
+            )?;
+            conn.execute(
+                "DELETE FROM notes WHERE workspace = ?1 AND project = ?2",
+                params![workspace, project],
+            )?
+        }
     };
-    tx.commit()?;
-    let deleted = if matches!(action, ProjectNotes::Delete) {
-        reports
-    } else {
-        Vec::new()
-    };
-    Ok((n, deleted))
+    Ok(out)
 }
 
 /// Whether the workspace already has notes under `project`.
@@ -528,7 +543,11 @@ pub fn apply(
             project: given,
             priority,
         } => {
-            let project = given.clone().or_else(|| project.map(str::to_owned));
+            let project = match given.as_deref() {
+                Some("") => None,
+                Some(p) => Some(p.to_owned()),
+                None => project.map(str::to_owned),
+            };
             let base = match &project {
                 Some(p) => format!("{}--{}", slugify(p), slugify(title)),
                 None => slugify(title),
@@ -632,7 +651,11 @@ pub fn apply(
                 100,
             );
             let issue = issue.as_deref().map(str::trim).filter(|i| !i.is_empty());
-            let mut project = given.clone().or_else(|| project.map(str::to_owned));
+            let mut project = match given.as_deref() {
+                Some("") => None,
+                Some(p) => Some(p.to_owned()),
+                None => project.map(str::to_owned),
+            };
             let mut links = Vec::new();
             if let Some(issue) = issue {
                 let target = seen(issue)?

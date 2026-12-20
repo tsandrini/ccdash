@@ -277,6 +277,12 @@ impl Core {
         answer: &Answer,
         via: &str,
     ) -> Result<Session, String> {
+        // NOTE: the owner's alone: a session could answer its own request from its machine
+        if crate::hub::projects::request_of_ask(ask).is_some() {
+            return Err(
+                "a project request is answered in the panel or from its notification".into(),
+            );
+        }
         let (host, id) = self
             .resolve(key)
             .map(|(host, s)| (host.to_owned(), s.id.clone()))
@@ -330,6 +336,9 @@ impl Core {
     /// Answers the ask the pressed button's key was made for: one of this
     /// device's own, checked now against what its token holds and sees.
     pub(super) fn button(&mut self, press: &Press) -> Result<(), String> {
+        if let Some(answered) = self.request_button(press) {
+            return answered;
+        }
         let (id, host, session) = self
             .pending
             .iter()
@@ -344,8 +353,8 @@ impl Core {
         {
             return Err("its token does not see the session".into());
         }
-        let code = notify::button_code(&press.action).ok_or("unknown button")?;
-        if !press.device.grant.holds(code) {
+        let codes = notify::button_codes(&press.action).ok_or("unknown button")?;
+        if let Some(code) = codes.iter().find(|code| !press.device.grant.holds(**code)) {
             return Err(format!("its token lacks {code}"));
         }
         let ask = state.ask(&session, &id).ok_or(GONE)?;

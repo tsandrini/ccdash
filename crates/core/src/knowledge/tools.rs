@@ -13,7 +13,7 @@ use crate::{
 
 /// Tool names, in the order `tools/list` shows them.
 #[cfg(any(test, feature = "testing"))]
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "recall",
     "remember",
     "verify",
@@ -25,10 +25,20 @@ pub const NAMES: [&str; 14] = [
     "tell_session",
     "claim",
     "release",
+    "project_request",
     "worktree_new",
     "worktree_list",
     "worktree_remove",
 ];
+
+/// A request's reason is cut to this.
+const MAX_WHY: usize = 300;
+
+/// Whether `name` is a tool that waits for the owner, so for minutes
+/// ([`crate::protocol::REQUEST_BUDGET_MS`]) and not for the hub alone.
+pub fn waits_for_owner(name: &str) -> bool {
+    name == "project_request"
+}
 
 /// Whether `name` is a tool the channel runs itself, on this machine,
 /// instead of handing it to the hub.
@@ -103,7 +113,7 @@ pub fn definitions() -> Vec<Value> {
                 "properties": {
                     "title": string("One line."),
                     "body": string("Markdown details: what, where, how to reproduce or decide. Link notes as [[slug]]."),
-                    "project": string("Repo directory name (default: the current project)."),
+                    "project": string("Repo directory name (default: the current project); an empty string files it workspace-wide."),
                     "priority": { "type": "string", "enum": ["low", "normal", "high"] }
                 }
             }
@@ -135,7 +145,7 @@ pub fn definitions() -> Vec<Value> {
                 "properties": {
                     "text": string("Markdown; the first line becomes the title."),
                     "issue": slug("The issue this progress is on."),
-                    "project": string("Repo directory name (default: the current project, or the issue's).")
+                    "project": string("Repo directory name (default: the current project, or the issue's); an empty string logs it workspace-wide.")
                 }
             }
         }),
@@ -219,6 +229,23 @@ pub fn definitions() -> Vec<Value> {
             "name": "release",
             "description": "Drop this session's claim once the work it covered is done or handed over.",
             "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "project_request",
+            "description": "Ask the owner to add a directory of this workspace to ccdash as a project, or to \
+                bring back a project they removed. Only when a write was refused because its project \
+                is not one in ccdash, and the note belongs there and not to the workspace as a whole. \
+                The owner answers in ccdash; this call waits for the answer, up to ten minutes, and a \
+                later answer reaches the session with a prompt. After a refusal, do not ask again: \
+                write the note workspace-wide or leave it.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["project"],
+                "properties": {
+                    "project": string("The directory's name under the workspace."),
+                    "why": string("One line the owner reads with the request: what you want to keep under the project.")
+                }
+            }
         }),
         json!({
             "name": "worktree_new",
@@ -328,7 +355,7 @@ pub fn call(name: &str, args: &Value, who: Who) -> Result<Call> {
         "issue_add" => NoteOp::IssueAdd {
             title: need("title")?,
             body: text("body"),
-            project: text("project"),
+            project: clearable("project"),
             priority: priority("priority")?,
         },
         "issue_update" => NoteOp::IssueUpdate {
@@ -343,7 +370,7 @@ pub fn call(name: &str, args: &Value, who: Who) -> Result<Call> {
         "progress" => NoteOp::Progress {
             text: need("text")?,
             issue: text("issue"),
-            project: text("project"),
+            project: clearable("project"),
         },
         "doc_write" => NoteOp::DocWrite {
             slug: need("slug")?,
@@ -381,6 +408,13 @@ pub fn call(name: &str, args: &Value, who: Who) -> Result<Call> {
             });
         }
         "release" => return Ok(Call::Release { who }),
+        "project_request" => {
+            return Ok(Call::ProjectRequest {
+                who,
+                project: need("project")?,
+                why: text("why").map(|w| truncate(&w, MAX_WHY)),
+            });
+        }
         _ => bail!("unknown tool {name}"),
     };
     Ok(Call::Note { who, op })
@@ -426,6 +460,7 @@ pub fn text_of(reply: &Reply, cwd: &str) -> String {
         Reply::Context(None) => "nothing to add".into(),
         Reply::Session(_) | Reply::Guard(None) => "ok".into(),
         Reply::Guard(Some(reason)) => reason.clone(),
+        Reply::Said(text) => text.clone(),
     }
 }
 

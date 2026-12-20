@@ -12,7 +12,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{
-        IntoResponse,
+        IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
 };
@@ -29,9 +29,10 @@ use crate::{
     TS,
     ask::Answer,
     conversation,
-    hub::core::Cmd,
+    hub::{core::Cmd, projects as registry},
     messages,
     model::{Activity, Session, Snapshot, Update},
+    permissions::Permission,
     push, store,
     util::now_ms,
 };
@@ -227,20 +228,45 @@ pub(super) async fn message(
 }
 
 /// Answers one of the session's open prompts; the terminal dialog closes
-/// with it.
+/// with it. A prompt the hub itself holds (a session asking for a project)
+/// takes a token that manages projects and sees the project's name.
 pub(super) async fn answer(
     State(app): State<App>,
     seen: Seen,
+    Extension(caller): Extension<Caller>,
     Path((id, ask)): Path<(String, String)>,
     Json(answer): Json<Answer>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     seen.check(&app, &id).await?;
+    if registry::request_of_ask(&ask).is_some() {
+        let codes = vec![Permission::SessionsAnswer, Permission::ProjectsManage];
+        if !caller.holds(Permission::ProjectsManage) {
+            return Ok(caller
+                .denied("answer a project request", codes)
+                .into_response());
+        }
+        let known = app.hub.requests().await?.into_iter().any(|r| {
+            r.ask == ask && r.session == id && seen.sight.sees(&r.workspace, Some(&r.name))
+        });
+        if !known {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "that prompt is no longer open".into(),
+            ));
+        }
+        let session = app
+            .hub
+            .answer_request(&ask, answer, caller.signed())
+            .await?
+            .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+        return Ok(Json(json!({ "session": session })).into_response());
+    }
     let session = app
         .hub
         .answer(&id, &ask, answer)
         .await?
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
-    Ok(Json(json!({ "session": session })))
+    Ok(Json(json!({ "session": session })).into_response())
 }
 
 /// A session the live state no longer holds, from its row in the store.

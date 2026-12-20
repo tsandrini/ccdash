@@ -367,7 +367,13 @@ impl Core {
             return Err("asked already: Claude stops at its next step".into());
         }
         let id = s.id.clone();
-        let asks: Vec<String> = s.asks.iter().map(|a| a.id.clone()).collect();
+        // NOTE: a prompt the hub holds is no part of the turn
+        let asks: Vec<String> = s
+            .asks
+            .iter()
+            .filter(|a| !a.kind.held_by_hub())
+            .map(|a| a.id.clone())
+            .collect();
         info!(
             "interrupting {id} on {host} ({} open prompt(s))",
             asks.len()

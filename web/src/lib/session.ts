@@ -81,6 +81,11 @@ export function quietFor(s: Session, now: number): number | null {
 export const live = (s: Session) => s.activity !== 'gone';
 export const busy = (s: Session) => s.activity === 'working' || s.activity === 'permission';
 
+/** A prompt the hub itself holds is open on it (it asks for a project):
+ * the owner's answer is wanted while the session works on. */
+export const asksOwner = (s: Session) =>
+	s.activity !== 'gone' && s.asks.some((a) => a.kind === 'project');
+
 export function byAttention(a: Session, b: Session): number {
 	return (
 		ACTIVITY[a.activity].rank - ACTIVITY[b.activity].rank ||
@@ -119,8 +124,10 @@ export function group(sessions: Session[], sort: SessionSort = 'longest'): Group
 	const agents = all.filter(isAgent);
 	return {
 		all,
-		needs: all.filter((s) => s.activity === 'permission' || shown(s) === 'your_turn'),
-		working: mine.filter((s) => s.activity === 'working'),
+		needs: all.filter(
+			(s) => s.activity === 'permission' || shown(s) === 'your_turn' || asksOwner(s)
+		),
+		working: mine.filter((s) => s.activity === 'working' && !asksOwner(s)),
 		parked: mine.filter((s) => s.activity === 'parked'),
 		idle: mine.filter((s) => s.activity === 'idle'),
 		agents: agents.filter((s) => s.activity !== 'gone' && s.activity !== 'permission'),

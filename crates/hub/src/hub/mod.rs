@@ -10,6 +10,7 @@ pub mod core;
 pub mod http;
 pub mod import;
 pub mod manage;
+pub mod projects;
 pub mod removals;
 pub mod reports;
 pub mod routes;

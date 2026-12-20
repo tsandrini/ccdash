@@ -10,7 +10,7 @@
 //! opening anything. The [`Composer`] turns the live state into notes; a
 //! [`Sink`] delivers them (Web Push, in `push`), each to the devices that
 //! see what it is about, with the buttons each may press
-//! ([`button_code`]).
+//! ([`button_codes`]).
 
 mod run;
 
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     TS,
-    model::{Activity, Ask, AskKind, Session},
+    model::{Activity, Ask, AskKind, ProjectAsk, Session},
     permissions::{Grant, Permission},
     settings::{Effective, Scope},
     state::State,
@@ -134,14 +134,25 @@ impl Category {
 /// Every button answers a prompt today (`allow`, `deny`, `always`,
 /// `o<n>`); one that replies or stops a session gets its own code here.
 /// None for what is no button.
-pub fn button_code(action: &str) -> Option<Permission> {
+///
+/// The answers to a project a session asks for (`project_allow`,
+/// `project_deny`) take the code that manages projects too.
+pub fn button_codes(action: &str) -> Option<&'static [Permission]> {
+    const ANSWER: &[Permission] = &[Permission::SessionsAnswer];
+    const PROJECT: &[Permission] = &[Permission::SessionsAnswer, Permission::ProjectsManage];
     let option = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     match action {
-        "allow" | "deny" | "always" => Some(Permission::SessionsAnswer),
-        _ if action.strip_prefix('o').is_some_and(option) => Some(Permission::SessionsAnswer),
+        "allow" | "deny" | "always" => Some(ANSWER),
+        PROJECT_ALLOW | PROJECT_DENY => Some(PROJECT),
+        _ if action.strip_prefix('o').is_some_and(option) => Some(ANSWER),
         _ => None,
     }
 }
+
+/// The buttons of a project request's notification: add or restore it,
+/// and refuse.
+pub const PROJECT_ALLOW: &str = "project_allow";
+pub const PROJECT_DENY: &str = "project_deny";
 
 /// What every backend shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -188,14 +199,17 @@ impl Content {
     }
 
     /// What a device whose token is granted `grant` gets: without the
-    /// buttons the token may not press ([`button_code`]), and without the
+    /// buttons the token may not press ([`button_codes`]), and without the
     /// offer to answer in the panel when it may answer nothing. The notice
     /// itself stays: it opens the panel.
     pub fn granted(&self, grant: &Grant) -> Self {
         let buttons: Vec<Button> = self
             .buttons
             .iter()
-            .filter(|b| button_code(&b.action).is_some_and(|code| grant.holds(code)))
+            .filter(|b| {
+                button_codes(&b.action)
+                    .is_some_and(|codes| codes.iter().all(|code| grant.holds(*code)))
+            })
             .cloned()
             .collect();
         Self {
@@ -277,7 +291,7 @@ impl Composer {
             if s.hooked
                 && !s.is_agent()
                 && s.activity == Activity::YourTurn
-                && s.asks.is_empty()
+                && s.asks.iter().all(|a| a.kind.held_by_hub())
                 && s.activity_since >= self.started_at
                 && s.activity_since <= now
                 && self.wants("notify.turns", s)
@@ -307,6 +321,7 @@ impl Composer {
             AskKind::Tool { .. } => "notify.permissions",
             AskKind::Question { .. } => "notify.questions",
             AskKind::Plan { .. } => "notify.plans",
+            AskKind::Project { .. } => "notify.permissions",
         };
         self.wants(key, s)
     }
@@ -382,6 +397,26 @@ impl Composer {
                 buttons.push(button("Keep planning", "deny"));
                 (format!("{label}: plan ready"), plan.clone())
             }
+            AskKind::Project {
+                name, request, why, ..
+            } => {
+                let title = match request {
+                    ProjectAsk::Add => {
+                        buttons.push(button("Add", PROJECT_ALLOW));
+                        format!("Claude wants a new project: {name}")
+                    }
+                    ProjectAsk::Restore => {
+                        buttons.push(button("Restore", PROJECT_ALLOW));
+                        format!("Claude wants a removed project back: {name}")
+                    }
+                };
+                buttons.push(button("Refuse", PROJECT_DENY));
+                let body = match why.as_deref() {
+                    Some(why) => format!("{label}\n{why}"),
+                    None => label.clone(),
+                };
+                (title, body)
+            }
         };
         if key.is_none() {
             buttons.clear();
@@ -399,6 +434,7 @@ impl Composer {
                 AskKind::Tool { .. } => Category::Permission,
                 AskKind::Question { .. } => Category::Question,
                 AskKind::Plan { .. } => Category::Plan,
+                AskKind::Project { .. } => Category::Permission,
             },
         }
     }
