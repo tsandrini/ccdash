@@ -304,11 +304,14 @@ fn part_of(table: &str) -> &'static str {
 }
 
 /// When the oldest thing History and Analytics show was recorded: the
-/// first event, or the first worktree where those were logged earlier.
+/// first event, or the first worktree or limit reading where those were
+/// logged earlier.
 pub fn oldest(conn: &Connection) -> Result<Option<i64>> {
     Ok(conn.query_row(
         "SELECT min(at) FROM (SELECT min(ts) AS at FROM event_facts
-            UNION ALL SELECT min(first_at) FROM worktree_log)",
+            UNION ALL SELECT min(first_at) FROM worktree_log
+            UNION ALL SELECT min(ts) FROM samples
+            UNION ALL SELECT min(ts) FROM limit_samples)",
         [],
         |r| r.get(0),
     )?)

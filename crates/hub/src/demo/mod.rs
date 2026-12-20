@@ -7,6 +7,7 @@ mod live;
 mod script;
 mod seed;
 mod timeline;
+mod usage;
 
 use std::{
     net::SocketAddr,

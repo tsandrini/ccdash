@@ -272,7 +272,7 @@ pub fn shift(b: &mut Built, by: i64) {
 }
 
 /// A cheap deterministic noise in [0, 1).
-fn noise(seed: u64) -> f64 {
+pub(super) fn noise(seed: u64) -> f64 {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     x ^= x >> 29;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -334,6 +334,19 @@ impl Limits {
             week: (i64::MIN, 0.0),
             last: std::collections::HashMap::new(),
         }
+    }
+
+    /// When the current five-hour window and week began, or one of
+    /// their lengths before or after.
+    pub fn anchors(&self) -> (i64, i64) {
+        (self.anchor_5h, self.anchor_week)
+    }
+
+    /// Opens the week at `pct` of the limit, spent by `ts`: the made-up
+    /// weeks before the sessions end there.
+    pub fn carry(&mut self, ts: i64, pct: f64) {
+        let week = Self::start(self.anchor_week, 7 * 24 * 3_600_000, ts);
+        self.week = (week, pct / 100.0 * WEEK_USD);
     }
 
     fn start(anchor: i64, len: i64, ts: i64) -> i64 {

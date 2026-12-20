@@ -19,6 +19,7 @@ use super::{
         REPORTS,
     },
     timeline::{self, Built, Limits, POLL_MS},
+    usage,
 };
 use crate::{
     attachments::{self, Attachment, ID_LEN},
@@ -54,6 +55,14 @@ pub async fn seed(
     now: i64,
     limits: &mut Limits,
 ) -> Result<()> {
+    let earliest = HISTORY
+        .iter()
+        .max_by_key(|s| s.ago_min)
+        .context("the demo has a history")?;
+    let (five_anchor, week_anchor) = limits.anchors();
+    let before = now - earliest.ago_min * MINUTE;
+    let mut usage = usage::made_up(before, five_anchor, week_anchor);
+    limits.carry(before, usage.week_pct);
     let mut timeline: Vec<(i64, &'static str, Item)> = Vec::new();
     let mut polls: BTreeMap<(i64, &'static str), Vec<ProcPoll>> = BTreeMap::new();
     for s in HISTORY {
@@ -81,6 +90,7 @@ pub async fn seed(
     timeline.sort_by_key(|(ts, ..)| *ts);
 
     let mut states: HashMap<&str, State> = HashMap::new();
+    let mut weeks = Vec::new();
     for (ts, host, item) in timeline {
         let state = states.entry(host).or_insert_with(|| {
             State::new(host.to_owned(), Vec::new(), workspaces.clone())
@@ -91,6 +101,11 @@ pub async fn seed(
             Item::Hook(mut env) => {
                 if env.source == Source::Statusline {
                     limits.fill(&mut env);
+                    if let Some(pct) =
+                        env.payload["rate_limits"]["seven_day"]["used_percentage"].as_f64()
+                    {
+                        weeks.push((ts, pct));
+                    }
                 }
                 state.apply(&env, &mut fx);
             }
@@ -100,6 +115,8 @@ pub async fn seed(
             store.send(host, msg);
         }
     }
+
+    usage::follow(&mut usage, &weeks, now, week_anchor);
 
     let mut published = Vec::with_capacity(REPORTS.len());
     for r in REPORTS {
@@ -125,6 +142,8 @@ pub async fn seed(
         .exec(move |conn| -> Result<()> {
             keep_files(conn, &files, now)?;
             keep_harness(conn, now)?;
+            // NOTE: on the earliest session, which no figure counts twice
+            usage::keep(conn, &usage, earliest.id, earliest.host)?;
             let mut slugs = HashMap::new();
             for note in NOTES {
                 let op: NoteOp = serde_json::from_str(note.op)
