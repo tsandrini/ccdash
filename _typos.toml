@@ -5,3 +5,7 @@ extend-ignore-re = ["[A-Za-z0-9_-]{40,}"]
 [default.extend-identifiers]
 # NOTE: Win32 (shellapi.h)
 NIN_SELECT = "NIN_SELECT"
+
+[default.extend-words]
+# NOTE: the media element's event (HTML §4.8.11.9)
+seeked = "seeked"

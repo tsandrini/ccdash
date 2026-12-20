@@ -1,7 +1,7 @@
 <script lang="ts">
 	// A prompt's attachments in the chat: pictures as thumbnails that open
-	// large, recordings and videos with a player, other files as a chip to
-	// download. One the hub no longer has, or that did not reach the
+	// large, recordings with the panel's player, videos with the browser's,
+	// other files as a chip to download. One the hub no longer has, or that did not reach the
 	// session's machine, says so instead.
 	import FileIcon from '@lucide/svelte/icons/file';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
@@ -9,6 +9,7 @@
 	import { Unauthorized } from '#lib/api/client.js';
 	import type { Attachment } from '#lib/api/types.js';
 	import { attachmentOf } from '#lib/attachments.svelte.js';
+	import AudioPlayer from '#lib/components/audio/AudioPlayer.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtBytes } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -65,8 +66,18 @@
 					<img src={a.url} alt={a.name} loading="lazy" class="max-h-40 max-w-full object-contain" />
 				</button>
 			{:else if a.kind === 'audio' && a.url}
-				<audio controls preload="metadata" src={a.url} class="h-10 max-w-full"></audio>
-				<span class="text-xs text-muted-foreground">{a.name} · {fmtBytes(a.bytes)}</span>
+				<AudioPlayer
+					src={a.url}
+					name={a.name}
+					id={a.id}
+					bytes={a.bytes}
+					class="w-72 max-w-full rounded-lg border bg-card p-2"
+				/>
+				<span class="text-xs text-muted-foreground">
+					<a class="underline-offset-2 hover:underline" href={a.url} download={a.name}>{a.name}</a>
+					·
+					{fmtBytes(a.bytes)}
+				</span>
 			{:else if a.kind === 'video' && a.url}
 				<!-- svelte-ignore a11y_media_has_caption -->
 				<video

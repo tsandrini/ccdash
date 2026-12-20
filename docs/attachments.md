@@ -30,7 +30,35 @@ waits for the uploads. A prompt may be nothing but its files. Uploaded
 files of a prompt you have not sent yet survive a reload on that device.
 
 In the chat a prompt's pictures show as thumbnails that open large,
-recordings and videos get a player, anything else a chip to download.
+recordings get the panel's player (below), videos the browser's, anything
+else a chip to download. A recording in the field's row of files has a
+round button that plays it, so you can hear what you attached before you
+send it; its ring fills as it plays.
+
+The player shows the recording's sound as its seek bar, where the
+playback is, its length and the speed (a click steps through 1×, 1.25×,
+1.5×, 2× and 0.75×; the speed is the page's, the same for every
+recording on it). A click, a tap or a sideways drag along the bar moves
+the playback, as do the arrows (5 seconds), Page Up and Page Down (a
+tenth), Home and End once the bar has the focus; a finger moving up or
+down over it scrolls the page. Nothing plays by itself, and starting one
+recording pauses any other of the page; a phone's lock screen shows the
+name and takes play, pause and skip. In the chat the recording's name
+below the player downloads it.
+
+Nothing is fetched of a recording until its player is on the screen.
+The picture of its sound is made of the whole file, so only of a
+recording up to 8 MB and 5 minutes, or up to 1 MB when it does not say
+how long it is (as one recorded in a browser often does); any other
+gets a plain bar and plays the same.
+
+When a recording does not play the player says why: the hub no longer
+has it or its link ran out (reload the page), the hub cannot be reached,
+or the browser cannot play that kind of file (with a link to download
+it). Its button then tries again. A link lasts six hours; when the page
+already holds a newer one (it fetches the list again after Keep or
+Delete, or when the phone wakes it), the player goes on with it quietly,
+from where it was.
 
 ## 2. What Claude gets
 
@@ -81,6 +109,10 @@ list narrows it to one kind (Pictures, Sound, Video, Other) and to the
 names with what you type in them; both are in the address, so a link or
 a reload opens the list as you left it.
 
+A recording plays in its tile, with the player described in
+[Attaching](#1-attaching); Keep or Delete on another file does not
+interrupt it.
+
 A click or a tap on a picture or a video opens it over the page, as
 large as the window allows; a video plays. The arrows at its sides, the
 Left and Right keys or a swipe go to the previous and the next of the
@@ -88,8 +120,7 @@ pictures and videos the list shows, and stop at its ends. Escape, the
 cross, a click beside the file or the browser's Back close it, and you
 are where you were in the list. **Download** and **Open in a new tab**
 are at its top; Ctrl with a click or the middle button still opens a
-file in a tab of its own, as a click on a recording or any other file
-does.
+file in a tab of its own, as a click on any other file does.
 
 - A file is dropped 30 days after its upload (`retention_days`).
 - All files together may take 5 GB (`quota_mb`); when the store is full,

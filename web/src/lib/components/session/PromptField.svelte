@@ -71,6 +71,7 @@
 	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchSkills, type Editing, type Prompt } from '#lib/api/index.js';
+	import AudioButton from '#lib/components/audio/AudioButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -899,7 +900,9 @@
 					? 'border-critical/50'
 					: ''}"
 			>
-				{#if item.preview || (item.attachment?.kind === 'image' && item.attachment.url)}
+				{#if item.attachment?.kind === 'audio' && item.attachment.url}
+					<AudioButton src={item.attachment.url} name={item.name} id={item.attachment.id} />
+				{:else if item.preview || (item.attachment?.kind === 'image' && item.attachment.url)}
 					<img
 						src={item.preview ?? item.attachment?.url}
 						alt=""

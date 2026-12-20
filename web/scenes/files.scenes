@@ -1,4 +1,4 @@
-# Files: the kind and the search narrow the list; a picture or a video opens over the page
+# Files: the kind and the search narrow the list; a picture or a video opens over the page; a recording plays in its tile
 viewports phone,laptop
 
 # A kind shows the files of that kind and no other, All every file again.
@@ -26,6 +26,29 @@ scene kinds /files
 	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
 	see [data-testid=file][data-kind=image] "cart-badge.png"
 	see [data-testid=file][data-kind=audio] "voice-note.wav"
+
+# A recording plays in its tile: its picture and its length show before
+# it plays; it plays to its end, where its clock stops; the speed button
+# steps to the next speed; Home and End on the seek bar go to its ends.
+scene sound /files?kind=audio
+	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-player][data-wave=true]
+	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-length "0:01"
+	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-at "0:00"
+	shot tile
+	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-toggle
+	pause
+	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-player][data-playing=false]
+	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-at "0:01"
+	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-rate
+	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-rate "1.25×"
+	shot played
+	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-seek
+	press Home
+	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-seek][aria-valuetext="0:00 of 0:01"]
+	press End
+	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-seek][aria-valuenow="1"]
+	press Home
+	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-seek][aria-valuenow="0"]
 
 # Typing narrows the list by name, within the kind picked; a name no file
 # has says so; the field emptied, every file is back.

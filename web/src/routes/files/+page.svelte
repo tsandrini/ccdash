@@ -4,10 +4,10 @@
 	// big it is and when the hub drops it; Keep pins it past that, Delete
 	// takes it away now. The kind and the search are in the address. A
 	// picture or a video opens over the page, and from there the others the
-	// page shows; its tile stays a link, for a new tab.
+	// page shows; its tile stays a link, for a new tab. A recording plays in
+	// its tile.
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileIcon from '@lucide/svelte/icons/file';
-	import MicIcon from '@lucide/svelte/icons/mic';
 	import PinIcon from '@lucide/svelte/icons/pin';
 	import PinOffIcon from '@lucide/svelte/icons/pin-off';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -21,6 +21,7 @@
 		type Attachments
 	} from '#lib/api/index.js';
 	import { forget } from '#lib/attachments.svelte.js';
+	import AudioPlayer from '#lib/components/audio/AudioPlayer.svelte';
 	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -172,26 +173,30 @@
 					data-testid="file"
 					data-kind={a.kind}
 				>
-					<a
-						id="file-{a.id}"
-						href={a.url}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="flex h-36 items-center justify-center bg-muted outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
-						title="Open {a.name}"
-						data-testid="file-open"
-						onclick={(e) => viewer?.open(a.id, e)}
-					>
-						{#if a.kind === 'image'}
-							<img src={a.url} alt={a.name} loading="lazy" class="size-full object-contain" />
-						{:else if a.kind === 'audio'}
-							<MicIcon class="size-8 text-muted-foreground" />
-						{:else if a.kind === 'video'}
-							<VideoIcon class="size-8 text-muted-foreground" />
-						{:else}
-							<FileIcon class="size-8 text-muted-foreground" />
-						{/if}
-					</a>
+					{#if a.kind === 'audio' && a.url}
+						<div id="file-{a.id}" class="flex h-36 items-center bg-muted px-3">
+							<AudioPlayer src={a.url} name={a.name} id={a.id} bytes={a.bytes} class="w-full" />
+						</div>
+					{:else}
+						<a
+							id="file-{a.id}"
+							href={a.url}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="flex h-36 items-center justify-center bg-muted outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
+							title="Open {a.name}"
+							data-testid="file-open"
+							onclick={(e) => viewer?.open(a.id, e)}
+						>
+							{#if a.kind === 'image'}
+								<img src={a.url} alt={a.name} loading="lazy" class="size-full object-contain" />
+							{:else if a.kind === 'video'}
+								<VideoIcon class="size-8 text-muted-foreground" />
+							{:else}
+								<FileIcon class="size-8 text-muted-foreground" />
+							{/if}
+						</a>
+					{/if}
 					<div class="flex min-w-0 flex-col gap-0.5 p-2.5">
 						<span class="truncate text-sm font-medium" title={a.name}>{a.name}</span>
 						<span class="truncate text-xs text-muted-foreground">
