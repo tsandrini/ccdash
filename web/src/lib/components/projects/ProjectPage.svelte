@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A project (or a whole workspace) with its tabs: Board, Now, Worktrees,
-	// Progress, Docs, Memories, Graph. The tab lives in the URL query.
+	// Progress, Docs, Memories, Instructions & skills, Graph. The tab lives
+	// in the URL query.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -21,6 +22,7 @@
 	import BoardTab from './BoardTab.svelte';
 	import DocsTab from './DocsTab.svelte';
 	import GraphTab from './GraphTab.svelte';
+	import HarnessTab from './HarnessTab.svelte';
 	import MemoriesTab from './MemoriesTab.svelte';
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
@@ -37,6 +39,7 @@
 		'docs',
 		'reports',
 		'memories',
+		'harness',
 		'graph',
 		'settings'
 	] as const;
@@ -202,6 +205,7 @@
 					<Tabs.Trigger value="docs">Docs</Tabs.Trigger>
 					<Tabs.Trigger value="reports">Reports</Tabs.Trigger>
 					<Tabs.Trigger value="memories">Memories</Tabs.Trigger>
+					<Tabs.Trigger value="harness">Instructions &amp; skills</Tabs.Trigger>
 					<Tabs.Trigger value="graph">Graph</Tabs.Trigger>
 					<Tabs.Trigger value="settings">Settings</Tabs.Trigger>
 				</Tabs.List>
@@ -243,6 +247,9 @@
 							{memories}
 							showProject={project === null}
 						/>{/if}
+				</Tabs.Content>
+				<Tabs.Content value="harness">
+					{#if tab === 'harness'}<HarnessTab {ws} {project} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="graph"
 					>{#if tab === 'graph'}<GraphTab {ws} {project} />{/if}</Tabs.Content

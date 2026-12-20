@@ -30,6 +30,12 @@
 	// them on the field; they wait above the buttons until the prompt goes.
 	// The microphone dictates: it records, a machine puts the recording into
 	// words (`dictation.svelte.ts`), and they land at the cursor to read over.
+	// With `plain` the same field edits a text that is no prompt (the
+	// Harness area's instructions and skills): everything above stays but
+	// what a prompt alone has, its history, the templates and the limit on
+	// its length; the preview shows a frontmatter as the block it is, and
+	// writes raw HTML out instead of running it, since the text may be
+	// another writer's.
 	import { onDestroy, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import ALargeSmallIcon from '@lucide/svelte/icons/a-large-small';
@@ -60,6 +66,7 @@
 	import TextQuoteIcon from '@lucide/svelte/icons/text-quote';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { marked } from 'marked';
+	import { previewHtml } from '#lib/textpreview.js';
 	import { access, needs } from '#lib/access.svelte.js';
 	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -97,6 +104,13 @@
 		editOff,
 		tray = null,
 		notice = null,
+		plain = false,
+		mono = false,
+		links = true,
+		problem = null,
+		numbers,
+		highlight,
+		maxHeight,
 		onsubmit,
 		onalternate,
 		onquick,
@@ -108,9 +122,9 @@
 	}: {
 		text?: string;
 		/** The history, loaded on first use (duplicates are dropped); with a
-		 * query, the prompts that hold every word of it. */
-		prompts: (query?: string) => Promise<Prompt[]>;
-		historyNote: string;
+		 * query, the prompts that hold every word of it. None for a `plain` text. */
+		prompts?: (query?: string) => Promise<Prompt[]>;
+		historyNote?: string;
 		/** The session the field writes to: other sessions' prompts are marked. */
 		session?: string;
 		/** Whose skills `/` offers: the machine the session runs on, its workspace. */
@@ -136,6 +150,24 @@
 		tray?: Tray | null;
 		/** How the last edit ended without text. */
 		notice?: string | null;
+		/** A text that is no prompt: no prompt history, no templates, no
+		 * limit on its length. */
+		plain?: boolean;
+		/** The text in the monospace face (a file), not the page's. */
+		mono?: boolean;
+		/** Whether a second `[` opens the note palette. Off for a text in
+		 * which `[[` is its own (a shell script, TOML); the menu's entry stays. */
+		links?: boolean;
+		/** What went wrong with the last submit, said in the expanded field
+		 * too: the page's own line is under the dialog then. */
+		problem?: string | null;
+		/** Line numbers, where the device's choice is not to decide. */
+		numbers?: 'off' | 'absolute' | 'relative';
+		/** Markdown colours, where the device's choice is not to decide (a
+		 * text that is not markdown). */
+		highlight?: boolean;
+		/** How far the field grows with its text before it scrolls, in px. */
+		maxHeight?: number;
 		onsubmit: () => void;
 		/** Ctrl Shift Enter: the other way to send, if there is one. */
 		onalternate?: () => void;
@@ -149,7 +181,7 @@
 		/** `:w` in vim: keep the draft now. */
 		onsave?: () => void;
 		/** Buttons at the end of the toolbar. */
-		actions: Snippet;
+		actions?: Snippet;
 	} = $props();
 
 	let editor = $state<Editor | null>(null);
@@ -227,7 +259,11 @@
 		void choices.length;
 		pick = 0;
 	});
-	const rendered = $derived(preview ? (marked.parse(text, { async: false }) as string) : '');
+	/** NOTE: a prompt is the writer's own and rendered as written; a kept
+	 * text may be another's, so nothing of it is run or fetched. */
+	const rendered = $derived(
+		!preview ? '' : plain ? previewHtml(text) : (marked.parse(text, { async: false }) as string)
+	);
 
 	// the one editor lives in the field or in the expanded dialog
 	$effect(() => {
@@ -257,7 +293,7 @@
 	}
 
 	async function loadHistory() {
-		if (historyLoaded) return;
+		if (historyLoaded || !prompts) return;
 		historyLoaded = true;
 		try {
 			const seen: Record<string, true> = {};
@@ -405,7 +441,7 @@
 			return true;
 		}
 		if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-			if (cursor === -1 && event.key === 'ArrowDown') return false;
+			if (plain || (cursor === -1 && event.key === 'ArrowDown')) return false;
 			loadHistory().then(() => walk(event.key === 'ArrowUp' ? 1 : -1));
 			return true;
 		}
@@ -434,8 +470,10 @@
 		else if (key === 'g') {
 			if (!onedit || !editHost || locked || editOff) return false;
 			onedit();
-		} else if (key === 'r') openHistory();
-		else if (key === 'j') {
+		} else if (key === 'r') {
+			if (plain) return false;
+			openHistory();
+		} else if (key === 'j') {
 			const answer = document.querySelector<HTMLElement>('[data-ask] button');
 			if (!answer) return false;
 			answer.focus();
@@ -482,7 +520,7 @@
 			(document.activeElement as HTMLElement | null)?.blur();
 			return true;
 		}
-		if (event.key === '[' && editor) {
+		if (event.key === '[' && editor && links) {
 			const { from, to } = editor.selection();
 			if (from === to && text[from - 1] === '[' && text[from - 2] !== '[') {
 				event.preventDefault();
@@ -649,8 +687,10 @@
 							variant="ghost"
 							size="icon-sm"
 							type="button"
-							title="Add: a template, a note link, a skill…"
-							aria-label="Add to the prompt"
+							title={plain
+								? 'Add: a note link, dictated words…'
+								: 'Add: a template, a note link, a skill…'}
+							aria-label={plain ? 'Add to the text' : 'Add to the prompt'}
 							{...props}
 						>
 							<PlusIcon />
@@ -658,7 +698,9 @@
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="start" side="top" class="w-64">
-					{#if prefs.templates.length}
+					{#if plain}
+						<!-- templates are prompts -->
+					{:else if prefs.templates.length}
 						<DropdownMenu.Sub>
 							<DropdownMenu.SubTrigger disabled={locked}>
 								<FileTextIcon /> Template
@@ -730,7 +772,7 @@
 						>
 							Photos in full size
 						</DropdownMenu.CheckboxItem>
-					{:else}
+					{:else if !plain}
 						<DropdownMenu.Item disabled title={attachOff}>
 							<PaperclipIcon /> Photo or file
 							<span class="ml-auto pl-2 text-xs text-muted-foreground"
@@ -783,16 +825,18 @@
 			>
 				<ALargeSmallIcon />
 			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				type="button"
-				title="Prompt history (Ctrl R)"
-				aria-label="Prompt history"
-				onclick={openHistory}
-			>
-				<HistoryIcon />
-			</Button>
+			{#if !plain}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					type="button"
+					title="Prompt history (Ctrl R)"
+					aria-label="Prompt history"
+					onclick={openHistory}
+				>
+					<HistoryIcon />
+				</Button>
+			{/if}
 			{#if dictateHost}
 				<Button
 					variant="ghost"
@@ -830,7 +874,7 @@
 					aria-live="polite">{modeLabel(mode)}</span
 				>
 			{/if}
-			{#if chars >= WARN_AT}
+			{#if !plain && chars >= WARN_AT}
 				<span
 					class="font-mono text-xs {chars > MAX_CHARS ? 'text-critical' : 'text-muted-foreground'}"
 					>{chars.toLocaleString('en')} / {MAX_CHARS.toLocaleString('en')}</span
@@ -841,7 +885,7 @@
 		<span
 			class="ml-auto flex shrink-0 items-center gap-1.5 pl-1 {dictation.busy
 				? 'max-sm:hidden'
-				: ''}">{@render actions()}</span
+				: ''}">{@render actions?.()}</span
 		>
 	</div>
 {/snippet}
@@ -903,7 +947,12 @@
 {#snippet shown(big: boolean)}
 	{#if preview}
 		<div
-			class="overflow-auto px-3 py-2 text-sm {big || fill ? 'min-h-0 flex-1' : 'max-h-56'}"
+			class="overflow-auto px-3 py-2 text-sm {big || fill
+				? 'min-h-0 flex-1'
+				: maxHeight
+					? ''
+					: 'max-h-56'}"
+			style:max-height={!big && !fill && maxHeight ? `${maxHeight}px` : undefined}
 			aria-label="Preview"
 		>
 			{#if text.trim()}
@@ -944,7 +993,7 @@
 			bind:this={inlineHost}
 			class="{fill ? 'flex min-h-0 flex-1 flex-col' : ''} {preview ? 'hidden' : ''} {locked
 				? 'opacity-60'
-				: ''}"
+				: ''} {mono ? 'font-mono' : ''}"
 		>
 			<Editor
 				bind:this={editor}
@@ -954,15 +1003,16 @@
 				disabled={locked}
 				vim={vimOn}
 				vimrc={prefs.vimrc}
-				numbers={prefs.numbers}
+				numbers={numbers ?? prefs.numbers}
 				hop={prefs.editor.hop}
 				hopKeys={prefs.editor.hopKeys}
 				clipboard={prefs.editor.clipboard}
 				pasteReads={prefs.editor.paste === 'clipboard'}
-				highlight={prefs.editor.markdown}
+				highlight={highlight ?? prefs.editor.markdown}
 				wrap={prefs.editor.wrap}
 				fill={fill || expanded}
 				{rows}
+				{maxHeight}
 				{onkey}
 				onfocus={(f) => (focused = f)}
 				onmode={(m, sub) => (mode = m ? modeLabel(m, sub).toLowerCase() : '')}
@@ -1044,7 +1094,9 @@
 		escapeKeydownBehavior={vimOn && focused ? 'ignore' : 'close'}
 	>
 		<Dialog.Title class="sr-only">{label}</Dialog.Title>
-		<Dialog.Description class="sr-only">The prompt, with room to write.</Dialog.Description>
+		<Dialog.Description class="sr-only"
+			>{plain ? 'The text' : 'The prompt'}, with room to write.</Dialog.Description
+		>
 		<form
 			class="{frameClass} flex-1"
 			onsubmit={(e) => {
@@ -1056,20 +1108,27 @@
 			{@render shown(true)}
 			<div
 				bind:this={bigHost}
-				class="flex min-h-0 flex-1 flex-col {preview ? 'hidden' : ''} {locked ? 'opacity-60' : ''}"
+				class="flex min-h-0 flex-1 flex-col {preview ? 'hidden' : ''} {locked
+					? 'opacity-60'
+					: ''} {mono ? 'font-mono' : ''}"
 			></div>
 			{#if tray && tray.items.length}{@render chips()}{/if}
+			{#if problem}
+				<p class="px-3 pb-1 text-xs text-critical" role="alert">{problem}</p>
+			{/if}
 			{@render toolbar(true)}
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
 
-<PromptHistory
-	bind:open={historyOpen}
-	recent={history}
-	search={(query) => prompts(query)}
-	{session}
-	note={historyNote}
-	onuse={(p) => takeHistory(p, 'use')}
-	oninsert={(p) => takeHistory(p, 'insert')}
-/>
+{#if prompts}
+	<PromptHistory
+		bind:open={historyOpen}
+		recent={history}
+		search={prompts}
+		{session}
+		note={historyNote ?? ''}
+		onuse={(p) => takeHistory(p, 'use')}
+		oninsert={(p) => takeHistory(p, 'insert')}
+	/>
+{/if}

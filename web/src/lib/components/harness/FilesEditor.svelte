@@ -1,17 +1,18 @@
 <script lang="ts">
-	// The files of a version being written: the panel's own editor (the
-	// composer's, with the device's vim keys and looks) on one file at a
-	// time. An instruction is its one file. A skill has files beside its
+	// The files of a version being written, one at a time in the composer's
+	// field (`PromptField` as a plain text: the device's vim keys and looks,
+	// the formatting bar with its preview, Expand, note links, dictation).
+	// An instruction is its one file. A skill has files beside its
 	// SKILL.md: added by a path or from the device, renamed, marked as
 	// runnable, taken out. A file that is not text is kept as it is, and a
 	// text keeps its line ends: CR LF goes through the editor as LF and
-	// back. NOTE: no `form` in here: the pages put this inside theirs, and
-	// a form inside a form hands its submit to the outer one.
+	// back. NOTE: the field is a `form` of its own, so a page must not put
+	// this inside one: a form inside a form hands its submit to the outer.
 	import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UploadIcon from '@lucide/svelte/icons/upload';
 	import type { HarnessFile, HarnessKind } from '#lib/api/types.js';
-	import Editor from '#lib/components/session/Editor.svelte';
+	import PromptField from '#lib/components/session/PromptField.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { fmtBytes } from '#lib/format.js';
@@ -23,12 +24,15 @@
 		files = $bindable([]),
 		kind,
 		name,
+		refused = null,
 		onsave
 	}: {
 		files?: HarnessFile[];
 		kind: HarnessKind;
 		name: string;
-		/** `:w`, or Ctrl Enter in the editor. */
+		/** Why the last save was refused: said in the expanded field too. */
+		refused?: string | null;
+		/** `:w`, or Ctrl Enter in the field. */
 		onsave?: () => void;
 	} = $props();
 
@@ -126,14 +130,6 @@
 			else files = [...files, file];
 		}
 		if (upload) upload.value = '';
-	}
-
-	function onkey(event: KeyboardEvent): boolean {
-		if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-			onsave?.();
-			return true;
-		}
-		return false;
 	}
 </script>
 
@@ -276,24 +272,22 @@
 		</div>
 	{:else}
 		{#key current.path}
-			<div class="min-w-0 rounded-md border font-mono" data-testid="harness-editor">
-				<Editor
+			<div class="min-w-0" data-testid="harness-editor">
+				<!-- NOTE: numbered always: the hub's warnings name lines -->
+				<PromptField
+					plain
+					mono
+					problem={refused}
+					links={current.path.endsWith('.md')}
 					label="The text of {current.path}"
-					placeholder="Markdown"
-					vim={prefs.vimOn}
-					vimrc={prefs.vimrc}
+					placeholder={current.path.endsWith('.md') ? 'Markdown' : 'Text'}
 					numbers={prefs.numbers === 'off' ? 'absolute' : prefs.numbers}
-					hop={prefs.editor.hop}
-					hopKeys={prefs.editor.hopKeys}
-					clipboard={prefs.editor.clipboard}
-					pasteReads={prefs.editor.paste === 'clipboard'}
 					highlight={prefs.editor.markdown && current.path.endsWith('.md')}
-					wrap={prefs.editor.wrap}
 					rows={16}
 					maxHeight={640}
-					{onkey}
-					onwrite={onsave}
-					bind:value={() => shownText, setText}
+					onsubmit={() => onsave?.()}
+					{onsave}
+					bind:text={() => shownText, setText}
 				/>
 			</div>
 		{/key}

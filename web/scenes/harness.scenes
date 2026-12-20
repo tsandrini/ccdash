@@ -1,4 +1,4 @@
-# Harness: what publishing a draft asks first, removing an entry, a new entry's two steps, and what a key that only reads or is held to a workspace is offered
+# Harness: what publishing a draft asks first, removing an entry, a new entry's two steps, the editor, what a project's and a workspace's page list, and what a key that only reads or is held to a workspace is offered
 viewports phone,laptop
 
 # A draft made from an older version than the one published: the card says
@@ -51,7 +51,8 @@ scene new /harness
 
 # A skill's files in the editor: a file added by its path joins the list
 # and opens, and the page's own form is not sent by it (the editor stays,
-# nothing is saved). Nothing is saved at the end either.
+# nothing is saved). In a file that is no markdown `[[` is typed as it is:
+# the note palette is the markdown files'. Nothing is saved at the end.
 scene files /harness
 	click data-testid=data-table >> role=link[name=/release-checklist/]
 	click data-testid=harness-edit
@@ -61,6 +62,11 @@ scene files /harness
 	see data-testid=harness-files "scripts/check.sh"
 	see data-testid=harness-editor
 	gone data-testid=harness-notice
+	click data-testid=harness-editor >> css=.cm-content
+	press [
+	press [
+	see data-testid=harness-editor >> css=.cm-content "[["
+	gone role=dialog
 	fill data-testid=harness-file-path "reference/notes.md"
 	press Enter
 	see data-testid=harness-files "reference/notes.md"
@@ -75,9 +81,8 @@ scene history /harness
 	click data-testid=data-table >> role=link[name=/commit-messages/]
 	click role=tab[name="History"]
 	see data-testid=harness-diff "against version 2"
-	click data-testid=harness-compare-with
-	press n
-	press Enter
+	click data-testid=harness-compare-with >> role=combobox
+	click role=option[name=/nothing/]
 	see data-testid=harness-diff "against nothing"
 	shot versions
 
@@ -122,6 +127,62 @@ scene held /harness
 	gone data-testid=data-table >> text=commit-messages
 	shot list
 	click data-testid=harness-new
-	see data-testid=harness-new-applies "Workspace acme"
-	gone data-testid=harness-new-applies >> option[value="*"]
+	click data-testid=harness-new-applies >> role=combobox
+	see role=option[name=/acme/]
+	gone role=option[name=/Everywhere/]
 	shot applies
+
+# The editor is the composer's field for a text that is no prompt: no
+# prompt history, and its preview (Ctrl P) shows the frontmatter as the
+# block it is, the text under it as markdown. The entry says which project
+# it is for and when Claude has it. Nothing is saved.
+scene editor /harness/2
+	see data-testid=harness-for "acme › storefront"
+	click data-testid=harness-edit
+	see data-testid=harness-editor "paths:"
+	gone data-testid=harness-editor >> role=button[name="Prompt history"]
+	shot field
+	click data-testid=harness-editor >> css=.cm-content
+	press Control+p
+	see data-testid=harness-editor >> css=div[aria-label="Preview"] >> css=pre "storefront/src/**/*.ts"
+	see data-testid=harness-editor >> css=div[aria-label="Preview"] >> css=h1 "Storefront tests"
+	shot preview
+
+# A project's page: its own instructions and skills (the paths of their
+# frontmatter lie in its directory), the workspace's that reach it and the
+# ones for everywhere; another workspace's are not there. A new skill
+# starts from here with the project picked and its paths written.
+# Nothing is saved.
+scene project /projects/acme/storefront?tab=harness
+	see data-testid=harness-place "product-pages"
+	see data-testid=harness-place "Only storefront"
+	see data-testid=harness-place "money-in-cents"
+	see data-testid=harness-place "Parts of acme"
+	see data-testid=harness-place "All of acme"
+	see data-testid=harness-place "commit-messages"
+	gone data-testid=harness-place >> text=dotfiles-shell
+	shot list
+	click data-testid=harness-place-skill
+	see data-testid=harness-new-project "storefront"
+	fill data-testid=harness-new-name "checkout"
+	see data-testid=harness-new-place "acme/.claude/skills/checkout/"
+	see data-testid=harness-new-place "storefront/**"
+	shot new
+
+# Another project of the workspace: what is for the first one alone is
+# not listed, what reaches both is.
+scene project-beside /projects/acme/billing?tab=harness
+	see data-testid=harness-place "money-in-cents"
+	see data-testid=harness-place "incident-notes"
+	gone data-testid=harness-place >> text=product-pages
+	gone data-testid=harness-place >> text=storefront-tests
+
+# A workspace's page: every entry of the workspace, each with the project
+# it is for, and the ones for everywhere.
+scene workspace /projects/acme?tab=harness
+	see data-testid=harness-place "Only storefront"
+	see data-testid=harness-place "Parts of acme"
+	see data-testid=harness-place "All of acme"
+	see data-testid=harness-place "Everywhere"
+	gone data-testid=harness-place >> text=dotfiles-shell
+	shot list

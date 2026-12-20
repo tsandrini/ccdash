@@ -185,7 +185,7 @@ scene sight-new /settings/devices
 	gone data-testid=sight-warning
 	click data-testid=grant-field >> input[value="observer"]
 	see data-testid=grant-field >> input[value="observer"]:checked
-	see data-testid=grant-count "11 of 28 picked"
+	see data-testid=grant-count "12 of 31 picked"
 	shot observer
 	fill data-testid=token-label "Hall display"
 	click data-testid=token-make

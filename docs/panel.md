@@ -447,8 +447,19 @@ Host names on the Now page and in the Workspace area open it.
 **Harness** keeps what Claude Code is told: instructions (a markdown file
 each, as under `~/.claude/rules`, with `paths:` in its frontmatter when it
 is for some files only) and skills (`SKILL.md` and whatever stands beside
-it), for every machine or for one workspace. Every change is a version,
-and a new version is a draft:
+it), for every machine or for one workspace. One for a project is a
+workspace's with `paths:` under the project's directory
+(`storefront/**`): Claude Code then has it when it touches that project's
+files, and nothing is written into the project's repository. The list
+names the project beside the workspace and says when Claude has each
+text (not known, where the hub does not read all of a frontmatter); with
+workspaces picked in the top bar it shows theirs and the ones for
+everywhere. A workspace's page and a project's page under Projects have
+the same list as their **Instructions & skills** tab: the project's own
+("Only storefront"), the workspace's ("All of acme", or "Parts of acme"
+for paths that reach further than one project) and everywhere's, with
+the drafts that wait and a new one started with its place filled in.
+Every change is a version, and a new version is a draft:
 
 - A draft's card shows it as a difference from the published version,
   with what the hub noticed in its files: a frontmatter it cannot read for
@@ -462,11 +473,23 @@ and a new version is a draft:
   history; **Restore** there makes a draft of any older version again.
 - **Remove** takes an entry away with its history kept; publishing a
   draft of it brings it back.
-- **Edit** opens the published text in the composer's editor (its Vim
-  keys and settings); a skill's other files are added by path or from
-  the device. A text keeps its line ends (CR LF stays CR LF). Saving
-  makes a draft; **Edit further** on a draft makes another from it, which
-  is behind the published version where the first one was.
+- **Edit** opens the published text in the composer's field, as a text
+  that is no prompt: its Vim keys, wrapping, line numbers and the other
+  choices of Settings › Composer, the formatting bar with its preview,
+  the expanded view, `[[` for a link to a note (in a markdown file; in a
+  script it is typed as it is) and dictation; no templates, no prompt
+  history, no limit on the length. The preview shows a frontmatter as a
+  block of its own and runs and fetches nothing of the text, which may
+  be another writer's draft: raw HTML is written out, a picture is its
+  words. Ctrl Enter and `:w` save. A skill's other files
+  are added by path or from the device. A text keeps its line ends (CR LF
+  stays CR LF). Saving makes a draft; **Edit further** on a draft makes
+  another from it, which is behind the published version where the first
+  one was.
+- **New** asks for the kind, the place (everywhere, a workspace, or one
+  project of it, which is what the paths say: picking a project writes
+  `<project>/**`) and the name, then opens the text. Once the text is
+  changed its frontmatter is the word on the paths, and the fields say so.
 
 Drafting needs `harness:write`; publishing, rejecting and removing need
 `harness:publish` ([who may do what](security.md)). The hub keeps and

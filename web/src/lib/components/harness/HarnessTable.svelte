@@ -1,8 +1,10 @@
 <script lang="ts">
 	// The instructions and skills the hub keeps, in the panel's table: one
-	// row per entry with its kind, where it applies, the version that is
-	// published and the drafts that wait. Searched (the words marked),
-	// filtered by kind, place and standing, sorted by its columns and paged.
+	// row per entry with its kind, where and when it applies, the version
+	// that is published and the drafts that wait. Searched (the words
+	// marked), filtered by kind, place and standing, sorted by its columns
+	// and paged. With a `place` (a workspace's page, a project's) the rows
+	// are the entries that reach it, and the place column says how.
 	import type { ColumnDef } from '@tanstack/table-core';
 	import type { HarnessEntry } from '#lib/api/types.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
@@ -14,11 +16,18 @@
 		EVERYWHERE,
 		KIND_LABEL,
 		STANDING_LABEL,
+		UNREAD_WHY,
+		appliesOf,
 		placeOf,
+		projectFor,
+		reachLabel,
+		reachOf,
 		scopeKey,
 		scopeLabel,
 		standing,
+		whenText,
 		whoOf,
+		type Reach,
 		type Standing
 	} from '#lib/harness.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -35,9 +44,16 @@
 		kinds = $bindable([]),
 		places = $bindable([]),
 		standings = $bindable([]),
-		hidden = $bindable([])
+		hidden = $bindable([]),
+		place = null,
+		emptyText
 	}: {
 		entries: HarnessEntry[];
+		/** The page the table is on: a workspace, or one project of it. Only
+		 * the entries that reach it are rows. */
+		place?: { ws: string; project: string | null } | null;
+		/** What an empty table says, where the default does not fit. */
+		emptyText?: string;
 		loading?: boolean;
 		search?: string;
 		sort?: string;
@@ -54,18 +70,45 @@
 	/** What the standing filter offers beyond how an entry stands. */
 	const WAITING = 'waiting';
 
-	type Row = { e: HarnessEntry; stands: Standing; under: string[] };
+	type Row = {
+		e: HarnessEntry;
+		stands: Standing;
+		under: string[];
+		/** The project a workspace's entry is for, by its `paths`. */
+		project: string | null;
+		/** How the entry reaches `place`; null without one. */
+		reach: Reach | null;
+		/** What the place filter and the place column go by. */
+		at: string;
+		where: string;
+	};
+	const REACH_ORDER: Reach[] = ['project', 'workspace', 'everywhere'];
 	const all = $derived<Row[]>(
-		entries.map((e) => {
+		entries.flatMap((e) => {
+			const reach = place ? reachOf(e, place.ws, place.project) : null;
+			if (place && !reach) return [];
 			const stands = standing(e);
-			return { e, stands, under: e.drafts.length ? [stands, WAITING] : [stands] };
+			const project = projectFor(e);
+			return {
+				e,
+				stands,
+				under: e.drafts.length ? [stands, WAITING] : [stands],
+				project,
+				reach,
+				at: reach ?? scopeKey(e.scope),
+				where: reach
+					? reachLabel(reach, appliesOf(e), place?.ws ?? '', place?.project ?? project)
+					: project
+						? `${scopeLabel(e.scope)} › ${project}`
+						: scopeLabel(e.scope)
+			};
 		})
 	);
 	const rows = $derived(
 		all.filter(
 			(r) =>
 				(!kinds.length || kinds.includes(r.e.kind)) &&
-				(!places.length || places.includes(scopeKey(r.e.scope))) &&
+				(!places.length || places.includes(r.at)) &&
 				(!standings.length || standings.some((s) => r.under.includes(s)))
 		)
 	);
@@ -78,11 +121,24 @@
 		}))
 	);
 	const placeOptions = $derived<Facet[]>(
-		[...new Set(all.map((r) => scopeKey(r.e.scope)))].sort().map((key) => ({
-			value: key,
-			label: key === EVERYWHERE ? 'Everywhere' : key,
-			count: count((r) => scopeKey(r.e.scope) === key)
-		}))
+		place
+			? REACH_ORDER.map((reach) => ({
+					value: reach,
+					label:
+						reach === 'project'
+							? place.project
+								? 'This project'
+								: 'One project'
+							: reach === 'workspace'
+								? 'The workspace'
+								: 'Everywhere',
+					count: count((r) => r.reach === reach)
+				})).filter((f) => f.count || places.includes(f.value))
+			: [...new Set(all.map((r) => r.at))].sort().map((key) => ({
+					value: key,
+					label: key === EVERYWHERE ? 'Everywhere' : key,
+					count: count((r) => r.at === key)
+				}))
 	);
 	const standingOptions = $derived<Facet[]>(
 		[
@@ -101,7 +157,8 @@
 		[
 			r.e.name,
 			KIND_LABEL[r.e.kind],
-			scopeLabel(r.e.scope),
+			r.where,
+			whenText(appliesOf(r.e)),
 			STANDING_LABEL[r.stands],
 			placeOf(r.e),
 			r.e.published?.note ?? '',
@@ -127,10 +184,27 @@
 		},
 		{
 			id: 'place',
-			accessorFn: (r) => scopeKey(r.e.scope),
-			header: 'Applies',
-			cell: ({ row }) => renderSnippet(plainCell, { text: scopeLabel(row.original.e.scope) }),
-			meta: { label: 'Applies', title: 'Everywhere, or the workspace it is for' }
+			// NOTE: on a place's page its own entries first, then the wider ones
+			accessorFn: (r) =>
+				r.reach
+					? `${REACH_ORDER.indexOf(r.reach)} ${r.project ?? ''}`
+					: `${r.at} ${r.project ?? ''}`,
+			header: 'For',
+			cell: ({ row }) => renderSnippet(plainCell, { text: row.original.where }),
+			meta: {
+				label: 'For',
+				title: 'Everywhere, a workspace, or one project of it (by the paths of its frontmatter)'
+			}
+		},
+		{
+			id: 'when',
+			accessorFn: (r) => whenText(appliesOf(r.e)),
+			header: 'Claude has it',
+			cell: ({ row }) => renderSnippet(whenCell, row.original),
+			meta: {
+				label: 'Claude has it',
+				title: 'Always, or when it touches files that match the paths of the frontmatter'
+			}
 		},
 		{
 			id: 'published',
@@ -174,6 +248,28 @@
 
 {#snippet plainCell({ text }: { text: string })}
 	<span class="text-xs whitespace-nowrap text-muted-foreground"><Highlight {text} {words} /></span>
+{/snippet}
+
+{#snippet whenCell(r: Row)}
+	{@const applies = appliesOf(r.e)}
+	<span
+		class="block max-w-56 truncate text-xs text-muted-foreground {applies.when === 'paths'
+			? 'font-mono'
+			: ''}"
+		title={applies.when === 'paths'
+			? applies.globs.join('\n')
+			: applies.when === 'unread'
+				? UNREAD_WHY
+				: undefined}
+	>
+		{#if applies.when === 'paths'}
+			<Highlight text={applies.globs.join(', ')} {words} />
+		{:else if applies.when === 'unread'}
+			not known
+		{:else}
+			always
+		{/if}
+	</span>
 {/snippet}
 
 {#snippet publishedCell(r: Row)}
@@ -225,7 +321,7 @@
 	<div class="flex min-w-0 flex-col gap-1">
 		{@render nameCell(r)}
 		<span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-			<span>{KIND_LABEL[r.e.kind]} · {scopeLabel(r.e.scope)}</span>
+			<span>{KIND_LABEL[r.e.kind]} · {r.where}</span>
 			{@render publishedCell(r)}
 			{#if r.e.drafts.length}{@render draftsCell(r)}{/if}
 			<span class="ml-auto">{ago(r.e.updated_at)}</span>
@@ -242,7 +338,7 @@
 		testid="facet-harness-kind"
 	/>
 	<FacetFilter
-		label="Applies"
+		label="For"
 		options={placeOptions}
 		bind:value={places}
 		onchange={() => (page = 1)}
@@ -272,9 +368,9 @@
 	noun="entry"
 	nouns="entries"
 	searchHint="Search names, notes, places"
-	emptyText={entries.length
+	emptyText={all.length
 		? 'No entry passes the filter.'
-		: 'The hub keeps no instruction and no skill yet. Make the first one with New.'}
+		: (emptyText ?? 'The hub keeps no instruction and no skill yet. Make the first one with New.')}
 	rowClass={(r) => r.stands === 'removed' && 'opacity-60'}
 	{filters}
 	{card}

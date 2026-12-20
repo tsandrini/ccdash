@@ -32,24 +32,30 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { SmartSelect, type Choice } from '#lib/components/ui/smart-select/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { fmtDuration, fmtStamp, plural } from '#lib/format.js';
 	import {
 		KIND_HINT,
 		KIND_LABEL,
+		STATE_LABEL,
+		UNREAD_WHY,
+		appliesOf,
 		baseOf,
 		eventText,
 		mainFile,
 		placeOf,
+		projectFor,
 		publishPlan,
 		type PublishPlan,
 		refusalText,
 		sameFiles,
-		scopeLabel,
 		standing,
+		whenText,
 		type Loaded
 	} from '#lib/harness.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { projectHref } from '#lib/notes.js';
 
 	const id = $derived(Number(page.params.id));
 	const tab = $derived(page.url.searchParams.get('tab') ?? 'text');
@@ -83,6 +89,16 @@
 	);
 	const shownMeta = $derived(view?.versions.find((v) => v.version === shown) ?? null);
 	const main = $derived(entry ? mainFile(entry.kind, entry.name) : '');
+	/** The project a workspace's entry is for, by the paths of its frontmatter. */
+	const project = $derived(entry ? projectFor(entry) : null);
+	const versionChoices = $derived<Choice[]>(
+		(view?.versions ?? []).map((v) => ({
+			value: String(v.version),
+			label: `version ${v.version}`,
+			hint: v.note || undefined,
+			meta: STATE_LABEL[v.state]
+		}))
+	);
 	const ago = (at: number) => `${fmtDuration(Math.max(0, live.now - at))} ago`;
 
 	async function load(version: number | null) {
@@ -260,6 +276,8 @@
 
 	beforeNavigate((navigation) => {
 		if (!dirty || navigation.to?.url.pathname === page.url.pathname) return;
+		// NOTE: on a reload or a closed tab the browser asks itself, and blocks a `confirm`
+		if (navigation.willUnload) return navigation.cancel();
 		if (!confirm('The draft you are writing is not saved. Leave it?')) navigation.cancel();
 	});
 
@@ -351,17 +369,31 @@
 					<span class="rounded-full border px-2 py-0.5 text-xs" title={KIND_HINT[entry.kind]}
 						>{KIND_LABEL[entry.kind]}</span
 					>
-					<span class="rounded-full border px-2 py-0.5 text-xs"
-						>{entry.scope.at === 'everywhere'
-							? 'Everywhere'
-							: `Workspace ${scopeLabel(entry.scope)}`}</span
-					>
+					{#if entry.scope.at === 'everywhere'}
+						<span class="rounded-full border px-2 py-0.5 text-xs">Everywhere</span>
+					{:else}
+						<a
+							href="{projectHref(entry.scope.workspace, project)}?tab=harness"
+							class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
+							title="The instructions and skills of {project ?? entry.scope.workspace}"
+							data-testid="harness-for"
+							>{project
+								? `${entry.scope.workspace} › ${project}`
+								: `Workspace ${entry.scope.workspace}`}</a
+						>
+					{/if}
 					{#if stands !== 'published'}
 						<StateBadge state={stands ?? 'unpublished'} />
 					{/if}
 				</h1>
 				<p class="text-xs text-muted-foreground">
 					<span class="font-mono">{placeOf(entry)}</span>
+					·
+					{#if appliesOf(entry).when === 'unread'}
+						<span title={UNREAD_WHY}>when Claude has it is not known</span>
+					{:else}
+						Claude has it {whenText(appliesOf(entry))}
+					{/if}
 					{#if entry.published && stands === 'published'}
 						· version {entry.published.version} published
 						{entry.published.decided_at ? ago(entry.published.decided_at) : ''} by
@@ -479,31 +511,31 @@
 					<div class="flex flex-col gap-2">
 						<h2 class="flex flex-wrap items-center gap-2 text-sm font-semibold">
 							What version
-							<select
-								class="h-7 rounded-md border border-input bg-transparent px-1 text-sm dark:bg-input/30"
-								aria-label="The newer version"
-								value={pairB}
-								onchange={(e) => {
-									compareB = Number(e.currentTarget.value);
-									compareA = undefined;
-								}}
-							>
-								{#each view.versions as v (v.version)}<option value={v.version}>{v.version}</option
-									>{/each}
-							</select>
+							<span class="w-40 font-normal" data-testid="harness-compare-version">
+								<SmartSelect
+									label="The newer version"
+									value={String(pairB)}
+									options={versionChoices}
+									class="h-7"
+									onchange={(picked) => {
+										compareB = Number(picked);
+										compareA = undefined;
+									}}
+								/>
+							</span>
 							changed against
-							<select
-								class="h-7 rounded-md border border-input bg-transparent px-1 text-sm dark:bg-input/30"
-								aria-label="The version to compare with"
-								value={pairA ?? 0}
-								onchange={(e) => (compareA = Number(e.currentTarget.value) || null)}
-								data-testid="harness-compare-with"
-							>
-								<option value={0}>nothing</option>
-								{#each view.versions as v (v.version)}<option value={v.version}
-										>version {v.version}</option
-									>{/each}
-							</select>
+							<span class="w-40 font-normal" data-testid="harness-compare-with">
+								<SmartSelect
+									label="The version to compare with"
+									value={String(pairA ?? 0)}
+									options={[
+										{ value: '0', label: 'nothing', hint: 'the whole of it as new' },
+										...versionChoices
+									]}
+									class="h-7"
+									onchange={(picked) => (compareA = Number(picked) || null)}
+								/>
+							</span>
 						</h2>
 						{#if loaded[pairB] && (pairA === null || loaded[pairA])}
 							<VersionDiff
@@ -535,13 +567,8 @@
 				</div>
 			</section>
 		{:else if editing}
-			<form
-				class="flex min-w-0 flex-col gap-3"
-				onsubmit={(e) => {
-					e.preventDefault();
-					void save();
-				}}
-			>
+			<!-- NOTE: not a form: the editor's field is one -->
+			<div class="flex min-w-0 flex-col gap-3">
 				<p class="text-xs text-muted-foreground" data-testid="harness-edit-hint">
 					{#if editing.from !== null}
 						Starting from version {editing.from}{editing.from === published
@@ -555,7 +582,13 @@
 						Version {published} is the published one: the draft will be behind it, and say so.
 					{/if}
 				</p>
-				<FilesEditor bind:files={editing.files} kind={entry.kind} name={entry.name} onsave={save} />
+				<FilesEditor
+					refused={saveError || null}
+					bind:files={editing.files}
+					kind={entry.kind}
+					name={entry.name}
+					onsave={save}
+				/>
 				<label class="flex flex-col gap-1 text-xs text-muted-foreground">
 					What it changes, in a line
 					<Input
@@ -563,6 +596,9 @@
 						maxlength={200}
 						placeholder="say why, for whoever publishes it"
 						class="text-foreground"
+						onkeydown={(event: KeyboardEvent) => {
+							if (event.key === 'Enter') void save();
+						}}
 					/>
 				</label>
 				{#if saveError}
@@ -572,11 +608,12 @@
 				{/if}
 				<div class="flex flex-wrap items-center gap-2">
 					<Button
-						type="submit"
+						type="button"
 						size="sm"
 						disabled={busy || !dirty}
 						needs="harness:write"
 						data-testid="harness-save"
+						onclick={() => void save()}
 					>
 						Save as a draft
 					</Button>
@@ -592,7 +629,7 @@
 						{dirty ? 'Ctrl Enter saves' : 'Nothing changed yet'}
 					</span>
 				</div>
-			</form>
+			</div>
 		{:else}
 			<section class="flex min-w-0 flex-col gap-2">
 				{#if unknown}

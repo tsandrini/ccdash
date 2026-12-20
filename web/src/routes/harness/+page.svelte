@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The Harness area: the instructions and skills the hub keeps for
 	// Claude Code, with the drafts that wait for a decision above the list.
-	// Read again whenever the hub says one of them changed.
+	// Read again whenever the hub says one of them changed. With workspaces
+	// picked in the top bar, theirs and the ones for everywhere.
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { untrack } from 'svelte';
 	import type { HarnessEntry } from '#lib/api/types.js';
@@ -12,6 +13,7 @@
 	import Waiting from '#lib/components/harness/Waiting.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { scope } from '#lib/scope.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
 
 	const view = new ViewState('harness', {
@@ -28,6 +30,14 @@
 
 	let entries = $state.raw<HarnessEntry[] | null>(null);
 	let error = $state('');
+	/** The entries of the workspaces the top bar picks, with everywhere's. */
+	const shown = $derived.by(() => {
+		const picked = scope.current.ws;
+		if (!entries || !picked.length) return entries;
+		return entries.filter(
+			(entry) => entry.scope.at === 'everywhere' || picked.includes(entry.scope.workspace)
+		);
+	});
 
 	async function load() {
 		try {
@@ -75,10 +85,13 @@
 		</p>
 	{/if}
 
-	<Waiting entries={entries ?? []} />
+	<Waiting entries={shown ?? []} />
 
 	<HarnessTable
-		entries={entries ?? []}
+		entries={shown ?? []}
+		emptyText={entries?.length
+			? 'The hub keeps no instruction and no skill for the workspaces picked above, and none for everywhere.'
+			: undefined}
 		loading={!entries && !error}
 		bind:search={view.value.q}
 		bind:sort={view.value.sort}
