@@ -76,7 +76,9 @@ and their push subscriptions, `sync_files`,
 keeps 90 days), `harness_entries`, `harness_versions`, `harness_files`,
 `harness_contents`, `harness_log` (Claude Code's instructions and
 skills: every version of each with its files, also of a removed one and
-of a draft that was rejected or withdrawn; a file's content once, under
+of a draft that was rejected or withdrawn; with a version its size and
+when Claude Code has its text, always or for the `paths` its main file
+names, read once as the version is written; a file's content once, under
 its SHA-256, however many versions name it; and a log that is only
 added to, of what happened to each entry, when and by which token).
 What waits there is bounded, so that a token which may only propose

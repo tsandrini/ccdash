@@ -1403,12 +1403,50 @@ const WEEKLY_REVIEW: &str = concat!(
     "3. Write three lines on what next week is for.\n",
 );
 
+const PRODUCT_PAGES_SKILL: &str = concat!(
+    "---\n",
+    "name: product-pages\n",
+    "description: Add or change a product page of the storefront. Use when asked for a new product, a page layout or new pictures.\n",
+    "paths:\n",
+    "  - \"storefront/src/routes/products/**\"\n",
+    "  - \"storefront/static/products/**\"\n",
+    "---\n",
+    "\n",
+    "# Product pages\n",
+    "\n",
+    "1. A product is `src/routes/products/<slug>/+page.svelte` with its data\n",
+    "   beside it (`product.json`: name, price in cents, pictures).\n",
+    "2. Pictures go to `static/products/<slug>/`, 1600 px wide, as WebP.\n",
+    "3. The price is shown through `formatMoney()`, never formatted by hand.\n",
+    "4. Run `npm test -- src/routes/products` before the hand-over.\n",
+);
+
+const MONEY_IN_CENTS: &str = concat!(
+    "---\n",
+    "paths: \"storefront/src/**/*.{ts,svelte}, billing/src/**/*.rs\"\n",
+    "---\n",
+    "\n",
+    "# Money\n",
+    "\n",
+    "- An amount is a whole number of cents with its currency, never a float.\n",
+    "- Round once, half to even, where the amount is shown: `formatMoney()` in\n",
+    "  the storefront, `Money::display` in billing.\n",
+    "- The storefront and billing agree to the cent: a change to the rounding\n",
+    "  on one side is a change on both.\n",
+);
+
 /// What the harness holds: an instruction for everywhere with a history
 /// and a draft that is stale by now, one for a workspace's paths with a
 /// rejected draft, a skill of several files (a picture among them), one
 /// with two drafts waiting (a session's, whose template has a character
 /// nobody sees, and a machine's), a removed entry a draft still waits on,
-/// and one never published whose first draft was withdrawn.
+/// and one never published whose first draft was withdrawn. Then, for a
+/// project's page, a skill for the paths of one project of `acme` (as the
+/// second entry is an instruction for them) and an instruction for the
+/// paths of two.
+///
+/// An entry's id is its place here, counted from 1, and the panel's
+/// scenes open entries by it: a new one goes to the end.
 pub const HARNESS: &[Harness] = &[
     Harness {
         kind: Kind::Instruction,
@@ -1594,6 +1632,38 @@ pub const HARNESS: &[Harness] = &[
                     files: &[("SKILL.md", WEEKLY_REVIEW.as_bytes(), false)],
                 },
             ),
+        ],
+    },
+    Harness {
+        kind: Kind::Skill,
+        workspace: Some("acme"),
+        name: "product-pages",
+        steps: &[
+            (
+                5_200,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "how a product page is put together",
+                    files: &[("SKILL.md", PRODUCT_PAGES_SKILL.as_bytes(), false)],
+                },
+            ),
+            (5_190, Publish(1)),
+        ],
+    },
+    Harness {
+        kind: Kind::Instruction,
+        workspace: Some("acme"),
+        name: "money-in-cents",
+        steps: &[
+            (
+                3_300,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "amounts in cents, rounded once, in the shop and in billing",
+                    files: &[("money-in-cents.md", MONEY_IN_CENTS.as_bytes(), false)],
+                },
+            ),
+            (3_290, Publish(1)),
         ],
     },
 ];

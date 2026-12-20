@@ -3,6 +3,7 @@
 // and what a publish has to say. Plain functions; the tests are beside.
 
 import type {
+	HarnessApplies,
 	HarnessEntry,
 	HarnessEvent,
 	HarnessFile,
@@ -204,19 +205,21 @@ export const textFile = (path: string, content: string, executable = false): Har
 });
 
 /**
- * The text a new entry starts from: an instruction's heading (with a
- * `paths:` frontmatter when it is to apply to some files only), a skill's
- * frontmatter with its name and an empty description to fill in.
+ * The text a new entry starts from: an instruction's heading, a skill's
+ * frontmatter with its name and an empty description to fill in; either
+ * with a `paths:` list when it is to apply to some files only.
+ *
+ * @param paths - Globs, a comma between; empty for a text Claude always has.
  */
 export function starter(kind: HarnessKind, name: string, paths = ''): HarnessFile[] {
-	if (kind === 'skill') {
-		return [textFile('SKILL.md', `---\nname: ${name}\ndescription: \n---\n\n# ${name}\n\n`)];
-	}
 	const globs = globsOf(paths);
-	const front = globs.length
-		? `---\npaths:\n${globs.map((glob) => `  - ${JSON.stringify(glob)}`).join('\n')}\n---\n\n`
+	const list = globs.length
+		? `paths:\n${globs.map((glob) => `  - ${JSON.stringify(glob)}`).join('\n')}\n`
 		: '';
-	return [textFile(`${name}.md`, `${front}# ${name}\n\n`)];
+	if (kind === 'skill') {
+		return [textFile('SKILL.md', `---\nname: ${name}\ndescription: \n${list}---\n\n# ${name}\n\n`)];
+	}
+	return [textFile(`${name}.md`, `${list ? `---\n${list}---\n\n` : ''}# ${name}\n\n`)];
 }
 
 /**
@@ -307,4 +310,141 @@ export function bytesOf(file: HarnessFile): number {
 		return Math.floor((clean.length * 3) / 4);
 	}
 	return new TextEncoder().encode(file.content).length;
+}
+
+/** The version that says what an entry is now: the published one, else
+ * its newest draft. */
+export const leading = (entry: HarnessEntry): HarnessVersion | null =>
+	entry.published ??
+	entry.drafts.reduce<HarnessVersion | null>(
+		(newest, draft) => (newest && newest.version > draft.version ? newest : draft),
+		null
+	);
+
+/** When Claude Code has an entry's text (`leading`'s word). */
+export const appliesOf = (entry: HarnessEntry): HarnessApplies =>
+	leading(entry)?.applies ?? { when: 'always' };
+
+/** A glob without the `./` or `/` it may start with. */
+const fromRoot = (glob: string): string => glob.replace(/^(\.\/)*\/?/, '');
+const WILD = /[*?[\]{}!]/;
+/** Whether a first part names a directory: no wildcard, and not a step
+ * out of the root or in place. */
+const named = (first: string): boolean =>
+	first !== '' && first !== '.' && first !== '..' && !WILD.test(first);
+
+/**
+ * The one directory directly under the root that every glob lies in. For
+ * a workspace's entry the root is the workspace's, so this is the project
+ * the entry is for; null when the globs reach further (several
+ * directories, a wildcard first, a file of the root itself).
+ *
+ * @example
+ * projectOf(['storefront/**', 'storefront/tests/*.ts']) // 'storefront'
+ * projectOf(['storefront/**', 'docs/**']) // null
+ */
+export function projectOf(globs: string[]): string | null {
+	let found: string | null = null;
+	for (const glob of globs) {
+		const path = fromRoot(glob);
+		const cut = path.indexOf('/');
+		const first = cut === -1 ? '' : path.slice(0, cut);
+		if (!named(first)) return null;
+		if (found !== null && found !== first) return null;
+		found = first;
+	}
+	return found;
+}
+
+/** Whether a glob can match a file under the directory `project`. NOTE: a
+ * wildcard in the first part is taken as "may": the panel does not match
+ * globs, it tells which entries are worth a look on a project's page. */
+function reaches(glob: string, project: string): boolean {
+	const path = fromRoot(glob);
+	if (path.startsWith('**')) return true;
+	const cut = path.indexOf('/');
+	if (cut === -1) return false;
+	const first = path.slice(0, cut);
+	return named(first) ? first === project : first !== '.' && first !== '..';
+}
+
+/** How an entry reaches a place; see `reachOf`. */
+export type Reach = 'project' | 'workspace' | 'everywhere';
+
+/**
+ * How an entry reaches a place, which is a workspace or one project of
+ * it (a directory under the workspace's root); null when it does not.
+ *
+ * - `project`: for that project alone, every glob of its `paths` lies in
+ *   the project's directory. On a workspace's page: for one of its
+ *   projects (`projectOf` says which).
+ * - `workspace`: the workspace's own and here like anywhere in it: no
+ *   `paths`, globs that reach this project among others, or a `paths` the
+ *   hub does not read for sure.
+ * - `everywhere`: an entry for every machine and workspace. NOTE: its
+ *   globs are matched from wherever a session starts, so nothing is
+ *   concluded from them.
+ */
+export function reachOf(entry: HarnessEntry, ws: string, project: string | null): Reach | null {
+	if (entry.scope.at === 'everywhere') return 'everywhere';
+	if (entry.scope.workspace !== ws) return null;
+	const applies = appliesOf(entry);
+	if (applies.when !== 'paths') return 'workspace';
+	const own = projectOf(applies.globs);
+	if (project === null) return own === null ? 'workspace' : 'project';
+	if (own !== null) return own === project ? 'project' : null;
+	return applies.globs.some((glob) => reaches(glob, project)) ? 'workspace' : null;
+}
+
+/** The project a workspace's entry is for, by its `paths`; null for an
+ * entry of the whole workspace or of everywhere. */
+export const projectFor = (entry: HarnessEntry): string | null => {
+	const applies = appliesOf(entry);
+	return entry.scope.at === 'workspace' && applies.when === 'paths'
+		? projectOf(applies.globs)
+		: null;
+};
+
+/** When Claude has a text, in a word or two: after "Claude has it". */
+export function whenText(applies: HarnessApplies): string {
+	if (applies.when === 'always') return 'always';
+	if (applies.when === 'unread') return 'when, is not known';
+	return `touching ${applies.globs.join(', ')}`;
+}
+
+/** Why the hub does not say when Claude has a text. NOTE: not "its
+ * paths": most such texts have none, only a frontmatter that is not read. */
+export const UNREAD_WHY =
+	'The hub does not read all of this frontmatter, so it cannot say whether a paths: holds the text to some files.';
+
+/**
+ * How an entry that reaches a place is named there: the project it is
+ * for alone, the whole workspace, parts of it (globs that reach further
+ * than one project), or everywhere.
+ *
+ * @param project - The page's project, else the one the entry is for.
+ */
+export function reachLabel(
+	reach: Reach,
+	applies: HarnessApplies,
+	ws: string,
+	project: string | null
+): string {
+	if (reach === 'everywhere') return 'Everywhere';
+	if (reach === 'project') return `Only ${project}`;
+	return applies.when === 'paths' ? `Parts of ${ws}` : `All of ${ws}`;
+}
+
+/** The address of the form for a new entry, with what is known already. */
+export function newHref(known: {
+	kind?: HarnessKind;
+	ws?: string;
+	project?: string | null;
+}): string {
+	const query = new URLSearchParams();
+	if (known.kind) query.set('kind', known.kind);
+	if (known.ws) query.set('at', known.ws);
+	if (known.project) query.set('project', known.project);
+	const text = query.toString();
+	return text ? `/harness/new?${text}` : '/harness/new';
 }

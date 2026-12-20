@@ -656,6 +656,20 @@ export type GraphEdge = { src: number, dst: number, kind: LinkKind, };
 export type GraphNode = { id: number, slug: string, kind: NoteKind, title: string, project: string | null, status: Status, created_at: number, updated_at: number, recalls: number, };
 
 /**
+ * When Claude Code has the text of a version, read from the frontmatter
+ * of its main file (an instruction's `<name>.md`, a skill's `SKILL.md`)
+ * when the version is written. `always`: in every session the entry's
+ * scope reaches; the file has no frontmatter, or one without a `paths`.
+ * `paths`: only once Claude works with a file one of `globs` matches;
+ * the globs stand as the file has them, neither expanded nor checked.
+ * `unread`: not known here; the frontmatter has a line the hub does not
+ * read, or a `paths` that is empty, in a form it is not sure of, with
+ * a control character in a glob, or longer than it lists (64 globs,
+ * 4 KiB).
+ */
+export type HarnessApplies = { "when": "always" } | { "when": "paths", globs: Array<string>, } | { "when": "unread" };
+
+/**
  * A change to an entry (`POST /harness/{id}/versions`): all the files
  * of the new version, not only those that differ.
  */
@@ -876,7 +890,12 @@ lines: number,
 /**
  * How many files it has.
  */
-files: number, created_at: number, 
+files: number, 
+/**
+ * When Claude Code has its text, as its main file said when the
+ * version was written.
+ */
+applies: HarnessApplies, created_at: number, 
 /**
  * When it was published, rejected or withdrawn (ms); a replaced
  * version keeps when it was published.

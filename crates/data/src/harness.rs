@@ -13,7 +13,9 @@
 //!
 //! A row with a kind, a scope, a state or an origin this version of the
 //! code does not know (a later one wrote it, and the hub was rolled back)
-//! is left out of what is read, and said once in the log.
+//! is left out of what is read, and said once in the log. A version's
+//! `applies` it does not know, or a missing one, is answered as unread
+//! ([`Applies::Unread`]).
 
 pub use ccdash_core::harness::*;
 
@@ -58,6 +60,7 @@ CREATE TABLE IF NOT EXISTS harness_versions (
     decided_by_kind TEXT,
     decided_by TEXT,
     decided_by_id INTEGER,
+    applies TEXT,
     PRIMARY KEY (entry, version)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS harness_versions_published
@@ -93,6 +96,11 @@ CREATE TABLE IF NOT EXISTS harness_log (
 );
 CREATE INDEX IF NOT EXISTS harness_log_entry ON harness_log (entry, id);
 ";
+
+/// Columns `harness_versions` gained after its first release (see
+/// `store::ADDED_COLUMNS`): `applies`, an [`Applies`] as JSON, filled
+/// at every open where it is missing ([`fill_applies`]).
+pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[("harness_versions", "applies", "TEXT")];
 
 /// The most lines of an entry's log that are read, the newest.
 pub const MAX_LOG: usize = 500;
@@ -211,6 +219,9 @@ pub struct Version {
     pub lines: u32,
     /// How many files it has.
     pub files: u32,
+    /// When Claude Code has its text, as its main file said when the
+    /// version was written.
+    pub applies: Applies,
     pub created_at: i64,
     /// When it was published, rejected or withdrawn (ms); a replaced
     /// version keeps when it was published.
@@ -527,7 +538,7 @@ macro_rules! accept {
 const VERSION_COLUMNS: &str = "v.version, v.state, v.base,
     v.origin, v.origin_detail, v.origin_token, v.note, v.bytes, v.lines,
     (SELECT count(*) FROM harness_files f WHERE f.entry = v.entry AND f.version = v.version),
-    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id";
+    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies";
 
 /// What a stored name stands for. None for one this version of the code
 /// does not know, as a later one may have written: the row is then left
@@ -583,10 +594,19 @@ fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
         bytes: u64::try_from(row.get::<_, i64>(at + 7)?).unwrap_or(0),
         lines: row.get(at + 8)?,
         files: row.get(at + 9)?,
+        applies: kept_applies(row.get(at + 15)?),
         created_at: row.get(at + 10)?,
         decided_at: row.get(at + 11)?,
         decided_by,
     }))
+}
+
+/// What a kept `applies` stands for. Unread for none (a row an older hub
+/// wrote, which the next open fills) and for one this version of the code
+/// does not know.
+fn kept_applies(kept: Option<String>) -> Applies {
+    let read = kept.and_then(|json| serde_json::from_str(&json).ok());
+    read.unwrap_or(Applies::Unread)
 }
 
 /// The kind and the scope the columns from `at` of `row` name (a kind, a
@@ -818,7 +838,8 @@ struct Adding<'a> {
 
 /// Adds a draft to an entry: the files and the note are checked, the
 /// drafts that wait are held to `bounds`, the version is numbered after
-/// the entry's last, and each content the hub does not have yet is kept
+/// the entry's last, when Claude Code has it is read from its main file
+/// ([`Applies::of`]), and each content the hub does not have yet is kept
 /// under its digest. Its number, and the warnings of its files.
 fn add(
     conn: &Connection,
@@ -869,11 +890,12 @@ fn add(
         .map_or(0, |file| {
             String::from_utf8_lossy(&file.content).lines().count()
         });
+    let applies = serde_json::to_string(&Applies::of(kind, name, files))?;
     let origin = adding.origin;
     conn.execute(
         "INSERT INTO harness_versions (entry, version, state, base, origin, origin_detail,
-            origin_token, note, bytes, lines, created_at)
-            VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            origin_token, note, bytes, lines, created_at, applies)
+            VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             id,
             number,
@@ -884,7 +906,8 @@ fn add(
             note,
             i64::try_from(bytes)?,
             i64::try_from(lines)?,
-            now
+            now,
+            applies
         ],
     )?;
     let mut keep = conn.prepare_cached(
@@ -904,6 +927,39 @@ fn add(
         params![id, now],
     )?;
     Ok(Ok((number, warnings)))
+}
+
+/// Gives every version without an `applies` its own, read from the main
+/// file it has ([`Applies::of`]): the versions written before the column
+/// was there, and those an older hub wrote since. One of a kind this
+/// version of the code does not know stays without. How many it filled.
+///
+/// # Errors
+///
+/// The database's own.
+pub fn fill_applies(conn: &Connection) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT v.entry, v.version, e.kind, e.name FROM harness_versions v
+            JOIN harness_entries e ON e.id = v.entry WHERE v.applies IS NULL",
+    )?;
+    let without: Vec<(i64, u32, String, String)> = stmt
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update =
+        conn.prepare("UPDATE harness_versions SET applies = ?3 WHERE entry = ?1 AND version = ?2")?;
+    let mut filled = 0;
+    for (id, version, kind, name) in without {
+        let Some(kind) = Kind::parse(&kind) else {
+            continue;
+        };
+        let files = files_of(conn, id, version)?;
+        let files: Vec<File> = files.into_iter().map(Kept::file).collect();
+        let applies = serde_json::to_string(&Applies::of(kind, &name, &files))?;
+        filled += update.execute(params![id, version, applies])?;
+    }
+    Ok(filled)
 }
 
 /// The answer of a write that made or decided `number` of the entry `id`.

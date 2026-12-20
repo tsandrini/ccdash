@@ -566,6 +566,241 @@ fn a_plain_value_yaml_reads_otherwise_is_taken_with_a_warning_to_quote_it() {
     );
 }
 
+/// When Claude Code has an instruction `commits` whose frontmatter is
+/// `front`.
+fn applies(front: &str) -> Applies {
+    Applies::of(Kind::Instruction, "commits", &ruled(front))
+}
+
+fn to_paths(globs: &[&str]) -> Applies {
+    Applies::Paths {
+        globs: globs.iter().map(|glob| (*glob).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_version_applies_to_the_paths_its_main_file_names_beyond_doubt() {
+    for (front, globs) in [
+        // a list of `- item` lines, quoted or not: each item as written
+        (
+            "paths:\n  - \"src/**/*.ts\"\n  - 'docs/**'\n  - lib/**",
+            &["src/**/*.ts", "docs/**", "lib/**"][..],
+        ),
+        (
+            "paths:\n# the code\n- \"src/**/*.{ts,tsx}\" # both\n\n- 'a, b'",
+            &["src/**/*.{ts,tsx}", "a, b"],
+        ),
+        // a list written in one line
+        (
+            "paths: [\"src/**\", 'docs/*.{md,mdx}', lib/**]",
+            &["src/**", "docs/*.{md,mdx}", "lib/**"],
+        ),
+        ("paths: [src/**,] # one", &["src/**"]),
+        // one string: its parts between the commas that stand in no braces
+        (
+            "paths: \"src/**/*.{ts,tsx}, docs/**\"",
+            &["src/**/*.{ts,tsx}", "docs/**"],
+        ),
+        (
+            "paths: src/**/*.{ts,tsx}, docs/**",
+            &["src/**/*.{ts,tsx}", "docs/**"],
+        ),
+        ("paths: 'src/**'", &["src/**"]),
+        ("paths: src/**", &["src/**"]),
+        (
+            "paths: \" a/** ,, {b,{c,d}}/**,e}/** , \"",
+            &["a/**", "{b,{c,d}}/**", "e}/**"],
+        ),
+        // whatever else the block holds, and an item of nothing among the others
+        (
+            "description: Tests.\npaths: \"storefront/**\"\nowner: 7",
+            &["storefront/**"],
+        ),
+        ("paths: [\"\", \"src/**\", ' ']", &["src/**"]),
+    ] {
+        assert_eq!(applies(front), to_paths(globs), "{front}");
+    }
+    // CR LF line ends read the same
+    let windows = "---\r\npaths:\r\n  - \"src/**\"\r\n---\r\n\r\nKeep it short.\r\n";
+    assert_eq!(
+        Applies::of(Kind::Instruction, "commits", &instruction_of(windows)),
+        to_paths(&["src/**"])
+    );
+
+    assert_eq!(json!(Applies::Always), json!({ "when": "always" }));
+    assert_eq!(json!(Applies::Unread), json!({ "when": "unread" }));
+    let some = to_paths(&["src/**/*.{ts,tsx}", "docs/**"]);
+    assert_eq!(
+        json!(some),
+        json!({ "when": "paths", "globs": ["src/**/*.{ts,tsx}", "docs/**"] })
+    );
+    for one in [Applies::Always, Applies::Unread, some] {
+        let read: Applies = serde_json::from_value(json!(one)).unwrap();
+        assert_eq!(read, one);
+    }
+}
+
+#[test]
+fn a_version_whose_main_file_names_no_paths_applies_always() {
+    for front in [
+        "description: only a description",
+        "pathsets: nothing this reads",
+        "Paths: \"src/**\"",
+        // a value in doubt beside no `paths`: read or ignored, the block names none
+        "description: Use when: asked",
+        "tools:\n  - *all",
+    ] {
+        assert_eq!(applies(front), Applies::Always, "{front}");
+    }
+    for text in [
+        "",
+        "Keep it short.\n",
+        "---\n---\n",
+        // without a frontmatter a line `paths:` is text, and so is one never closed
+        "paths:\n  - \"src/**\"\n",
+        "---\npaths:\n  - \"src/**\"\n\nKeep it short.\n",
+        "\n---\npaths: \"src/**\"\n---\n",
+        "\u{feff}# Commits\n",
+    ] {
+        assert_eq!(
+            Applies::of(Kind::Instruction, "commits", &instruction_of(text)),
+            Applies::Always,
+            "{text:?}"
+        );
+    }
+    // a main file that is not there or no text holds the version to no paths
+    let scoped = "---\npaths: \"src/**\"\n---\nKeep it short.\n";
+    let other = [File::text("other.md", scoped)];
+    assert_eq!(
+        Applies::of(Kind::Instruction, "commits", &other),
+        Applies::Always
+    );
+    assert_eq!(
+        Applies::of(Kind::Skill, "commits", &instruction_of(scoped)),
+        Applies::Always
+    );
+    let binary = File {
+        path: "commits.md".into(),
+        content: vec![0xff, 0xfe, 0x00],
+        executable: false,
+    };
+    assert_eq!(
+        Applies::of(Kind::Instruction, "commits", &[binary]),
+        Applies::Always
+    );
+}
+
+#[test]
+fn a_paths_that_is_empty_or_not_read_beyond_doubt_is_unread() {
+    for front in [
+        // empty: every session or none, Claude Code's documentation does not say
+        "paths:",
+        "paths: []",
+        "paths: \"\"",
+        "paths: ''",
+        "paths: # none yet",
+        "paths: [\"\"]",
+        "paths:\n  - \"\"",
+        "paths: \" , \"",
+        // what YAML reads as a number, a truth value or nothing
+        "paths: true",
+        "paths: 12",
+        "paths: ~",
+        "paths: [1, 2]",
+        "paths: [src/**, 7]",
+        "paths:\n  - src/**\n  - null",
+        // a plain value YAML reads otherwise, of `paths` or of another key
+        "paths: *.md",
+        "paths:\n  - src/**\n  - {a,b}/**",
+        "paths: [docs/*.{md,mdx}]",
+        "paths:\n  - src/** # all of it",
+        "description: Use when: asked\npaths: \"src/**\"",
+        // a form that is not read, of `paths` or of another line
+        "paths:\n  glob: src/**",
+        "paths: >\n  src/**",
+        "paths:\n  src/**",
+        "paths: [[\"a\"]]",
+        "paths: {a: b}",
+        "paths: [\"src/**\",\n  \"lib/**\"]",
+        "paths: \"src/**\"\npaths: \"lib/**\"",
+        "paths: \"src/**\"\nhooks:\n  glob: x",
+        "\"paths\": \"src/**\"",
+        "description: |\n  Keep it short.",
+        // a control character in a glob
+        "paths: \"src/\u{7}**\"",
+        "paths:\n  - \"src/**\"\n  - \"lib/\u{1b}[0m**\"",
+    ] {
+        assert_eq!(applies(front), Applies::Unread, "{front}");
+    }
+    // a byte-order mark before the fence: whether the block is read at all is not known
+    let marked = "\u{feff}---\npaths: \"src/**\"\n---\nKeep it short.\n";
+    assert_eq!(
+        Applies::of(Kind::Instruction, "commits", &instruction_of(marked)),
+        Applies::Unread
+    );
+}
+
+#[test]
+fn a_paths_is_listed_up_to_so_many_globs_and_bytes_and_no_further() {
+    let many = |n: usize| -> Vec<String> { (0..n).map(|i| format!("src/{i}/**")).collect() };
+    let listed = |globs: &[String]| {
+        let items: String = globs.iter().map(|g| format!("\n  - \"{g}\"")).collect();
+        (
+            applies(&format!("paths:{items}")),
+            applies(&format!("paths: \"{}\"", globs.join(", "))),
+        )
+    };
+    let full = Applies::Paths {
+        globs: many(MAX_GLOBS),
+    };
+    assert_eq!(listed(&many(MAX_GLOBS)), (full.clone(), full));
+    assert_eq!(
+        listed(&many(MAX_GLOBS + 1)),
+        (Applies::Unread, Applies::Unread)
+    );
+    // few globs, and long ones: by what they weigh together
+    let long = |bytes: usize| vec!["a".repeat(bytes / 2), "b".repeat(bytes - bytes / 2)];
+    let fits = Applies::Paths {
+        globs: long(MAX_GLOBS_BYTES),
+    };
+    assert_eq!(listed(&long(MAX_GLOBS_BYTES)), (fits.clone(), fits));
+    assert_eq!(
+        listed(&long(MAX_GLOBS_BYTES + 1)),
+        (Applies::Unread, Applies::Unread)
+    );
+}
+
+#[test]
+fn a_skill_applies_as_its_skill_file_says() {
+    let of = |files: &[File]| Applies::of(Kind::Skill, "release", files);
+    assert_eq!(of(&skill_of(DESCRIBED)), Applies::Always);
+    assert_eq!(
+        of(&released("paths: \"storefront/**\"")),
+        to_paths(&["storefront/**"])
+    );
+    assert_eq!(
+        of(&released(
+            "name: release\npaths:\n  - \"storefront/src/**\"\n  - billing/**"
+        )),
+        to_paths(&["storefront/src/**", "billing/**"])
+    );
+    // the files beside it say nothing of it
+    let beside = vec![
+        File::text(SKILL_FILE, DESCRIBED),
+        File::text("release.md", "---\npaths: \"docs/**\"\n---\n"),
+        File::text("reference/SKILL.md", "---\npaths: \"docs/**\"\n---\n"),
+    ];
+    assert_eq!(of(&beside), Applies::Always);
+    for front in [
+        "paths:",
+        "paths:\n  glob: x",
+        "paths: \"src/**\"\nmetadata:\n  author: someone",
+        "name: |\n  release",
+    ] {
+        assert_eq!(of(&released(front)), Applies::Unread, "{front}");
+    }
+}
+
 #[test]
 fn a_frontmatter_never_closed_is_text_and_said() {
     let open = "---\npaths:\n  glob: nonsense\n\nKeep it short.\n";

@@ -773,6 +773,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         .iter()
         .chain(crate::sync::hub::ADDED_COLUMNS)
         .chain(crate::workspace::hub::ADDED_COLUMNS)
+        .chain(crate::harness::ADDED_COLUMNS)
     {
         let exists: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
@@ -858,6 +859,10 @@ fn rewrite(conn: &Connection) -> Result<()> {
     // NOTE: at every open (an import or an older hub writes none), in one transaction
     let tx = conn.unchecked_transaction()?;
     fill_cwd_keys(&tx)?;
+    let read = crate::harness::fill_applies(&tx)?;
+    if read > 0 {
+        info!("store: {read} versions of the harness read for when Claude Code has them");
+    }
     tx.commit()?;
     Ok(())
 }

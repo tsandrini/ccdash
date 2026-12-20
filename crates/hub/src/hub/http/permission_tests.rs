@@ -1315,6 +1315,7 @@ async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
         |id: i64, label: Option<&str>| json!({ "kind": "panel", "detail": label, "token": id });
     assert_eq!(version["origin"], token(writer, None));
     assert_eq!(version["note"], "first");
+    assert_eq!(version["applies"], json!({ "when": "always" }));
     let (status, again) = harness_call(addr, M::POST, "", &writes, Some(new)).await;
     assert_eq!(status, 409, "{again}");
 

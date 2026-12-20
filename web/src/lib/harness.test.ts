@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HarnessEntry, HarnessEvent, HarnessOrigin, HarnessVersion } from './api/types.ts';
 import {
+	appliesOf,
 	baseOf,
 	bytesOf,
 	eventText,
@@ -9,10 +10,16 @@ import {
 	globsOf,
 	isStale,
 	langOf,
+	leading,
 	lineEnds,
 	mainFile,
+	newHref,
 	placeOf,
+	projectFor,
+	projectOf,
 	publishPlan,
+	reachLabel,
+	reachOf,
 	refusalText,
 	sameFiles,
 	scopeLabel,
@@ -20,6 +27,7 @@ import {
 	starter,
 	textFile,
 	validName,
+	whenText,
 	whoOf
 } from './harness.ts';
 
@@ -38,6 +46,7 @@ const version = (n: number, over: Partial<HarnessVersion> = {}): HarnessVersion 
 	bytes: 10,
 	lines: 1,
 	files: 1,
+	applies: { when: 'always' },
 	created_at: 1000 * n,
 	decided_at: null,
 	decided_by: null,
@@ -252,4 +261,100 @@ test('a file is coloured by its name and measured in bytes', () => {
 		bytesOf({ path: 'a.bin', content: 'AAECAwT/', encoding: 'base64', executable: false }),
 		6
 	);
+});
+
+test('a skill starts with its paths in the frontmatter too', () => {
+	assert.equal(
+		starter('skill', 'release', 'storefront/**')[0].content,
+		'---\nname: release\ndescription: \npaths:\n  - "storefront/**"\n---\n\n# release\n\n'
+	);
+});
+
+const acme = (globs?: string[], over: Partial<HarnessEntry> = {}): HarnessEntry =>
+	entry({
+		scope: { at: 'workspace', workspace: 'acme' },
+		published: version(1, {
+			state: 'published',
+			applies: globs ? { when: 'paths', globs } : { when: 'always' }
+		}),
+		...over
+	});
+
+test('an entry says what it is by its published version, else by its newest draft', () => {
+	const drafts = [version(2), version(4, { applies: { when: 'unread' } }), version(3)];
+	assert.equal(leading(entry({ drafts }))?.version, 4);
+	assert.deepEqual(appliesOf(entry({ drafts })), { when: 'unread' });
+	assert.equal(
+		leading(entry({ drafts, published: version(1, { state: 'published' }) }))?.version,
+		1
+	);
+	assert.equal(leading(entry()), null);
+	assert.deepEqual(appliesOf(entry()), { when: 'always' });
+});
+
+test('globs that all lie in one directory under the root name a project', () => {
+	assert.equal(projectOf(['storefront/**']), 'storefront');
+	assert.equal(
+		projectOf(['storefront/**', './storefront/tests/*.ts', '/storefront/x']),
+		'storefront'
+	);
+	assert.equal(projectOf(['storefront/**', 'docs/**']), null);
+	assert.equal(projectOf(['**/*.ts']), null);
+	assert.equal(projectOf(['*/src/**']), null);
+	assert.equal(projectOf(['{storefront,docs}/**']), null);
+	assert.equal(projectOf(['README.md']), null);
+	assert.equal(projectOf([]), null);
+	// a step out of the root, or in place, names no project
+	assert.equal(projectOf(['../storefront/**']), null);
+	assert.equal(projectOf(['././storefront/**']), 'storefront');
+	assert.equal(projectOf(['./../x/**']), null);
+});
+
+test('on a project\u2019s page an entry is the project\u2019s own, the workspace\u2019s, everywhere\u2019s, or not there', () => {
+	assert.equal(reachOf(acme(['storefront/**']), 'acme', 'storefront'), 'project');
+	assert.equal(reachOf(acme(['storefront/**']), 'acme', 'billing'), null);
+	assert.equal(reachOf(acme(), 'acme', 'storefront'), 'workspace');
+	assert.equal(reachOf(acme(['storefront/**', 'billing/**']), 'acme', 'billing'), 'workspace');
+	assert.equal(reachOf(acme(['storefront/**', 'billing/**']), 'acme', 'docs'), null);
+	assert.equal(reachOf(acme(['**/*.ts']), 'acme', 'docs'), 'workspace');
+	assert.equal(reachOf(acme(['*.md']), 'acme', 'docs'), null);
+	assert.equal(reachOf(acme(['../docs/**']), 'acme', 'docs'), null);
+	// what the hub does not read is shown, not dropped
+	const unread = acme(undefined, { published: version(1, { applies: { when: 'unread' } }) });
+	assert.equal(reachOf(unread, 'acme', 'docs'), 'workspace');
+	assert.equal(reachOf(acme(['storefront/**']), 'personal', 'storefront'), null);
+	assert.equal(reachOf(entry(), 'acme', 'storefront'), 'everywhere');
+});
+
+test('on a workspace\u2019s page an entry is the workspace\u2019s, one project\u2019s, or everywhere\u2019s', () => {
+	assert.equal(reachOf(acme(), 'acme', null), 'workspace');
+	assert.equal(reachOf(acme(['storefront/**']), 'acme', null), 'project');
+	assert.equal(reachOf(acme(['storefront/**', 'billing/**']), 'acme', null), 'workspace');
+	assert.equal(reachOf(entry(), 'acme', null), 'everywhere');
+	assert.equal(reachOf(acme(), 'personal', null), null);
+	assert.equal(projectFor(acme(['storefront/**'])), 'storefront');
+	assert.equal(projectFor(acme()), null);
+	// an entry for everywhere matches its globs from wherever a session starts
+	assert.equal(
+		projectFor(entry({ published: version(1, { applies: { when: 'paths', globs: ['src/**'] } }) })),
+		null
+	);
+});
+
+test('when Claude has a text is said in words, and a new entry\u2019s form takes what is known', () => {
+	assert.equal(whenText({ when: 'always' }), 'always');
+	assert.equal(whenText({ when: 'paths', globs: ['a/**', 'b/*.md'] }), 'touching a/**, b/*.md');
+	assert.equal(whenText({ when: 'unread' }), 'when, is not known');
+	const globs = { when: 'paths' as const, globs: ['a/**', 'b/**'] };
+	assert.equal(reachLabel('project', globs, 'acme', 'storefront'), 'Only storefront');
+	assert.equal(reachLabel('workspace', { when: 'always' }, 'acme', null), 'All of acme');
+	assert.equal(reachLabel('workspace', globs, 'acme', 'a'), 'Parts of acme');
+	assert.equal(reachLabel('workspace', { when: 'unread' }, 'acme', null), 'All of acme');
+	assert.equal(reachLabel('everywhere', globs, 'acme', null), 'Everywhere');
+	assert.equal(newHref({}), '/harness/new');
+	assert.equal(
+		newHref({ kind: 'skill', ws: 'acme', project: 'storefront' }),
+		'/harness/new?kind=skill&at=acme&project=storefront'
+	);
+	assert.equal(newHref({ ws: 'acme', project: null }), '/harness/new?at=acme');
 });

@@ -1,8 +1,9 @@
 //! Claude Code's instructions and skills as ccdash keeps them: what an
-//! entry is and where it applies, the states of its versions, and the
-//! rules a name and a version's files are held to. No database here: the
-//! hub stores the versions (the data layer's `harness`) and a collector
-//! writes the published ones to disk, so both go by the same rules.
+//! entry is and where it applies, the states of its versions, when Claude
+//! Code has a version's text ([`Applies`]), and the rules a name and a
+//! version's files are held to. No database here: the hub stores the
+//! versions (the data layer's `harness`) and a collector writes the
+//! published ones to disk, so both go by the same rules.
 //!
 //! An **instruction** is one Markdown file, what a section of `CLAUDE.md`
 //! or a file under `.claude/rules/` is. A **skill** is a `SKILL.md` with
@@ -39,6 +40,10 @@ pub const MAX_DRAFTS: usize = 20;
 pub const MAX_UNPUBLISHED: usize = 100;
 /// The most bytes the drafts that wait hold, all of the hub's together.
 pub const MAX_WAITING_BYTES: u64 = 64 * 1024 * 1024;
+/// The most globs of a `paths` a version is answered with ([`Applies`]).
+pub const MAX_GLOBS: usize = 64;
+/// The most bytes those globs have together.
+pub const MAX_GLOBS_BYTES: usize = 4096;
 /// The file every skill has, and is read by.
 pub const SKILL_FILE: &str = "SKILL.md";
 
@@ -370,6 +375,132 @@ impl Kept {
             executable: self.executable,
         }
     }
+}
+
+/// When Claude Code has the text of a version, read from the frontmatter
+/// of its main file (an instruction's `<name>.md`, a skill's `SKILL.md`)
+/// when the version is written. `always`: in every session the entry's
+/// scope reaches; the file has no frontmatter, or one without a `paths`.
+/// `paths`: only once Claude works with a file one of `globs` matches;
+/// the globs stand as the file has them, neither expanded nor checked.
+/// `unread`: not known here; the frontmatter has a line the hub does not
+/// read, or a `paths` that is empty, in a form it is not sure of, with
+/// a control character in a glob, or longer than it lists (64 globs,
+/// 4 KiB).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts", rename = "HarnessApplies")]
+#[serde(tag = "when", rename_all = "snake_case")]
+pub enum Applies {
+    /// No frontmatter, or none with a `paths`.
+    Always,
+    /// A `paths` read beyond doubt: a list's items as written, one
+    /// string's parts between its commas. At most [`MAX_GLOBS`] of them,
+    /// of [`MAX_GLOBS_BYTES`] together.
+    Paths { globs: Vec<String> },
+    /// A frontmatter that is not read as far as to say, or a `paths`
+    /// longer than is listed.
+    Unread,
+}
+
+impl Applies {
+    /// What the main file among `files` says of a version of the entry
+    /// `name` ([`Kind::main_file`]); without one, or with one that is no
+    /// UTF-8 text, nothing holds the version to some paths: always.
+    ///
+    /// The frontmatter is read as [`check_files`] reads it, no further
+    /// than is sure. So a `paths` counts only where the whole block is
+    /// read and no value of it is in doubt: Claude Code ignores a block
+    /// YAML cannot read, and has the text in every session then. And a
+    /// `paths` is listed only up to [`MAX_GLOBS`] and [`MAX_GLOBS_BYTES`]:
+    /// every list of versions carries it, and whoever may only propose is
+    /// not to make those lists large.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let rule = [File::text("web.md", "---\npaths: \"src/**/*.{ts,tsx}, docs/**\"\n---\nx\n")];
+    /// let globs = vec!["src/**/*.{ts,tsx}".to_owned(), "docs/**".to_owned()];
+    /// assert_eq!(Applies::of(Kind::Instruction, "web", &rule), Applies::Paths { globs });
+    /// ```
+    pub fn of(kind: Kind, name: &str, files: &[File]) -> Self {
+        let main = kind.main_file(name);
+        let text = files
+            .iter()
+            .find(|file| file.path == main)
+            .and_then(|file| std::str::from_utf8(&file.content).ok());
+        let Some(text) = text else {
+            return Self::Always;
+        };
+        // NOTE: an instruction's `paths` as a table is the one refusal
+        let Ok(front) = Front::of(kind, &main, text, &mut Vec::new()) else {
+            return Self::Unread;
+        };
+        if front.fields.is_none() {
+            return Self::Unread;
+        }
+        let Some(paths) = front.get("paths") else {
+            return Self::Always;
+        };
+        if !front.sure {
+            return Self::Unread;
+        }
+        let mut globs = Vec::new();
+        match paths {
+            front::Value::Empty => {}
+            front::Value::One(front::Scalar {
+                text: front::Text::Sure(line),
+                ..
+            }) => globs = globs_of(line),
+            front::Value::One(_) => return Self::Unread,
+            front::Value::List(items) => {
+                for item in items {
+                    match &item.text {
+                        front::Text::Sure(glob) if glob.trim().is_empty() => {}
+                        front::Text::Sure(glob) => globs.push(glob.clone()),
+                        _ => return Self::Unread,
+                    }
+                }
+            }
+        }
+        let bytes: usize = globs.iter().map(String::len).sum();
+        // NOTE: no path anyone wrote on purpose, and JSON writes each one sixfold
+        let odd = |glob: &String| glob.chars().any(char::is_control);
+        // NOTE: whether an empty `paths` is every session or none is not documented
+        if globs.is_empty()
+            || globs.iter().any(odd)
+            || globs.len() > MAX_GLOBS
+            || bytes > MAX_GLOBS_BYTES
+        {
+            Self::Unread
+        } else {
+            Self::Paths { globs }
+        }
+    }
+}
+
+/// The globs of a `paths` written as one string: its parts between the
+/// commas that stand in no braces (`*.{ts,tsx}` is one glob), trimmed,
+/// the empty ones left out.
+fn globs_of(line: &str) -> Vec<String> {
+    let mut globs = Vec::new();
+    let (mut depth, mut start) = (0_usize, 0);
+    for (at, c) in line.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                globs.push(&line[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    globs.push(&line[start..]);
+    let parts = globs.into_iter().map(str::trim);
+    parts
+        .filter(|glob| !glob.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Checks the name of an entry: lower-case letters, digits, `.`, `_` and

@@ -2602,3 +2602,247 @@ fn a_text_with_characters_a_reader_does_not_see_is_said_at_every_write_and_such_
     assert_eq!(entry(&conn, id).drafts.len(), 1);
     assert_eq!(rows(&conn, "harness_entries"), 1);
 }
+
+/// The `applies` the store keeps of a version, as it stands there.
+fn kept(conn: &Connection, id: i64, version: u32) -> Option<String> {
+    conn.query_row(
+        "SELECT applies FROM harness_versions WHERE entry = ?1 AND version = ?2",
+        params![id, version],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+fn to_paths(globs: &[&str]) -> Applies {
+    Applies::Paths {
+        globs: globs.iter().map(|glob| (*glob).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_version_keeps_when_claude_code_has_it_as_its_main_file_says_when_it_is_written() {
+    let conn = db();
+    let scoped = "---\npaths:\n  - \"storefront/**\"\n---\n\nA test sits beside its code.\n";
+    let storefront = to_paths(&["storefront/**"]);
+    // a first version
+    let new = instruction(Scope::workspace("acme"), "tests", scoped);
+    let written = create(&conn, &new, &Bounds::HUB, &all(), 100)
+        .unwrap()
+        .unwrap();
+    let id = written.entry.id;
+    assert_eq!(written.version.applies, storefront);
+    assert_eq!(written.entry.drafts[0].applies, storefront);
+    assert_eq!(
+        kept(&conn, id, 1).as_deref(),
+        Some(r#"{"when":"paths","globs":["storefront/**"]}"#)
+    );
+    let written = published_as(&conn, id, 1, 110);
+    assert_eq!(written.version.applies, storefront);
+
+    // a draft: what its own text says, whatever is published
+    let everywhere = drafted(&conn, id, "tests", Some(1), "A test sits beside.\n", 120);
+    let both = "---\npaths: \"storefront/**/*.{ts,svelte}, billing/**\"\n---\n\nBeside.\n";
+    let both = drafted(&conn, id, "tests", Some(1), both, 130);
+    let empty = Draft {
+        base: Some(1),
+        files: vec![File::text("tests.md", "---\npaths: []\n---\n\nBeside.\n")],
+        note: String::new(),
+        origin: panel(),
+    };
+    let written = draft(&conn, id, &empty, &Bounds::HUB, &all(), 140)
+        .unwrap()
+        .unwrap();
+    assert_eq!(written.warnings.len(), 1, "{:?}", written.warnings);
+    assert_eq!(written.version.applies, Applies::Unread);
+    assert_eq!(
+        kept(&conn, id, everywhere).as_deref(),
+        Some(r#"{"when":"always"}"#)
+    );
+    assert_eq!(
+        kept(&conn, id, written.version.version).as_deref(),
+        Some(r#"{"when":"unread"}"#)
+    );
+    // a restore takes a version's files, and with them when they apply
+    let written = restore(
+        &conn,
+        id,
+        &restoring(1, &who("Laptop")),
+        &Bounds::HUB,
+        &all(),
+        150,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (written.version.version, &written.version.applies),
+        (5, &storefront)
+    );
+
+    // the list: the published version and each draft that waits
+    let two = to_paths(&["storefront/**/*.{ts,svelte}", "billing/**"]);
+    let listed = entry(&conn, id);
+    assert_eq!(listed.published.as_ref().unwrap().applies, storefront);
+    let waiting: Vec<_> = listed
+        .drafts
+        .iter()
+        .map(|d| (d.version, &d.applies))
+        .collect();
+    assert_eq!(
+        waiting,
+        [
+            (5, &storefront),
+            (4, &Applies::Unread),
+            (both, &two),
+            (everywhere, &Applies::Always)
+        ]
+    );
+    // the entry's page: every version, as JSON too
+    let page = view(&conn, id, Some(both), &all()).unwrap().unwrap();
+    assert_eq!(page.entry, listed);
+    let versions: Vec<_> = page.versions.iter().map(|v| &v.applies).collect();
+    assert_eq!(
+        versions,
+        [
+            &storefront,
+            &Applies::Unread,
+            &two,
+            &Applies::Always,
+            &storefront
+        ]
+    );
+    let page = json!(page);
+    assert_eq!(
+        page["versions"][2]["applies"],
+        json!({ "when": "paths", "globs": ["storefront/**/*.{ts,svelte}", "billing/**"] })
+    );
+    assert_eq!(page["versions"][3]["applies"], json!({ "when": "always" }));
+    assert_eq!(
+        page["entry"]["published"]["applies"],
+        json!({ "when": "paths", "globs": ["storefront/**"] })
+    );
+    assert_eq!(
+        page["entry"]["drafts"][1]["applies"],
+        json!({ "when": "unread" })
+    );
+
+    // what is decided of a version changes nothing of it
+    let written = publish(&conn, id, both, over(None), &who("owner"), &all(), 160)
+        .unwrap()
+        .unwrap();
+    assert_eq!(written.version.applies, two);
+    assert_eq!(written.entry.published.as_ref().unwrap().applies, two);
+    let written = reject(&conn, id, 4, &who("owner"), &all(), 170)
+        .unwrap()
+        .unwrap();
+    assert_eq!(written.version.applies, Applies::Unread);
+
+    // a skill: as its `SKILL.md` says, whatever stands beside it
+    let mut release = skill(Scope::workspace("acme"), "release");
+    assert_eq!(
+        create(&conn, &release, &Bounds::HUB, &all(), 200)
+            .unwrap()
+            .unwrap()
+            .version
+            .applies,
+        Applies::Always
+    );
+    release.name = "storefront-release".into();
+    release.files[0] = File::text(
+        SKILL_FILE,
+        "---\nname: storefront-release\ndescription: Cut a release.\npaths: \"storefront/**\"\n---\n",
+    );
+    release
+        .files
+        .push(File::text("notes.md", "---\npaths: \"docs/**\"\n---\n"));
+    assert_eq!(
+        create(&conn, &release, &Bounds::HUB, &all(), 210)
+            .unwrap()
+            .unwrap()
+            .version
+            .applies,
+        storefront
+    );
+}
+
+#[test]
+fn an_older_database_gets_the_column_and_its_versions_are_read_when_the_store_opens() {
+    use crate::fsx::Scratch;
+
+    let dir = Scratch::new("ccdash-harness-applies");
+    let path = dir.join("t.db");
+    let scoped = "---\npaths: \"storefront/**, billing/**\"\n---\n\nBeside.\n";
+    let skill = "---\nname: release\ndescription: Cut a release.\npaths:\n  - \"infra/**\"\n---\n";
+    {
+        // the tables as their first release made them, and rows as it wrote them
+        let first = SCHEMA.replace("    applies TEXT,\n", "");
+        assert_ne!(first, SCHEMA);
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(&first).unwrap();
+        old.execute_batch(
+            "INSERT INTO harness_entries (id, kind, scope, workspace, name, created_at, updated_at)
+                VALUES (1, 'instruction', 'workspace', 'acme', 'tests', 1, 1),
+                    (2, 'skill', 'everywhere', '', 'release', 1, 1),
+                    (3, 'agent', 'everywhere', '', 'reviewer', 1, 1);
+            INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
+                VALUES (1, 1, 'replaced', 'panel', 2, 1, 1), (1, 2, 'published', 'panel', 2, 1, 1),
+                    (1, 3, 'draft', 'session', 2, 1, 1), (2, 1, 'published', 'panel', 2, 1, 1),
+                    (3, 1, 'published', 'panel', 2, 1, 1);",
+        )
+        .unwrap();
+        for (digest, content) in [
+            ("d1", "Beside.\n"),
+            ("d2", scoped),
+            ("d3", "---\npaths:\n---\n\nBeside.\n"),
+            ("d4", skill),
+        ] {
+            old.execute(
+                "INSERT INTO harness_contents (digest, content) VALUES (?1, ?2)",
+                params![digest, content.as_bytes()],
+            )
+            .unwrap();
+        }
+        old.execute_batch(
+            "INSERT INTO harness_files (entry, version, path, digest)
+                VALUES (1, 1, 'tests.md', 'd1'), (1, 2, 'tests.md', 'd2'), (1, 3, 'tests.md', 'd3'),
+                    (2, 1, 'SKILL.md', 'd4'), (2, 1, 'notes.md', 'd2'), (3, 1, 'reviewer.md', 'd2');",
+        )
+        .unwrap();
+    }
+    let both = to_paths(&["storefront/**", "billing/**"]);
+    let applies = |conn: &Connection, id: i64| -> Vec<Applies> {
+        let page = view(conn, id, None, &all()).unwrap().unwrap();
+        page.versions.into_iter().rev().map(|v| v.applies).collect()
+    };
+    {
+        let conn = crate::store::open_writer(&path).unwrap();
+        assert_eq!(
+            applies(&conn, 1),
+            [Applies::Always, both.clone(), Applies::Unread]
+        );
+        assert_eq!(applies(&conn, 2), [to_paths(&["infra/**"])]);
+        let listed = list(&conn, true, &all()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].published.as_ref().unwrap().applies, both);
+        assert_eq!(listed[0].drafts[0].applies, Applies::Unread);
+        // one of a kind this version does not know is left as it is, and fails nothing
+        assert_eq!(kept(&conn, 3, 1), None);
+
+        // as an older hub writes a version since, and a later one a form of its own
+        conn.execute_batch(
+            "UPDATE harness_versions SET applies = NULL WHERE entry = 1 AND version = 2;
+            UPDATE harness_versions SET applies = '{\"when\":\"never\"}' WHERE entry = 2;",
+        )
+        .unwrap();
+        assert_eq!(
+            applies(&conn, 1),
+            [Applies::Always, Applies::Unread, Applies::Unread]
+        );
+        assert_eq!(applies(&conn, 2), [Applies::Unread]);
+    }
+    // the next open reads what has none, and leaves what it does not know
+    let conn = crate::store::open_writer(&path).unwrap();
+    assert_eq!(applies(&conn, 1), [Applies::Always, both, Applies::Unread]);
+    assert_eq!(applies(&conn, 2), [Applies::Unread]);
+    assert_eq!(kept(&conn, 2, 1).as_deref(), Some(r#"{"when":"never"}"#));
+    assert_eq!(fill_applies(&conn).unwrap(), 0);
+}

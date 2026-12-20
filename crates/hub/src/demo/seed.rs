@@ -309,7 +309,7 @@ mod tests {
     use super::*;
     use crate::{
         attachments::Kind,
-        demo::script::{ROOT, WORKSPACES},
+        demo::script::{PROJECTS, ROOT, WORKSPACES},
         util::now_ms,
     };
 
@@ -447,19 +447,61 @@ mod tests {
             matches!(gone, Err(harness::Refused::Removed { .. })),
             "{gone:?}"
         );
+        // when Claude Code has each: acme has one that is always there, an instruction and a
+        // skill for one project's files, and an instruction for those of two
+        let applies = |name: &str| entry(name).published.as_ref().map(|p| p.applies.clone());
+        let to_paths = |globs: &[&str]| {
+            let globs = globs.iter().map(|glob| (*glob).to_owned()).collect();
+            Some(harness::Applies::Paths { globs })
+        };
+        assert_eq!(applies("incident-notes"), Some(harness::Applies::Always));
+        assert_eq!(
+            applies("storefront-tests"),
+            to_paths(&["storefront/src/**/*.ts", "storefront/src/**/*.svelte"])
+        );
+        assert_eq!(
+            applies("product-pages"),
+            to_paths(&[
+                "storefront/src/routes/products/**",
+                "storefront/static/products/**"
+            ])
+        );
+        assert_eq!(
+            applies("money-in-cents"),
+            to_paths(&["storefront/src/**/*.{ts,svelte}", "billing/src/**/*.rs"])
+        );
+        // every glob of a workspace's entry starts in a project the demo has there
+        for entry in &listed {
+            let versions = entry.published.iter().chain(&entry.drafts);
+            for version in versions {
+                let globs = match &version.applies {
+                    harness::Applies::Always => continue,
+                    harness::Applies::Paths { globs } => globs,
+                    harness::Applies::Unread => panic!("{}: not read", entry.name),
+                };
+                let workspace = entry.scope.of_workspace().expect(&entry.name);
+                let (_, projects) = PROJECTS.iter().find(|(ws, _)| *ws == workspace).unwrap();
+                for glob in globs {
+                    let project = glob.split('/').next().unwrap();
+                    assert!(projects.contains(&project), "{}: {glob}", entry.name);
+                }
+            }
+        }
         // a machine with acme: what is published there and everywhere, no draft's files
         let names: Vec<&str> = acme.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(
             names,
             [
                 "commit-messages",
+                "money-in-cents",
                 "storefront-tests",
                 "release-checklist",
-                "incident-notes"
+                "incident-notes",
+                "product-pages"
             ]
         );
         assert_eq!(lone.len(), 2, "what is for everywhere");
-        let release = &acme[2];
+        let release = &acme[3];
         let runs: Vec<(&str, bool)> = release
             .files
             .iter()
@@ -477,7 +519,7 @@ mod tests {
         let picture = &release.files[2];
         assert!(std::str::from_utf8(&picture.content).is_err() && picture.content.len() < 4096);
         assert_eq!(
-            acme[3].files.len(),
+            acme[4].files.len(),
             1,
             "the published skill, not its drafts"
         );
