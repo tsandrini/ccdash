@@ -256,11 +256,39 @@ for every note ([knowledge](knowledge.md)). The worktrees of every
 repository and machine have a page of their own, **Worktrees**
 ([worktrees](worktrees.md#5-where-it-shows)).
 
-**Making and removing a project.** **New project** (on Projects, or a
-workspace's **New** menu) makes the directory on the machine you pick
-and runs `git init` in it (no commit); with the workspace sync on, it
-reaches the other machines by itself. It can be private from the start
-([private projects](private.md)). A project's **Settings › Danger zone ›
+**What a project is.** The hub keeps the list of each workspace's
+projects. A directory under the workspace is a project only once it is on
+that list: every project has its card (one without a note too), sessions
+start only in a project, and notes, claims and reports are filed under
+one.
+
+**Making or adding a project.** **New project** (on Projects, or a
+workspace's **New** menu) offers two ways:
+
+- **New directory** makes the directory on the machine you pick and runs
+  `git init` in it (no commit); with the workspace sync on, it reaches the
+  other machines by itself.
+- **Existing directory** lists the directories that machine has under the
+  workspace and that are no project yet; the one you pick becomes a
+  project under its own name, as it is (nothing is made or changed in it).
+
+Either can be private from the start ([private projects](private.md)).
+Opening a project's page for a directory that is none says so ("cv is a
+directory, not a project in ccdash") with **Add it**.
+
+**When Claude asks.** A session that wants to file something under a
+directory that is no project asks with `project_request`
+([knowledge](knowledge.md#2-tools)). The request shows as a prompt on the
+session, in a **Requests** strip at the top of Projects, and as a
+notification: **Add**, **Add as private** or **Refuse** (with a note, if
+you like); for a removed project **Restore with its notes**, **Restore
+without** or **Refuse**. The session works on meanwhile and counts as one
+that needs you. Answering takes `projects:manage`; the request is taken
+back when its session ends. **Claude adds projects without asking**
+(Settings › Knowledge, per workspace) lets a session's write add the
+directory by itself; you are then told that it did.
+
+**Removing and restoring.** A project's **Settings › Danger zone ›
 Remove…** shows first what goes, then asks you to type the project's
 name:
 
@@ -277,7 +305,14 @@ name:
 - **Archives first**: the notes as a `.zip`, and the hub's copy of the
   repository as a git bundle (with the workspace sync).
 
-The project's settings go with it, and its sessions' history stays.
+The project's settings go with it (its Private mark stays), and its
+sessions' history stays. A removed project is listed under **Removed** at
+the foot of its workspace on Projects, and its name stays taken.
+**Restore…** there (or New project › Existing directory, or its page)
+makes it a project again, with the notes its removal archived when you
+leave that on, as far as they are still archived; what was moved or
+deleted then does not come back. When no machine has its directory any
+more, the dialog offers to make a new one.
 
 **Renaming a project** (Settings › The project › **Rename…**) moves its
 directory on every machine (an offline one when it comes back) and repairs

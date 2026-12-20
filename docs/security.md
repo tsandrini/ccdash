@@ -123,7 +123,7 @@ token is not ended there (409): it is the one in `http.token_file`.
 | `machines:forget`   | Drop an offline machine from the list                                                                                                                   |      |
 | `notes:read`        | Read notes, the projects' boards, the graph and reports                                                                                                 |      |
 | `notes:write`       | Write, verify and remove notes; notes are put into sessions at their start                                                                              | care |
-| `projects:manage`   | Make, rename and remove projects with their directories, and download them                                                                              | more |
+| `projects:manage`   | Make, add, rename, remove and restore projects with their directories, download them, and answer a session that asks for one                            | more |
 | `harness:read`      | See Claude Code's instructions and skills as the hub keeps them, with every version                                                                     |      |
 | `harness:write`     | Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine                                                             |      |
 | `harness:publish`   | Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands | more |
@@ -273,7 +273,11 @@ moment:
   that would get the notice gets "A private session needs you", with no
   name and no button.
 - **What it carries.** Allow, Deny and a question's options only for a
-  token with `sessions:answer`; without it the notice still arrives and
+  token with `sessions:answer`; the Add, Restore and Refuse of a project
+  a session asks for only for one that also holds `projects:manage`
+  (the same two the panel's answer to that prompt takes, a 403
+  otherwise; the session's own machine cannot answer it at all).
+  Without them the notice still arrives and
   a tap opens the panel, where the token reads the prompt and cannot
   answer it. (No notice has a button that replies or stops yet: every
   button answers a prompt. One added later is given its own permission
@@ -384,7 +388,7 @@ the answer for what is not there.
 | `/reports/{workspace}/{slug}/view`, `/file`                            | a report                                                                                                         | 404 out of sight; no view link is made                                                                                                                                                                                                      |
 | `/attachments` and under it                                            | files, the session each was attached in, their size in all                                                       | files attached in sessions it sees, the size theirs; an upload into a session out of sight is 404 before a byte is read; one for no session is answered once                                                                                |
 | `/terminals` and under it                                              | shells: directory, title, session                                                                                | shells in a directory of its workspaces; 404 for any other, and for opening one elsewhere                                                                                                                                                   |
-| `/manage/projects` and under it                                        | a project, its directories, its download                                                                         | 404 for another workspace's; a new project there is refused as in a workspace the hub does not have (422)                                                                                                                                   |
+| `/manage/projects`, `/manage/directories/{workspace}` and under them   | a project, its directories, its download; a machine's directories that are no project                            | 404 for another workspace's; a new project there is refused as in a workspace the hub does not have (422)                                                                                                                                   |
 | `/private`                                                             | the private projects' names                                                                                      | those of its workspaces                                                                                                                                                                                                                     |
 | `/settings`, `/settings/{key}`                                         | values per workspace and project, the places that set their own                                                  | 404 for a scope out of sight; places of its workspaces; a value that lists workspaces (`notify.workspaces`) without the others, and not written (403)                                                                                       |
 | `/harness`, `/harness/{id}` and under it                               | instructions and skills with their versions, files and log; who wrote or decided one as a token's id (section 3) | those of its workspaces; 404 for another's, and for one that is for everywhere: that is the whole hub's, not listed, not read, and not made (403). A new one for a workspace it does not see: 400, as for a workspace the hub does not have |
@@ -462,7 +466,7 @@ still do for a token held to some workspaces:
 | `workspace:manage` | resyncs every unit of any machine; changes units and settles held files and conflicts of its workspaces only; does not replace the configuration                      |
 | `devices:manage`   | makes tokens that see what it sees or less; renames, changes, renews and revokes those whose permissions and workspaces are among its own                             |
 | `settings:write`   | changes a shared setting for everywhere, which is every workspace's, except one that lists workspaces; for a workspace or a project only in sight                     |
-| `projects:manage`  | makes, renames, removes and downloads projects of its workspaces, with their directories on the machines                                                              |
+| `projects:manage`  | makes, adds, renames, removes, restores and downloads projects of its workspaces, and answers their sessions' requests                                                |
 | `harness:write`    | proposes instructions and skills for its workspaces, none for everywhere; takes back a draft it made                                                                  |
 | `harness:publish`  | publishes, rejects and removes those of its workspaces, none that is for everywhere; what it publishes is loaded by the sessions of that workspace on every machine   |
 | `private:view`     | shows the private projects of its workspaces on its device                                                                                                            |

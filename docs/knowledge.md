@@ -34,9 +34,11 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 (`ccdash channel`), which the Home Manager module gives every session
 (`claudeCode.plugin.enable`, on by default; the channel is not needed):
 `recall`, `remember`, `verify`, `issue_add`, `issue_update`, `progress`,
-`doc_write`, `report_publish` ([reports](reports.md)), and between
-sessions `claim`, `release` and `tell_session`. The plugin also carries the
-`ccdash:wrap-up`, `ccdash:report` and `ccdash:project` skills.
+`doc_write`, `report_publish` ([reports](reports.md)), `project_request`
+(asks you to make a directory a project, or to restore a removed one),
+and between sessions `claim`, `release` and `tell_session`. The plugin
+also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
+skills.
 
 The tools need a **workspace**: a session outside every one the hub lists
 (`services.ccdash-hub.workspaces`, the TOML's `workspaces.dirs`) is
@@ -46,11 +48,22 @@ what you had before with `ccdash import` ([below](#6-import-and-export)).
 - Every call is scoped to the calling session's workspace; a session never
   sees another workspace's notes, nor a private project's unless it works
   in it ([private projects](private.md)).
-- A note belongs to a **project** or to the whole workspace. The project
-  is a label from a closed set: a directory directly under the workspace
-  on some host, or one that already has notes; anything else is refused.
-  A call names it with `project`, else the note takes the session's. An
-  empty `project` on `remember` or `issue_update` makes a note workspace-wide.
+- A note belongs to a **project** or to the whole workspace. The projects
+  of a workspace are a list the hub keeps: you make one or add a directory
+  a machine has on the Projects page ([panel](panel.md#3-projects)), and
+  only a name on that list takes notes, claims, reports and sessions. A
+  call names it with `project`, else the note takes the session's. An
+  empty `project` makes a note workspace-wide.
+- A write under a **directory that is no project** is refused with what to
+  do: `project_request` asks you, and waits. You answer on the session
+  (Add, Add as private, Refuse), on the Projects page or from the
+  notification; the tool hears the answer, or after ten minutes that
+  there is none yet (the request stays open, and the answer then comes
+  with a later prompt). With **Claude adds projects without asking**
+  (Settings › Knowledge, or a workspace's Settings tab; off by default)
+  the write makes the directory a project by itself and you are told. A
+  project you **removed** never comes back by a write: the session asks
+  to restore it, and that always waits for you.
 - A session's project is the launch's (the panel), or `claude --project
 <name>` in a terminal (which sets `CCDASH_PROJECT`; the `channel` wrapper
   takes the flag), else the one it `claim`s with `project`, `/ccdash:project
@@ -82,7 +95,11 @@ The hooks add what matters to the session's context:
 ## 4. Offline
 
 While the hub is unreachable, writes wait in the collector's outbox (the
-tool says so) and are replayed in order when the link returns. Reads come
+tool says so) and are replayed in order when the link returns. A replayed
+note under a directory that is no project is kept under that name (nobody
+is there to be told otherwise) and shows on the board once you add the
+project; `project_request` itself is not queued, it says the hub is
+offline. Reads come
 from a cache of the live notes the hub pushes to every collector
 (`~/.local/state/ccdash/notes-cache.json`). A session that started during
 an outage catches up at its first prompt after the link returns.

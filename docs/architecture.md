@@ -122,7 +122,10 @@ waits for that answer with "not supported by this version of the collector
 on …", which the panel shows where the action was started. What a
 collector can do at all still travels in its hello (`HostFeatures`, since
 protocol 16): the panel offers only that, and a hello that names none is a
-collector that only reports.
+collector that only reports. A prompt the hub itself holds on a session
+(a project a session asks for, protocol 30) is a kind of prompt an older
+collector cannot read, so the hub sends it the session without
+(`protocol::HUB_ASKS`).
 
 The numbers before 29 took nothing but their own, in both directions, and
 ended the link at anything unknown; that is why both minimums start at 29
