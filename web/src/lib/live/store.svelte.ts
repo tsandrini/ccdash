@@ -66,6 +66,8 @@ class Live {
 	terminals = $state<{ host: string; n: number }>({ host: '', n: 0 });
 	/** Counts the hub's word that a shared setting changed: read them again. */
 	settings = $state(0);
+	/** Raised when an instruction or a skill the token sees changed on the hub. */
+	harness = $state(0);
 	/** Ticks every second, hub time. */
 	now = $state(Date.now());
 	/** The snapshot arrived at least once. */
@@ -272,6 +274,9 @@ class Live {
 				break;
 			case 'settings':
 				this.settings += 1;
+				break;
+			case 'harness':
+				this.harness += 1;
 				break;
 		}
 	}

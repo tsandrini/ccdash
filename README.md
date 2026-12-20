@@ -231,6 +231,7 @@ In the panel:
 | History      | sessions over time as lanes, time per project, tools, the 5-hour limit                                                                       |
 | Analytics    | waits, parallel work, limits, turns, context, tokens, permissions                                                                            |
 | Machines     | every machine: its link, sessions, Claude state and workspace sync                                                                           |
+| Harness      | Claude Code's instructions (rules) and skills in versions: a change is a draft, shown as a difference, until it is published                 |
 | Claude state | each machine's copy of `~/.claude`, conflicts, sizes and growth                                                                              |
 | Workspace    | the workspace root on every machine: overview, units × machines, each machine's link and cost, statistics, the rules and what they leave out |
 | Settings     | devices, push, theme, quick replies and templates                                                                                            |

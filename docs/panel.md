@@ -411,8 +411,8 @@ redacted, as Claude Code sends it by default.
 
 The sidebar has three groups, a line between them: the work (Now,
 Sessions, Projects, Reports), what is kept and measured around it (Files,
-History, Analytics, Machines, Claude state, Workspace) and the panel's
-own (Settings, Keys and help). **Files** lists what was attached to
+History, Analytics, Machines, Harness, Claude state, Workspace) and the
+panel's own (Settings, Keys and help). **Files** lists what was attached to
 prompts and is still on the hub, with Keep and Delete; a picture or a
 video opens over the page, with the previous and the next one a key or a
 swipe away
@@ -443,6 +443,35 @@ Then it gathers what the other areas know about the node:
   range, the units not in step there, its large transfers)
 
 Host names on the Now page and in the Workspace area open it.
+
+**Harness** keeps what Claude Code is told: instructions (a markdown file
+each, as under `~/.claude/rules`, with `paths:` in its frontmatter when it
+is for some files only) and skills (`SKILL.md` and whatever stands beside
+it), for every machine or for one workspace. Every change is a version,
+and a new version is a draft:
+
+- A draft's card shows it as a difference from the published version,
+  with what the hub noticed in its files: a frontmatter it cannot read for
+  sure, a character that draws nothing on a screen. The difference writes
+  such a character out (`⟨U+200B⟩`), and one that passes for a space or a
+  carriage return too.
+- **Publish** asks first and says what the version replaces. A draft made
+  from an older version than the published one says so on its card, and
+  its button names the version it goes over.
+- **Reject** and **Withdraw** (by whoever made the draft) keep it in the
+  history; **Restore** there makes a draft of any older version again.
+- **Remove** takes an entry away with its history kept; publishing a
+  draft of it brings it back.
+- **Edit** opens the published text in the composer's editor (its Vim
+  keys and settings); a skill's other files are added by path or from
+  the device. A text keeps its line ends (CR LF stays CR LF). Saving
+  makes a draft; **Edit further** on a draft makes another from it, which
+  is behind the published version where the first one was.
+
+Drafting needs `harness:write`; publishing, rejecting and removing need
+`harness:publish` ([who may do what](security.md)). The hub keeps and
+decides these texts; no collector writes them to a machine yet, so the
+files under `~/.claude` stay as they are until that is built.
 
 **Claude state** is each machine's copy of `~/.claude` (the [state
 sync](state-sync.md)): machines with Resync, conflicts with their

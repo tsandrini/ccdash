@@ -12,10 +12,15 @@ export class Unauthorized extends Error {}
 /** A rejected request, with the hub's status (409 for a version conflict). */
 export class ApiError extends Error {
 	status: number;
+	/** The hub's answer as JSON, where it was JSON: what a refusal says
+	 * beyond its sentence (the version published now, for a publish that
+	 * came too late). */
+	body: unknown;
 
-	constructor(message: string, status: number) {
+	constructor(message: string, status: number, body?: unknown) {
 		super(message);
 		this.status = status;
+		this.body = body;
 	}
 }
 
@@ -65,5 +70,5 @@ export function refusal(status: number, text: string, fallback: string): ApiErro
 	}
 	if (status === 403 && isDenied(body)) return new Forbidden(body);
 	const said = (body as { error?: unknown } | null | undefined)?.error;
-	return new ApiError((typeof said === 'string' && said) || text || fallback, status);
+	return new ApiError((typeof said === 'string' && said) || text || fallback, status, body);
 }

@@ -76,6 +76,7 @@
 		selectable = false,
 		label,
 		noun = 'row',
+		nouns,
 		emptyText,
 		searchHint = 'Search',
 		rowClass,
@@ -111,6 +112,8 @@
 		label: string;
 		/** One row in words ("worktree"), for the counts. */
 		noun?: string;
+		/** Several of them, where an `s` does not make it ("entries"). */
+		nouns?: string;
 		/** What an empty table says when nothing was searched for. */
 		emptyText?: string;
 		/** The search box's placeholder. */
@@ -466,7 +469,8 @@
 			<span class="tabular-nums" data-testid="table-range">
 				{(page - 1) * size + 1}–{Math.min(page * size, found.length)} of {plural(
 					found.length,
-					noun
+					noun,
+					nouns
 				)}{#if found.length !== rows.length}
 					· {rows.length - found.length} hidden by the search{/if}
 			</span>

@@ -19,6 +19,7 @@ import FilesIcon from '@lucide/svelte/icons/files';
 import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import ListIcon from '@lucide/svelte/icons/list';
+import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import type { Permission, Session } from './api/types';
@@ -133,6 +134,14 @@ export const areas: Area[] = [
 		label: 'Machines',
 		icon: ComputerIcon,
 		match: under('/machines')
+	},
+	{
+		href: '/harness',
+		needs: 'harness:read',
+		group: 'around',
+		label: 'Harness',
+		icon: ScrollTextIcon,
+		match: under('/harness')
 	},
 	{
 		href: '/state',

@@ -2,6 +2,13 @@
 
 import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } from './client';
 import type {
+	HarnessDraft,
+	HarnessEntry,
+	HarnessList,
+	HarnessPublish,
+	HarnessView,
+	HarnessWritten,
+	NewHarnessEntry,
 	NewProject,
 	Renamed,
 	RemovalView,
@@ -586,3 +593,44 @@ export const renameProject = (workspace: string, name: string, to: string) =>
 		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/rename`,
 		{ to }
 	);
+
+/** The instructions and skills the hub keeps, each with its published
+ * version and the drafts that wait; with `removed` the removed ones too. */
+export const fetchHarness = (removed = false) =>
+	getJson<HarnessList>(`harness${query({ removed: removed ? 1 : undefined })}`);
+
+/** One entry in full: its versions, its log, and the files and warnings
+ * of `version` (without one: of the published version). */
+export const fetchHarnessEntry = (id: number, version?: number | null) =>
+	getJson<HarnessView>(`harness/${id}${query({ version })}`);
+
+/** Makes an entry with its first draft. */
+export const createHarnessEntry = (body: NewHarnessEntry) =>
+	postJson<HarnessWritten>('harness', body);
+
+/** A change to an entry, as a draft: all of the new version's files. */
+export const draftHarness = (id: number, body: HarnessDraft) =>
+	postJson<HarnessWritten>(`harness/${id}/versions`, body);
+
+const harnessVersion = (id: number, version: number) => `harness/${id}/versions/${version}`;
+
+/** An old version again, as a draft on what is published now. */
+export const restoreHarness = (id: number, version: number, note: string | null = null) =>
+	postJson<HarnessWritten>(`${harnessVersion(id, version)}/restore`, { note });
+
+/** Publishes a draft. Refused (409, `ApiError.body`) when another version
+ * is published than the draft was made from and `over` does not name it
+ * (`HarnessStale`), or when the entry was removed since and `back` is not
+ * set (`HarnessRemoved`). */
+export const publishHarness = (id: number, version: number, body: HarnessPublish) =>
+	postJson<HarnessWritten>(`${harnessVersion(id, version)}/publish`, body);
+
+export const rejectHarness = (id: number, version: number) =>
+	postJson<HarnessWritten>(`${harnessVersion(id, version)}/reject`, {});
+
+/** Takes back a draft; only for the token that made it. */
+export const withdrawHarness = (id: number, version: number) =>
+	postJson<HarnessWritten>(`${harnessVersion(id, version)}/withdraw`, {});
+
+/** Removes an entry: its history stays. */
+export const removeHarness = (id: number) => del<HarnessEntry>(`harness/${id}`);

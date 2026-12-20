@@ -1,0 +1,127 @@
+# Harness: what publishing a draft asks first, removing an entry, a new entry's two steps, and what a key that only reads or is held to a workspace is offered
+viewports phone,laptop
+
+# A draft made from an older version than the one published: the card says
+# so, and the dialog names what is lost and the version it goes over.
+# Nothing is published: the dialog is closed again.
+scene stale /harness
+	click data-testid=harness-waiting >> role=link[name=/commit-messages/]
+	see data-testid=harness-stale "version 4 was published since"
+	see data-testid=harness-diff "+1"
+	click data-testid=harness-publish
+	see data-testid=harness-publish-dialog "what changed in between is lost"
+	see data-testid=harness-publish-confirm "Publish over version 4"
+	shot open
+	press Escape
+	gone data-testid=harness-publish-dialog
+
+# A draft whose new lines hold a character that draws nothing: the hub's
+# warning names the file and the line, and the difference writes it out.
+scene hidden /harness
+	click data-testid=harness-waiting >> role=link[name=/add a template to copy/]
+	see data-testid=harness-warnings >> nth=0 "does not see"
+	see data-testid=harness-diff-hidden "written out below"
+	shot warned
+
+# Removing asks first and says that the history stays; Cancel leaves the
+# entry as it was.
+scene remove /harness
+	click data-testid=data-table >> role=link[name=/release-checklist/]
+	click data-testid=harness-remove
+	see data-testid=harness-remove-dialog "publishing a draft of it brings it back"
+	shot open
+	click data-testid=harness-remove-dialog >> role=button[name="Cancel"]
+	gone data-testid=harness-remove-dialog
+	gone data-testid=harness-removed
+
+# A new skill: a name that is none is refused before anything is sent, a
+# good one says where Claude Code will find it, and the text starts with
+# the frontmatter a skill needs. Nothing is saved.
+scene new /harness
+	click data-testid=harness-new
+	fill data-testid=harness-new-name "My Skill"
+	see data-testid=harness-new-refused "lower-case letters"
+	click [data-testid=harness-new-kind][data-kind=skill]
+	fill data-testid=harness-new-name "triage"
+	see data-testid=harness-new-place "~/.claude/skills/triage/"
+	shot fields
+	click data-testid=harness-new-write
+	see data-testid=harness-editor "name: triage"
+	shot text
+
+# A skill's files in the editor: a file added by its path joins the list
+# and opens, and the page's own form is not sent by it (the editor stays,
+# nothing is saved). Nothing is saved at the end either.
+scene files /harness
+	click data-testid=data-table >> role=link[name=/release-checklist/]
+	click data-testid=harness-edit
+	see data-testid=harness-files "scripts/next-version.sh"
+	fill data-testid=harness-file-path "scripts/check.sh"
+	click data-testid=harness-file-add
+	see data-testid=harness-files "scripts/check.sh"
+	see data-testid=harness-editor
+	gone data-testid=harness-notice
+	fill data-testid=harness-file-path "reference/notes.md"
+	press Enter
+	see data-testid=harness-files "reference/notes.md"
+	see data-testid=harness-editor
+	gone data-testid=harness-notice
+	shot added
+
+# The history: a version is first compared with what it was made from;
+# compared with nothing, the whole of it is new. A version the address
+# names and the entry does not have is said, over the published one.
+scene history /harness
+	click data-testid=data-table >> role=link[name=/commit-messages/]
+	click role=tab[name="History"]
+	see data-testid=harness-diff "against version 2"
+	click data-testid=harness-compare-with
+	press n
+	press Enter
+	see data-testid=harness-diff "against nothing"
+	shot versions
+
+scene no-version /harness/1?version=99
+	see data-testid=harness-no-version "There is no version 99 of this entry"
+	gone data-testid=harness-edit[disabled]
+
+# A new instruction for some files only: a comma inside braces is the
+# glob's own, and once the text is the writer's the field no longer
+# writes into it. Nothing is saved.
+scene paths /harness/new
+	fill data-testid=harness-new-name "web-rules"
+	fill data-testid=harness-new-paths "src/**/*.{ts,tsx}, docs/**"
+	click data-testid=harness-new-write
+	see data-testid=harness-editor "src/**/*.{ts,tsx}"
+	see data-testid=harness-editor "docs/**"
+	click data-testid=harness-editor >> css=.cm-content
+	press Control+End
+	press x
+	click role=button[name="Change the fields above"]
+	see data-testid=harness-new-paths-kept "The text is yours now"
+	shot kept
+
+# A key that only reads: the texts and the differences are there, and
+# every control that writes or decides is off and names its permission.
+scene reader /harness
+	as read-only
+	see [data-testid=harness-new][data-denied]
+	click data-testid=harness-waiting >> role=link[name=/commit-messages/]
+	see data-testid=harness-diff "+1"
+	see [data-testid=harness-publish][data-denied]
+	see [data-testid=harness-reject][data-denied]
+	see [data-testid=harness-edit][data-denied]
+	see [data-testid=harness-remove][data-denied]
+	shot off
+
+# A key held to one workspace sees that workspace's entries and makes
+# none for everywhere.
+scene held /harness
+	as owner@acme
+	see data-testid=data-table "incident-notes"
+	gone data-testid=data-table >> text=commit-messages
+	shot list
+	click data-testid=harness-new
+	see data-testid=harness-new-applies "Workspace acme"
+	gone data-testid=harness-new-applies >> option[value="*"]
+	shot applies
