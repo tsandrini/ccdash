@@ -676,3 +676,26 @@ fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
         .unwrap();
     assert_eq!(left.last_event_at, handed_over);
 }
+
+#[test]
+fn the_sizes_give_the_harness_s_tables_as_a_part_of_their_own() {
+    let conn = memory();
+    let tables = table_sizes(&conn).unwrap();
+    let part = |name: &str| {
+        let table = tables.iter().find(|table| table.name == name);
+        table.map(|table| table.part.as_str())
+    };
+    for table in [
+        "harness_entries",
+        "harness_versions",
+        "harness_contents",
+        "harness_files",
+        "harness_log",
+    ] {
+        assert_eq!(part(table), Some("harness"), "{table}");
+    }
+    // the others where they were
+    assert_eq!(part("notes"), Some("knowledge"));
+    assert_eq!(part("sync_files"), Some("sync"));
+    assert_eq!(part("ui_tokens"), Some("other"));
+}

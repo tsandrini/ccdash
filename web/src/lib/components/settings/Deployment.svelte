@@ -18,6 +18,7 @@
 		['numbers', 'Numbers', 'What History and Analytics sum up, without the texts'],
 		['knowledge', 'Knowledge', 'Memories, issues, progress, documents'],
 		['sync', 'Sync', 'What the state and workspace syncs remember'],
+		['harness', 'Harness', 'Instructions and skills, every version of each'],
 		['other', 'Other', 'Devices, drafts, attachments and the rest']
 	];
 	/** What a machine's collector does, with the key that turns it on. */

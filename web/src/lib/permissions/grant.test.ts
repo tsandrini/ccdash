@@ -115,7 +115,7 @@ test('what a change takes away is named, for the warning on the own token', () =
 		'devices:manage'
 	]);
 	assert.deepEqual(taken(codesOf('read-only'), codesOf('owner')), []);
-	assert.equal(taken(codesOf('owner'), codesOf('read-only')).length, 18);
+	assert.equal(taken(codesOf('owner'), codesOf('read-only')).length, 20);
 	assert.deepEqual(taken(['sessions:read'], ['sessions:read', 'notes:read']), []);
 });
 

@@ -18,6 +18,7 @@ pub mod claims;
 pub mod command;
 pub mod conversation;
 pub mod drafts;
+pub mod harness;
 pub mod history;
 pub mod knowledge;
 pub mod messages;

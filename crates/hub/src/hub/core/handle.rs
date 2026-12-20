@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     ask::Answer,
-    drafts,
+    drafts, harness,
     hub::chats,
     knowledge,
     model::{Draft, HubFeatures, HubStatus, Launch, Message, Session, Snapshot, Update},
@@ -272,6 +272,12 @@ impl Hub {
     /// Tells every open panel that a shared setting changed.
     pub async fn settings_changed(&self) -> Result<()> {
         self.send(Cmd::SettingsChanged).await
+    }
+
+    /// Tells the hub's core what a write to the harness changed: the
+    /// open panels are told that an entry of that scope did.
+    pub async fn harness_changed(&self, change: harness::Change) -> Result<()> {
+        self.send(Cmd::HarnessChanged(change)).await
     }
 
     pub fn sender(&self) -> mpsc::Sender<Cmd> {

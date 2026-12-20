@@ -152,6 +152,7 @@ impl Seen {
             Update::Worktrees { .. } => Some(Permission::WorktreesRead),
             Update::Terminals { .. } => Some(Permission::ShellsRead),
             Update::Settings => Some(Permission::SettingsRead),
+            Update::Harness { .. } => Some(Permission::HarnessRead),
             // NOTE: a draft is the composer's: its routes have no other code
             Update::Draft { .. } => Some(Permission::SessionsReply),
             Update::Session { .. }
@@ -180,6 +181,8 @@ impl Seen {
                     .then_some(Update::Removed { host, id })
             }
             Update::Notes { workspace } if !self.sight.sees_workspace(&workspace) => None,
+            // NOTE: an entry for everywhere is the whole hub's: none of a limited token's
+            Update::Harness { scope } if !scope.seen_by(&self.sight) => None,
             Update::Session { session } if !self.sees(&session) => {
                 told.hidden.insert(session.id.clone());
                 // NOTE: a session that turned private, or left the workspace, leaves the screen

@@ -1,5 +1,6 @@
 //! The demo's week of history, written through the hub's own reducer
-//! (`State`) into a fresh store, with the notes, the report and the files.
+//! (`State`) into a fresh store, with the notes, the report, the files
+//! and the harness.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -13,12 +14,13 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
-    script::{CLOSED, FILES, HISTORY, LIVE, NOTES, REPORT},
+    script::{CLOSED, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES, REPORT},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     attachments::{self, Attachment, ID_LEN},
     fsx::ModeExt,
+    harness,
     hub::reports::Reports,
     knowledge::{self, NoteKind, NoteOp, Status, Upsert},
     report::{self, Meta},
@@ -106,6 +108,7 @@ pub async fn seed(
     store
         .exec(move |conn| -> Result<()> {
             keep_files(conn, &files, now)?;
+            keep_harness(conn, now)?;
             let mut slugs = HashMap::new();
             for note in NOTES {
                 let op: NoteOp = serde_json::from_str(note.op)
@@ -217,6 +220,90 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
     Ok(())
 }
 
+/// Writes [`HARNESS`] through the store's own functions, each step at its
+/// time: the versions, and what was published, rejected and removed.
+fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
+    let sight = crate::visibility::Sight::everything();
+    let bounds = harness::Bounds::HUB;
+    let owner = harness::Origin::panel(None, HARNESS_OWNER);
+    for entry in HARNESS {
+        let scope = match entry.workspace {
+            Some(workspace) => harness::Scope::workspace(workspace),
+            None => harness::Scope::Everywhere,
+        };
+        let mut made: Option<harness::Entry> = None;
+        for (ago, step) in entry.steps {
+            let at = now - ago * MINUTE;
+            let id = made.as_ref().map(|entry| entry.id);
+            let done = match (step, id) {
+                (HarnessStep::Draft { from, note, files }, id) => {
+                    let files: Vec<harness::File> = files
+                        .iter()
+                        .map(|(path, content, executable)| harness::File {
+                            path: (*path).to_owned(),
+                            content: content.to_vec(),
+                            executable: *executable,
+                        })
+                        .collect();
+                    let origin = match from.0 {
+                        harness::OriginKind::Panel => owner.clone(),
+                        kind => harness::Origin::new(kind, from.1),
+                    };
+                    let note = (*note).to_owned();
+                    match id {
+                        None => {
+                            let new = harness::NewEntry {
+                                kind: entry.kind,
+                                scope: scope.clone(),
+                                name: entry.name.to_owned(),
+                                files,
+                                note,
+                                origin,
+                            };
+                            harness::create(conn, &new, &bounds, &sight, at)?
+                        }
+                        Some(id) => {
+                            let published = made.as_ref().and_then(|e| e.published.as_ref());
+                            let draft = harness::Draft {
+                                base: published.map(|version| version.version),
+                                files,
+                                note,
+                                origin,
+                            };
+                            harness::draft(conn, id, &draft, &bounds, &sight, at)?
+                        }
+                    }
+                    .map(|written| written.entry)
+                }
+                (HarnessStep::Publish(version), Some(id)) => {
+                    let how = harness::Publish::default();
+                    harness::publish(conn, id, *version, how, &owner, &sight, at)?
+                        .map(|written| written.entry)
+                }
+                (HarnessStep::Reject(version), Some(id)) => {
+                    harness::reject(conn, id, *version, &owner, &sight, at)?
+                        .map(|written| written.entry)
+                }
+                (HarnessStep::Withdraw(version), Some(id)) => {
+                    harness::withdraw(conn, id, *version, &owner, &sight, at)?
+                        .map(|written| written.entry)
+                }
+                (HarnessStep::Remove, Some(id)) => harness::remove(conn, id, &owner, &sight, at)?,
+                (_, None) => {
+                    anyhow::bail!("the demo's {}: decided before it is made", entry.name)
+                }
+            };
+            match done {
+                Ok(entry) => made = Some(entry),
+                Err(refused) => {
+                    anyhow::bail!("the demo's {}: {}", entry.name, refused.message())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,6 +371,158 @@ mod tests {
         let of = |kind| files.iter().filter(|f| f.kind == kind).count();
         assert!(of(Kind::Image) >= 3 && of(Kind::Video) >= 2, "{files:?}");
         assert!(of(Kind::Audio) >= 1 && of(Kind::File) >= 1, "{files:?}");
+        // the harness, as the panel's list and a machine have it
+        let (listed, shown, acme, lone) = store
+            .exec(|conn| -> Result<_> {
+                let sight = crate::visibility::Sight::everything();
+                Ok((
+                    harness::list(conn, true, &sight)?,
+                    harness::list(conn, false, &sight)?,
+                    harness::for_machine(conn, &["acme".to_owned()])?,
+                    harness::for_machine(conn, &[])?,
+                ))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed.len(), HARNESS.len());
+        // NOTE: the removed one is listed unasked: a draft waits on it
+        assert_eq!(shown, listed);
+        let entry = |name: &str| listed.iter().find(|e| e.name == name).unwrap();
+        let waiting = |name: &str| -> Vec<u32> {
+            let drafts = entry(name).drafts.iter();
+            drafts.map(|draft| draft.version).collect()
+        };
+        let owner = harness::Origin::panel(None, HARNESS_OWNER);
+        let commits = entry("commit-messages");
+        let published = commits.published.as_ref().unwrap();
+        assert_eq!(published.version, 4);
+        assert_eq!(published.decided_by.as_ref(), Some(&owner));
+        assert!(published.decided_at.unwrap() < now && published.lines > 3);
+        assert_eq!(
+            (waiting("commit-messages"), commits.drafts[0].base),
+            (vec![3], Some(2)),
+            "a draft made from a version that is replaced by now"
+        );
+        assert_eq!(waiting("incident-notes"), [3, 2]);
+        assert!(
+            waiting("storefront-tests").is_empty(),
+            "its draft was rejected"
+        );
+        let removed = entry("dotfiles-shell");
+        assert_eq!(waiting("dotfiles-shell"), [2]);
+        assert!(removed.drafts[0].created_at < removed.removed_at.unwrap());
+        let never = entry("weekly-review");
+        assert_eq!(
+            (never.published.as_ref(), waiting("weekly-review")),
+            (None, vec![2]),
+            "its first draft was withdrawn"
+        );
+        // publishing the two drafts that are behind is refused, each for its reason
+        let (stale_of, removed_of) = (commits.id, removed.id);
+        let by = owner.clone();
+        let (stale, gone) = store
+            .exec(move |conn| -> Result<_> {
+                let sight = crate::visibility::Sight::everything();
+                let how = harness::Publish::default();
+                Ok((
+                    harness::publish(conn, stale_of, 3, how, &by, &sight, now)?,
+                    harness::publish(conn, removed_of, 2, how, &by, &sight, now)?,
+                ))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(
+                stale,
+                Err(harness::Refused::Stale {
+                    published: Some(4),
+                    ..
+                })
+            ),
+            "{stale:?}"
+        );
+        assert!(
+            matches!(gone, Err(harness::Refused::Removed { .. })),
+            "{gone:?}"
+        );
+        // a machine with acme: what is published there and everywhere, no draft's files
+        let names: Vec<&str> = acme.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "commit-messages",
+                "storefront-tests",
+                "release-checklist",
+                "incident-notes"
+            ]
+        );
+        assert_eq!(lone.len(), 2, "what is for everywhere");
+        let release = &acme[2];
+        let runs: Vec<(&str, bool)> = release
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.executable))
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                ("SKILL.md", false),
+                ("reference/changelog.md", false),
+                ("reference/workflow.png", false),
+                ("scripts/next-version.sh", true),
+            ]
+        );
+        let picture = &release.files[2];
+        assert!(std::str::from_utf8(&picture.content).is_err() && picture.content.len() < 4096);
+        assert_eq!(
+            acme[3].files.len(),
+            1,
+            "the published skill, not its drafts"
+        );
+        // each origin and each state is met
+        let distinct = |column: &'static str| {
+            store.exec(move |conn| -> Result<Vec<String>> {
+                let mut stmt = conn.prepare(&format!(
+                    "SELECT DISTINCT {column} FROM harness_versions ORDER BY {column}"
+                ))?;
+                let rows = stmt.query_map([], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+        };
+        let origins = distinct("origin").await.unwrap().unwrap();
+        assert_eq!(origins, ["machine", "panel", "session"]);
+        let states = distinct("state").await.unwrap().unwrap();
+        assert_eq!(
+            states,
+            ["draft", "published", "rejected", "replaced", "withdrawn"]
+        );
+        // every version passes the rules, and one has a word said of it
+        let mut said = Vec::new();
+        for demo in HARNESS {
+            for (_, step) in demo.steps {
+                let HarnessStep::Draft { files, .. } = step else {
+                    continue;
+                };
+                let files: Vec<harness::File> = files
+                    .iter()
+                    .map(|(path, content, executable)| harness::File {
+                        path: (*path).to_owned(),
+                        content: content.to_vec(),
+                        executable: *executable,
+                    })
+                    .collect();
+                said.extend(harness::check_files(demo.kind, demo.name, &files).unwrap());
+            }
+        }
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with(
+                "`template.md` holds 1 character a reader does not see, the first on line 5"
+            ),
+            "{said:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -656,6 +656,277 @@ export type GraphEdge = { src: number, dst: number, kind: LinkKind, };
 export type GraphNode = { id: number, slug: string, kind: NoteKind, title: string, project: string | null, status: Status, created_at: number, updated_at: number, recalls: number, };
 
 /**
+ * A change to an entry (`POST /harness/{id}/versions`): all the files
+ * of the new version, not only those that differ.
+ */
+export type HarnessDraft = { 
+/**
+ * The published version the change was made from; left out when
+ * there was none.
+ */
+base: number | null, files: Array<HarnessFile>, 
+/**
+ * One line on what it changes.
+ */
+note: string, };
+
+/**
+ * How a file's content is written in the API.
+ */
+export type HarnessEncoding = "text" | "base64";
+
+/**
+ * One entry as the list has it.
+ */
+export type HarnessEntry = { id: number, kind: HarnessKind, scope: HarnessScope, name: string, created_at: number, 
+/**
+ * When a version of it was last written or decided, or it was
+ * removed (ms).
+ */
+updated_at: number, 
+/**
+ * When it was removed (ms); null while it is there. No machine is to
+ * have a removed entry, whatever `published` says.
+ */
+removed_at: number | null, removed_by: HarnessOrigin | null, 
+/**
+ * The version the machines are to have: `decided_at` and
+ * `decided_by` say when and by whom it was published. Null for an
+ * entry never published; of a removed entry, what was published when
+ * it was removed.
+ */
+published: HarnessVersion | null, 
+/**
+ * The drafts that wait to be decided, the newest first.
+ */
+drafts: Array<HarnessVersion>, };
+
+/**
+ * One line of an entry's log: what happened to it, when and by whom. The
+ * log is only ever added to, so it also tells what the entry's state no
+ * longer does: that it was once removed, that a version was published
+ * over another than it was made from.
+ */
+export type HarnessEvent = { at: number, what: HarnessWhat, 
+/**
+ * The version made or decided; null for a removal.
+ */
+version: number | null, 
+/**
+ * Of `restored`: the version whose files the draft took.
+ */
+from: number | null, 
+/**
+ * Of `published`: the version it replaced; null when none was
+ * published before.
+ */
+replaced: number | null, 
+/**
+ * Of `published`: whether it replaced another version than it was
+ * made from, as its publisher said it should.
+ */
+over: boolean, 
+/**
+ * Of `published`: whether the entry was removed and is there again
+ * by it.
+ */
+back: boolean, by: HarnessOrigin, };
+
+/**
+ * One file of a version as the API carries it, in an answer and in a
+ * request alike. `content` is the file's text when the file is UTF-8
+ * (`encoding` is `text`, which a request may leave out), else its bytes
+ * in base64 (`encoding` is `base64`). An answer has every file that is
+ * UTF-8 as text.
+ */
+export type HarnessFile = { 
+/**
+ * Relative to the entry's own place, with `/`.
+ */
+path: string, content: string, encoding: HarnessEncoding, 
+/**
+ * Written with the bit that lets it run.
+ */
+executable: boolean, 
+/**
+ * The SHA-256 of the file's bytes, in hex: two files with the same
+ * one are the same. Every answer has it; a request may carry it
+ * back, and it is not read there.
+ */
+digest?: string, };
+
+/**
+ * What an entry is.
+ */
+export type HarnessKind = "instruction" | "skill";
+
+/**
+ * What `GET /harness` answers.
+ */
+export type HarnessList = { 
+/**
+ * By kind, then where they apply, then name.
+ */
+entries: Array<HarnessEntry>, };
+
+/**
+ * Where a version came from, or who decided something of an entry, with
+ * what names it there.
+ */
+export type HarnessOrigin = { kind: HarnessOriginKind, 
+/**
+ * A token's label, a session's id, a host: free text. Null where it
+ * is not told: a token's label, to a caller that may not read the
+ * devices.
+ */
+detail: string | null, 
+/**
+ * The id of the token, for an origin of kind `panel`; null for the
+ * hub's own token, and for every other kind.
+ */
+token: number | null, };
+
+/**
+ * Who or what a version came from, and who decided something.
+ */
+export type HarnessOriginKind = "panel" | "session" | "machine" | "builtin" | "import";
+
+/**
+ * What a publish may say (`POST /harness/{id}/versions/{version}/publish`);
+ * a request without a body says nothing.
+ */
+export type HarnessPublish = { 
+/**
+ * The published version this one is to replace, for a draft made
+ * from an earlier one: accepted only while that version is the
+ * published one.
+ */
+over: number | null, 
+/**
+ * For a draft made before its entry was removed: that the entry is
+ * to be there again.
+ */
+back: boolean, };
+
+/**
+ * The 409 of a publish of a draft made before its entry was removed;
+ * told from the other 409s by its `removed_at`. The same request with
+ * `back` brings the entry back.
+ */
+export type HarnessRemoved = { error: string, 
+/**
+ * When the entry was removed (ms).
+ */
+removed_at: number, };
+
+/**
+ * What a restore may say (`POST /harness/{id}/versions/{version}/restore`);
+ * a request without a body says nothing.
+ */
+export type HarnessRestore = { 
+/**
+ * The draft's note; without one it says which version it restores.
+ */
+note: string | null, };
+
+/**
+ * Where an entry applies, and so which machines are to have it.
+ */
+export type HarnessScope = { "at": "everywhere" } | { "at": "workspace", workspace: string, };
+
+/**
+ * The 409 of a publish that would replace another version than its
+ * caller knows of; told from the other 409s by its `published`.
+ */
+export type HarnessStale = { error: string, 
+/**
+ * The version published now, to publish `over`; null for none.
+ */
+published: number | null, };
+
+/**
+ * Where a version stands.
+ */
+export type HarnessState = "draft" | "published" | "replaced" | "rejected" | "withdrawn";
+
+/**
+ * One version of an entry, without its files' contents.
+ */
+export type HarnessVersion = { 
+/**
+ * Counted from 1 within the entry.
+ */
+version: number, state: HarnessState, 
+/**
+ * The published version it was made from; null when there was none.
+ */
+base: number | null, origin: HarnessOrigin, 
+/**
+ * One line on what it changes; may be empty.
+ */
+note: string, 
+/**
+ * The size of all its files.
+ */
+bytes: number, 
+/**
+ * The lines of the instruction, or of the skill's `SKILL.md`.
+ */
+lines: number, 
+/**
+ * How many files it has.
+ */
+files: number, created_at: number, 
+/**
+ * When it was published, rejected or withdrawn (ms); a replaced
+ * version keeps when it was published.
+ */
+decided_at: number | null, 
+/**
+ * Who published, rejected or withdrew it.
+ */
+decided_by: HarnessOrigin | null, };
+
+/**
+ * One entry in full: its history, and the files of one version.
+ */
+export type HarnessView = { entry: HarnessEntry, 
+/**
+ * Every version, the newest first.
+ */
+versions: Array<HarnessVersion>, 
+/**
+ * The version whose files follow: the one asked for, else the
+ * published one, else the newest draft, else the newest of all.
+ */
+shown: number, files: Array<HarnessFile>, 
+/**
+ * What is worth saying of those files, as a write of them would
+ * answer it ([`Written::warnings`]): whoever decides on a draft
+ * reads it before, not after. Of a version the rules of today
+ * refuse, the refusal.
+ */
+warnings: Array<string>, 
+/**
+ * What happened to the entry, the newest first; of a long history
+ * the newest [`MAX_LOG`] lines.
+ */
+log: Array<HarnessEvent>, };
+
+/**
+ * What happened to an entry, as its log names it.
+ */
+export type HarnessWhat = "made" | "draft" | "restored" | "published" | "rejected" | "withdrawn" | "removed";
+
+/**
+ * What a write answers: the entry as it stands now, the version made or
+ * decided, and what is worth saying of its files though they are
+ * accepted (a skill without a `description:`, a text with characters a
+ * reader does not see).
+ */
+export type HarnessWritten = { entry: HarnessEntry, version: HarnessVersion, warnings: Array<string>, };
+
+/**
  * What to do with a held snapshot.
  */
 export type HeldAction = "apply" | "drop";
@@ -1304,6 +1575,25 @@ state: string, at: number,
  */
 reason: string | null, };
 
+/**
+ * A new instruction or skill (`POST /harness`): it starts as a draft.
+ */
+export type NewHarnessEntry = { kind: HarnessKind, scope: HarnessScope, 
+/**
+ * Lower-case letters, digits, `.`, `_` and `-`; what the file or the
+ * skill's directory is called.
+ */
+name: string, 
+/**
+ * An instruction: the one file `<name>.md`. A skill: `SKILL.md`, and
+ * whatever it comes with.
+ */
+files: Array<HarnessFile>, 
+/**
+ * One line on what it is for.
+ */
+note: string, };
+
 export type NewProject = { workspace: string, name: string, 
 /**
  * The machine that makes the directory; with the workspace sync on,
@@ -1639,7 +1929,7 @@ export type PastText = { id: number, at: number, text: string, };
 /**
  * One thing a token may do: the code a route needs.
  */
-export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";
+export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "harness:read" | "harness:write" | "harness:publish" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";
 
 export type Permissions = { asks: number, allowed: number, denied: number, median_answer_ms: number | null, questions: number, median_question_ms: number | null, plans: number, plans_approved: number, 
 /**
@@ -2565,8 +2855,8 @@ files: number, bytes: number, conflicts: Array<SyncConflict>, };
  */
 export type TableSize = { name: string, 
 /**
- * What it is part of: `texts`, `numbers`, `knowledge`, `sync` or
- * `other`.
+ * What it is part of: `texts`, `numbers`, `knowledge`, `sync`,
+ * `harness` or `other`.
  */
 part: string, bytes: number, };
 
@@ -2866,7 +3156,7 @@ refs: { [key in string]: string }, paused: boolean, };
 
 export type Unsubscribe = { endpoint: string, };
 
-export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, } | { "type": "settings" };
+export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, } | { "type": "settings" } | { "type": "harness", scope: HarnessScope, };
 
 /**
  * A full write of one note, as the importer and the tools produce it;

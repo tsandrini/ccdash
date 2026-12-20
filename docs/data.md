@@ -73,7 +73,16 @@ and their push subscriptions, `sync_files`,
 `sync_history`, `sync_conflicts`, `sync_growth` (state sync),
 `workspace_units`, `workspace_refs`, `workspace_conflicts`,
 `workspace_config`, `workspace_seen` (workspace sync; `workspace_events`
-keeps 90 days).
+keeps 90 days), `harness_entries`, `harness_versions`, `harness_files`,
+`harness_contents`, `harness_log` (Claude Code's instructions and
+skills: every version of each with its files, also of a removed one and
+of a draft that was rejected or withdrawn; a file's content once, under
+its SHA-256, however many versions name it; and a log that is only
+added to, of what happened to each entry, when and by which token).
+What waits there is bounded, so that a token which may only propose
+cannot fill the disk: 20 drafts on one entry, 100 entries that were
+never published, 64 MiB of waiting drafts in the whole hub. `/store`
+gives these tables as a part of their own, `harness`.
 
 The **catalog** (`catalog.db` next to the database, SQLite) is what Sessions
 › Past searches: a row per transcript the state sync holds (titles, first and

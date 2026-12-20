@@ -22,21 +22,34 @@ async fn hub(name: &str) -> (std::net::SocketAddr, Store, PathBuf) {
 /// The same, and the hub itself, for a test that reports to it as a
 /// machine would; this one keeps attachments.
 async fn hub_with(name: &str) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
-    let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
-    let workspaces = Workspaces::configured(&[]);
-    let hub = Hub::spawn(
+    hub_around(name, core_of).await
+}
+
+/// The core of a hub with nothing in it.
+fn core_of(workspaces: Workspaces, store: Store) -> Hub {
+    Hub::spawn(
         "hub".into(),
         "http://hub".into(),
-        workspaces.clone(),
-        store.clone(),
+        workspaces,
+        store,
         None,
         0,
         None,
         BTreeMap::new(),
         false,
-    );
+    )
+}
+
+/// The same around the core `core` makes.
+async fn hub_around(
+    name: &str,
+    core: impl FnOnce(Workspaces, Store) -> Hub,
+) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
+    let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    let workspaces = Workspaces::configured(&[]);
+    let hub = core(workspaces.clone(), store.clone());
     let sync = sync::hub::Mirror::open(store.clone(), &dir.join("sync"), hub.clone()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -951,6 +964,8 @@ an_update_needs_its_code! {
         Update::Terminals { host: "desk".into() } => ShellsRead;
     settings_reach_only_a_token_that_reads_settings:
         Update::Settings => SettingsRead;
+    the_harness_reaches_only_a_token_that_reads_it:
+        Update::Harness { scope: crate::harness::Scope::Everywhere } => HarnessRead;
     limits_reach_only_a_token_that_reads_analytics:
         Update::RateLimits { rate_limits: Default::default() } => AnalyticsRead;
 }
@@ -1209,6 +1224,644 @@ async fn a_stream_ends_when_its_token_s_grant_or_life_changes() {
     assert_eq!(events[0].0, "snapshot");
     let (status, _) = call(addr, &Method::GET, "/api/v1/tokens", Some(&regranted), None).await;
     assert_eq!(status, 403);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `method path` under `/api/v1/harness` as `bearer`, with `body`.
+async fn harness_call(
+    addr: std::net::SocketAddr,
+    method: Method,
+    path: &str,
+    bearer: &str,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let path = format!("/api/v1/harness{path}");
+    call(addr, &method, &path, Some(bearer), body).await
+}
+
+/// The 403 of a key that lacks `code`, as the check before a handler
+/// answers it.
+fn lacking(code: &str) -> Value {
+    json!({
+        "message": format!("this key may not do that: missing {code}"),
+        "required": [code],
+        "missing": [code],
+    })
+}
+
+#[tokio::test]
+async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
+    use Method as M;
+
+    let (addr, store, dir) = hub("harness").await;
+    let codes = |codes: &[&str]| json!({ "codes": codes });
+    let (_, blind) = key_of(addr, "Blind", codes(&["sessions:read"])).await;
+    let (_, reads) = key_of(addr, "Reads", codes(&["sessions:read", "harness:read"])).await;
+    let (writer, writes) = key_of(addr, "Writes", codes(&["harness:read", "harness:write"])).await;
+    let (_, proposes) = key_of(addr, "Proposes", codes(&["harness:write"])).await;
+    let (_, names) = key_of(addr, "Names", codes(&["harness:read", "devices:read"])).await;
+    let (publisher, publishes) = key_of(
+        addr,
+        "Publishes",
+        codes(&["harness:read", "harness:publish"]),
+    )
+    .await;
+    let commits = |text: &str| json!([{ "path": "commits.md", "content": text }]);
+    let new = json!({
+        "kind": "instruction",
+        "scope": { "at": "everywhere" },
+        "name": "commits",
+        "files": commits("Write them short.\n"),
+        "note": "first",
+    });
+
+    // harness:read: the list and an entry
+    for path in ["", "/1", "?removed=1"] {
+        let answer = harness_call(addr, M::GET, path, &blind, None).await;
+        assert_eq!(answer, (403, lacking("harness:read")), "{path}");
+    }
+    let answer = harness_call(addr, M::GET, "", &reads, None).await;
+    assert_eq!(answer, (200, json!({ "entries": [] })));
+
+    // harness:write: a new entry, a draft, a restore, a draft taken back; reading and deciding
+    // are not it
+    let draft = json!({ "base": 1, "files": commits("Shorter.\n") });
+    for bearer in [&reads, &publishes] {
+        for (path, body) in [
+            ("", Some(new.clone())),
+            ("/1/versions", Some(draft.clone())),
+            ("/1/versions/1/restore", None),
+            ("/1/versions/1/withdraw", None),
+        ] {
+            let answer = harness_call(addr, M::POST, path, bearer, body).await;
+            assert_eq!(answer, (403, lacking("harness:write")), "{path}");
+        }
+    }
+    let (status, made) = harness_call(addr, M::POST, "", &writes, Some(new.clone())).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["warnings"], json!([]));
+    assert_eq!(made["entry"]["published"], Value::Null);
+    // the entry carries the draft that waits, as the version is answered
+    assert_eq!(made["entry"]["drafts"], json!([made["version"]]));
+    let id = made["entry"]["id"].as_i64().unwrap();
+    let version = &made["version"];
+    assert_eq!(
+        (&version["version"], &version["state"]),
+        (&json!(1), &json!("draft"))
+    );
+    // made with the token of that id; its label is the devices' to tell, and this key reads none
+    let token =
+        |id: i64, label: Option<&str>| json!({ "kind": "panel", "detail": label, "token": id });
+    assert_eq!(version["origin"], token(writer, None));
+    assert_eq!(version["note"], "first");
+    let (status, again) = harness_call(addr, M::POST, "", &writes, Some(new)).await;
+    assert_eq!(status, 409, "{again}");
+
+    // harness:publish: publish, reject and remove; reading and proposing are not it
+    for bearer in [&reads, &writes] {
+        for (method, path, body) in [
+            (
+                M::POST,
+                format!("/{id}/versions/1/publish"),
+                Some(json!({})),
+            ),
+            (M::POST, format!("/{id}/versions/1/reject"), None),
+            (M::DELETE, format!("/{id}"), None),
+        ] {
+            let answer = harness_call(addr, method, &path, bearer, body).await;
+            assert_eq!(answer, (403, lacking("harness:publish")), "{path}");
+        }
+    }
+    let publish = |version: u32, body: Value| {
+        let (path, bearer) = (
+            format!("/{id}/versions/{version}/publish"),
+            publishes.clone(),
+        );
+        async move { harness_call(addr, M::POST, &path, &bearer, Some(body)).await }
+    };
+    let (status, published) = publish(1, json!({})).await;
+    assert_eq!(status, 200, "{published}");
+    assert_eq!(published["version"]["state"], "published");
+    assert_eq!(published["version"]["decided_by"], token(publisher, None));
+    assert_eq!(published["entry"]["published"]["version"], 1);
+    assert_eq!(published["entry"]["drafts"], json!([]));
+
+    // two drafts on version 1: the second to be published is stale, and told what is published
+    let path = format!("/{id}/versions");
+    for text in ["Shorter.\n", "Imperative.\n"] {
+        let body = json!({ "base": 1, "files": commits(text) });
+        let (status, drafted) = harness_call(addr, M::POST, &path, &writes, Some(body)).await;
+        assert_eq!(status, 200, "{drafted}");
+        assert_eq!(drafted["version"]["base"], 1);
+    }
+    assert_eq!(publish(2, json!({})).await.0, 200);
+    let (status, stale) = publish(3, json!({})).await;
+    assert_eq!(status, 409);
+    assert_eq!(stale["published"], 2);
+    assert!(
+        stale["error"]
+            .as_str()
+            .unwrap()
+            .contains("version 2 is published now"),
+        "{stale}"
+    );
+    assert_eq!(stale.get("removed_at"), None, "{stale}");
+    assert_eq!(publish(3, json!({ "over": 1 })).await.0, 409);
+    let (status, over) = publish(3, json!({ "over": 2 })).await;
+    assert_eq!(status, 200, "{over}");
+    // a version that is no draft: 409 too, with no version to publish over
+    let (status, twice) = publish(3, json!({})).await;
+    assert_eq!(status, 409);
+    assert_eq!(twice.get("published"), None, "{twice}");
+    assert_eq!(publish(3, json!({ "after": 2 })).await.0, 422);
+
+    // an entry in full: the published version's files, or those of the one asked for
+    let (status, view) = harness_call(addr, M::GET, &format!("/{id}"), &reads, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["shown"], 3);
+    assert_eq!(
+        view["files"],
+        json!([{
+            "path": "commits.md",
+            "content": "Imperative.\n",
+            "encoding": "text",
+            "executable": false,
+            "digest": crate::harness::digest(b"Imperative.\n"),
+        }])
+    );
+    // a file may come back as it was answered, digest and all
+    let body = json!({ "base": 3, "files": view["files"], "note": "sent back" });
+    let (status, same) = harness_call(
+        addr,
+        M::POST,
+        &format!("/{id}/versions"),
+        &writes,
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, 200, "{same}");
+    let path = format!("/{id}/versions/4/withdraw");
+    // a draft is its maker's to take back: not another writer's, whatever else that one may
+    let (status, another) = harness_call(addr, M::POST, &path, &proposes, None).await;
+    assert_eq!(status, 409, "{another}");
+    assert!(
+        another["error"]
+            .as_str()
+            .unwrap()
+            .contains("another's draft"),
+        "{another}"
+    );
+    let (status, another) = harness_call(addr, M::POST, &path, "boot", None).await;
+    assert_eq!(status, 409, "{another}");
+    let (status, withdrawn) = harness_call(addr, M::POST, &path, &writes, None).await;
+    assert_eq!(status, 200, "{withdrawn}");
+    assert_eq!(
+        (
+            &withdrawn["version"]["state"],
+            &withdrawn["version"]["decided_by"]
+        ),
+        (&json!("withdrawn"), &token(writer, None))
+    );
+    assert_eq!(withdrawn["entry"]["drafts"], json!([]));
+    assert_eq!(
+        harness_call(addr, M::POST, &path, &writes, None).await.0,
+        409
+    );
+    let (_, view) = harness_call(addr, M::GET, &format!("/{id}"), &reads, None).await;
+    let states: Vec<&str> = view["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["withdrawn", "published", "replaced", "replaced"]);
+    // what happened to it, the newest first: the third was published over another than it was
+    // made from
+    let log = view["log"].as_array().unwrap();
+    let happened: Vec<(&str, i64)> = log
+        .iter()
+        .map(|e| (e["what"].as_str().unwrap(), e["version"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(
+        happened,
+        [
+            ("withdrawn", 4),
+            ("draft", 4),
+            ("published", 3),
+            ("published", 2),
+            ("draft", 3),
+            ("draft", 2),
+            ("published", 1),
+            ("made", 1)
+        ]
+    );
+    assert_eq!(
+        log[2],
+        json!({
+            "at": log[2]["at"], "what": "published", "version": 3, "from": null,
+            "replaced": 2, "over": true, "back": false, "by": token(publisher, None),
+        })
+    );
+    assert_eq!(
+        (&log[3]["replaced"], &log[3]["over"]),
+        (&json!(1), &json!(false))
+    );
+
+    // who it was by name: for a key that reads the devices, and for none that does not
+    let labels = |answer: &Value| -> (bool, bool) {
+        let text = answer.to_string();
+        (text.contains("\"Writes\""), text.contains("\"Publishes\""))
+    };
+    assert_eq!(labels(&view), (false, false));
+    let (_, list) = harness_call(addr, M::GET, "", &reads, None).await;
+    assert_eq!(labels(&list), (false, false));
+    assert_eq!(
+        list["entries"][0]["published"]["decided_by"],
+        token(publisher, None)
+    );
+    let (status, named) = harness_call(addr, M::GET, &format!("/{id}"), &names, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(labels(&named), (true, true));
+    assert_eq!(named["log"][0]["by"], token(writer, Some("Writes")));
+    assert_eq!(
+        named["entry"]["published"]["decided_by"],
+        token(publisher, Some("Publishes"))
+    );
+    assert_eq!(
+        named["versions"][0]["origin"],
+        token(writer, Some("Writes"))
+    );
+    let (_, list) = harness_call(addr, M::GET, "", &names, None).await;
+    assert_eq!(labels(&list), (true, true));
+    // but for the labels, both are answered the same
+    let mut hidden = named.clone();
+    for pointer in [
+        "/entry/published",
+        "/versions/0",
+        "/versions/1",
+        "/versions/2",
+        "/versions/3",
+    ] {
+        for who in ["origin", "decided_by"] {
+            hidden.pointer_mut(pointer).unwrap()[who]["detail"] = Value::Null;
+        }
+    }
+    for event in hidden["log"].as_array_mut().unwrap() {
+        event["by"]["detail"] = Value::Null;
+    }
+    assert_eq!(hidden, view);
+    let first = format!("/{id}?version=1");
+    let (_, view) = harness_call(addr, M::GET, &first, &reads, None).await;
+    assert_eq!(view["files"][0]["content"], "Write them short.\n");
+
+    // an earlier version back as a draft, and turned down
+    let path = format!("/{id}/versions/1/restore");
+    let (status, restored) = harness_call(addr, M::POST, &path, &writes, None).await;
+    assert_eq!(status, 200, "{restored}");
+    let version = &restored["version"];
+    assert_eq!(
+        (&version["version"], &version["base"], &version["note"]),
+        (&json!(5), &json!(3), &json!("restored from version 1"))
+    );
+    // with a note of its caller's, when the body has one
+    let body = json!({ "note": "as it first was" });
+    let (status, noted) = harness_call(addr, M::POST, &path, &writes, Some(body)).await;
+    assert_eq!(status, 200, "{noted}");
+    assert_eq!(
+        (&noted["version"]["version"], &noted["version"]["note"]),
+        (&json!(6), &json!("as it first was"))
+    );
+    let body = json!({ "notes": "x" });
+    assert_eq!(
+        harness_call(addr, M::POST, &path, &writes, Some(body))
+            .await
+            .0,
+        422
+    );
+    let body = json!({ "note": "two\nlines" });
+    assert_eq!(
+        harness_call(addr, M::POST, &path, &writes, Some(body))
+            .await
+            .0,
+        422
+    );
+    let path = format!("/{id}/versions/5/reject");
+    let (status, rejected) = harness_call(addr, M::POST, &path, &publishes, None).await;
+    assert_eq!(status, 200, "{rejected}");
+    assert_eq!(rejected["version"]["state"], "rejected");
+    assert_eq!(
+        harness_call(addr, M::POST, &path, &publishes, None).await.0,
+        409
+    );
+
+    // what is not there, and what breaks a rule
+    for (method, path, body) in [
+        (M::GET, "/999".to_owned(), None),
+        (M::GET, format!("/{id}?version=9"), None),
+        (
+            M::POST,
+            format!("/{id}/versions/9/publish"),
+            Some(json!({})),
+        ),
+        (M::POST, "/999/versions/1/reject".to_owned(), None),
+        (M::DELETE, "/999".to_owned(), None),
+    ] {
+        let bearer = if method == M::GET { &reads } else { &publishes };
+        let (status, answer) = harness_call(addr, method, &path, bearer, body).await;
+        assert_eq!(status, 404, "{path}: {answer}");
+    }
+    let skill = |name: &str, files: Value| json!({ "kind": "skill", "scope": { "at": "everywhere" }, "name": name, "files": files });
+    let skill_file = |text: &str| json!({ "path": "SKILL.md", "content": text });
+    for (body, why) in [
+        (
+            skill("Release", json!([skill_file("# Release\n")])),
+            "is no name",
+        ),
+        (skill("release", json!([])), "at least one file"),
+        (
+            skill("release", json!([skill_file("---\nname: other\n---\n")])),
+            "`name:`",
+        ),
+        (
+            skill(
+                "release",
+                json!([
+                    skill_file("# Release\n"),
+                    { "path": "logo.png", "content": "not base64!", "encoding": "base64" },
+                ]),
+            ),
+            "is not base64",
+        ),
+    ] {
+        let (status, answer) = harness_call(addr, M::POST, "", &writes, Some(body)).await;
+        assert_eq!(status, 422, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains(why), "{answer}");
+    }
+    let mut unknown = skill("release", json!([skill_file("# Release\n")]));
+    unknown["origin"] = json!({ "kind": "builtin", "detail": "" });
+    assert_eq!(
+        harness_call(addr, M::POST, "", &writes, Some(unknown))
+            .await
+            .0,
+        422
+    );
+    // a workspace the hub does not have
+    let mut elsewhere = skill("release", json!([skill_file("# Release\n")]));
+    elsewhere["scope"] = json!({ "at": "workspace", "workspace": "acme" });
+    let answer = harness_call(addr, M::POST, "", &writes, Some(elsewhere)).await;
+    assert_eq!(
+        answer,
+        (400, json!({ "error": "unknown workspace \"acme\"" }))
+    );
+
+    // a skill is taken with what is worth a word; its files may be bytes, past a body's 2 MiB
+    let piece = {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        STANDARD.encode(vec![0xffu8; crate::harness::MAX_FILE_BYTES])
+    };
+    let binary = |n: usize| -> Value {
+        let mut files = vec![skill_file("# Release\n\n1. Tag.\n")];
+        files.extend((0..n).map(|i| {
+            json!({
+                "path": format!("assets/{i}.bin"),
+                "content": piece,
+                "encoding": "base64",
+                "executable": i == 0,
+            })
+        }));
+        Value::Array(files)
+    };
+    assert!(piece.len() * 3 > 2 * 1024 * 1024);
+    let (status, taken) = harness_call(
+        addr,
+        M::POST,
+        "",
+        &writes,
+        Some(skill("release", binary(3))),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", taken["error"]);
+    let warnings = taken["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].as_str().unwrap().contains("no `description:`"));
+    assert_eq!(taken["version"]["files"], 4);
+    let release = taken["entry"]["id"].as_i64().unwrap();
+    let (_, view) = harness_call(addr, M::GET, &format!("/{release}"), &reads, None).await;
+    let file = &view["files"][1];
+    assert_eq!(
+        (&file["path"], &file["encoding"], &file["executable"]),
+        (&json!("assets/0.bin"), &json!("base64"), &json!(true))
+    );
+    assert_eq!(file["content"].as_str().unwrap(), piece);
+    // more than a version may weigh
+    let (status, heavy) =
+        harness_call(addr, M::POST, "", &writes, Some(skill("heavy", binary(4)))).await;
+    assert_eq!(status, 422, "{}", heavy["error"]);
+
+    // removed, with the sixth version still waiting: its history is read, and the list has it
+    // for as long as a draft waits
+    let path = format!("/{id}");
+    let (status, removed) = harness_call(addr, M::DELETE, &path, &publishes, None).await;
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(removed["removed_by"], token(publisher, None));
+    assert_eq!(
+        harness_call(addr, M::DELETE, &path, &publishes, None)
+            .await
+            .0,
+        409
+    );
+    let names = |list: &Value| -> Vec<String> {
+        list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (_, list) = harness_call(addr, M::GET, "", &reads, None).await;
+    assert_eq!(names(&list), ["commits", "release"]);
+    assert_eq!(list["entries"][0]["removed_at"], removed["removed_at"]);
+    assert_eq!(harness_call(addr, M::GET, &path, &reads, None).await.0, 200);
+    // the draft was made before the removal: publishing it says when that was, and goes
+    // through only when told that the entry is to be back
+    let (status, gone) = publish(6, json!({})).await;
+    assert_eq!(status, 409);
+    assert_eq!(gone["removed_at"], removed["removed_at"]);
+    assert_eq!(gone.get("published"), None, "{gone}");
+    assert!(
+        gone["error"]
+            .as_str()
+            .unwrap()
+            .contains("`commits` was removed on"),
+        "{gone}"
+    );
+    assert_eq!(publish(6, json!({ "over": 3 })).await.0, 409);
+    let (status, back) = publish(6, json!({ "back": true })).await;
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(back["entry"]["removed_at"], Value::Null);
+    let (_, view) = harness_call(addr, M::GET, &path, &reads, None).await;
+    let log = &view["log"];
+    assert_eq!(
+        (&log[0]["what"], &log[0]["back"], &log[1]["what"]),
+        (&json!("published"), &json!(true), &json!("removed"))
+    );
+    // removed again, with nothing waiting: out of the list unless asked for
+    let (status, _) = harness_call(addr, M::DELETE, &path, &publishes, None).await;
+    assert_eq!(status, 200);
+    let (_, list) = harness_call(addr, M::GET, "", &reads, None).await;
+    assert_eq!(names(&list), ["release"]);
+    let (_, list) = harness_call(addr, M::GET, "?removed=1", &reads, None).await;
+    assert_eq!(names(&list), ["commits", "release"]);
+
+    // an entry keeps so many drafts waiting: one more is refused, with what to do
+    let many = json!({
+        "kind": "instruction",
+        "scope": { "at": "everywhere" },
+        "name": "many",
+        "files": [{ "path": "many.md", "content": "x\n" }],
+    });
+    let (status, made) = harness_call(addr, M::POST, "", &writes, Some(many.clone())).await;
+    assert_eq!(status, 200, "{made}");
+    let path = format!("/{}/versions", made["entry"]["id"]);
+    let draft = json!({ "files": many["files"] });
+    for n in 1..crate::harness::MAX_DRAFTS {
+        let answer = harness_call(addr, M::POST, &path, &writes, Some(draft.clone())).await;
+        assert_eq!(answer.0, 200, "{n}: {}", answer.1);
+    }
+    let (status, full) = harness_call(addr, M::POST, &path, &writes, Some(draft)).await;
+    assert_eq!(status, 409, "{full}");
+    assert_eq!(
+        full,
+        json!({ "error": "`many` has 20 drafts waiting, and an entry keeps no more: \
+            some have to be published, rejected or withdrawn first" })
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_write_to_the_harness_that_the_core_cannot_be_told_of_is_answered_as_landed() {
+    // NOTE: a core on a runtime that is gone: every command to it fails
+    let deaf = |workspaces, store| {
+        let gone = move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async { core_of(workspaces, store) })
+        };
+        std::thread::spawn(gone).join().unwrap()
+    };
+    let (addr, store, dir, hub) = hub_around("harness-deaf", deaf).await;
+    let change = crate::harness::Change {
+        scope: crate::harness::Scope::Everywhere,
+        machines: false,
+    };
+    assert!(hub.harness_changed(change).await.is_err());
+
+    let new = json!({
+        "kind": "instruction",
+        "scope": { "at": "everywhere" },
+        "name": "commits",
+        "files": [{ "path": "commits.md", "content": "Write them short.\n" }],
+    });
+    let (status, made) = harness_call(addr, Method::POST, "", "boot", Some(new)).await;
+    assert_eq!(status, 200, "{made}");
+    let id = made["entry"]["id"].as_i64().unwrap();
+    let path = format!("/{id}/versions/1/publish");
+    let (status, published) = harness_call(addr, Method::POST, &path, "boot", None).await;
+    assert_eq!(status, 200, "{published}");
+    let (status, removed) =
+        harness_call(addr, Method::DELETE, &format!("/{id}"), "boot", None).await;
+    assert_eq!(status, 200, "{removed}");
+    // each of them is in the store
+    let (status, list) = harness_call(addr, Method::GET, "?removed=1", "boot", None).await;
+    assert_eq!(status, 200);
+    let entry = &list["entries"][0];
+    assert_eq!(entry["published"]["version"], 1);
+    assert_eq!(entry["removed_at"], removed["removed_at"]);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_change_to_the_harness_is_told_to_the_streams_that_read_it_and_names_no_entry() {
+    let (addr, store, dir) = hub("harness-stream").await;
+    let (_, blind) = key_of(addr, "Blind", json!({ "codes": ["sessions:read"] })).await;
+    let (_, reads) = key_of(
+        addr,
+        "Reads",
+        json!({ "codes": ["sessions:read", "harness:read"] }),
+    )
+    .await;
+    let wait = Duration::from_millis(1500);
+    let streams = [blind.as_str(), reads.as_str(), "boot"].map(|bearer| {
+        let bearer = bearer.to_owned();
+        tokio::spawn(async move { stream_of(addr, &bearer, wait).await })
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let post = |path: String, body: Option<Value>| async move {
+        let (status, answer) = harness_call(addr, Method::POST, &path, "boot", body).await;
+        assert_eq!(status, 200, "{path}: {answer}");
+        answer
+    };
+    let files = json!([{ "path": "zqmarker.md", "content": "zqcontent\n" }]);
+    let made = post(
+        String::new(),
+        Some(json!({
+            "kind": "instruction",
+            "scope": { "at": "everywhere" },
+            "name": "zqmarker",
+            "files": files,
+            "note": "zqnote",
+        })),
+    )
+    .await;
+    // the hub's own token is named as what it is, and has no id
+    assert_eq!(
+        made["version"]["origin"],
+        json!({ "kind": "panel", "detail": "the hub's token", "token": null })
+    );
+    let id = made["entry"]["id"].as_i64().unwrap();
+    // NOTE: a publish with nothing to say needs no body
+    post(format!("/{id}/versions/1/publish"), None).await;
+    post(
+        format!("/{id}/versions"),
+        Some(json!({ "base": 1, "files": files })),
+    )
+    .await;
+    post(format!("/{id}/versions/2/reject"), None).await;
+    post(format!("/{id}/versions/1/restore"), None).await;
+    post(format!("/{id}/versions/3/withdraw"), None).await;
+    let (status, _) = harness_call(addr, Method::DELETE, &format!("/{id}"), "boot", None).await;
+    assert_eq!(status, 200);
+    // a refused write changes nothing, and tells nothing
+    let (status, _) = harness_call(addr, Method::DELETE, &format!("/{id}"), "boot", None).await;
+    assert_eq!(status, 409);
+
+    let mut told = Vec::new();
+    for stream in streams {
+        let (events, ended) = stream.await.unwrap();
+        assert!(!ended, "a stream ended by itself");
+        let updates: Vec<Value> = events
+            .into_iter()
+            .filter(|(name, update)| name == "update" && update["type"] == "harness")
+            .map(|(_, update)| update)
+            .collect();
+        told.push(updates);
+    }
+    assert!(told[0].is_empty(), "{:?}", told[0]);
+    for updates in &told[1..] {
+        // one for each write: where it applies, and nothing of the entry
+        assert_eq!(updates.len(), 7, "{updates:?}");
+        for update in updates {
+            assert_eq!(
+                update,
+                &json!({ "type": "harness", "scope": { "at": "everywhere" } })
+            );
+        }
+    }
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }

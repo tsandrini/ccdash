@@ -6,6 +6,7 @@ mod between_sessions;
 mod cmd;
 mod flush;
 mod handle;
+mod harness_changes;
 mod knowledge_calls;
 mod launches;
 mod machine_asks;

@@ -2,8 +2,9 @@
 //!
 //! A hub is seeded with two workspaces whose every name carries a marker
 //! (projects, sessions, titles, prompts, notes, reports, units, paths,
-//! settings, shells, attachments), and with a session, a shell, a draft
-//! and an attachment that stand in no workspace. A key limited to the
+//! settings, shells, attachments, instructions), and with a session, a
+//! shell, a draft, an attachment and a skill for everywhere that stand in
+//! no workspace. A key limited to the
 //! first workspace then reads every `GET` of the route table and the
 //! stream: no body may hold the second workspace's marker, one of its
 //! ids, or what stands in no workspace. A route that takes an id is asked
@@ -33,6 +34,7 @@ use super::{
 };
 use crate::{
     fsx::Scratch,
+    harness,
     hub::core::{Cmd, Input, Notes},
     knowledge::{self, Upsert},
     model::{HostFeatures, Skill, SkillScope, Update},
@@ -78,6 +80,8 @@ const MINE_SHELL: &str = "aaaaaaaaaaaa";
 const THEIRS_SHELL: &str = "bbbbbbbbbbbb";
 const NOWHERE_SHELL: &str = "cccccccccccc";
 const GHOST_SHELL: &str = "dddddddddddd";
+/// The id of no entry of the harness.
+const GHOST_ENTRY: &str = "987654";
 
 /// The `GET` routes that name nothing of any workspace, so the walk finds
 /// nothing of the second one in the owner's answer either. Each has its
@@ -216,7 +220,8 @@ struct World {
     limited_id: i64,
     /// What must be in none of the limited key's answers.
     forbidden: Vec<String>,
-    /// The notes' slugs, the launches' and the conflicts' ids, per marker.
+    /// The notes' slugs, the launches', the conflicts' and the harness
+    /// entries' ids, per marker.
     ids: BTreeMap<(&'static str, &'static str), String>,
     /// Every notification the hub would have sent, per device.
     sent: push::Recorder,
@@ -247,6 +252,10 @@ impl World {
                 Ask::with(path, mine, theirs, "0000000000000000")
             }
             "/attachments/{id}" => Ask::with(path, MINE_FILE, THEIRS_FILE, GHOST_FILE),
+            "/harness/{id}" => {
+                let (mine, theirs) = id("harness");
+                Ask::with(path, mine, theirs, GHOST_ENTRY)
+            }
             "/graph" => Ask::named("/graph?workspace={ws}").refused(400),
             // NOTE: a workspace's skills are listed for the workspace asked for
             "/skills" => Ask::named("/skills?host=desk&workspace={ws}"),
@@ -338,6 +347,25 @@ impl World {
             "seeding {method} {path}: {status} {answer}"
         );
         answer
+    }
+
+    /// Seeds an instruction of the harness in the workspace `ws`, every
+    /// text of it with the workspace's marker: its id.
+    async fn instruction(&self, ws: &str, name: &str) -> i64 {
+        let made = self
+            .owner_puts(
+                Method::POST,
+                "/harness",
+                json!({
+                    "kind": "instruction",
+                    "scope": { "at": "workspace", "workspace": ws },
+                    "name": name,
+                    "files": [{ "path": format!("{name}.md"), "content": format!("{ws} rule\n") }],
+                    "note": format!("{ws} note"),
+                }),
+            )
+            .await;
+        made["entry"]["id"].as_i64().unwrap()
     }
 
     /// Checks one question's three forms: the limited key reads the first
@@ -945,7 +973,58 @@ async fn world(name: &str) -> World {
         let id = launched["launch"]["id"].as_str().unwrap().to_owned();
         world.forbidden.extend((ws == THEIRS).then(|| id.clone()));
         world.ids.insert((ws, "launch"), id);
+        // the harness: an instruction with a published version and a draft, and a removed one
+        let rule = world.instruction(ws, &format!("{ws}-rule")).await;
+        world
+            .owner_puts(
+                Method::POST,
+                &format!("/harness/{rule}/versions/1/publish"),
+                json!({}),
+            )
+            .await;
+        world
+            .owner_puts(
+                Method::POST,
+                &format!("/harness/{rule}/versions"),
+                json!({
+                    "base": 1,
+                    "files": [{ "path": format!("{ws}-rule.md"), "content": format!("{ws} rule, changed\n") }],
+                    "note": format!("{ws} change"),
+                }),
+            )
+            .await;
+        world.ids.insert((ws, "harness"), rule.to_string());
+        let old = world.instruction(ws, &format!("{ws}-old")).await;
+        world
+            .owner_puts(Method::DELETE, &format!("/harness/{old}"), json!({}))
+            .await;
     }
+    // a skill for everywhere: the whole hub's, in no workspace
+    let skill = world
+        .owner_puts(
+            Method::POST,
+            "/harness",
+            json!({
+                "kind": "skill",
+                "scope": { "at": "everywhere" },
+                "name": format!("{NOWHERE}-skill"),
+                "files": [{
+                    "path": "SKILL.md",
+                    "content": format!("---\nname: {NOWHERE}-skill\ndescription: {NOWHERE} in short\n---\n"),
+                }],
+                "note": format!("{NOWHERE} note"),
+            }),
+        )
+        .await;
+    let skill = skill["entry"]["id"].as_i64().unwrap();
+    world
+        .owner_puts(
+            Method::POST,
+            &format!("/harness/{skill}/versions/1/publish"),
+            json!({}),
+        )
+        .await;
+    world.ids.insert((NOWHERE, "harness"), skill.to_string());
     world
         .owner_puts(
             Method::PUT,
@@ -1010,6 +1089,48 @@ async fn world(name: &str) -> World {
         assert_eq!(status, 200, "{shown}");
     }
     world
+}
+
+/// The writes to an entry of the harness, by its id: asked with the
+/// entry of `theirs` (a workspace's marker, or [`NOWHERE`] for the one
+/// that is for everywhere), and with an id the hub has no entry of. The
+/// seed's entries have a draft as their second version.
+fn harness_writes(world: &World, theirs: &'static str) -> Vec<(Method, Ask, Value)> {
+    let draft = json!({ "base": 1, "files": [{ "path": "x.md", "content": "x\n" }] });
+    [
+        ("/harness/{id}/versions", Method::POST, draft),
+        ("/harness/{id}/versions/1/restore", Method::POST, json!({})),
+        (
+            "/harness/{id}/versions/1/restore",
+            Method::POST,
+            json!({ "note": "x" }),
+        ),
+        ("/harness/{id}/versions/2/publish", Method::POST, json!({})),
+        (
+            "/harness/{id}/versions/2/publish",
+            Method::POST,
+            json!({ "over": 1 }),
+        ),
+        (
+            "/harness/{id}/versions/2/publish",
+            Method::POST,
+            json!({ "back": true }),
+        ),
+        ("/harness/{id}/versions/2/reject", Method::POST, json!({})),
+        ("/harness/{id}/versions/2/withdraw", Method::POST, json!({})),
+        ("/harness/{id}", Method::DELETE, json!({})),
+    ]
+    .into_iter()
+    .map(|(path, method, body)| {
+        let ask = Ask::with(
+            path,
+            world.id(MINE, "harness"),
+            world.id(theirs, "harness"),
+            GHOST_ENTRY,
+        );
+        (method, ask, body)
+    })
+    .collect()
 }
 
 /// A request's body that names a workspace: made for a marker.
@@ -1079,6 +1200,32 @@ async fn a_limited_key_reads_nothing_of_another_workspace() {
         ask.refused = None;
         world.check(template, &ask).await;
     }
+    // the harness: what is for everywhere is the whole hub's, and none of a limited key's
+    let nowhere = format!("/harness/{}", world.id(NOWHERE, "harness"));
+    let (status, entry) = world.get(&world.owner, &nowhere).await;
+    assert!(status == 200 && entry.contains(NOWHERE), "{status} {entry}");
+    let ghost = world
+        .get(&world.limited, &format!("/harness/{GHOST_ENTRY}"))
+        .await;
+    assert_eq!(ghost.0, 404, "{}", ghost.1);
+    for path in [
+        nowhere.clone(),
+        format!("{nowhere}?version=1"),
+        format!("/harness/{}?version=2", world.id(THEIRS, "harness")),
+    ] {
+        let answer = world.get(&world.limited, &path).await;
+        assert_eq!(answer, ghost, "GET {path} as the limited key");
+    }
+    // nor are the removed entries of another workspace listed, where the owner reads them
+    let (status, removed) = world.get(&world.limited, "/harness?removed=1").await;
+    assert_eq!(status, 200, "{removed}");
+    assert_eq!(world.leak(&removed), None, "GET /harness?removed=1");
+    assert!(removed.contains(&format!("{MINE}-old")), "{removed}");
+    let (_, all) = world.get(&world.owner, "/harness?removed=1").await;
+    assert!(
+        all.contains(&format!("{THEIRS}-old")) && all.contains(NOWHERE),
+        "{all}"
+    );
     // less than a session's whole id finds nothing: whether it is the only one that
     // begins so depends on the sessions out of sight
     for key in [&world.limited, &world.owner] {
@@ -1259,6 +1406,18 @@ async fn a_stream_names_no_session_it_never_showed() {
         },
     };
     assert_eq!(kind(limited.update(launch(THEIRS), &mut told)), None);
+    // the harness: its own workspace's, never what is for everywhere
+    let harness = |scope: harness::Scope| Update::Harness { scope };
+    for scope in [
+        harness::Scope::workspace(THEIRS),
+        harness::Scope::Everywhere,
+    ] {
+        assert_eq!(kind(limited.update(harness(scope), &mut told)), None);
+    }
+    assert_eq!(
+        kind(limited.update(harness(harness::Scope::workspace(MINE)), &mut told)).as_deref(),
+        Some("harness")
+    );
     assert_eq!(
         kind(limited.update(launch(MINE), &mut told)).as_deref(),
         Some("launch")
@@ -1376,6 +1535,15 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
             )
             .await;
     }
+    for ws in [MINE, THEIRS, NOWHERE] {
+        world
+            .owner_puts(
+                Method::POST,
+                &format!("/harness/{}/versions/1/restore", world.id(ws, "harness")),
+                json!({}),
+            )
+            .await;
+    }
     world
         .owner_puts(
             Method::PUT,
@@ -1418,13 +1586,27 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
         kinds.dedup();
         kinds
     };
-    for kind in ["draft", "launch", "notes", "session"] {
+    for kind in ["draft", "harness", "launch", "notes", "session"] {
         assert!(
             kinds(&text).iter().any(|k| k == kind),
             "the limited key's stream carries its own {kind} updates: {:?}",
             kinds(&text)
         );
     }
+    // of the three changes to the harness, the one in its workspace
+    let harness = |text: &str| -> Vec<Value> {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+            .filter(|update| update["type"] == "harness")
+            .map(|update| update["scope"].clone())
+            .collect()
+    };
+    assert_eq!(
+        harness(&text),
+        [json!({ "at": "workspace", "workspace": MINE })]
+    );
+    assert_eq!(harness(&all).len(), 3, "{:?}", harness(&all));
     assert!(text.contains(&format!("{MINE} title, renamed")));
 }
 
@@ -1547,6 +1729,7 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
         .into_iter()
         .map(|(path, method, body)| (method.clone(), Ask::named(path), body)),
     )
+    .chain(harness_writes(&world, THEIRS))
     .collect();
     for (method, ask, body) in &writes {
         let theirs = world
@@ -1632,6 +1815,20 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
             "/manage/projects",
             Box::new(|ws| json!({ "workspace": ws, "name": "new", "host": HOST })),
             422,
+        ),
+        // NOTE: a workspace out of sight is one the hub does not have: 400, as a filter's
+        (
+            post.clone(),
+            "/harness",
+            Box::new(|ws| {
+                json!({
+                    "kind": "instruction",
+                    "scope": { "at": "workspace", "workspace": ws },
+                    "name": "new",
+                    "files": [{ "path": "new.md", "content": "x\n" }],
+                })
+            }),
+            400,
         ),
     ];
     let blank = |text: &str| text.replace(THEIRS, "#").replace(GHOST, "#");
@@ -1723,6 +1920,42 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
             .await;
         assert_eq!(status, 404, "{method} {path}: {answer}");
     }
+    // an entry of the harness for everywhere is out of its sight as well: by its id
+    // it is none, and to make one is the whole hub's to do
+    for (method, ask, body) in harness_writes(&world, NOWHERE) {
+        let theirs = world
+            .send(&world.limited, method.clone(), &ask.theirs, body.clone())
+            .await;
+        let ghost = world
+            .send(&world.limited, method.clone(), &ask.ghost, body)
+            .await;
+        assert_eq!(theirs.0, 404, "{method} {}: {}", ask.theirs, theirs.1);
+        assert_eq!(
+            ask.blank(&theirs.1),
+            ask.blank(&ghost.1),
+            "{method} {}",
+            ask.theirs
+        );
+    }
+    let (status, refused) = world
+        .send(
+            &world.limited,
+            post.clone(),
+            "/harness",
+            json!({
+                "kind": "instruction",
+                "scope": { "at": "everywhere" },
+                "name": "new",
+                "files": [{ "path": "new.md", "content": "x\n" }],
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "{refused}");
+    assert!(
+        refused.contains("it sees only some workspaces"),
+        "{refused}"
+    );
+    assert_eq!(world.leak(&refused), None);
     // the hub's own configuration of the sync is not a limited key's to replace
     let (status, refused) = world
         .send(
@@ -1755,6 +1988,48 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
     assert!(note.contains(&format!("{THEIRS} memory")), "{note}");
     let (_, settings) = world.get(&world.owner, "/settings").await;
     assert!(settings.contains(THEIRS), "{settings}");
+    for ws in [THEIRS, NOWHERE] {
+        let path = format!("/harness/{}", world.id(ws, "harness"));
+        let (_, entry) = call(
+            world.addr,
+            &Method::GET,
+            &format!("/api/v1{path}"),
+            Some(&world.owner),
+            None,
+        )
+        .await;
+        let versions = entry["versions"].as_array().unwrap();
+        assert_eq!(versions.len(), if ws == THEIRS { 2 } else { 1 }, "{entry}");
+        assert_eq!(entry["entry"]["published"]["version"], 1, "{entry}");
+        assert_eq!(entry["entry"]["removed_at"], Value::Null, "{entry}");
+    }
+    let (_, list) = world.get(&world.owner, "/harness").await;
+    assert!(!list.contains("\"new\""), "{list}");
+    // in its own workspace the same writes are the limited key's to make
+    let mine = world.id(MINE, "harness");
+    for (path, body) in [
+        (format!("/harness/{mine}/versions/2/publish"), json!({})),
+        (format!("/harness/{mine}/versions/1/restore"), json!({})),
+        (format!("/harness/{mine}/versions/3/reject"), json!({})),
+        (
+            format!("/harness/{mine}/versions/1/restore"),
+            json!({ "note": "once more" }),
+        ),
+        (format!("/harness/{mine}/versions/4/withdraw"), json!({})),
+        (
+            "/harness".to_owned(),
+            json!({
+                "kind": "instruction",
+                "scope": { "at": "workspace", "workspace": MINE },
+                "name": "new",
+                "files": [{ "path": "new.md", "content": "x\n" }],
+            }),
+        ),
+    ] {
+        let (status, answer) = world.send(&world.limited, post.clone(), &path, body).await;
+        assert_eq!(status, 200, "POST {path}: {answer}");
+        assert_eq!(world.leak(&answer), None, "POST {path}");
+    }
 }
 
 #[tokio::test]

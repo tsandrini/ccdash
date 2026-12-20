@@ -722,8 +722,9 @@ route table (`routes`) and the token check (`auth`), and the handlers
 stand in files under `hub/http/`, one per area: `sessions.rs`,
 `launches.rs`, `past.rs`, `worktrees.rs`, `machines.rs`, `devices.rs`
 (tokens and keys), `shared_settings.rs`, `figures.rs` (history,
-analytics, limits), `notes.rs`, `web_push.rs`, `state_sync.rs`,
-`workspace_sync.rs`, and `seen.rs` for what a caller is told (`Seen`).
+analytics, limits), `notes.rs`, `harness.rs` (instructions and skills),
+`web_push.rs`, `state_sync.rs`, `workspace_sync.rs`, and `seen.rs` for
+what a caller is told (`Seen`).
 A line added to one of them moves that area's handlers and no others:
 
 | A line added                                | As one file: `just build`, the test binaries, clippy | Now             |
@@ -756,8 +757,8 @@ state (the snapshot, the settings). Under `hub/core/` stand `cmd.rs`
 `run.rs` (the task's loop), `flush.rs`, and the methods of `Core` by
 area, in `impl Core` blocks of the file's own: `machines.rs`,
 `launches.rs`, `replies.rs`, `workspace_sync.rs`, `knowledge_calls.rs`,
-`machine_asks.rs`, `between_sessions.rs`. The conventions are the
-handlers'.
+`machine_asks.rs`, `between_sessions.rs`, `harness_changes.rs`. The
+conventions are the handlers'.
 
 Async code costs more than its own lines. One of the units the compiler
 writes holds what belongs to no module, for the whole crate (what drops

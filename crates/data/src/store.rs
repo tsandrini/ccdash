@@ -283,8 +283,8 @@ pub struct Kept {
 #[ts(export_to = "types.ts")]
 pub struct TableSize {
     pub name: String,
-    /// What it is part of: `texts`, `numbers`, `knowledge`, `sync` or
-    /// `other`.
+    /// What it is part of: `texts`, `numbers`, `knowledge`, `sync`,
+    /// `harness` or `other`.
     pub part: String,
     pub bytes: u64,
 }
@@ -298,6 +298,7 @@ fn part_of(table: &str) -> &'static str {
         }
         t if t.starts_with("notes") || t == "links" => "knowledge",
         t if t.starts_with("sync_") || t.starts_with("workspace_") => "sync",
+        t if t.starts_with("harness_") => "harness",
         _ => "other",
     }
 }
@@ -461,6 +462,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::workspace::hub::SCHEMA)?;
     conn.execute_batch(crate::worktrees::log::SCHEMA)?;
     conn.execute_batch(crate::hub::removals::SCHEMA)?;
+    conn.execute_batch(crate::harness::SCHEMA)?;
     migrate(conn)?;
     rewrite(conn)
 }

@@ -76,6 +76,21 @@
 			"hint": "escalation"
 		},
 		{
+			"code": "harness:read",
+			"description": "See Claude Code's instructions and skills as the hub keeps them, with every version",
+			"hint": null
+		},
+		{
+			"code": "harness:write",
+			"description": "Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine",
+			"hint": null
+		},
+		{
+			"code": "harness:publish",
+			"description": "Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands",
+			"hint": "escalation"
+		},
+		{
 			"code": "attachments:read",
 			"description": "See and open the files attached to prompts",
 			"hint": null
@@ -159,6 +174,9 @@
 				"notes:read",
 				"notes:write",
 				"projects:manage",
+				"harness:read",
+				"harness:write",
+				"harness:publish",
 				"attachments:read",
 				"attachments:write",
 				"analytics:read",
@@ -183,6 +201,7 @@
 				"shells:read",
 				"worktrees:read",
 				"notes:read",
+				"harness:read",
 				"attachments:read",
 				"analytics:read",
 				"sync:read",
@@ -201,6 +220,7 @@
 				"shells:read",
 				"worktrees:read",
 				"notes:read",
+				"harness:read",
 				"attachments:read",
 				"analytics:read",
 				"sync:read",

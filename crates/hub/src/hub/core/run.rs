@@ -220,6 +220,7 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 core.apply_settings();
                 let _ = core.updates.send(Update::Settings);
             }
+            Cmd::HarnessChanged(change) => core.harness_changed(change),
             Cmd::NotesResync { workspace } => core.notes_resync(workspace),
             Cmd::Reflect => core.reflect(),
             Cmd::Launch { req, reply } => {

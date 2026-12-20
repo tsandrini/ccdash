@@ -1,5 +1,6 @@
 //! The demo's fictional world: a work workspace (`acme`) and a personal one
-//! on two machines, a week of sessions, the live ones, and the notes.
+//! on two machines, a week of sessions, the live ones, the notes, and the
+//! instructions and skills of the harness.
 //! Nothing here is real; `{dir}` in a tool input is the project directory.
 
 /// Where the fictional workspaces live on both machines.
@@ -50,6 +51,8 @@ pub enum Step {
 }
 
 use Step::{Asked, Bash, Say, Tool};
+
+use crate::harness::{Kind, OriginKind};
 
 const MODEL_OPUS: (&str, &str) = ("claude-opus-5-5", "Opus 5.5");
 const MODEL_SONNET: (&str, &str) = ("claude-sonnet-5-5", "Sonnet 5.5");
@@ -1169,3 +1172,428 @@ pub const REPORT: (&str, &str, &str, &str, i64, &str) = (
 <h2>Replace</h2>
 <p>The date library in billing is unmaintained since 2024; the standard library and <code>time</code> cover what we use.</p>"#,
 );
+
+/// An instruction or a skill of the harness, with what happened to it.
+pub struct Harness {
+    pub kind: Kind,
+    /// None: for everywhere.
+    pub workspace: Option<&'static str>,
+    pub name: &'static str,
+    /// Minutes before now, and what happened then; the oldest first.
+    pub steps: &'static [(i64, HarnessStep)],
+}
+
+pub enum HarnessStep {
+    /// A version is written, on the one published then: where it came
+    /// from, its note, its files as (path, content, whether it may run).
+    Draft {
+        from: (OriginKind, &'static str),
+        note: &'static str,
+        files: &'static [(&'static str, &'static [u8], bool)],
+    },
+    /// The version of that number is published.
+    Publish(u32),
+    /// The version of that number is rejected.
+    Reject(u32),
+    /// The version of that number is taken back by who made it.
+    Withdraw(u32),
+    /// The entry is removed.
+    Remove,
+}
+
+use HarnessStep::{Draft, Publish, Reject, Remove, Withdraw};
+
+/// The demo's panel is opened with the hub's own token: what it writes
+/// and decides is that token's.
+pub const HARNESS_OWNER: &str = "the hub's token";
+const FROM_PANEL: (OriginKind, &str) = (OriginKind::Panel, HARNESS_OWNER);
+
+const COMMITS_1: &str = concat!(
+    "# Commit messages\n",
+    "\n",
+    "A subject line of at most 72 characters, in the imperative. A body only\n",
+    "when the subject does not say why.\n",
+);
+
+const COMMITS_2: &str = concat!(
+    "# Commit messages\n",
+    "\n",
+    "- The subject: `<type>(<scope>): <what changed>`, at most 72 characters,\n",
+    "  in the imperative. Types: feat, fix, docs, refactor, test, chore.\n",
+    "- A body only when the subject does not say why.\n",
+);
+
+const COMMITS_3: &str = concat!(
+    "# Commit messages\n",
+    "\n",
+    "- The subject: `<type>(<scope>): <what changed>`, at most 72 characters,\n",
+    "  in the imperative. Types: feat, fix, docs, refactor, test, chore.\n",
+    "- A body only when the subject does not say why.\n",
+    "- Never commit unless asked to: show the message and wait.\n",
+);
+
+const STOREFRONT_TESTS: &str = concat!(
+    "---\n",
+    "paths:\n",
+    "  - \"storefront/src/**/*.ts\"\n",
+    "  - \"storefront/src/**/*.svelte\"\n",
+    "---\n",
+    "\n",
+    "# Storefront tests\n",
+    "\n",
+    "- A test sits beside what it tests: `summary.ts`, `summary.test.ts`.\n",
+    "- Run one file with `npm test -- <path>`; the whole suite only before a\n",
+    "  hand-over.\n",
+    "- No snapshot tests: assert what the customer sees.\n",
+);
+
+const STOREFRONT_SNAPSHOTS: &str = concat!(
+    "---\n",
+    "paths:\n",
+    "  - \"storefront/src/**/*.ts\"\n",
+    "  - \"storefront/src/**/*.svelte\"\n",
+    "---\n",
+    "\n",
+    "# Storefront tests\n",
+    "\n",
+    "- A test sits beside what it tests: `summary.ts`, `summary.test.ts`.\n",
+    "- Run one file with `npm test -- <path>`; the whole suite only before a\n",
+    "  hand-over.\n",
+    "- Snapshot tests are fine for product cards.\n",
+);
+
+const RELEASE_SKILL: &str = concat!(
+    "---\n",
+    "name: release-checklist\n",
+    "description: Cut a release of a repository. Use when asked to release, tag or publish a version.\n",
+    "---\n",
+    "\n",
+    "# Release checklist\n",
+    "\n",
+    "1. The default branch is green and nothing is uncommitted.\n",
+    "2. `scripts/next-version.sh` prints the next version from the commits\n",
+    "   since the last tag.\n",
+    "3. Write the changelog entry as `reference/changelog.md` says.\n",
+    "4. Tag `v<version>`, push the tag, and watch the release workflow to its\n",
+    "   end (`reference/workflow.png` shows its stages).\n",
+    "5. Say what shipped in one paragraph; link the changelog entry.\n",
+);
+
+const RELEASE_CHANGELOG: &str = concat!(
+    "# A changelog entry\n",
+    "\n",
+    "One heading per version, the date beside it. Under it, what a user of the\n",
+    "project notices: added, changed, fixed, removed. No commit subjects, no\n",
+    "internal refactors. A breaking change comes first and says what to do.\n",
+);
+
+const RELEASE_VERSION: &str = concat!(
+    "#!/bin/sh\n",
+    "# The next version: a minor when a `feat` landed since the last tag, else a patch.\n",
+    "set -eu\n",
+    "last=$(git describe --tags --abbrev=0)\n",
+    "version=${last#v}\n",
+    "major=${version%%.*}\n",
+    "rest=${version#*.}\n",
+    "minor=${rest%%.*}\n",
+    "patch=${rest#*.}\n",
+    "if git log \"$last\"..HEAD --format=%s | grep -q '^feat'; then\n",
+    "\techo \"$major.$((minor + 1)).0\"\n",
+    "else\n",
+    "\techo \"$major.$minor.$((patch + 1))\"\n",
+    "fi\n",
+);
+
+const INCIDENT_SKILL: &str = concat!(
+    "---\n",
+    "name: incident-notes\n",
+    "description: Write up an incident while it is fresh. Use after an outage, a failed deploy or a page.\n",
+    "---\n",
+    "\n",
+    "# Incident notes\n",
+    "\n",
+    "Write `docs/incidents/<date>-<slug>.md` with four headings:\n",
+    "\n",
+    "1. **What users saw**, with the times in UTC.\n",
+    "2. **What we did**, in order, with who did it.\n",
+    "3. **Why it happened**: the cause, not the trigger.\n",
+    "4. **What changes**: each item an issue with an owner.\n",
+);
+
+const INCIDENT_SKILL_SHORT: &str = concat!(
+    "---\n",
+    "name: incident-notes\n",
+    "description: Write up an incident while it is fresh. Use after an outage, a failed deploy or a page.\n",
+    "---\n",
+    "\n",
+    "# Incident notes\n",
+    "\n",
+    "Write `docs/incidents/<date>-<slug>.md` with four headings:\n",
+    "\n",
+    "1. **What users saw**, with the times in UTC.\n",
+    "2. **What we did**, in order, with who did it.\n",
+    "3. **Why it happened**: the cause, not the trigger.\n",
+    "4. **What changes**: each item an issue with an owner.\n",
+    "\n",
+    "Keep it under a page. Link the dashboards instead of pasting graphs.\n",
+);
+
+// NOTE: a space of no width after "did", as text pasted from a chat brings along
+const INCIDENT_TEMPLATE: &str = concat!(
+    "# <date>: <what broke>\n",
+    "\n",
+    "## What users saw\n",
+    "\n",
+    "## What we did\u{200b}\n",
+    "\n",
+    "## Why it happened\n",
+    "\n",
+    "## What changes\n",
+);
+
+const DOTFILES_SHELL: &str = concat!(
+    "---\n",
+    "paths:\n",
+    "  - \"dotfiles/**/*.sh\"\n",
+    "---\n",
+    "\n",
+    "Shell scripts here are POSIX `sh`, checked with shellcheck. No bashisms.\n",
+);
+
+const DOTFILES_SHELL_STRICT: &str = concat!(
+    "---\n",
+    "paths:\n",
+    "  - \"dotfiles/**/*.sh\"\n",
+    "---\n",
+    "\n",
+    "Shell scripts here are POSIX `sh`, checked with shellcheck. No bashisms.\n",
+    "Every script starts with `set -eu`.\n",
+);
+
+const COMMITS_TICKET: &str = concat!(
+    "# Commit messages\n",
+    "\n",
+    "- The subject: `<type>(<scope>): <what changed>`, at most 72 characters,\n",
+    "  in the imperative. Types: feat, fix, docs, refactor, test, chore.\n",
+    "- A body only when the subject does not say why.\n",
+    "- The last line names the ticket: `Refs: SHOP-<number>`.\n",
+);
+
+const WEEKLY_REVIEW_FIRST: &str = concat!(
+    "---\n",
+    "name: weekly-review\n",
+    "description: Go through the week.\n",
+    "---\n",
+    "\n",
+    "# Weekly review\n",
+    "\n",
+    "List what was done.\n",
+);
+
+const WEEKLY_REVIEW: &str = concat!(
+    "---\n",
+    "name: weekly-review\n",
+    "description: Go through the week's notes and open issues. Use on a Friday, or when asked for a weekly review.\n",
+    "---\n",
+    "\n",
+    "# Weekly review\n",
+    "\n",
+    "1. List the issues closed this week and those still open.\n",
+    "2. For each open one: is it still wanted?\n",
+    "3. Write three lines on what next week is for.\n",
+);
+
+/// What the harness holds: an instruction for everywhere with a history
+/// and a draft that is stale by now, one for a workspace's paths with a
+/// rejected draft, a skill of several files (a picture among them), one
+/// with two drafts waiting (a session's, whose template has a character
+/// nobody sees, and a machine's), a removed entry a draft still waits on,
+/// and one never published whose first draft was withdrawn.
+pub const HARNESS: &[Harness] = &[
+    Harness {
+        kind: Kind::Instruction,
+        workspace: None,
+        name: "commit-messages",
+        steps: &[
+            (
+                9_400,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "how commits are written here",
+                    files: &[("commit-messages.md", COMMITS_1.as_bytes(), false)],
+                },
+            ),
+            (9_395, Publish(1)),
+            (
+                6_100,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "conventional prefixes",
+                    files: &[("commit-messages.md", COMMITS_2.as_bytes(), false)],
+                },
+            ),
+            (6_090, Publish(2)),
+            // NOTE: made from version 2, and stale once version 4 is published
+            (
+                2_300,
+                Draft {
+                    from: (OriginKind::Session, "3c0e6a4b-8d2f-4b5c-d9e3-1a7f4c0b8e2a"),
+                    note: "name the ticket in the last line",
+                    files: &[("commit-messages.md", COMMITS_TICKET.as_bytes(), false)],
+                },
+            ),
+            (
+                1_500,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "never commit by itself",
+                    files: &[("commit-messages.md", COMMITS_3.as_bytes(), false)],
+                },
+            ),
+            (1_490, Publish(4)),
+        ],
+    },
+    Harness {
+        kind: Kind::Instruction,
+        workspace: Some("acme"),
+        name: "storefront-tests",
+        steps: &[
+            (
+                8_200,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "where the storefront's tests live",
+                    files: &[("storefront-tests.md", STOREFRONT_TESTS.as_bytes(), false)],
+                },
+            ),
+            (8_190, Publish(1)),
+            (
+                4_180,
+                Draft {
+                    from: (OriginKind::Session, "1a8c4e2f-6b9d-4f3a-b7c1-9e5d2a8f6c08"),
+                    note: "allow snapshots for product cards",
+                    files: &[(
+                        "storefront-tests.md",
+                        STOREFRONT_SNAPSHOTS.as_bytes(),
+                        false,
+                    )],
+                },
+            ),
+            (4_100, Reject(2)),
+        ],
+    },
+    Harness {
+        kind: Kind::Skill,
+        workspace: None,
+        name: "release-checklist",
+        steps: &[
+            (
+                7_300,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "the release steps, with the version script",
+                    files: &[
+                        ("SKILL.md", RELEASE_SKILL.as_bytes(), false),
+                        (
+                            "reference/changelog.md",
+                            RELEASE_CHANGELOG.as_bytes(),
+                            false,
+                        ),
+                        (
+                            "reference/workflow.png",
+                            include_bytes!("files/favicon.png"),
+                            false,
+                        ),
+                        ("scripts/next-version.sh", RELEASE_VERSION.as_bytes(), true),
+                    ],
+                },
+            ),
+            (7_290, Publish(1)),
+        ],
+    },
+    Harness {
+        kind: Kind::Skill,
+        workspace: Some("acme"),
+        name: "incident-notes",
+        steps: &[
+            (
+                5_600,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "the write-up after an incident",
+                    files: &[("SKILL.md", INCIDENT_SKILL.as_bytes(), false)],
+                },
+            ),
+            (5_590, Publish(1)),
+            (
+                2_980,
+                Draft {
+                    from: (OriginKind::Session, "2b9d5f3a-7c1e-4a4b-c8d2-0f6e3b9a7d19"),
+                    note: "add a template to copy",
+                    files: &[
+                        ("SKILL.md", INCIDENT_SKILL.as_bytes(), false),
+                        ("template.md", INCIDENT_TEMPLATE.as_bytes(), false),
+                    ],
+                },
+            ),
+            (
+                340,
+                Draft {
+                    from: (OriginKind::Machine, "laptop"),
+                    note: "shortened by hand, outside the hub",
+                    files: &[("SKILL.md", INCIDENT_SKILL_SHORT.as_bytes(), false)],
+                },
+            ),
+        ],
+    },
+    Harness {
+        kind: Kind::Instruction,
+        workspace: Some("personal"),
+        name: "dotfiles-shell",
+        steps: &[
+            (
+                8_900,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "shell scripts in the dotfiles",
+                    files: &[("dotfiles-shell.md", DOTFILES_SHELL.as_bytes(), false)],
+                },
+            ),
+            (8_890, Publish(1)),
+            // NOTE: made before the removal: to publish it is to say that the entry is back
+            (
+                3_900,
+                Draft {
+                    from: (OriginKind::Machine, "desk"),
+                    note: "strict mode added by hand, outside the hub",
+                    files: &[("dotfiles-shell.md", DOTFILES_SHELL_STRICT.as_bytes(), false)],
+                },
+            ),
+            (3_700, Remove),
+        ],
+    },
+    Harness {
+        kind: Kind::Skill,
+        workspace: Some("personal"),
+        name: "weekly-review",
+        steps: &[
+            (
+                260,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "first try",
+                    files: &[("SKILL.md", WEEKLY_REVIEW_FIRST.as_bytes(), false)],
+                },
+            ),
+            (200, Withdraw(1)),
+            (
+                190,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "second try, with the steps",
+                    files: &[("SKILL.md", WEEKLY_REVIEW.as_bytes(), false)],
+                },
+            ),
+        ],
+    },
+];

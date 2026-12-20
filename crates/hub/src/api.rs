@@ -98,6 +98,15 @@ mod tests {
         crate::settings::Definition::export_all(&cfg).unwrap();
         crate::settings::Settings::export_all(&cfg).unwrap();
         crate::hub::http::SettingBody::export_all(&cfg).unwrap();
+        crate::harness::View::export_all(&cfg).unwrap();
+        crate::harness::Written::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessList::export_all(&cfg).unwrap();
+        crate::hub::http::NewHarnessEntry::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessDraft::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessPublish::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessRestore::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessStale::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessRemoved::export_all(&cfg).unwrap();
     }
 
     /// The shared settings' definitions, as the panel is built with them.

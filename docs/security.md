@@ -107,41 +107,45 @@ and holds. Any token ends itself with `DELETE /api/v1/me`, which needs no
 permission: that is Settings › Devices › Sign out. The hub's configured
 token is not ended there (409): it is the one in `http.token_file`.
 
-| Permission          | Lets a token                                                                                    | Mark |
-| ------------------- | ----------------------------------------------------------------------------------------------- | ---- |
-| `sessions:read`     | See sessions with their conversations, the machines, past sessions and history                  |      |
-| `sessions:reply`    | Send prompts and messages to sessions, and write their drafts                                   | more |
-| `sessions:answer`   | Answer a session's permission prompts and questions                                             | more |
-| `sessions:stop`     | Stop and interrupt sessions                                                                     |      |
-| `sessions:manage`   | Rename sessions, set their project, mark them resolved, forget them, open them on their machine |      |
-| `sessions:launch`   | Start sessions on a machine                                                                     | more |
-| `shells:read`       | See the shells kept on the machines                                                             |      |
-| `shells:use`        | Open, attach, name and end shells on the machines                                               | more |
-| `worktrees:read`    | See the machines' worktrees and what they change                                                |      |
-| `worktrees:manage`  | Remove worktrees, try them in their base checkout and take that back                            | more |
-| `machines:power`    | Suspend, lock and wake machines                                                                 |      |
-| `machines:forget`   | Drop an offline machine from the list                                                           |      |
-| `notes:read`        | Read notes, the projects' boards, the graph and reports                                         |      |
-| `notes:write`       | Write, verify and remove notes; notes are put into sessions at their start                      | care |
-| `projects:manage`   | Make, rename and remove projects with their directories, and download them                      | more |
-| `attachments:read`  | See and open the files attached to prompts                                                      |      |
-| `attachments:write` | Attach files, pin and remove them, have recordings put into words                               |      |
-| `analytics:read`    | See usage, limits and what the store keeps                                                      |      |
-| `sync:read`         | See how the machines' copies of Claude Code's state stand                                       |      |
-| `sync:manage`       | Resync a machine's state and settle its conflicts                                               |      |
-| `workspace:read`    | See the workspace sync: units, machines, history and conflicts                                  |      |
-| `workspace:manage`  | Change the workspace sync's configuration and units, settle what it holds                       | more |
-| `devices:read`      | See the devices and keys, and which of them get notifications                                   |      |
-| `devices:manage`    | Pair devices and make keys, rename and revoke them                                              | more |
-| `settings:read`     | Read the shared settings                                                                        |      |
-| `settings:write`    | Change the shared settings, also which projects are private                                     | care |
-| `private:view`      | Show private projects on this device                                                            | care |
-| `push:manage`       | Get notifications on this device: of what it sees, with the buttons its other permissions allow |      |
+| Permission          | Lets a token                                                                                                                                            | Mark |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| `sessions:read`     | See sessions with their conversations, the machines, past sessions and history                                                                          |      |
+| `sessions:reply`    | Send prompts and messages to sessions, and write their drafts                                                                                           | more |
+| `sessions:answer`   | Answer a session's permission prompts and questions                                                                                                     | more |
+| `sessions:stop`     | Stop and interrupt sessions                                                                                                                             |      |
+| `sessions:manage`   | Rename sessions, set their project, mark them resolved, forget them, open them on their machine                                                         |      |
+| `sessions:launch`   | Start sessions on a machine                                                                                                                             | more |
+| `shells:read`       | See the shells kept on the machines                                                                                                                     |      |
+| `shells:use`        | Open, attach, name and end shells on the machines                                                                                                       | more |
+| `worktrees:read`    | See the machines' worktrees and what they change                                                                                                        |      |
+| `worktrees:manage`  | Remove worktrees, try them in their base checkout and take that back                                                                                    | more |
+| `machines:power`    | Suspend, lock and wake machines                                                                                                                         |      |
+| `machines:forget`   | Drop an offline machine from the list                                                                                                                   |      |
+| `notes:read`        | Read notes, the projects' boards, the graph and reports                                                                                                 |      |
+| `notes:write`       | Write, verify and remove notes; notes are put into sessions at their start                                                                              | care |
+| `projects:manage`   | Make, rename and remove projects with their directories, and download them                                                                              | more |
+| `harness:read`      | See Claude Code's instructions and skills as the hub keeps them, with every version                                                                     |      |
+| `harness:write`     | Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine                                                             |      |
+| `harness:publish`   | Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands | more |
+| `attachments:read`  | See and open the files attached to prompts                                                                                                              |      |
+| `attachments:write` | Attach files, pin and remove them, have recordings put into words                                                                                       |      |
+| `analytics:read`    | See usage, limits and what the store keeps                                                                                                              |      |
+| `sync:read`         | See how the machines' copies of Claude Code's state stand                                                                                               |      |
+| `sync:manage`       | Resync a machine's state and settle its conflicts                                                                                                       |      |
+| `workspace:read`    | See the workspace sync: units, machines, history and conflicts                                                                                          |      |
+| `workspace:manage`  | Change the workspace sync's configuration and units, settle what it holds                                                                               | more |
+| `devices:read`      | See the devices and keys, and which of them get notifications                                                                                           |      |
+| `devices:manage`    | Pair devices and make keys, rename and revoke them                                                                                                      | more |
+| `settings:read`     | Read the shared settings                                                                                                                                |      |
+| `settings:write`    | Change the shared settings, also which projects are private                                                                                             | care |
+| `private:view`      | Show private projects on this device                                                                                                                    | care |
+| `push:manage`       | Get notifications on this device: of what it sees, with the buttons its other permissions allow                                                         |      |
 
 - **more**: with it a token reaches further than the line says. A prompt
   or an answer makes a session run what it likes, a shell is your user,
-  and whoever makes tokens or changes what is synced widens what there
-  is to hold.
+  a published instruction or skill is read by every session as if you
+  had written it, and whoever makes tokens or changes what is synced
+  widens what there is to hold.
 - **care**: it reads or changes what not every holder should: what is
   put into every session, the settings, the private projects.
 - A refused request answers 403 with what is missing
@@ -157,6 +161,19 @@ token is not ended there (409): it is the one in `http.token_file`.
   caller without `devices:read` that tells part of what the other holds).
 - When what a token holds changes, its live stream ends as at a revoke,
   and the panel asks again what it may do.
+- Who wrote, published, rejected, withdrew or removed something of the
+  harness is answered as the token's id (null for the hub's own token).
+  The token's label is among the devices' data: it is answered to a
+  caller with `devices:read`, and is null to any other. A session's id
+  and a machine's name are answered to whoever sees the entry.
+- What waits on a decision is bounded: an entry keeps 20 drafts waiting,
+  the hub 100 entries that were never published and 64 MiB of waiting
+  drafts in all; one more is refused (409) until some are published,
+  rejected, withdrawn or removed. A draft is taken back only by the
+  token that made it. The bounds are the hub's, not a token's: one token
+  with `harness:write` can fill them for every other, and what it drafts
+  and takes back stays in the history, which nothing bounds. Give
+  `harness:write` as a permission to write is given, not as one to read.
 - The panel asks `GET /me` before its pages load, at every reconnect of
   the stream and after a 403. A control that writes stays where it is,
   switched off, with the missing permission as its tooltip; an area whose
@@ -180,15 +197,15 @@ token is not ended there (409): it is the one in `http.token_file`.
 **What an answer holds of another permission** is left out for a token
 without it, so a key with one `:read` reads that and no more:
 
-| Answer                              | Belongs to another permission                                                                                                   | Without it                                |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `/snapshot`, `/stream`              | the limits (`analytics:read`); the prompts being written (`sessions:reply`, the permission of every draft route)                | not sent                                  |
-| `/stream`                           | that notes (`notes:read`), worktrees (`worktrees:read`), shells (`shells:read`) or a shared setting (`settings:read`) changed   | not told                                  |
-| `/worktrees`                        | the sessions in a worktree and the one that made it (`sessions:read`)                                                           | left out                                  |
-| `/terminals`                        | the session a shell was opened for (`sessions:read`)                                                                            | left out                                  |
-| `/projects`                         | who works on an issue; the title, machine and state of the session that wrote a progress entry (`sessions:read`)                | left out; the entry keeps its author's id |
-| `/analytics`                        | the sessions it names: fullest contexts, slowest turns, late answers (`sessions:read`); the oldest worktrees (`worktrees:read`) | left out; the figures stay                |
-| `/attachments`, `/attachments/{id}` | the session a file was attached in (`sessions:read`)                                                                            | left out                                  |
+| Answer                              | Belongs to another permission                                                                                                                                           | Without it                                |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `/snapshot`, `/stream`              | the limits (`analytics:read`); the prompts being written (`sessions:reply`, the permission of every draft route)                                                        | not sent                                  |
+| `/stream`                           | that notes (`notes:read`), worktrees (`worktrees:read`), shells (`shells:read`), a shared setting (`settings:read`) or an instruction or skill (`harness:read`) changed | not told                                  |
+| `/worktrees`                        | the sessions in a worktree and the one that made it (`sessions:read`)                                                                                                   | left out                                  |
+| `/terminals`                        | the session a shell was opened for (`sessions:read`)                                                                                                                    | left out                                  |
+| `/projects`                         | who works on an issue; the title, machine and state of the session that wrote a progress entry (`sessions:read`)                                                        | left out; the entry keeps its author's id |
+| `/analytics`                        | the sessions it names: fullest contexts, slowest turns, late answers (`sessions:read`); the oldest worktrees (`worktrees:read`)                                         | left out; the figures stay                |
+| `/attachments`, `/attachments/{id}` | the session a file was attached in (`sessions:read`)                                                                                                                    | left out                                  |
 
 What stays, and why:
 
@@ -350,32 +367,33 @@ What an answer carries of a workspace, a project, a unit, a path or a
 session, and what a token held to some workspaces gets of it. "404" is
 the answer for what is not there.
 
-| Answer                                                                 | Carries                                                                     | To a token held to some workspaces                                                                                                                           |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/snapshot`, `/stream`                                                 | sessions, the workspaces' names, the prompts being written                  | the sessions of its workspaces, their names, the drafts of sessions it sees                                                                                  |
-| `/stream`, each update                                                 | a session, its removal, a launch, a draft, that a workspace's notes changed | sent when in sight; a removal only for a session this stream showed, so the id of one out of sight is never sent                                             |
-| `/sessions/{id}` and all under it                                      | one session, its conversation, every write to it                            | 404 out of sight                                                                                                                                             |
-| `/drafts/{key}` and under it                                           | a prompt being written                                                      | 404 for a session out of sight, and for a key that is no session's (the start sheet's)                                                                       |
-| `/launches`, `/launches/{id}`, `/launch-targets`                       | workspaces, projects, directories                                           | its workspaces' only; a launch into another is refused as into one the hub does not have (422)                                                               |
-| `/skills`                                                              | a workspace's skills on a machine                                           | none of another workspace; the machine's own user and plugin skills stay                                                                                     |
-| `/past`, `/past/{id}`, `/past/{id}/conversation`, `/prompts`           | past sessions and their words                                               | those of its workspaces; the count of what is indexed is theirs                                                                                              |
-| `/history`, `/analytics`                                               | figures per project, session, machine, day                                  | computed over its workspaces' directories only, less those of another workspace nested in one: no total holds the rest                                       |
-| `/worktrees`, `/worktrees/changes`, `/remove`, `/try`, `/back`         | worktrees by path, unit and session                                         | those under its workspaces; 404 for any other, and for one the machine has not reported                                                                      |
-| `/projects`, `/graph`, `/notes`, `/notes/{workspace}/{slug}` and `/op` | notes, boards, links                                                        | its workspaces' notes; 404 for another's                                                                                                                     |
-| `/notes/export`                                                        | the notes asked for, as one file                                            | 404 as a whole when one of them is out of sight                                                                                                              |
-| `/reports/{workspace}/{slug}/view`, `/file`                            | a report                                                                    | 404 out of sight; no view link is made                                                                                                                       |
-| `/attachments` and under it                                            | files, the session each was attached in, their size in all                  | files attached in sessions it sees, the size theirs; an upload into a session out of sight is 404 before a byte is read; one for no session is answered once |
-| `/terminals` and under it                                              | shells: directory, title, session                                           | shells in a directory of its workspaces; 404 for any other, and for opening one elsewhere                                                                    |
-| `/manage/projects` and under it                                        | a project, its directories, its download                                    | 404 for another workspace's; a new project there is refused as in a workspace the hub does not have (422)                                                    |
-| `/private`                                                             | the private projects' names                                                 | those of its workspaces                                                                                                                                      |
-| `/settings`, `/settings/{key}`                                         | values per workspace and project, the places that set their own             | 404 for a scope out of sight; places of its workspaces; a value that lists workspaces (`notify.workspaces`) without the others, and not written (403)        |
-| `/sync`, `/sync/stats`, `/sync/conflicts/{id}`                         | conflicts by path, sizes per project and session, a machine's error         | conflicts and sizes of what belongs to its workspaces, 404 for another conflict; that a machine reported an error, not its words                             |
-| `/workspace`, `/workspace/coverage`, `/workspace/config/preview`       | units, held files, conflicts, new directories, sizes, the configuration     | the units its workspaces hold, sizes and counts over those; the configuration without what names anything else; that a machine reported an error             |
-| `/workspace/stats`                                                     | transfers, pushes, conflicts and sizes per unit                             | those of its units: the counts and the size in all are theirs                                                                                                |
-| `/workspace/history/…`, `/units/…`, `/held/…`, `/conflicts/{id}`       | one unit, one conflict                                                      | 404 out of sight                                                                                                                                             |
-| `PUT /workspace/config`                                                | the configuration of every workspace's sync                                 | refused (403): it read it in part and would write it back so                                                                                                 |
-| Web Push, `/act/{key}/{action}`                                        | a session's name and project, its prompt; a unit of the workspace sync      | sent for sessions and units of its workspaces only, none for what stands in no workspace; a button for a session out of sight is 410, as for a made-up key   |
-| `/tokens`                                                              | each token's workspaces                                                     | as said above                                                                                                                                                |
+| Answer                                                                 | Carries                                                                                                          | To a token held to some workspaces                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/snapshot`, `/stream`                                                 | sessions, the workspaces' names, the prompts being written                                                       | the sessions of its workspaces, their names, the drafts of sessions it sees                                                                                                                                                                 |
+| `/stream`, each update                                                 | a session, its removal, a launch, a draft, that a workspace's notes or its instructions and skills changed       | sent when in sight; a removal only for a session this stream showed, so the id of one out of sight is never sent                                                                                                                            |
+| `/sessions/{id}` and all under it                                      | one session, its conversation, every write to it                                                                 | 404 out of sight                                                                                                                                                                                                                            |
+| `/drafts/{key}` and under it                                           | a prompt being written                                                                                           | 404 for a session out of sight, and for a key that is no session's (the start sheet's)                                                                                                                                                      |
+| `/launches`, `/launches/{id}`, `/launch-targets`                       | workspaces, projects, directories                                                                                | its workspaces' only; a launch into another is refused as into one the hub does not have (422)                                                                                                                                              |
+| `/skills`                                                              | a workspace's skills on a machine                                                                                | none of another workspace; the machine's own user and plugin skills stay                                                                                                                                                                    |
+| `/past`, `/past/{id}`, `/past/{id}/conversation`, `/prompts`           | past sessions and their words                                                                                    | those of its workspaces; the count of what is indexed is theirs                                                                                                                                                                             |
+| `/history`, `/analytics`                                               | figures per project, session, machine, day                                                                       | computed over its workspaces' directories only, less those of another workspace nested in one: no total holds the rest                                                                                                                      |
+| `/worktrees`, `/worktrees/changes`, `/remove`, `/try`, `/back`         | worktrees by path, unit and session                                                                              | those under its workspaces; 404 for any other, and for one the machine has not reported                                                                                                                                                     |
+| `/projects`, `/graph`, `/notes`, `/notes/{workspace}/{slug}` and `/op` | notes, boards, links                                                                                             | its workspaces' notes; 404 for another's                                                                                                                                                                                                    |
+| `/notes/export`                                                        | the notes asked for, as one file                                                                                 | 404 as a whole when one of them is out of sight                                                                                                                                                                                             |
+| `/reports/{workspace}/{slug}/view`, `/file`                            | a report                                                                                                         | 404 out of sight; no view link is made                                                                                                                                                                                                      |
+| `/attachments` and under it                                            | files, the session each was attached in, their size in all                                                       | files attached in sessions it sees, the size theirs; an upload into a session out of sight is 404 before a byte is read; one for no session is answered once                                                                                |
+| `/terminals` and under it                                              | shells: directory, title, session                                                                                | shells in a directory of its workspaces; 404 for any other, and for opening one elsewhere                                                                                                                                                   |
+| `/manage/projects` and under it                                        | a project, its directories, its download                                                                         | 404 for another workspace's; a new project there is refused as in a workspace the hub does not have (422)                                                                                                                                   |
+| `/private`                                                             | the private projects' names                                                                                      | those of its workspaces                                                                                                                                                                                                                     |
+| `/settings`, `/settings/{key}`                                         | values per workspace and project, the places that set their own                                                  | 404 for a scope out of sight; places of its workspaces; a value that lists workspaces (`notify.workspaces`) without the others, and not written (403)                                                                                       |
+| `/harness`, `/harness/{id}` and under it                               | instructions and skills with their versions, files and log; who wrote or decided one as a token's id (section 3) | those of its workspaces; 404 for another's, and for one that is for everywhere: that is the whole hub's, not listed, not read, and not made (403). A new one for a workspace it does not see: 400, as for a workspace the hub does not have |
+| `/sync`, `/sync/stats`, `/sync/conflicts/{id}`                         | conflicts by path, sizes per project and session, a machine's error                                              | conflicts and sizes of what belongs to its workspaces, 404 for another conflict; that a machine reported an error, not its words                                                                                                            |
+| `/workspace`, `/workspace/coverage`, `/workspace/config/preview`       | units, held files, conflicts, new directories, sizes, the configuration                                          | the units its workspaces hold, sizes and counts over those; the configuration without what names anything else; that a machine reported an error                                                                                            |
+| `/workspace/stats`                                                     | transfers, pushes, conflicts and sizes per unit                                                                  | those of its units: the counts and the size in all are theirs                                                                                                                                                                               |
+| `/workspace/history/…`, `/units/…`, `/held/…`, `/conflicts/{id}`       | one unit, one conflict                                                                                           | 404 out of sight                                                                                                                                                                                                                            |
+| `PUT /workspace/config`                                                | the configuration of every workspace's sync                                                                      | refused (403): it read it in part and would write it back so                                                                                                                                                                                |
+| Web Push, `/act/{key}/{action}`                                        | a session's name and project, its prompt; a unit of the workspace sync                                           | sent for sessions and units of its workspaces only, none for what stands in no workspace; a button for a session out of sight is 410, as for a made-up key                                                                                  |
+| `/tokens`                                                              | each token's workspaces                                                                                          | as said above                                                                                                                                                                                                                               |
 
 ### 4.2 What a limit leaves as it is
 
@@ -408,6 +426,12 @@ permission:
 - **A view link already handed out** (a report's frame, an attached
   file) is good until it expires, also after its token was held to
   fewer workspaces.
+- **How many entries the harness has, roughly.** The ids of its entries
+  are counted up for the whole hub, as the sync's conflicts are: from
+  the gaps between the ids it sees, a token held to some workspaces
+  tells how many entries others made. The bounds on what waits are the
+  whole hub's too: a 409 for one of them says that the hub holds that
+  much, not whose it is.
 
 ### 4.3 What a limit is not
 
@@ -438,6 +462,8 @@ still do for a token held to some workspaces:
 | `devices:manage`   | makes tokens that see what it sees or less; renames, changes, renews and revokes those whose permissions and workspaces are among its own                             |
 | `settings:write`   | changes a shared setting for everywhere, which is every workspace's, except one that lists workspaces; for a workspace or a project only in sight                     |
 | `projects:manage`  | makes, renames, removes and downloads projects of its workspaces, with their directories on the machines                                                              |
+| `harness:write`    | proposes instructions and skills for its workspaces, none for everywhere; takes back a draft it made                                                                  |
+| `harness:publish`  | publishes, rejects and removes those of its workspaces, none that is for everywhere; what it publishes is loaded by the sessions of that workspace on every machine   |
 | `private:view`     | shows the private projects of its workspaces on its device                                                                                                            |
 
 **Before going back to a hub from before there was a limit**, revoke

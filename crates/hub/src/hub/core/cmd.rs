@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::{Dirs, LaunchReq, Located, ProjectPlaces, WorkspaceState};
 use crate::{
     ask::Answer,
+    harness,
     hub::chats,
     knowledge,
     machine::{MachineReport, PowerAction},
@@ -170,6 +171,9 @@ pub enum Cmd {
     },
     /// A shared setting was written: announced to the panel.
     SettingsChanged,
+    /// An instruction or a skill was written or decided: announced to the
+    /// panel.
+    HarnessChanged(harness::Change),
     /// The memory of a private chat, while it runs.
     Chat {
         session: String,

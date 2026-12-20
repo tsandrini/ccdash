@@ -17,6 +17,7 @@
 
 mod devices;
 mod figures;
+mod harness;
 mod launches;
 mod machines;
 mod notes;
@@ -34,7 +35,8 @@ use std::{fs::OpenOptions, io::Write, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    handler::Handler,
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -72,6 +74,7 @@ use crate::{
 
 pub(crate) use self::devices::*;
 use self::figures::*;
+pub(crate) use self::harness::*;
 pub(crate) use self::launches::*;
 use self::machines::*;
 pub(crate) use self::notes::*;
@@ -468,6 +471,41 @@ pub(crate) fn routes() -> Routes {
         .get("/settings", P::SettingsRead, settings_all)
         .put("/settings/{key}", P::SettingsWrite, setting_put)
         .delete("/settings/{key}", P::SettingsWrite, setting_reset)
+        .get("/harness", P::HarnessRead, harness_list)
+        .get("/harness/{id}", P::HarnessRead, harness_view)
+        // NOTE: a version's files, maybe in base64: more than a body's 2 MiB
+        .post(
+            "/harness",
+            P::HarnessWrite,
+            harness_new.layer(DefaultBodyLimit::max(harness::MAX_BODY)),
+        )
+        .post(
+            "/harness/{id}/versions",
+            P::HarnessWrite,
+            harness_draft.layer(DefaultBodyLimit::max(harness::MAX_BODY)),
+        )
+        .post(
+            "/harness/{id}/versions/{version}/restore",
+            P::HarnessWrite,
+            harness_restore,
+        )
+        .post(
+            "/harness/{id}/versions/{version}/withdraw",
+            P::HarnessWrite,
+            harness_withdraw,
+        )
+        // NOTE: what is published is loaded by every session: a code of its own
+        .post(
+            "/harness/{id}/versions/{version}/publish",
+            P::HarnessPublish,
+            harness_publish,
+        )
+        .post(
+            "/harness/{id}/versions/{version}/reject",
+            P::HarnessPublish,
+            harness_reject,
+        )
+        .delete("/harness/{id}", P::HarnessPublish, harness_remove)
         .get("/sync", P::SyncRead, sync_view)
         .get("/sync/stats", P::SyncRead, sync_stats)
         .post("/sync/{host}/resync", P::SyncManage, sync_resync)

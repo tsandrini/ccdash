@@ -13,8 +13,8 @@ pub use ccdash_core::{
     wrap_up,
 };
 pub use ccdash_data::{
-    analytics, claims, command, conversation, drafts, history, knowledge, messages, notify,
-    permissions, push, settings, store, tokens, waits,
+    analytics, claims, command, conversation, drafts, harness, history, knowledge, messages,
+    notify, permissions, push, settings, store, tokens, waits,
 };
 
 pub mod api;

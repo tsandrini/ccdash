@@ -1973,6 +1973,7 @@ impl Actor {
                 | Update::Worktrees { .. }
                 | Update::Terminals { .. }
                 | Update::Settings
+                | Update::Harness { .. }
                 | Update::Launch { .. } => {}
             },
             ToCollector::Say { pid, text } => {

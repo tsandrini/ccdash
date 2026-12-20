@@ -11,6 +11,7 @@ pub mod claims;
 pub mod config;
 pub mod fsx;
 pub mod git;
+pub mod harness;
 pub mod knowledge;
 pub mod machine;
 pub mod markdown;

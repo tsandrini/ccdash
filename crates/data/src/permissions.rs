@@ -109,6 +109,12 @@ permissions! {
         "Write, verify and remove notes; notes are put into sessions at their start";
     ProjectsManage = "projects:manage", ESCALATION,
         "Make, rename and remove projects with their directories, and download them";
+    HarnessRead = "harness:read", None,
+        "See Claude Code's instructions and skills as the hub keeps them, with every version";
+    HarnessWrite = "harness:write", None,
+        "Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine";
+    HarnessPublish = "harness:publish", ESCALATION,
+        "Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands";
     AttachmentsRead = "attachments:read", None,
         "See and open the files attached to prompts";
     AttachmentsWrite = "attachments:write", None,

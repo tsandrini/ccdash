@@ -758,6 +758,12 @@ pub enum Update {
     },
     /// A shared setting changed; the panel reads them again.
     Settings,
+    /// An instruction or a skill of `scope` changed: a draft, a publish,
+    /// a rejection, a removal. The panel reads the list again; nothing of
+    /// the entry is in here.
+    Harness {
+        scope: crate::harness::Scope,
+    },
 }
 
 /// Where a session can start: a connected host and, per workspace whose
