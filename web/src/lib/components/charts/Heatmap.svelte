@@ -4,7 +4,16 @@
 	import { plural } from '#lib/format.js';
 	import Tip from './Tip.svelte';
 
-	let { matrix, unit = 'prompt' }: { matrix: number[][]; unit?: string } = $props();
+	let {
+		matrix,
+		unit = 'prompt',
+		fmt = (n: number) => plural(n, unit)
+	}: {
+		matrix: number[][];
+		unit?: string;
+		/** A cell's value as its tooltip and the legend say it. */
+		fmt?: (n: number) => string;
+	} = $props();
 
 	const NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 	const PAD = { top: 16, left: 34 };
@@ -59,10 +68,7 @@
 					<Tooltip.Root {context}>
 						{#snippet children({ data: c })}
 							<Tip
-								lines={[
-									plural(c.n, unit),
-									`${NAMES[c.day]} ${pad2(c.hour)}:00–${pad2(c.hour + 1)}:00`
-								]}
+								lines={[fmt(c.n), `${NAMES[c.day]} ${pad2(c.hour)}:00–${pad2(c.hour + 1)}:00`]}
 							/>
 						{/snippet}
 					</Tooltip.Root>
@@ -75,6 +81,6 @@
 		{#each Array.from({ length: LEVELS }, (_, i) => i + 1) as l (l)}
 			<i class="h-2.5 w-3.5 rounded-sm" style:background="var(--seq-{l})" aria-hidden="true"></i>
 		{/each}
-		<span>More (max {max})</span>
+		<span>More (max {fmt(max)})</span>
 	</div>
 </div>

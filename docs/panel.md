@@ -366,7 +366,7 @@ keeps.
 | Overview    | daily activity, when you prompt (weekday × hour), work per prompt, cost, lines changed, CPU and memory per project |
 | Waits       | how long sessions waited on you and how fast you replied, apart from parked time                                   |
 | Parallel    | how many sessions worked or waited at once; time everything waited with nothing working                            |
-| Limits      | 5-hour, 7-day and per-model weekly limits, their pace, each workspace's share                                      |
+| Limits      | how often each limit ran out, what a week leaves, a typical day and how spiky, this week against the usual         |
 | Projects    | time, prompts, cost, lines, tool calls, compactions and CPU per directory                                          |
 | Worktrees   | how many were made, landed or dropped, how long one lives, per repository, which are open the longest              |
 | Turns       | what fills a turn, the slowest tools and commands, the commands that fail most                                     |
@@ -379,6 +379,19 @@ reply within an hour counts as waiting on you; a later reply, closing the
 session or leaving it open counts as parked; Claude carrying on by itself
 (a task notification, a wakeup) counts as neither. Permission prompts
 always count.
+
+**Limits** finds each limit's windows in the readings of the range: a week
+runs on the server's schedule, a fall to below half is a reset ahead of time
+(or another account), and a reading counts only when its session asked the
+server something since its last one, as an idle session repeats old numbers.
+What a week leaves at its reset counts the weeks that ran at least half their
+length; a typical day counts the whole days with any use, and **steady or
+spiky** is how much they differ (the standard deviation over the mean: under
+0.4 steady, past 0.8 spiky). **This week against the usual** sets the open
+week beside the weeks before at the same point of their run, and **by the
+reset, as usual** adds to the reading now what each of them spent from there.
+The 7-day limit also gets each day's spending and its weekday × hour map; the
+5-hour windows get how high they went. Where a limit stands now is on Now.
 
 The time range in the top bar: quick ranges or an exact span, `‹ ›` to
 step, `⊖` to double it, and dragging across a time chart zooms in. Every

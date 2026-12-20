@@ -1396,6 +1396,27 @@ export type Limit = { used_pct: number,
 resets_at: number, };
 
 /**
+ * One limit over the range.
+ */
+export type LimitHistory = { 
+/**
+ * `five_hour`, `seven_day`, or a scoped limit's label.
+ */
+key: string, 
+/**
+ * How long a window of it runs.
+ */
+window_ms: number, 
+/**
+ * Every window that overlaps the range, oldest first.
+ */
+windows: Array<LimitWindow>, 
+/**
+ * What was spent when; weekly limits only.
+ */
+spent: Spent | null, };
+
+/**
  * One limit's window so far, for the Now page.
  */
 export type LimitTrack = { 
@@ -1418,15 +1439,55 @@ points: Array<[number, number]>, };
  */
 export type LimitTracks = { tracks: Array<LimitTrack>, };
 
+export type LimitWindow = { 
+/**
+ * When it opened: from the server's reset when known, else its first
+ * reading.
+ */
+start: number, 
+/**
+ * When it reset or resets: the server's time when known, else its
+ * length after `start`; earlier when the next window opened first.
+ */
+end: number, 
+/**
+ * Its last reading.
+ */
+last: number, 
+/**
+ * Its highest reading.
+ */
+peak: number, 
+/**
+ * Its first reading at 100 %.
+ */
+full_at: number | null, 
+/**
+ * `end` is still ahead.
+ */
+open: boolean, 
+/**
+ * Its readings start where it opened: false for the window already
+ * running when the readings begin, whose `curve` starts at its first
+ * reading rather than at 0.
+ */
+from_start: boolean, 
+/**
+ * `(ms since start, highest so far)`, the last reading of every two
+ * hours; weekly limits only.
+ */
+curve: Array<[number, number]>, };
+
 export type Limits = { five_hour: Forecast | null, seven_day: Forecast | null, 
 /**
- * 7-day readings since the current window opened, hourly peaks.
+ * Each limit over the range, with a window in it: the 7-day one, the
+ * scoped ones by label, the 5-hour one.
  */
-week: Array<[number, number]>, 
+history: Array<LimitHistory>, 
 /**
- * Each 5-hour window seen in the range, with its highest reading.
+ * When a turn stopped on a usage limit, in the range.
  */
-windows: Array<Window>, 
+stops: Array<number>, 
 /**
  * API-equivalent cost per workspace since the 7-day window opened: a
  * stand-in for each workspace's share of the limit. With a workspace
@@ -2333,11 +2394,7 @@ label: string,
 /**
  * The server's rating: `normal`, `warning` or `critical`.
  */
-severity: string, forecast: Forecast | null, 
-/**
- * Readings since its window opened, hourly peaks.
- */
-week: Array<[number, number]>, };
+severity: string, forecast: Forecast | null, };
 
 export type ScopedLimit = { 
 /**
@@ -2674,6 +2731,20 @@ text: number, at: number,
 role: string, snippet: string, };
 
 export type SourceUse = { source: string, requests: number, tokens: number, };
+
+/**
+ * Points of a limit spent in the range: the rise of each window's highest
+ * reading, at the reading that showed it.
+ */
+export type Spent = { 
+/**
+ * `(local midnight, points)` for every day of the range.
+ */
+days: Array<[number, number]>, 
+/**
+ * Points by weekday (Monday first) and local hour.
+ */
+heatmap: [[number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number], [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]], };
 
 export type Stamped = { at: number, text: string, };
 
@@ -3229,8 +3300,6 @@ export type WaitingTally = { waits: number, ms: number, };
  * Whether the hub can wake a machine.
  */
 export type Wake = { "kind": "ready", mac: string, to: string, } | { "kind": "unavailable", why: string, };
-
-export type Window = { start: number, end: number, peak: number, };
 
 export type WindowRef = { id: number, title: string, };
 

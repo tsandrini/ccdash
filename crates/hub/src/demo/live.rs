@@ -116,14 +116,14 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         }
         open.push((s, built));
     }
-    let (_, (_, week_resets)) = limits.spend(now, 0.0);
+    let (_, (week_pct, week_resets)) = limits.spend(now, 0.0);
     for host in HOSTS {
         tx.send(Cmd::Input(
             (*host).to_owned(),
             Input::Usage(
                 vec![ScopedLimit {
                     label: "Fable".into(),
-                    used_pct: 41.0,
+                    used_pct: super::usage::fable(week_pct),
                     resets_at: week_resets,
                     severity: "normal".into(),
                     read_at: now,

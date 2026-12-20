@@ -114,7 +114,7 @@ fn scoped_limits_get_a_forecast_and_a_week() {
         except: Vec::new(),
         host: None,
     };
-    let l = limits(&conn, &scope, Some(&live), &Workspaces::default()).unwrap();
+    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
     let fable = &l.scoped[0];
     let f = fable.forecast.as_ref().unwrap();
     assert_eq!(
@@ -122,11 +122,6 @@ fn scoped_limits_get_a_forecast_and_a_week() {
         (Some(40.0 / 48.0), Some(10.0 / 24.0))
     );
     assert_eq!(f.at_reset_recent, Some(90.0));
-    assert_eq!(
-        fable.week.len(),
-        1,
-        "the reading at `now` is past the range"
-    );
 
     let tracks = tracks(&conn, &live, now + 1).unwrap().tracks;
     assert_eq!(tracks.len(), 1, "no 5-hour or 7-day reading yet");
@@ -140,8 +135,10 @@ fn tracks_cover_the_open_window_only() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(crate::store::SCHEMA).unwrap();
     let now = 1_000 * HOUR_MS;
-    // Opened 2 h ago: the reading before that is the previous window's.
+    // Opened 2 h ago: the reading before that is the previous window's
+    // (and the session's first sample has nothing to compare with).
     for (ts, five, seven) in [
+        (now - 4 * HOUR_MS, 85.0, 9.0),
         (now - 3 * HOUR_MS, 90.0, 10.0),
         (now - HOUR_MS, 5.0, 11.0),
         (now - 10 * MINUTE_MS, 20.0, 12.0),
@@ -194,15 +191,158 @@ fn tracks_cover_the_open_window_only() {
 }
 
 #[test]
-fn windows_split_on_resets_and_gaps() {
-    let h = HOUR_MS;
-    let w = windows(&[
-        (0, 10.0),
-        (h, 60.0),
-        (2 * h, 5.0),
-        (3 * h, 30.0),
-        (10 * h, 40.0),
-    ]);
-    let peaks: Vec<(i64, f64)> = w.iter().map(|w| (w.start, w.peak)).collect();
-    assert_eq!(peaks, [(0, 60.0), (2 * h, 30.0), (10 * h, 40.0)]);
+fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let now = 10_000 * HOUR_MS;
+    let resets = now + 2 * 24 * HOUR_MS;
+    // a week ago, in the window before; then in this one, with the
+    // 5-hour limit at 100 % in the 5-hour window before the last
+    for (ts, five, seven) in [
+        (now - 9 * 24 * HOUR_MS, 9.0, 39.0),
+        (now - 8 * 24 * HOUR_MS, 10.0, 40.0),
+        (now - 6 * HOUR_MS, 100.0, 20.0),
+        (now - HOUR_MS, 5.0, 25.0),
+    ] {
+        conn.execute(
+            "INSERT INTO samples (ts, host, session, five_hour, seven_day) VALUES (?1, 'h', 's', ?2, ?3)",
+            params![ts, five, seven],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO limit_samples VALUES (?1, 'Fable', 50.0, ?2)",
+        params![now - HOUR_MS, resets / 1000],
+    )
+    .unwrap();
+    for (ts, error) in [
+        (now - 3 * HOUR_MS, "rate_limit"),
+        (now - 2 * HOUR_MS, "overloaded"),
+        (now - 30 * 24 * HOUR_MS, "rate_limit"),
+    ] {
+        conn.execute(
+            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', 's', 'error', ?2)",
+            params![ts, serde_json::json!({ "error": error }).to_string()],
+        )
+        .unwrap();
+    }
+    let live = RateLimits {
+        seven_day: Some(Limit {
+            used_pct: 25.0,
+            resets_at: resets / 1000,
+        }),
+        updated_at: now - HOUR_MS,
+        ..RateLimits::default()
+    };
+    let scope = Scope {
+        since: now - 7 * 24 * HOUR_MS,
+        until: now,
+        now,
+        dirs: None,
+        except: Vec::new(),
+        host: None,
+    };
+    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
+    let keys: Vec<&str> = l.history.iter().map(|h| h.key.as_str()).collect();
+    assert_eq!(keys, ["seven_day", "Fable", "five_hour"]);
+    let seven = &l.history[0];
+    assert_eq!(
+        seven
+            .windows
+            .iter()
+            .map(|w| (w.start, w.end, w.peak))
+            .collect::<Vec<_>>(),
+        [
+            (resets - 14 * 24 * HOUR_MS, resets - 7 * 24 * HOUR_MS, 40.0),
+            (resets - 7 * 24 * HOUR_MS, resets, 25.0)
+        ],
+        "on the live reading's weekly schedule"
+    );
+    assert!(seven.spent.is_some());
+    let five = &l.history[2];
+    assert_eq!(
+        five.windows.len(),
+        2,
+        "the one a week ago is out of the range"
+    );
+    assert_eq!(five.windows[0].full_at, Some(now - 6 * HOUR_MS));
+    assert_eq!(l.stops, [now - 3 * HOUR_MS]);
+}
+
+#[test]
+fn readings_leave_out_an_idle_sessions_repeated_numbers() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let m = MINUTE_MS;
+    // `a` works (its cost rises), `b` sits idle on the numbers of its last
+    // request, `c` has no cost but its numbers change
+    for (ts, session, cost, seven) in [
+        (0, "a", 1.0, 20.0),
+        (0, "b", 5.0, 50.0),
+        (0, "c", f64::NAN, 30.0),
+        (m, "a", 1.5, 21.0),
+        (m, "b", 5.0, 50.0),
+        (2 * m, "a", 2.0, 21.0),
+        (2 * m, "c", f64::NAN, 31.0),
+        (3 * m, "b", 5.0, 50.0),
+    ] {
+        conn.execute(
+            "INSERT INTO samples (ts, host, session, cost_usd, seven_day) VALUES (?1, 'h', ?2, ?3, ?4)",
+            params![ts, session, (!cost.is_nan()).then_some(cost), seven],
+        )
+        .unwrap();
+    }
+    let seven: Vec<(i64, f64)> = readings(&conn, 0, 4 * m)
+        .unwrap()
+        .into_iter()
+        .filter_map(|r| Some((r.0, r.2?)))
+        .collect();
+    assert_eq!(seven, [(m, 21.0), (2 * m, 31.0)]);
+}
+
+#[test]
+fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let week = 7 * 24 * HOUR_MS;
+    let now = 10_000 * HOUR_MS;
+    let resets = now + 2 * 24 * HOUR_MS;
+    // the week before this one: 20 % by the range's end, 100 % after it
+    let opened = resets - 2 * week;
+    for (ts, seven) in [
+        (opened + 30 * MINUTE_MS, 0.0),
+        (opened + HOUR_MS, 1.0),
+        (opened + 2 * 24 * HOUR_MS, 20.0),
+        (opened + 5 * 24 * HOUR_MS, 100.0),
+    ] {
+        conn.execute(
+            "INSERT INTO samples (ts, host, session, seven_day) VALUES (?1, 'h', 's', ?2)",
+            params![ts, seven],
+        )
+        .unwrap();
+    }
+    let live = RateLimits {
+        seven_day: Some(Limit {
+            used_pct: 0.0,
+            resets_at: resets / 1000,
+        }),
+        updated_at: now,
+        ..RateLimits::default()
+    };
+    let scope = Scope {
+        since: opened - week,
+        until: opened + 3 * 24 * HOUR_MS,
+        now,
+        dirs: None,
+        except: Vec::new(),
+        host: None,
+    };
+    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
+    let seven = &l.history[0];
+    assert_eq!(seven.windows.len(), 1);
+    let w = &seven.windows[0];
+    assert_eq!((w.start, w.end, w.peak), (opened, opened + week, 100.0));
+    assert_eq!(w.full_at, Some(opened + 5 * 24 * HOUR_MS));
+    let spent: f64 = seven.spent.as_ref().unwrap().days.iter().map(|d| d.1).sum();
+    assert_eq!(spent, 19.0, "from its first reading, in the range only");
 }

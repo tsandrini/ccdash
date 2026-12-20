@@ -343,6 +343,20 @@ impl Clock {
         clock
     }
 
+    /// The local days of `since..until`, whatever its length.
+    fn days(since: i64, until: i64, tz_min: i64) -> Self {
+        let mut clock = Self {
+            offset_ms: tz_min * MINUTE_MS,
+            bucket_ms: DAY_MS,
+            origin_ms: 0,
+            first: 0,
+            count: 0,
+        };
+        clock.first = clock.bucket(since);
+        clock.count = usize::try_from(clock.bucket(until - 1) - clock.first + 1).unwrap_or(1);
+        clock
+    }
+
     fn bucket(&self, ts: i64) -> i64 {
         (ts + self.offset_ms - self.origin_ms).div_euclid(self.bucket_ms)
     }
@@ -556,7 +570,7 @@ pub fn analytics(
     hosts.sort_by(|a, b| busiest(&a.tally, &b.tally));
     let parallel = parallel::parallel(&lanes, scope.since, scope.until);
     phases.done("parallel");
-    let limits = limits::limits(conn, scope, limits, workspaces)?;
+    let limits = limits::limits(conn, scope, tz_min, limits, workspaces)?;
     phases.done("limits");
     let worktrees = worktrees::worktrees(conn, scope, &clock)?;
     phases.done("worktrees");
