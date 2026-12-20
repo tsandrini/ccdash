@@ -481,7 +481,10 @@ Every change is a version, and a new version is a draft:
   history, no limit on the length. The preview shows a frontmatter as a
   block of its own and runs and fetches nothing of the text, which may
   be another writer's draft: raw HTML is written out, a picture is its
-  words. Ctrl Enter and `:w` save. A skill's other files
+  words. Ctrl Enter and `:w` save. A text that opens (Edit, a new entry's
+  text, another file of a skill) has the focus, so its keys are there
+  without a click; not on a touch screen, where that would raise the
+  keyboard over it. A skill's other files
   are added by path or from the device. A text keeps its line ends (CR LF
   stays CR LF). Saving makes a draft; **Edit further** on a draft makes
   another from it, which is behind the published version where the first

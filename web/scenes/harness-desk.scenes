@@ -1,0 +1,13 @@
+# Harness, with a keyboard and a mouse: a text that opens has the focus
+viewports laptop
+
+# A key pressed after Edit is the text's, without a click into it
+# (Control p is its preview). Not on a touch screen, where the focus
+# would raise the keyboard over the text: hence no phone here. Nothing
+# is saved.
+scene focus /harness/2
+	click data-testid=harness-edit
+	see data-testid=harness-editor "paths:"
+	press Control+p
+	see data-testid=harness-editor >> css=div[aria-label="Preview"] >> css=h1 "Storefront tests"
+	shot preview

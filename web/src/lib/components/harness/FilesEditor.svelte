@@ -49,6 +49,13 @@
 	let renameInput = $state<HTMLInputElement | null>(null);
 	let problem = $state('');
 	let upload = $state<HTMLInputElement | null>(null);
+	let field = $state<PromptField | null>(null);
+
+	// A text that opens is written next: its keys are there without a click.
+	// NOTE: not on a touch screen, where the focus raises the keyboard over it
+	$effect(() => {
+		if (field && !matchMedia('(pointer: coarse)').matches) field.focus();
+	});
 
 	const taken = (path: string) => files.some((file) => file.path === path);
 
@@ -275,6 +282,7 @@
 			<div class="min-w-0" data-testid="harness-editor">
 				<!-- NOTE: numbered always: the hub's warnings name lines -->
 				<PromptField
+					bind:this={field}
 					plain
 					mono
 					problem={refused}
