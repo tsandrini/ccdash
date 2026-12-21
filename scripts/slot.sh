@@ -118,7 +118,7 @@ serving() {
 	local pid
 	pid=$(pid_of "live-$1") || return 1
 	[ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$root/web" ] &&
-		tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qx "CCDASH_LIVE=$1"
+		tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -x "CCDASH_LIVE=$1" >/dev/null
 }
 
 # Stops the dev server $1 and what it started; 1 when none ran. A pid file

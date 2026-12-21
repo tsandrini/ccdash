@@ -39,6 +39,11 @@
 // a menu) is checked at every picture like the page itself: no wider
 // than the screen, nothing in it scrolling sideways or cut off. A line
 // that quotes the page leaves out a key's secret and a link's token.
+// Steps press keys and type as the default settings take them: a rig
+// whose Vim keys are on at a viewport they run at (`just rig prefs`,
+// Settings › Composer; `auto` is on where there is a mouse) is refused
+// for them. Whatever else was set on a rig since its start gets a line
+// at every sweep, since the pictures are taken with it.
 //
 // Needs `PLAYWRIGHT_CORE` (the playwright-core package directory) and
 // `PLAYWRIGHT_BROWSERS_PATH`; docs/development.md has the Nix lines.
@@ -49,6 +54,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { asSet, named, setHere, since, vimAt, vimKeys } from './prefs.ts';
 import {
 	grantOf,
 	grantWord,
@@ -755,9 +761,42 @@ async function visit(s, job) {
 		await shot(s, job, shots ? { n: shots + 1, name: 'end' } : null, true);
 }
 
+/**
+ * Refuses steps on a rig whose settings they cannot type with, and says
+ * which settings of its own the pictures of this rig are taken with.
+ */
+async function settingsFit(all) {
+	const res = await api('settings').catch(() => null);
+	const values = res?.ok ? (await res.json().catch(() => null))?.values : null;
+	if (!values) return;
+	const vim = vimKeys(values);
+	const taken = only ?? Object.keys(VIEWPORTS);
+	const typed = all.filter((job) => job.own).flatMap((job) => job.viewports);
+	const at = taken.filter((name) => typed.includes(name) && vimAt(vim, VIEWPORTS[name][3]));
+	if (at.length) {
+		const checkout = resolve(import.meta.dirname, '../..');
+		throw new Refused(
+			`Steps press keys and type as the default settings take them, and on this rig Vim keys are on at ${at.join(', ')} (composer.vim: ${vim}${vim === 'auto' ? ', on where there is a mouse' : ''}): set by \`just rig prefs\` or in Settings › Composer, and kept over a restart. Where nobody looks at this rig: \`just rig down\`, then \`up\`, starts it without. Else a second rig beside it: \`CCDASH_RIG_DIR=${checkout}/target/rig-check just rig up\`, then \`just rig shot …\` and at the end \`just rig down\` with the same variable.`
+		);
+	}
+	let fresh = {};
+	try {
+		fresh = asSet(JSON.parse(readFileSync(join(args.rig, 'settings.fresh'), 'utf8')));
+	} catch {
+		// NOTE: a rig from before the file: everything set is named
+	}
+	const own = Object.keys(since(setHere(values), fresh));
+	if (own.length)
+		console.log(
+			`note: this rig has settings of its own (${named(own)}): the pictures are taken with them`
+		);
+}
+
 async function sweep() {
 	const all = jobs();
-	({ base, token } = where(all.some((job) => job.own)));
+	const steps = all.some((job) => job.own);
+	({ base, token } = where(steps));
+	if (args.rig !== undefined) await settingsFit(all);
 	if (!process.env.PLAYWRIGHT_CORE)
 		throw new Refused('PLAYWRIGHT_CORE is not set: see docs/development.md, "Viewports".');
 	const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE);

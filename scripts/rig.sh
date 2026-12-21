@@ -4,6 +4,8 @@
 #
 #   rig.sh up [--from BACKUP.db] [--push]   start it (the demo's made-up data, or a copy of a backup; --push: Web Push on)
 #   rig.sh down | restart | status     down also stops the `demo` dev server on it (`just live`), restart leaves it
+#                                      and keeps the settings that were set (the data is new)
+#   rig.sh prefs                       brings the looks and the editor set on the hub CCDASH_HUB (key: CCDASH_KEY)
 #   rig.sh where                       the running rig's address and token, a line each (`just live`)
 #   rig.sh emit [SCENARIO [SESSION]]   play recorded hook payloads into it
 #   rig.sh shot [ROUTE…] [--only VIEWPORTS] [--full] [--as PRESET|CODES] [--out DIR]   screenshots at the standard viewports
@@ -27,6 +29,10 @@ me=rig
 . "$(dirname "${BASH_SOURCE[0]}")/slot.sh"
 scenarios=$root/scripts/rig-scenarios
 host=rig
+# NOTE: another hub's address and key (`prefs`, `just live up real`) are not the rig's: nothing started here gets them
+other_hub=${CCDASH_HUB:-}
+other_key=${CCDASH_KEY:-}
+unset CCDASH_HUB CCDASH_KEY
 
 # --- the two processes ---
 
@@ -227,6 +233,16 @@ up() {
 		halt
 		die "the collector did not link to the hub"
 	}
+	# NOTE: what the data sets by itself is not the writer's: `restart` keeps what was set since
+	if (umask 077 && settings kept >"$dir/settings.fresh.new" 2>/dev/null); then
+		mv "$dir/settings.fresh.new" "$dir/settings.fresh"
+	else
+		rm -f "$dir/settings.fresh" "$dir/settings.fresh.new"
+	fi
+	# NOTE: also after a restart whose start failed: the file waits for the next start
+	if [ -f "$dir/settings.kept" ]; then
+		! settings back "$dir/settings.kept" || rm -f "$dir/settings.kept"
+	fi
 	# NOTE: a dev server signs with the token it was started with
 	if serving demo && [ "$(cat "$dir/live-demo.token" 2>/dev/null)" != "$(cat "$dir/token")" ]; then
 		echo "rig: the dev server on it (demo) still signs with the token of the rig before: just live restart demo"
@@ -249,6 +265,7 @@ halt() {
 # NOTE: with the `demo` dev server on it: after `rig down` nothing of the rig runs
 down() {
 	halt
+	rm -f "$dir/settings.kept"
 	! live_stop demo || echo "rig: stopped the dev server on it (just live: demo)"
 	echo "rig: down (its files stay in $dir)"
 }
@@ -373,6 +390,14 @@ playwright() {
 	export PLAYWRIGHT_CORE=${paths%%$'\n'*} PLAYWRIGHT_BROWSERS_PATH=${paths##*$'\n'}
 }
 
+# The rig's settings (web/scripts/rig-settings.mjs): `kept [FILE]` prints
+# the ones that were set (since the start, given the file written then),
+# `back FILE` sets the ones of that file again, `prefs` brings another
+# hub's looks and editor.
+settings() {
+	node "$root/web/scripts/rig-settings.mjs" "$1" "$url" "$(cat "$dir/token")" "${@:2}"
+}
+
 # NOTE: no address goes to the script: with --rig it asks `where`, so steps click on this rig and nothing else
 shot() {
 	local args=() out=$dir/shots
@@ -430,14 +455,32 @@ restart)
 	(up_args "$@")
 	asked_slot "$(alive hub && cat "$dir/slot")"
 	build
+	# NOTE: the data is written anew; what was set in Settings is the writer's own and comes along.
+	# To a file: a start that fails after the stop leaves it for the next one (`up` sets it back)
+	if alive hub; then
+		slot_of
+		if (umask 077 && settings kept "$dir/settings.fresh" >"$dir/settings.kept.new"); then
+			mv "$dir/settings.kept.new" "$dir/settings.kept"
+		else
+			rm -f "$dir/settings.kept.new"
+			echo "rig: so the new rig starts without what was set on this one"
+		fi
+	fi
 	# NOTE: the `demo` dev server stays: the new rig has the same address
 	[ ! -f "$dir/slot" ] || halt
 	up "$@"
+	;;
+prefs)
+	[ $# -eq 0 ] || die "prefs takes nothing: the other hub is CCDASH_HUB, its key CCDASH_KEY"
+	[ -f "$dir/slot" ] || die "no rig here yet: just rig up"
+	slot_of
+	alive hub || die "the rig is down: just rig up"
+	CCDASH_HUB=$other_hub CCDASH_KEY=$other_key settings prefs
 	;;
 status) status ;;
 where) where ;;
 emit) emit "$@" ;;
 shot) shot "$@" ;;
 scenes) node "$root/web/scripts/viewports.mjs" --scenes ;;
-*) die "up [--from BACKUP.db], down, restart, status, where, emit [SCENARIO [SESSION]], shot [ROUTE…] [--do STEP]… [--scene FILE[/SCENE]]… or scenes" ;;
+*) die "up [--from BACKUP.db], down, restart, status, where, prefs, emit [SCENARIO [SESSION]], shot [ROUTE…] [--do STEP]… [--scene FILE[/SCENE]]… or scenes" ;;
 esac

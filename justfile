@@ -93,7 +93,8 @@ _all-files-known:
 live *args: _node-modules
   @scripts/live.sh "$@"
 
-# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down (with the `demo` dev server on it), restart, status, where, emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES] [--do STEP]… [--scene FILE[/SCENE]]…, scenes
+# The dev rig of this checkout, a hub, a collector and the built panel: up [--from BACKUP.db], down (with the `demo` dev server on it), restart (keeps the settings set on it), status, where, prefs (the looks and the editor of the hub CCDASH_HUB, key CCDASH_KEY), emit [SCENARIO], shot [ROUTE…] [--full] [--as PRESET|CODES] [--do STEP]… [--scene FILE[/SCENE]]…, scenes
+[no-exit-message]
 [positional-arguments]
 rig *args: _node-modules
   @scripts/rig.sh "$@"

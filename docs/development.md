@@ -965,6 +965,7 @@ just rig emit start              # play one: a session starts and works
 just rig shot /sessions          # screenshots at the standard viewports → target/rig/shots
 just rig shot --scene devices    # the same of what opens on a click: an area's kept scenes
 just rig restart                 # after a change to the Rust code
+just rig prefs                   # the looks and the editor set on another hub (CCDASH_HUB, CCDASH_KEY)
 just rig down                    # with the dev server on it (`just live`), if one runs
 ```
 
@@ -978,7 +979,8 @@ change shows at the next reload, with the data and the played sessions
 kept; after a Rust change it says that the rig still runs the older
 binary. `just rig restart` takes the new binary and starts from fresh
 data; it builds first, so a compile error leaves the running rig as it
-is.
+is. The settings that were set on the rig come along onto the new data
+(below).
 
 - **Slots.** A checkout has a number, shared by its rig and its
   [dev servers](#the-live-stack): the rig's port is 7850 plus the slot,
@@ -989,6 +991,34 @@ is.
   of its three ports and keep it for the checkout, which changes slot
   only while nothing of it runs; `CCDASH_RIG_SLOT=3 just rig up` names
   one, and fails when it is taken. `CCDASH_RIG_DIR` moves the files.
+- **Settings.** A rig's hub starts with every setting at its default:
+  no Vim keys in a field, for one. What is set on it since (in the
+  panel's Settings, or by `just rig prefs`) for the whole hub is the
+  writer's own, so `just rig restart` reads it before the old hub stops,
+  keeps it in a file of the rig's directory and sets it again on the new
+  data, and says how many; a start that fails after the stop leaves the
+  file for the next `up`. `just rig down`, then `up`, starts without. Not
+  kept: a setting for one workspace or project, and a reset of something
+  the data itself sets. `just rig prefs` brings the looks and the editor
+  (what was set in the sections `appearance`, `composer` and `graph`) of
+  another hub, so that a rig looked at feels like the panel its writer
+  uses: `CCDASH_HUB` is that hub's address and `CCDASH_KEY` a key that
+  reads its settings, both from the environment as for
+  [`just live up real`](#the-live-stack); it prints the settings' keys
+  and never a value, and neither the hub nor the collector of the rig is
+  handed that pair. Not brought: what a hub does (notifications,
+  attachments, private chats) and the writer's texts (quick replies,
+  templates), which a picture of a chat would show; it only adds, so what
+  was reset on the other hub since stays set here until `down`. Steps and
+  scenes press keys and type as the defaults take them: where Vim keys
+  are on at a viewport they run at (`auto` is on at the ones with a
+  mouse) they are refused, with the two ways out: `just rig down`, then
+  `up`, where nobody looks at the rig, or a second rig of the same
+  checkout beside it, from the checkout's root
+  `CCDASH_RIG_DIR=$PWD/target/rig-check just rig up`, then `shot` and at
+  the end `down` with the same variable (it takes the next free slot and
+  has files and data of its own). Whatever else was set on a rig gets a
+  line at every `shot`, since the pictures are taken with it.
 - **Data.** By default the hub is `ccdash demo --collector rig`:
   [the demo's](#4-the-demo) made-up week, written anew at every start,
   and the token `demo`. `just rig up --from backup.db` starts a plain hub
@@ -1173,8 +1203,9 @@ owner@acme`: an owner's key held to the workspace `acme`); without one
 - Every scene has a browser context, a key and rows of its own at every
   viewport, so scenes do not see each other's rows, and the tokens it
   made (its key, its rows, what its page made) are revoked when it ends:
-  the list is as it was. Whatever else a scene writes (a setting, a note)
-  stays until `just rig restart`: say so in the scene's comment.
+  the list is as it was. Whatever else a scene writes stays: a note until
+  `just rig restart`, a setting until `just rig down`, since a restart
+  keeps the settings. Say so in the scene's comment.
 
 Steps click, so they run on this checkout's rig and nowhere else: `just
 rig shot` takes no address, the script behind it asks the rig's own
