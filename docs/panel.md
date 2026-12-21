@@ -267,7 +267,10 @@ workspace's **New** menu) offers two ways:
 
 - **New directory** makes the directory on the machine you pick and runs
   `git init` in it (no commit); with the workspace sync on, it reaches the
-  other machines by itself.
+  other machines by itself. The name is checked as you type: one a project
+  has is refused, a removed project's offers **Restore it**, and one a
+  machine has a directory of already offers **Add that directory**, which
+  turns the dialog to Existing directory with it picked.
 - **Existing directory** lists the directories that machine has under the
   workspace and that are no project yet; the one you pick becomes a
   project under its own name, as it is (nothing is made or changed in it).
