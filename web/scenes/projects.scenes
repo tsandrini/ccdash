@@ -32,6 +32,32 @@ scene existing /projects
 	see data-testid=new-project >> role=button[name="Add it"]
 	shot picked
 
+# New project: the name is checked as it is typed against the workspace's
+# names, and a directory a machine has is one click from being added
+scene name-taken /projects
+	click role=button[name="New project"]
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "billing"
+	see data-testid=new-project-name "acme has a project billing already."
+	shot a-project
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "old-checkout"
+	see data-testid=new-project-name "is a removed project of acme"
+	shot removed
+	click data-testid=new-project-name >> role=button[name="Restore it"]
+	see data-testid=new-project "it is restored, not added anew"
+	click data-testid=new-project-mode >> text=New directory
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "playground"
+	see data-testid=new-project-name "a directory playground already, which is no project yet"
+	shot a-directory
+	click data-testid=new-project-name >> role=button[name="Add that directory"]
+	see data-testid=new-project "becomes a project as it is"
+	see data-testid=new-project >> role=button[name="Add it"]
+	shot added-as-existing
+	click data-testid=new-project-mode >> text=New directory
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "brand-new"
+	see data-testid=new-project-name "/brand-new"
+	see data-testid=new-project >> role=button[name="Make it"]
+	shot free
+
 # A removed project's directory is restored, not added anew
 scene existing-removed /projects
 	click role=button[name="New project"]

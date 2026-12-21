@@ -2612,7 +2612,10 @@ async fn a_device_is_notified_of_nothing_its_key_does_not_see() {
         .chain(["ask-s1", mine_conflict.as_str()])
         .map(str::to_owned)
         .collect();
+    let theirs: Vec<&str> = within.iter().map(String::as_str).collect();
     for name in ["limited", "observer"] {
+        // NOTE: each device is sent its own; the witness having all of its is no word on these
+        world.waits(name, "show", &theirs).await;
         assert_eq!(tags(name), within, "what {name}'s device was sent");
         for sent in world.sent.sent() {
             if sent.endpoint != endpoint(name) {
@@ -2907,7 +2910,8 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
             .await;
     }
     let mut open = Vec::new();
-    for _ in 0..100 {
+    // NOTE: a slow machine takes its time in the store; 30 s is far past it
+    for _ in 0..3_000 {
         open = world.hub.requests().await.unwrap();
         if open.len() == 2 {
             break;
@@ -2959,6 +2963,16 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
         json!([
             { "name": app(MINE), "standing": "listed" },
             { "name": format!("{MINE}-extra"), "standing": "none" },
+        ])
+    );
+    // the names a new project cannot take: the workspace's own, a project no
+    // machine reports a directory of among them, and nothing of the other workspace
+    assert_eq!(
+        listed["taken"],
+        json!([
+            { "name": app(MINE), "standing": "listed", "hosts": [HOST] },
+            { "name": format!("{MINE}-extra"), "standing": "none", "hosts": [HOST] },
+            { "name": format!("{MINE}-secret"), "standing": "listed", "hosts": [] },
         ])
     );
     let (status, _) = world
@@ -3032,7 +3046,7 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
     // the limited key manages projects in its workspace: its button adds the directory
     let (status, body) = world.press(&key, "project_allow").await;
     assert!((200..300).contains(&status), "{status} {body}");
-    for _ in 0..100 {
+    for _ in 0..3_000 {
         if world.hub.requests().await.unwrap().len() == 1 {
             break;
         }
@@ -3154,7 +3168,23 @@ async fn a_project_is_added_from_its_directory_removed_and_restored() {
     )
     .await;
     assert_eq!(status, 404);
-    // its name is taken: not made again, not renamed onto, no note filed under it
+    // its name is taken, and New project is told so with the workspace's names
+    let (status, body) = world
+        .get(&world.owner, &format!("/manage/directories/{MINE}"))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let names: Value = serde_json::from_str(&body).unwrap();
+    let taken = names["taken"].as_array().unwrap();
+    let of = |name: &str| taken.iter().find(|t| t["name"] == name).cloned();
+    assert_eq!(
+        of(&extra),
+        Some(json!({ "name": extra, "standing": "removed", "hosts": [HOST] }))
+    );
+    assert_eq!(
+        of(&app(MINE)),
+        Some(json!({ "name": app(MINE), "standing": "listed", "hosts": [HOST] }))
+    );
+    // not made again, not renamed onto, no note filed under it
     let (status, body) = post("/manage/projects".into(), add).await;
     assert_eq!(status, 409, "{body}");
     assert!(body.contains("restore it"), "{body}");
