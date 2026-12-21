@@ -11,6 +11,7 @@
 	import { cn } from '#lib/utils.js';
 	import VersionDiff from './VersionDiff.svelte';
 	import Warnings from './Warnings.svelte';
+	import { fromText } from '#lib/harness-found.js';
 	import Who from './Who.svelte';
 
 	let {
@@ -66,6 +67,11 @@
 			<Who origin={draft.origin} /> · {fmtDuration(Math.max(0, live.now - draft.created_at))} ago
 		</span>
 	</header>
+	{#if draft.found}
+		<p class="text-xs text-muted-foreground" data-testid="harness-draft-from">
+			Imported as it lay on disk: <span class="font-mono break-all">{fromText(draft.found)}</span>
+		</p>
+	{/if}
 
 	{#if stale && published !== null}
 		<p

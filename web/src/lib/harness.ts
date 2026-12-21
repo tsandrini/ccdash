@@ -388,7 +388,15 @@ export type Reach = 'project' | 'workspace' | 'everywhere';
 export function reachOf(entry: HarnessEntry, ws: string, project: string | null): Reach | null {
 	if (entry.scope.at === 'everywhere') return 'everywhere';
 	if (entry.scope.workspace !== ws) return null;
-	const applies = appliesOf(entry);
+	return reachWithin(appliesOf(entry), project);
+}
+
+/**
+ * How a text of a workspace that Claude has by `applies` reaches that
+ * workspace (`project` null) or one project of it; null when its globs
+ * lie in another project alone. `reachOf` says what the words mean.
+ */
+export function reachWithin(applies: HarnessApplies, project: string | null): Reach | null {
 	if (applies.when !== 'paths') return 'workspace';
 	const own = projectOf(applies.globs);
 	if (project === null) return own === null ? 'workspace' : 'project';

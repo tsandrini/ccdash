@@ -3,18 +3,23 @@
 	// it, from the hub's Harness area: the project's own (the `paths` of
 	// their frontmatter lie in its directory), the workspace's, and the
 	// ones for everywhere; with the drafts that wait among the place's own.
-	// A new one starts from here with its place filled in. Read again
+	// A new one starts from here with its place filled in. Below them, what
+	// the machines found on disk for the place (its own files, the
+	// workspace's, the Claude directories'), with the import. Read again
 	// whenever the hub says one of them changed.
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { untrack } from 'svelte';
 	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchHarness } from '#lib/api/index.js';
-	import type { HarnessEntry } from '#lib/api/types.js';
+	import { fetchHarness, fetchHarnessFound } from '#lib/api/index.js';
+	import type { HarnessEntry, HarnessFound, HarnessFoundCopy } from '#lib/api/types.js';
+	import FoundTable from '#lib/components/harness/FoundTable.svelte';
 	import HarnessTable from '#lib/components/harness/HarnessTable.svelte';
+	import ImportDialog from '#lib/components/harness/ImportDialog.svelte';
 	import Waiting from '#lib/components/harness/Waiting.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { newHref, reachOf } from '#lib/harness.js';
+	import { foundReach } from '#lib/harness-found.js';
 	import { live } from '#lib/live/store.svelte.js';
 
 	let { ws, project }: { ws: string; project: string | null } = $props();
@@ -29,15 +34,29 @@
 	let places = $state<string[]>([]);
 	let standings = $state<string[]>([]);
 	let hidden = $state<string[]>(['size']);
+	let found = $state.raw<HarnessFound[] | null>(null);
+	let disk = $state({
+		search: '',
+		sort: 'state',
+		page: 1,
+		size: 25,
+		kinds: [] as string[],
+		places: [] as string[],
+		states: [] as string[],
+		hidden: ['size', 'seen'] as string[]
+	});
+	/** The copies the import dialog is open for. */
+	let picks = $state.raw<{ item: HarnessFound; copy: HarnessFoundCopy }[] | null>(null);
 
 	async function load() {
-		try {
-			entries = (await fetchHarness(false)).entries;
-			error = '';
-		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-			else error = (e as Error).message;
-		}
+		// NOTE: each list by itself: one that fails does not take the other with it
+		const [kept, lying] = await Promise.allSettled([fetchHarness(false), fetchHarnessFound()]);
+		if (kept.status === 'fulfilled') entries = kept.value.entries;
+		if (lying.status === 'fulfilled') found = lying.value.found;
+		const failed = [kept, lying].find((one) => one.status === 'rejected');
+		if (failed?.reason instanceof Unauthorized) live.needToken = true;
+		error =
+			failed && !(failed.reason instanceof Unauthorized) ? (failed.reason as Error).message : '';
 	}
 
 	$effect(() => {
@@ -53,6 +72,8 @@
 		})
 	);
 	const here = $derived(project ?? ws);
+	/** Whether a machine found anything that reaches the place. */
+	const lies = $derived((found ?? []).some((item) => foundReach(item, ws, project) !== null));
 </script>
 
 <section class="flex min-w-0 flex-col gap-3" data-testid="harness-place">
@@ -66,9 +87,8 @@
 				What Claude Code is to be told in {ws}: the workspace's instructions and skills, those of
 				one project of it, and the ones for everywhere.
 			{/if}
-			Kept in the <a href="/harness" class="underline underline-offset-2">Harness</a> area; a file
-			that lies on a machine without the hub having written it (a <code>CLAUDE.md</code>, a rule, a
-			skill) is not read yet.
+			Kept in the <a href="/harness" class="underline underline-offset-2">Harness</a> area; what
+			lies on the machines' disks for {here} is listed below them.
 		</p>
 		<span class="flex shrink-0 gap-1.5">
 			<Button
@@ -116,5 +136,35 @@
 			bind:standings
 			bind:hidden
 		/>
+
+		<section class="flex min-w-0 flex-col gap-2" data-testid="harness-place-disk">
+			<h2 class="text-sm font-semibold">On disk</h2>
+			<p class="max-w-prose text-xs text-muted-foreground">
+				The <span class="font-mono">CLAUDE.md</span> files, rules and skills the machines have that
+				Claude Code reads {project ? `in ${project}/` : `in ${ws}`}, as their collectors last
+				reported them. Import takes one into the hub; nothing on a machine changes.
+			</p>
+			{#if found !== null && !lies}
+				<p class="rounded-md border p-3 text-sm text-muted-foreground">
+					No machine reported such a file for {here}.
+				</p>
+			{:else}
+				<FoundTable
+					found={found ?? []}
+					loading={found === null}
+					place={{ ws, project }}
+					bind:search={disk.search}
+					bind:sort={disk.sort}
+					bind:page={disk.page}
+					bind:size={disk.size}
+					bind:kinds={disk.kinds}
+					bind:places={disk.places}
+					bind:states={disk.states}
+					bind:hidden={disk.hidden}
+					onimport={(asked) => (picks = asked)}
+				/>
+			{/if}
+		</section>
+		<ImportDialog {picks} {entries} {found} onclose={() => (picks = null)} ondone={load} />
 	{/if}
 </section>

@@ -47,6 +47,7 @@ const version = (n: number, over: Partial<HarnessVersion> = {}): HarnessVersion 
 	lines: 1,
 	files: 1,
 	applies: { when: 'always' },
+	found: null,
 	created_at: 1000 * n,
 	decided_at: null,
 	decided_by: null,
@@ -175,6 +176,7 @@ test('a line of the log reads as what happened', () => {
 		replaced: null,
 		over: false,
 		back: false,
+		found: null,
 		by: panel(),
 		...over
 	});

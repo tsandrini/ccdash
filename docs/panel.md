@@ -542,10 +542,81 @@ Every change is a version, and a new version is a draft:
   `<project>/**`) and the name, then opens the text. Once the text is
   changed its frontmatter is the word on the paths, and the fields say so.
 
-Drafting needs `harness:write`; publishing, rejecting and removing need
-`harness:publish` ([who may do what](security.md)). The hub keeps and
-decides these texts; no collector writes them to a machine yet, so the
-files under `~/.claude` stay as they are until that is built.
+The area's second tab, **On disk**, lists what the machines have of the
+files Claude Code reads, as their collectors last reported them: the
+`CLAUDE.md` files (`CLAUDE.local.md` and `.claude/CLAUDE.md` too), the
+rules and the skills in each machine's Claude directory, in a workspace's
+root and in the projects directly under it. A row names the file from
+where it lies (`~/.claude/CLAUDE.md`, `acme/storefront/CLAUDE.md`), the
+machines that have it, when Claude has it, and how it stands to the hub:
+
+- **not in the hub**: no entry of it. **Import…** makes one.
+- **differs from the hub**: an entry of it has other text. The file's page
+  shows what the disk has other than the version it is compared with;
+  Import makes a draft of that entry.
+- **differs between machines**: the machines have more than one content of
+  it. Its page lists them and shows what one machine has other than
+  another; one of them is imported there.
+- **waits as a draft** and **in the hub**: nothing to import; the row
+  links to the entry.
+- **not read**: its machine could not take it (not UTF-8, too large, too
+  many files, a link that leaves its directory), and the row says why.
+  Nothing is imported of it.
+
+A file that is a symbolic link says where it points, and of one into
+the Nix store that something else writes it. A collector follows a link only
+where it leads to what Claude Code would read as that file: into the Nix
+store, when the link is written as a store path; from a `CLAUDE.md` or a
+rule to a Markdown file of the same place (from a workspace's root never
+into a project); inside a skill to the skill's own files. Any other link
+is listed and not read, and its row says why
+([what reaches the hub](security.md#5-what-reaches-the-hub)). The same
+list stands under the
+entries on a workspace's and a project's **Instructions & skills** tab,
+with what lies there and what reaches it from further out: a rule of the
+workspace's root whose `paths` lie in another project is not on this
+project's tab, as an entry would not be.
+
+**Import** takes one file or the ticked ones together, and lists each
+with what it becomes: a draft of the entry it belongs to, or a new entry
+under a name. What lies where the hub's entries are written (a rule
+directly under `rules` and a skill, in a Claude directory or a
+workspace's root) belongs to the entry of its name; a `CLAUDE.md`, a
+project's own files and a rule in a directory under `rules` belong to
+the entry they were imported into before, and to none until then. An
+import binds such a file to its entry, also when its draft was rejected:
+the next import of it is a draft of that entry again, and removing the
+entry frees the file for another name (the form says so for an entry
+that was never published). A rule
+and a skill keep their own name; a `CLAUDE.md` has none and is proposed
+as `global` (a Claude directory's), else as its workspace's or its
+project's name. Where an entry has that name already, a project's file
+is proposed with its project before it (`shop-style`), anything else
+with a number; a skill keeps its name, since it is called by it, and the
+form says that the name is taken. The hub refuses a new entry under a
+name whose own file lies on a machine and is another file (a rule
+`api/errors.md` as `api-errors` beside a rule `api-errors.md`), and says
+which. A project's own file or rule is
+proposed with `<project>/**` as its paths, since in the hub an entry is
+its workspace's and the paths say which project it is for; a draft of an
+entry is proposed with the paths that entry has. The paths are in the
+form to change or to clear, and nothing the form does not show is sent.
+A text that has a frontmatter of its own, and a skill, is taken as it
+is, with a line on what to change after; a private project's file says
+that its entry is read with the workspace's. The
+drafts wait like any other, or, for a token that holds
+`harness:publish`, the import publishes them in the same step as they
+are on disk ("what Claude reads today"); what replaces a published
+version says so before it is sent. Each file's row then says what came of
+it; a refused one stops no other. A version that was imported says where
+it lay, on its draft's card and in the history. Nothing on a machine
+changes by an import.
+
+Drafting and importing need `harness:write`; publishing, rejecting and
+removing need `harness:publish` ([who may do what](security.md)). The hub
+keeps and decides these texts and reads what lies on the machines; no
+collector writes them to a machine yet, so the files under `~/.claude`
+stay as they are until that is built.
 
 **Claude state** is each machine's copy of `~/.claude` (the [state
 sync](state-sync.md)): machines with Resync, conflicts with their

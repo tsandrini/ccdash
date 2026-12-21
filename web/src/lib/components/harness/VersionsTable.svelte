@@ -15,6 +15,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import StateBadge from './StateBadge.svelte';
+	import { fromText } from '#lib/harness-found.js';
 	import Who from './Who.svelte';
 
 	let {
@@ -45,6 +46,7 @@
 			`version ${v.version}`,
 			STATE_LABEL[v.state],
 			v.note,
+			v.found ? fromText(v.found) : '',
 			whoOf(v.origin),
 			whoOf(v.decided_by)
 		].join(' ');
@@ -115,8 +117,15 @@
 {/snippet}
 
 {#snippet noteCell(v: HarnessVersion)}
-	<span class="line-clamp-2 max-w-72 min-w-44">
-		{#if v.note}<Highlight text={v.note} {words} />{:else}—{/if}
+	<span class="flex max-w-72 min-w-44 flex-col">
+		<span class="line-clamp-2">
+			{#if v.note}<Highlight text={v.note} {words} />{:else}—{/if}
+		</span>
+		{#if v.found}
+			<span class="truncate font-mono text-[11px] text-muted-foreground" title={fromText(v.found)}
+				>from disk: <Highlight text={fromText(v.found)} {words} /></span
+			>
+		{/if}
 	</span>
 {/snippet}
 

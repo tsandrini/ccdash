@@ -4,6 +4,10 @@ import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } fr
 import type {
 	HarnessDraft,
 	HarnessEntry,
+	HarnessFoundList,
+	HarnessFoundView,
+	HarnessImport,
+	HarnessImported,
 	HarnessList,
 	HarnessPublish,
 	HarnessView,
@@ -656,3 +660,19 @@ export const withdrawHarness = (id: number, version: number) =>
 
 /** Removes an entry: its history stays. */
 export const removeHarness = (id: number) => del<HarnessEntry>(`harness/${id}`);
+
+/** What the machines found on disk of the files Claude Code reads: each
+ * `CLAUDE.md`, rule and skill with its copies and how each stands to the
+ * hub's entries. */
+export const fetchHarnessFound = () => getJson<HarnessFoundList>('harness/found');
+
+/** One copy in full: its files as an entry would hold them, and what a
+ * version of them would be told. 404 for one no machine has any more. */
+export const fetchHarnessFoundCopy = (id: number) =>
+	getJson<HarnessFoundView>(`harness/found/${id}`);
+
+/** Makes a draft of each copy named, and with `publish` publishes it in
+ * the same step. Every item is answered by itself: one that is refused
+ * stops no other. */
+export const importHarnessFound = (body: HarnessImport) =>
+	postJson<HarnessImported>('harness/found/import', body);

@@ -1,0 +1,130 @@
+# Harness, on disk: what the machines found of the files Claude Code reads, a found file's page with what differs from the hub, the import's dialog for one file and for the ticked ones, and what a key that only reads is offered. Nothing is imported
+viewports phone,laptop
+
+# The second tab says how many files the hub does not hold as they are,
+# and lists them with what asks for a decision first.
+scene list /harness
+	see data-testid=harness-disk-open
+	click data-testid=harness-tab-disk
+	see data-testid=harness-disk-about "as their collectors last reported them"
+	see data-testid=data-table "~/.claude/CLAUDE.md"
+	see data-testid=data-table "a link to"
+	see data-testid=data-table "not in the hub"
+	see data-testid=data-table "differs between machines"
+	see data-testid=data-table "not read"
+	shot disk
+
+# A rule that an entry of the hub has other text of: its page says which
+# version it is compared with and shows what the disk has other than it;
+# the import makes a draft of that entry, and publishing in the same step
+# says that it replaces what is published. Nothing is sent.
+scene differs /harness?tab=disk&dq=commit-messages
+	see data-testid=found-state "differs from the hub"
+	click data-testid=found-row
+	see [data-testid=found-back][href*="dq=commit-messages"]
+	see data-testid=found-standing "It differs from version 4"
+	see data-testid=found-diff "What the disk has other than version 4"
+	shot page
+	click data-testid=found-import
+	see data-testid=found-import-dialog "Becomes a draft of"
+	see data-testid=found-import-publish "replaces what is published now"
+	see data-testid=found-import-send "Import as a draft"
+	click data-testid=found-import-publish
+	see data-testid=found-import-send "Import and publish it"
+	shot dialog
+	press Escape
+	gone data-testid=found-import-dialog
+
+# A project's own CLAUDE.md: it has no name of its own and is proposed
+# under the project's, with the project's directory as its paths, since
+# in the hub an entry is its workspace's. A name an entry has is said to
+# be taken before the hub is asked. Nothing is sent.
+scene project-file /harness?tab=disk&dq=storefront/CLAUDE
+	click data-testid=found-import
+	see data-testid=found-import-dialog "acme/storefront/CLAUDE.md"
+	see data-testid=found-import-dialog "its paths say which project it is for"
+	shot dialog
+	fill data-testid=found-import-name "storefront-tests"
+	see data-testid=found-import-problem "The hub has an instruction “storefront-tests” for acme already"
+	see [data-testid=found-import-send][disabled]
+	fill data-testid=found-import-name "Not A Name"
+	see data-testid=found-import-dialog "lower-case letters"
+	see [data-testid=found-import-send][disabled]
+	press Escape
+	gone data-testid=found-import-dialog
+
+# A project's skill is taken as it is: no paths are put before a text
+# that has a frontmatter, and the form says what that means in the hub.
+scene project-skill /harness?tab=disk&dq=preview-deploy
+	click data-testid=found-import
+	see data-testid=found-import-paths-note "A skill is taken as it is"
+	gone data-testid=found-import-paths
+	shot dialog
+	press Escape
+	gone data-testid=found-import-dialog
+
+# The ticked rows are imported together: the dialog lists each with the
+# entry it becomes. Nothing is sent.
+scene picked /harness?tab=disk&dstate=absent&dkind=file
+	click role=checkbox[name="Pick every file found"]
+	see data-testid=table-bulk "picked"
+	click data-testid=found-import-picked
+	see data-testid=found-import-dialog "~/.claude/CLAUDE.md"
+	see data-testid=found-import-dialog "acme/CLAUDE.md"
+	see data-testid=found-import-send "as drafts"
+	shot dialog
+	click data-testid=found-import-dialog >> role=button[name="Cancel"]
+	gone data-testid=found-import-dialog
+
+# A file the machines have two contents of: the row offers to compare,
+# and the page lists both, each with its machines, and shows what the one
+# has other than the other.
+scene split /harness?tab=disk&dstate=split&dkind=file
+	see data-testid=found-state "differs between machines"
+	gone data-testid=found-import
+	click data-testid=found-compare
+	see data-testid=found-others "2 contents of this file"
+	see data-testid=found-others "shown here"
+	see data-testid=found-beside "other than"
+	shot page
+
+# A skill its machine could not take: the row and the page say why, and
+# there is nothing to import.
+scene unread /harness?tab=disk&dq=slide-decks
+	see data-testid=found-state "not read"
+	see data-testid=found-problem "71 files"
+	gone data-testid=found-import
+	click data-testid=found-row
+	see data-testid=found-standing "It was not read on its machine"
+	gone data-testid=found-import
+	shot page
+
+# A key that only reads: the list and the pages are there, the import is
+# off and names its permission.
+scene reader /harness?tab=disk&dq=acme/CLAUDE
+	as read-only
+	see data-testid=data-table "acme/CLAUDE.md"
+	see [data-testid=found-import][data-denied]
+	shot off
+
+# A project's page lists what lies in the project, in its workspace's
+# root and in the Claude directories; another workspace's files are not
+# there. A rule of the root reaches the project by its paths, and is named
+# as its entry in the table above is.
+scene place /projects/acme/storefront?tab=harness
+	see data-testid=harness-place-disk "acme/storefront/CLAUDE.md"
+	see data-testid=harness-place-disk "Only storefront"
+	see data-testid=harness-place-disk "acme/CLAUDE.md"
+	see data-testid=harness-place-disk "acme/.claude/rules/money-in-cents.md"
+	see data-testid=harness-place-disk "Parts of acme"
+	see data-testid=harness-place-disk "~/.claude/CLAUDE.md"
+	gone data-testid=harness-place-disk >> text=personal/CLAUDE.md
+	shot disk
+
+# The project beside it: storefront's own files are not listed, the
+# root's are, the rule whose paths reach here too among them.
+scene place-beside /projects/acme/billing?tab=harness
+	see data-testid=harness-place-disk "acme/CLAUDE.md"
+	see data-testid=harness-place-disk "Parts of acme"
+	gone data-testid=harness-place-disk >> text=storefront/CLAUDE.md
+	shot disk
