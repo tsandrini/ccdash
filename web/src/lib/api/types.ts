@@ -730,7 +730,7 @@ base: number | null, files: Array<HarnessFile>,
 note: string, };
 
 /**
- * How a file's content is written in the API.
+ * How a file's content is written in the API and on the link.
  */
 export type HarnessEncoding = "text" | "base64";
 
@@ -789,7 +789,11 @@ over: boolean,
  * Of `published`: whether the entry was removed and is there again
  * by it.
  */
-back: boolean, by: HarnessOrigin, };
+back: boolean, 
+/**
+ * Of `made` and `draft`: where the version was imported from.
+ */
+found: HarnessFoundFrom | null, by: HarnessOrigin, };
 
 /**
  * One file of a version as the API carries it, in an answer and in a
@@ -813,6 +817,201 @@ executable: boolean,
  * back, and it is not read there.
  */
 digest?: string, };
+
+/**
+ * One thing found on the machines' disks: a `CLAUDE.md`, a rule or a
+ * skill of one place, with every content the machines have of it.
+ */
+export type HarnessFound = { scope: HarnessFoundScope, 
+/**
+ * Null for a machine's Claude directory.
+ */
+workspace: string | null, 
+/**
+ * A directory directly under the workspace's root; null for the root.
+ */
+project: string | null, kind: HarnessFoundKind, 
+/**
+ * As a person names it, relative to its root.
+ */
+path: string, 
+/**
+ * The name an entry of it would have; null for a file, and for a
+ * rule or a skill whose name no entry can have.
+ */
+name: string | null, 
+/**
+ * One per content, the one on most machines first.
+ */
+copies: Array<HarnessFoundCopy>, };
+
+/**
+ * One content of a found item, with the machines that have exactly it.
+ */
+export type HarnessFoundCopy = { 
+/**
+ * Names the copy for [`view`] and [`import`]; never given to another.
+ */
+id: number, 
+/**
+ * By name.
+ */
+machines: Array<string>, 
+/**
+ * When the last of them reported it (ms).
+ */
+seen_at: number, 
+/**
+ * Where it points, on the first of `machines` on which the item, or
+ * the `rules` or `skills` directory it lies in, is a symbolic link.
+ */
+link: string | null, 
+/**
+ * Why its files were not read, in the machine's words.
+ */
+problem: string | null, files: number, bytes: number, 
+/**
+ * The lines of its main file (the one file, or `SKILL.md`); null for
+ * a copy that was not read.
+ */
+lines: number | null, 
+/**
+ * When Claude Code has it, as its main file says; unread for a copy
+ * that was not read.
+ */
+applies: HarnessApplies, 
+/**
+ * Whether its main file opens with a frontmatter of its own, closed
+ * or not, or with a byte-order mark: an import with `paths` for it is
+ * refused, whatever `applies` says ([`opens_with_frontmatter`]).
+ * False for a copy that was not read.
+ */
+frontmatter: boolean, standing: HarnessStanding, };
+
+/**
+ * Where an imported version came from: the copy it was made of, and the
+ * machines that had that copy then.
+ */
+export type HarnessFoundFrom = { 
+/**
+ * By name.
+ */
+machines: Array<string>, scope: HarnessFoundScope, workspace: string | null, project: string | null, kind: HarnessFoundKind, 
+/**
+ * The item's path, relative to its root.
+ */
+path: string, 
+/**
+ * What told the copy from another content of the same item
+ * ([`found_digest`]).
+ */
+digest: string, };
+
+/**
+ * What a found item is.
+ */
+export type HarnessFoundKind = "file" | "rule" | "skill";
+
+/**
+ * What `GET /harness/found` answers.
+ */
+export type HarnessFoundList = { 
+/**
+ * By place (the machines' Claude directories, then each workspace's
+ * root before its projects), kind and path.
+ */
+found: Array<HarnessFound>, };
+
+/**
+ * Whether a place is the whole hub's or a workspace's.
+ */
+export type HarnessFoundScope = "everywhere" | "workspace";
+
+/**
+ * One copy in full: the item it is a copy of, and its files as an entry
+ * would hold them (a file's or a rule's one file as `<name>.md`, by the
+ * entry it belongs to, else by its own name), with what a version of
+ * them would be told ([`check_files`]).
+ */
+export type HarnessFoundView = { found: HarnessFound, copy: HarnessFoundCopy, files: Array<HarnessFile>, warnings: Array<string>, };
+
+/**
+ * An import (`POST /harness/found/import`): a draft of each copy named.
+ */
+export type HarnessImport = { items: Array<HarnessImportItem>, 
+/**
+ * Publishes each draft at once, as the same token; takes
+ * `harness:publish` too.
+ */
+publish: boolean, 
+/**
+ * The drafts' note; without one each says where it came from.
+ */
+note?: string, };
+
+/**
+ * One copy to import.
+ */
+export type HarnessImportItem = { 
+/**
+ * The copy's id (`HarnessFoundCopy.id`).
+ */
+found: number, 
+/**
+ * The name of the entry to make: needed for a file, which has none
+ * of its own. A copy that belongs to an entry becomes a draft of
+ * that one, and takes no other name.
+ */
+name?: string, 
+/**
+ * Globs to put before the text as its `paths`, for a text without a
+ * frontmatter.
+ */
+paths?: Array<string>, 
+/**
+ * With `publish`, for a copy whose entry has a published version:
+ * that version, as the copy's standing named it. Another one
+ * published meanwhile is not replaced (409).
+ */
+over?: number, };
+
+/**
+ * Why an item was refused, as the same request alone would be answered.
+ */
+export type HarnessImportRefused = { 
+/**
+ * 404 for a copy that is not there or out of sight, 422 for what
+ * breaks a rule, 409 for what does not go as things stand.
+ */
+status: number, why: string, 
+/**
+ * Of a publish over another version than the item's `over`: the one
+ * published now.
+ */
+published?: number, };
+
+/**
+ * What came of one item: the entry and the version made, or why not.
+ */
+export type HarnessImportResult = { 
+/**
+ * The copy's id, as asked.
+ */
+found: number, entry?: number, version?: number, 
+/**
+ * Whether the version is published; false for a draft that waits.
+ */
+published?: boolean, 
+/**
+ * Why nothing was made; beside an entry, why its draft was made and
+ * not published.
+ */
+refused?: HarnessImportRefused, };
+
+/**
+ * What an import answers: one result per item, in the request's order.
+ */
+export type HarnessImported = { results: Array<HarnessImportResult>, };
 
 /**
  * What an entry is.
@@ -904,6 +1103,23 @@ export type HarnessStale = { error: string,
 published: number | null, };
 
 /**
+ * How a copy stands to the hub's entries. Which entry it belongs to, if
+ * any, among those of its place's scope and of its kind (an instruction
+ * for a file and a rule) that are not removed:
+ *
+ * - A copy that lies where an entry is written ([`found_at_entry`]: in a
+ *   Claude directory or a workspace's root, a rule directly under `rules`
+ *   or a skill) belongs to the entry of its name, whoever made that one.
+ * - Else, and so every `CLAUDE.md`, whatever lies in a project and a rule
+ *   in a directory under `rules`, it belongs to the entry that has a
+ *   version imported from its place, kind and path: any version, a
+ *   rejected or a replaced one too, and of several entries the one whose
+ *   such version is the newest. A name alone makes nothing of these an
+ *   entry's: three projects' `style.md` are three things.
+ */
+export type HarnessStanding = { "is": "absent" } | { "is": "same", entry: number, name: string, version: number, } | { "is": "waiting", entry: number, name: string, version: number, } | { "is": "differs", entry: number, name: string, version: number, };
+
+/**
  * Where a version stands.
  */
 export type HarnessState = "draft" | "published" | "replaced" | "rejected" | "withdrawn";
@@ -940,7 +1156,11 @@ files: number,
  * When Claude Code has its text, as its main file said when the
  * version was written.
  */
-applies: HarnessApplies, created_at: number, 
+applies: HarnessApplies, 
+/**
+ * Where it came from, when it was imported from a machine's disk.
+ */
+found: HarnessFoundFrom | null, created_at: number, 
 /**
  * When it was published, rejected or withdrawn (ms); a replaced
  * version keeps when it was published.

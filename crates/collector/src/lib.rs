@@ -7,9 +7,9 @@
 //! shared part with this crate's files beside it.
 
 pub use ccdash_core::{
-    agent_message, attachments, claims, config, fsx, git, knowledge, machine, markdown, model,
-    paths, projects, protocol, report, state, store, task_notification, util, version, visibility,
-    wire, worktrees, wrap_up,
+    agent_message, attachments, claims, config, fsx, git, harness, knowledge, machine, markdown,
+    model, paths, projects, protocol, report, state, store, task_notification, util, version,
+    visibility, wire, worktrees, wrap_up,
 };
 
 pub mod actions;

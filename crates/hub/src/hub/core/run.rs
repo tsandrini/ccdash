@@ -465,6 +465,13 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::Skills { host, skills } => {
                 core.skills.insert(host, skills);
             }
+            Cmd::HarnessFound {
+                host,
+                walk,
+                part,
+                last,
+                items,
+            } => core.harness_found(host, walk, part, last, items),
             Cmd::Palette { host, palette } => {
                 if let Some(status) = core.hosts.get_mut(&host)
                     && status.palette != palette

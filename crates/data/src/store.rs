@@ -467,6 +467,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::hub::removals::SCHEMA)?;
     conn.execute_batch(crate::hub::projects::SCHEMA)?;
     conn.execute_batch(crate::harness::SCHEMA)?;
+    conn.execute_batch(crate::harness::found::SCHEMA)?;
     migrate(conn)?;
     rewrite(conn)
 }
@@ -651,6 +652,7 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
             }
             StoreMsg::ForgetHost => {
                 tx.execute("DELETE FROM hosts WHERE name = ?1", [host])?;
+                crate::harness::found::forget(&tx, host)?;
             }
             StoreMsg::Draft { key, text, at } => crate::drafts::put(&tx, key, text, *at)?,
             StoreMsg::DraftRemove { key } => crate::drafts::remove(&tx, key)?,

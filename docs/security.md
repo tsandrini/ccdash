@@ -124,7 +124,7 @@ token is not ended there (409): it is the one in `http.token_file`.
 | `notes:read`        | Read notes, the projects' boards, the graph and reports                                                                                                 |      |
 | `notes:write`       | Write, verify and remove notes; notes are put into sessions at their start                                                                              | care |
 | `projects:manage`   | Make, add, rename, remove and restore projects with their directories, download them, and answer a session that asks for one                            | more |
-| `harness:read`      | See Claude Code's instructions and skills as the hub keeps them, with every version                                                                     |      |
+| `harness:read`      | See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk                             |      |
 | `harness:write`     | Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine                                                             |      |
 | `harness:publish`   | Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands | more |
 | `attachments:read`  | See and open the files attached to prompts                                                                                                              |      |
@@ -174,6 +174,24 @@ token is not ended there (409): it is the one in `http.token_file`.
   with `harness:write` can fill them for every other, and what it drafts
   and takes back stays in the history, which nothing bounds. Give
   `harness:write` as a permission to write is given, not as one to read.
+- What the machines have on disk of the files Claude Code reads
+  (`/harness/found`: every `CLAUDE.md`, rule and skill of the Claude
+  directory, the workspace roots and their projects) is read with
+  `harness:read`, texts included, whether the hub keeps them or not. An
+  import (`/harness/found/import`) makes drafts of them with
+  `harness:write`, bounded as every draft is. With `publish` it takes
+  `harness:publish` too: without it the whole request is refused (403)
+  and nothing is made, not the drafts either. An imported version's
+  line in the log names the token, as any other, and the machine and
+  path it came from.
+- A machine makes no version and decides none. What its collector
+  reports is kept beside the entries, checked again by the hub, and
+  stands in the place of that machine's last report only: no message of
+  a collector's makes a draft, publishes, rejects or removes, or changes
+  what another machine reported. A text it reports is data until a token
+  imports it, and is shown with the same warnings as a draft's (a
+  character a reader does not see, a frontmatter that is not read for
+  sure).
 - The panel asks `GET /me` before its pages load, at every reconnect of
   the stream and after a 403. A control that writes stays where it is,
   switched off, with the missing permission as its tooltip; an area whose
@@ -392,6 +410,7 @@ the answer for what is not there.
 | `/private`                                                             | the private projects' names                                                                                      | those of its workspaces                                                                                                                                                                                                                     |
 | `/settings`, `/settings/{key}`                                         | values per workspace and project, the places that set their own                                                  | 404 for a scope out of sight; places of its workspaces; a value that lists workspaces (`notify.workspaces`) without the others, and not written (403)                                                                                       |
 | `/harness`, `/harness/{id}` and under it                               | instructions and skills with their versions, files and log; who wrote or decided one as a token's id (section 3) | those of its workspaces; 404 for another's, and for one that is for everywhere: that is the whole hub's, not listed, not read, and not made (403). A new one for a workspace it does not see: 400, as for a workspace the hub does not have |
+| `/harness/found`, `/harness/found/{id}`, `/harness/found/import`       | what the machines have on disk: where it lies, its path and link, its files, the machines that have it           | what lies in its workspaces and their projects, none of a Claude directory; 404 for any other, and in an import the same refusal as for one the hub has none of, with nothing made                                                          |
 | `/sync`, `/sync/stats`, `/sync/conflicts/{id}`                         | conflicts by path, sizes per project and session, a machine's error                                              | conflicts and sizes of what belongs to its workspaces, 404 for another conflict; that a machine reported an error, not its words                                                                                                            |
 | `/workspace`, `/workspace/coverage`, `/workspace/config/preview`       | units, held files, conflicts, new directories, sizes, the configuration                                          | the units its workspaces hold, sizes and counts over those; the configuration without what names anything else; that a machine reported an error                                                                                            |
 | `/workspace/stats`                                                     | transfers, pushes, conflicts and sizes per unit                                                                  | those of its units: the counts and the size in all are theirs                                                                                                                                                                               |
@@ -436,7 +455,18 @@ permission:
   the gaps between the ids it sees, a token held to some workspaces
   tells how many entries others made. The bounds on what waits are the
   whole hub's too: a 409 for one of them says that the hub holds that
-  much, not whose it is.
+  much, not whose it is. The ids of what the machines have on disk are
+  counted up the same way.
+- **What a found file says or links to.** A `CLAUDE.md` in one
+  workspace can name another, and a link's target is a path on the
+  machine that may lie in another workspace's directory: both are shown
+  as they are to whoever sees the item.
+- **That something changed on a disk in a private project.** What lies
+  in a private project's directory is listed, read and imported only by
+  who sees the project, and a version imported from there says where it
+  came from to them alone. The stream's note that something of the
+  harness changed names the workspace and no more, and is told to every
+  token that sees the workspace.
 
 ### 4.3 What a limit is not
 
@@ -516,6 +546,68 @@ of [section 3](#3-what-a-token-may-do).)
   it; Try it here writes uncommitted files, never over the checkout's own
   changes, and commits nothing
   ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
+- What a collector reports of the instruction files and skills on its
+  disk is bounded and checked by the hub, path by path, and replaces
+  that machine's own last report only; it makes and decides no version
+  ([section 3](#3-what-a-token-may-do)). The collector reads the files
+  Claude Code reads by convention and nothing beside them: no settings,
+  no credentials, nothing hidden inside a skill (a `.env` beside its
+  script).
+- A link among those files is followed only where the collector's rule
+  lets it, so that neither a repository cloned under a workspace's root
+  nor an installed skill can have another file of the machine uploaded
+  by linking to it. What is reached without a link below its place's
+  directory (the Claude directory, the workspace's root, the project's
+  own directory) is read. What is reached through one is read only:
+  - into `/nix/store`, when the link that leaves the place is written as
+    an absolute path in the store and everything from there on stays in
+    it, which is how Home Manager links a home's files. A link written
+    in another way whose target merely resolves into the store (as
+    `/etc/os-release` does on NixOS) is not followed;
+  - as a `CLAUDE.md` or a rule, when what it leads to is a regular file
+    whose name ends in `.md` and starts with no dot, in the item's own
+    place: so a rule that is a link to the repository's `.env`, `.npmrc`
+    or `.env.md` is not read, and a `CLAUDE.md -> AGENTS.md` is. A
+    workspace's root has its own files directly in it and under its
+    `.claude`; a link from there into a directory under the root is a
+    link into a project and is not read, so a project's text is never
+    listed as the workspace's;
+  - inside a skill, when a file or a directory of it leads to something
+    in the skill's own directory: a file of a skill that links to the
+    credentials beside it is not read;
+  - through a `.claude`, `rules`, `skills` or skill directory that is a
+    link, when that leads into the place (for a workspace's root under
+    its `.claude`); a directory under `rules` only under that `rules`,
+    so a link back up (`rules/loop -> ..`) lists nothing.
+
+  What the rule keeps out is listed with where its link points and why
+  ("a link that leaves its project: not read", "a link to what is no
+  Markdown file: not read", "a link into a project: not read", "… is a
+  link that leaves the skill: not read"), never with a content; a FIFO is
+  never opened. A directory of rules or of skills that a link leads out
+  of its place (a `~/.claude/rules` linked into a dotfiles checkout) is
+  not looked at, so nothing in it is listed at all, here or in the
+  panel: the collector's log names it, with where it leads, once while
+  it stays so ("… leads to …, a link that leaves the Claude directory:
+  nothing in it is listed").
+
+- The tree can change between the look at a path and the open, and an
+  open follows a link in any name but the last. So the collector looks
+  every path up itself, one name at a time, opens the path that came of
+  it, and checks before it reads a byte: the path resolved again is
+  still itself, and the file that lies there (asked without following a
+  link) is the one that was opened, the same file of the same device; on
+  Linux it also asks the kernel where the open file lies. What fails is
+  listed with "it changed while it was read: not read", and nothing of
+  it is kept. On Linux that holds whatever is swapped and when: the
+  kernel names the open file's own path. On another system, and on a
+  Linux without `/proc`, the two looks happen at two moments: a
+  directory swapped with a link and back does not pass, one swapped
+  back before the first look and forth again before the second does.
+  What the rule does not cover: a link to another `.md` of the same
+  place is read as the item, and whoever can write to the Claude
+  directory or to a workspace's root itself is the machine's user
+  already.
 - The OpenTelemetry receiver on a workstation takes no token, so the
   collector binds it to loopback only.
 - Lock and suspend reach only a machine whose collector has `power.lock`

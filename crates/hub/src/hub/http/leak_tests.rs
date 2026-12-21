@@ -261,6 +261,10 @@ impl World {
                 let (mine, theirs) = id("harness");
                 Ask::with(path, mine, theirs, GHOST_ENTRY)
             }
+            "/harness/found/{id}" => {
+                let (mine, theirs) = id("found");
+                Ask::with(path, mine, theirs, GHOST_ENTRY)
+            }
             "/graph" => Ask::named("/graph?workspace={ws}").refused(400),
             // NOTE: a workspace's skills are listed for the workspace asked for
             "/skills" => Ask::named("/skills?host=desk&workspace={ws}"),
@@ -1040,6 +1044,49 @@ async fn world(name: &str) -> World {
         )
         .await;
     world.ids.insert((NOWHERE, "harness"), skill.to_string());
+    // what the machine found on its disk: in its Claude directory, and in each workspace a
+    // rule of the root, a file of the project and one of the private project
+    let mut report = vec![found_text(
+        harness::Place::everywhere(),
+        &format!("rules/{NOWHERE}-found.md"),
+        NOWHERE,
+    )];
+    for ws in [MINE, THEIRS] {
+        let secret = harness::Place::project(ws, &format!("{ws}-secret"));
+        report.extend([
+            found_text(
+                harness::Place::workspace(ws),
+                &format!(".claude/rules/{ws}-found.md"),
+                ws,
+            ),
+            found_text(harness::Place::project(ws, &app(ws)), "CLAUDE.md", ws),
+            found_text(secret, "CLAUDE.local.md", ws),
+        ]);
+    }
+    let found = world
+        .store
+        .exec(move |conn| {
+            let names = [MINE.to_owned(), THEIRS.to_owned()];
+            harness::found::replace(conn, HOST, report, &names, now_ms())?;
+            harness::found::list(conn, &Viewer::screen(true).sight(&Private::default()))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.len(), 7, "{found:?}");
+    for item in found {
+        let ws = match item.workspace.as_deref() {
+            None => NOWHERE,
+            Some(MINE) => MINE,
+            Some(_) => THEIRS,
+        };
+        let what = match item.path.as_str() {
+            "CLAUDE.md" => "found-project",
+            "CLAUDE.local.md" => "found-secret",
+            _ => "found",
+        };
+        world.ids.insert((ws, what), item.copies[0].id.to_string());
+    }
     world
         .owner_puts(
             Method::PUT,
@@ -1104,6 +1151,30 @@ async fn world(name: &str) -> World {
         assert_eq!(status, 200, "{shown}");
     }
     world
+}
+
+/// A rule or a file a machine found at `path` in `place`, its text with
+/// the marker `ws`.
+fn found_text(place: harness::Place, path: &str, ws: &str) -> harness::Found {
+    let kind = match path.contains("rules/") {
+        true => harness::FoundKind::Rule,
+        false => harness::FoundKind::File,
+    };
+    harness::Found {
+        place,
+        kind,
+        path: path.to_owned(),
+        link: Some(format!("{ROOT}/{ws}/dotfiles/{ws}.md")),
+        problem: None,
+        count: 0,
+        bytes: 0,
+        files: vec![harness::FoundFile {
+            path: harness::found_file_name(path).to_owned(),
+            content: format!("{ws} found on disk\n"),
+            encoding: harness::Encoding::Text,
+            executable: false,
+        }],
+    }
 }
 
 /// The writes to an entry of the harness, by its id: asked with the
@@ -1231,6 +1302,40 @@ async fn a_limited_key_reads_nothing_of_another_workspace() {
         let answer = world.get(&world.limited, &path).await;
         assert_eq!(answer, ghost, "GET {path} as the limited key");
     }
+    // nor is what a machine found in its Claude directory, or in another workspace's project
+    for (ws, what) in [
+        (NOWHERE, "found"),
+        (THEIRS, "found-project"),
+        (THEIRS, "found-secret"),
+    ] {
+        let path = format!("/harness/found/{}", world.id(ws, what));
+        let (status, copy) = world.get(&world.owner, &path).await;
+        assert!(status == 200 && copy.contains(ws), "{status} {copy}");
+        let ghost = world
+            .get(&world.limited, &format!("/harness/found/{GHOST_ENTRY}"))
+            .await;
+        assert_eq!(ghost.0, 404, "{}", ghost.1);
+        let answer = world.get(&world.limited, &path).await;
+        assert_eq!(answer, ghost, "GET {path} as the limited key");
+    }
+    let (_, found) = world.get(&world.limited, "/harness/found").await;
+    let found: Value = serde_json::from_str(&found).unwrap();
+    let places: Vec<(&Value, &Value)> = found["found"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (&item["workspace"], &item["project"]))
+        .collect();
+    let mine = json!(MINE);
+    assert_eq!(
+        places,
+        [
+            (&mine, &Value::Null),
+            (&mine, &json!(app(MINE))),
+            (&mine, &json!(format!("{MINE}-secret")))
+        ],
+        "what its own workspace's machines found, and no more"
+    );
     // nor are the removed entries of another workspace listed, where the owner reads them
     let (status, removed) = world.get(&world.limited, "/harness?removed=1").await;
     assert_eq!(status, 200, "{removed}");
@@ -3097,4 +3202,160 @@ async fn a_project_is_added_from_its_directory_removed_and_restored() {
     assert!(note.contains(r#""status":"active""#), "{note}");
     let (status, body) = post(restore, json!({ "notes": true })).await;
     assert_eq!(status, 409, "{body}");
+}
+
+/// One import of the copy `found` as `key`: the status, and the one
+/// result.
+async fn import(world: &World, key: &str, found: &str, publish: bool) -> (u16, Value) {
+    let body = json!({
+        "items": [{ "found": found.parse::<i64>().unwrap(), "name": "imported" }],
+        "publish": publish,
+    });
+    let (status, answer) = world
+        .send(key, Method::POST, "/harness/found/import", body)
+        .await;
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    (status, answer["results"][0].clone())
+}
+
+#[tokio::test]
+async fn a_limited_key_imports_only_what_its_workspaces_machines_found() {
+    let world = world("imports").await;
+    let (_, before) = world.get(&world.owner, "/harness?removed=1").await;
+    // another workspace's, a project's of it, the Claude directory's: not there, as a
+    // copy the hub has none of
+    for (ws, what) in [
+        (THEIRS, "found"),
+        (THEIRS, "found-project"),
+        (THEIRS, "found-secret"),
+        (NOWHERE, "found"),
+    ] {
+        for publish in [false, true] {
+            let theirs = world.id(ws, what);
+            let (status, refused) = import(&world, &world.limited, theirs, publish).await;
+            let (_, ghost) = import(&world, &world.limited, GHOST_ENTRY, publish).await;
+            assert_eq!(status, 200, "{refused}");
+            assert_eq!(
+                refused,
+                json!({
+                    "found": theirs.parse::<i64>().unwrap(),
+                    "refused": { "status": 404, "why": "no such found item" },
+                }),
+                "{ws} {what}"
+            );
+            assert_eq!(refused["refused"], ghost["refused"]);
+        }
+    }
+    let (_, after) = world.get(&world.owner, "/harness?removed=1").await;
+    assert_eq!(after, before, "nothing was made");
+    // its own workspace's it imports, and the entry is that workspace's
+    let (status, made) = import(&world, &world.limited, world.id(MINE, "found"), true).await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(
+        (&made["version"], &made["published"]),
+        (&json!(1), &json!(true))
+    );
+    let path = format!("/harness/{}", made["entry"]);
+    let (status, entry) = world.get(&world.limited, &path).await;
+    assert_eq!(status, 200, "{entry}");
+    assert_eq!(world.leak(&entry), None);
+    let entry: Value = serde_json::from_str(&entry).unwrap();
+    assert_eq!(
+        entry["entry"]["scope"],
+        json!({ "at": "workspace", "workspace": MINE })
+    );
+    assert_eq!(entry["versions"][0]["found"]["machines"], json!([HOST]));
+}
+
+#[tokio::test]
+async fn what_is_found_in_a_private_project_is_seen_with_the_project_alone() {
+    let world = world("found-private").await;
+    // a key that sees every workspace and shows no private project
+    let minted = world
+        .owner_puts(
+            Method::POST,
+            "/tokens",
+            json!({ "label": "plain", "kind": "key", "preset": "owner" }),
+        )
+        .await;
+    let plain = minted["secret"].as_str().unwrap().to_owned();
+    let secret = format!("{MINE}-secret");
+    let listed = |text: &str| -> Vec<(String, String)> {
+        let list: Value = serde_json::from_str(text).unwrap();
+        let found = list["found"].as_array().unwrap();
+        let place = |item: &Value| (item["workspace"].to_string(), item["project"].to_string());
+        found.iter().map(place).collect()
+    };
+    let (_, all) = world.get(&world.owner, "/harness/found").await;
+    let (status, shown) = world.get(&plain, "/harness/found").await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!((listed(&all).len(), listed(&shown).len()), (7, 5));
+    assert!(!shown.contains("-secret"), "{shown}");
+    // by its id it is not there: to read, and to import
+    let id = world.id(MINE, "found-secret");
+    let path = format!("/harness/found/{id}");
+    let ghost = world
+        .get(&plain, &format!("/harness/found/{GHOST_ENTRY}"))
+        .await;
+    assert_eq!(world.get(&plain, &path).await, ghost);
+    assert_eq!(ghost.0, 404);
+    for publish in [false, true] {
+        let (_, refused) = import(&world, &plain, id, publish).await;
+        assert_eq!(refused["refused"]["status"], 404, "{refused}");
+        assert_eq!(refused.get("entry"), None, "{refused}");
+    }
+    // who shows the project imports it; where the draft came from stays with who sees the project
+    let (_, made) = import(&world, &world.owner, id, false).await;
+    let entry = format!("/harness/{}", made["entry"]);
+    for (key, told) in [(&world.owner, true), (&plain, false)] {
+        for path in [entry.clone(), "/harness".to_owned()] {
+            let (status, answer) = world.get(key, &path).await;
+            assert_eq!(status, 200, "{answer}");
+            assert_eq!(answer.contains(&secret), told, "GET {path}: {answer}");
+        }
+    }
+    // the answer to a write says no more than a read: of the version, and of its entry
+    let write = |key: &str, method: Method, path: String| {
+        let (key, body) = (key.to_owned(), json!({ "back": true }));
+        let world = &world;
+        async move { world.send(&key, method, &path, body).await }
+    };
+    let version = |n: u32, deed: &str| format!("{entry}/versions/{n}/{deed}");
+    let again = || async {
+        let (_, made) = import(&world, &world.owner, id, false).await;
+        made["version"].as_u64().expect("a further draft")
+    };
+    let (status, answer) = write(&world.owner, Method::POST, version(1, "reject")).await;
+    assert!(
+        status == 200 && answer.contains(&secret),
+        "{status} {answer}"
+    );
+    assert_eq!(again().await, 2);
+    let (status, answer) = write(&plain, Method::POST, version(2, "reject")).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("\"found\":null"), "{answer}");
+    assert!(!answer.contains(&secret), "{answer}");
+    // and so the answer to a removal: the entry with the draft that waits on it
+    assert_eq!(again().await, 3);
+    let (status, answer) = write(&world.owner, Method::DELETE, entry.clone()).await;
+    assert!(
+        status == 200 && answer.contains(&secret),
+        "{status} {answer}"
+    );
+    let (status, answer) = write(&world.owner, Method::POST, version(3, "publish")).await;
+    assert!(
+        status == 200 && answer.contains(&secret),
+        "{status} {answer}"
+    );
+    let (status, answer) = write(&plain, Method::DELETE, entry.clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("\"found\":null"), "{answer}");
+    assert!(!answer.contains(&secret), "{answer}");
+    // shown on that device, it is there
+    let (status, _) = world
+        .send(&plain, Method::PUT, "/private", json!({ "show": true }))
+        .await;
+    assert_eq!(status, 200);
+    let (status, copy) = world.get(&plain, &path).await;
+    assert!(status == 200 && copy.contains(&secret), "{status} {copy}");
 }

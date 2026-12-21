@@ -77,7 +77,7 @@
 		},
 		{
 			"code": "harness:read",
-			"description": "See Claude Code's instructions and skills as the hub keeps them, with every version",
+			"description": "See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk",
 			"hint": null
 		},
 		{

@@ -27,12 +27,12 @@ use serde_json::{Value, json};
 
 use super::{
     Call, ECHO_MAX, Frame, MIN_COLLECTOR, MIN_HUB, Reply, ToCollector, ToHub, Unknown, VERSION,
-    Who, collector_refused, decode, echo_of, first_time, hub_refused, not_supported,
+    Who, Wire, collector_refused, decode, echo_in, first_time, hub_refused, not_supported,
 };
 use crate::{
+    harness::{Encoding, Found, FoundFile, FoundKind, FoundPart, Place},
     hub::core::{UNAWAITED, unsupported_answer},
     model::HostFeatures,
-    workspace::Place,
 };
 
 const DIR: &str = "src/protocol/fixtures";
@@ -72,7 +72,7 @@ pub(super) fn lines(n: u32, direction: &str) -> Vec<String> {
 }
 
 /// A direction's messages: the one that opens the link names the number.
-trait Numbered: DeserializeOwned + Serialize {
+trait Numbered: Wire + Serialize {
     fn number(&mut self, n: u32);
 }
 
@@ -100,7 +100,7 @@ fn fresh_to_hub() -> Vec<ToHub> {
             host: "rig".into(),
             terminals: Vec::new(),
             features: HostFeatures::default(),
-            place: Place::default(),
+            place: crate::workspace::Place::default(),
             unknown_keys: vec!["hub.tokn".into(), "shels".into()],
         },
         ToHub::Unsupported {
@@ -121,6 +121,77 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 project: "storefront".into(),
                 why: Some("the notes on its checkout belong under it".into()),
             },
+        },
+        ToHub::HarnessFound(FoundPart {
+            walk: 3,
+            part: 0,
+            last: true,
+            items: found(),
+        }),
+    ]
+}
+
+/// What a machine found of the files Claude Code reads: one of each kind,
+/// in each kind of place, and one that was not read.
+fn found() -> Vec<Found> {
+    let file = |path: &str, content: &str, encoding, executable| FoundFile {
+        path: path.into(),
+        content: content.into(),
+        encoding,
+        executable,
+    };
+    let item = |place: Place, kind, path: &str, files: Vec<FoundFile>| Found {
+        place,
+        kind,
+        path: path.into(),
+        link: None,
+        problem: None,
+        count: 0,
+        bytes: 0,
+        files,
+    };
+    let text = |path: &str, content: &str| file(path, content, Encoding::Text, false);
+    let skill = "---\nname: deploy\ndescription: Ship the storefront.\n---\n\n# Deploy\n";
+    vec![
+        Found {
+            link: Some("/nix/store/0c5b-claude-home/CLAUDE.md".into()),
+            ..item(
+                Place::everywhere(),
+                FoundKind::File,
+                "CLAUDE.md",
+                vec![text("CLAUDE.md", "# Everywhere\n")],
+            )
+        },
+        item(
+            Place::workspace("acme"),
+            FoundKind::Rule,
+            ".claude/rules/api/errors.md",
+            vec![text("errors.md", "Say why a request failed.\n")],
+        ),
+        item(
+            Place::project("acme", "storefront"),
+            FoundKind::Skill,
+            ".claude/skills/deploy",
+            vec![
+                text("SKILL.md", skill),
+                file(
+                    "scripts/deploy.sh",
+                    "IyEvYmluL3NoCg==",
+                    Encoding::Base64,
+                    true,
+                ),
+            ],
+        ),
+        Found {
+            problem: Some("70 files: a version has at most 64".into()),
+            count: 70,
+            bytes: 91_200,
+            ..item(
+                Place::everywhere(),
+                FoundKind::Skill,
+                "skills/archive",
+                Vec::new(),
+            )
         },
     ]
 }
@@ -244,7 +315,7 @@ fn what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing() {
         let value: Value = serde_json::from_str(line).unwrap();
         let kind = value["type"].as_str().unwrap();
         // NOTE: what a collector that does not know the type sends back of it
-        let echo = echo_of(&value);
+        let echo = echo_in(line);
         let answered = unsupported_answer("rig".into(), kind, &echo, "why".into()).is_some();
         let unawaited = UNAWAITED.contains(&kind);
         assert!(
@@ -276,7 +347,7 @@ fn what_a_collector_is_asked_is_answered_for_it_or_waits_for_nothing() {
     }
 }
 
-fn all_read<T: DeserializeOwned>(direction: &str) -> usize {
+fn all_read<T: Wire>(direction: &str) -> usize {
     let mut read = 0;
     for n in recorded(direction) {
         for (i, line) in lines(n, direction).iter().enumerate() {
@@ -335,7 +406,7 @@ fn grow(value: &mut Value, under: Option<&str>, kind: &str) -> usize {
     }
 }
 
-fn fields_ignored<T: DeserializeOwned + Serialize>(direction: &str) -> usize {
+fn fields_ignored<T: Wire + Serialize>(direction: &str) -> usize {
     let mut grown = 0;
     for n in recorded(direction) {
         for (i, line) in lines(n, direction).iter().enumerate() {

@@ -398,6 +398,15 @@ pub enum Cmd {
         host: String,
         skills: Vec<crate::model::Skill>,
     },
+    /// A part of what a collector found on its host's disk of the files
+    /// Claude Code reads (`ToHub::HarnessFound`).
+    HarnessFound {
+        host: String,
+        walk: u64,
+        part: u32,
+        last: bool,
+        items: Vec<harness::Found>,
+    },
     /// The colours of a collector's desktop.
     Palette {
         host: String,

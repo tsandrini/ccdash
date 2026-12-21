@@ -1925,7 +1925,7 @@ fn an_entry_s_log_says_what_happened_to_it_when_and_by_whom() {
         json!(view.log[0]),
         json!({
             "at": 210, "what": "published", "version": 6, "from": null, "replaced": 3,
-            "over": false, "back": true,
+            "over": false, "back": true, "found": null,
             "by": { "kind": "panel", "detail": "owner", "token": 1 },
         })
     );
@@ -2764,8 +2764,25 @@ fn a_version_keeps_when_claude_code_has_it_as_its_main_file_says_when_it_is_writ
     );
 }
 
+/// The columns of `harness_versions` that a database of its first release
+/// has not ([`ADDED_COLUMNS`]), as far as `conn` has them.
+fn added(conn: &Connection) -> Vec<String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('harness_versions') ORDER BY cid")
+        .unwrap();
+    let names = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    let names: Vec<String> = names.collect::<rusqlite::Result<_>>().unwrap();
+    let late = |name: &String| ADDED_COLUMNS.iter().any(|(_, column, _)| column == name);
+    assert_eq!(
+        ADDED_COLUMNS.len(),
+        2,
+        "a column more: this test is to know it"
+    );
+    names.into_iter().filter(late).collect()
+}
+
 #[test]
-fn an_older_database_gets_the_column_and_its_versions_are_read_when_the_store_opens() {
+fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_opens() {
     use crate::fsx::Scratch;
 
     let dir = Scratch::new("ccdash-harness-applies");
@@ -2774,10 +2791,12 @@ fn an_older_database_gets_the_column_and_its_versions_are_read_when_the_store_op
     let skill = "---\nname: release\ndescription: Cut a release.\npaths:\n  - \"infra/**\"\n---\n";
     {
         // the tables as their first release made them, and rows as it wrote them
-        let first = SCHEMA.replace("    applies TEXT,\n", "");
-        assert_ne!(first, SCHEMA);
+        let first = SCHEMA
+            .replace("    applies TEXT,\n", "")
+            .replace("    found TEXT,\n", "");
         let old = Connection::open(&path).unwrap();
         old.execute_batch(&first).unwrap();
+        assert_eq!(added(&old), [] as [&str; 0], "the schema it starts from");
         old.execute_batch(
             "INSERT INTO harness_entries (id, kind, scope, workspace, name, created_at, updated_at)
                 VALUES (1, 'instruction', 'workspace', 'acme', 'tests', 1, 1),
@@ -2809,6 +2828,31 @@ fn an_older_database_gets_the_column_and_its_versions_are_read_when_the_store_op
         .unwrap();
     }
     let both = to_paths(&["storefront/**", "billing/**"]);
+    {
+        let conn = crate::store::open_writer(&path).unwrap();
+        assert_eq!(added(&conn), ["applies", "found"]);
+        // where a version came from is kept and read in the column it got
+        let from = found::FoundFrom {
+            machines: vec!["desk".into()],
+            scope: found::FoundScope::Workspace,
+            workspace: Some("acme".into()),
+            project: None,
+            kind: FoundKind::Rule,
+            path: ".claude/rules/tests.md".into(),
+            digest: "d1".into(),
+        };
+        let page = |conn: &Connection| view(conn, 1, None, &all()).unwrap().unwrap();
+        let came = |page: View| -> Vec<Option<found::FoundFrom>> {
+            page.versions.into_iter().rev().map(|v| v.found).collect()
+        };
+        assert_eq!(came(page(&conn)), [None, None, None]);
+        conn.execute(
+            "UPDATE harness_versions SET found = ?1 WHERE entry = 1 AND version = 3",
+            [serde_json::to_string(&from).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(came(page(&conn)), [None, None, Some(from)]);
+    }
     let applies = |conn: &Connection, id: i64| -> Vec<Applies> {
         let page = view(conn, id, None, &all()).unwrap().unwrap();
         page.versions.into_iter().rev().map(|v| v.applies).collect()

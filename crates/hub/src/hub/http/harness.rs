@@ -8,6 +8,8 @@
 //!
 //! Who made or decided something is answered as the token's id; its
 //! label only to a caller that may read the devices (`devices:read`).
+//! Where an imported version came from is answered only to a caller that
+//! sees the project it lay in.
 //!
 //! Every write goes on to the hub's core (`Hub::harness_changed`), which
 //! tells the open panels, and is where a publish is acted on.
@@ -144,7 +146,7 @@ pub(crate) struct HarnessRemoved {
 
 /// The caller as what it makes and decides is noted with: its token's id
 /// and label.
-fn origin(caller: &Caller) -> Origin {
+pub(super) fn origin(caller: &Caller) -> Origin {
     match caller.token.as_deref() {
         None => Origin::panel(None, "the hub's token"),
         Some(token) => Origin::panel(Some(token.id), token.label.as_str()),
@@ -166,7 +168,7 @@ fn files(bodies: Vec<FileBody>) -> Result<Vec<harness::File>, ApiError> {
 /// things stand. Two of the 409s say more than their `error`: a stale
 /// publish which version is published now ([`HarnessStale`]), a publish
 /// on a removed entry when it was removed ([`HarnessRemoved`]).
-fn refused(refused: Refused) -> Response {
+pub(super) fn refused(refused: Refused) -> Response {
     match refused {
         Refused::Missing(why) => ApiError(StatusCode::NOT_FOUND, why).into_response(),
         Refused::Invalid(why) => ApiError(StatusCode::UNPROCESSABLE_ENTITY, why).into_response(),
@@ -196,7 +198,7 @@ fn refused(refused: Refused) -> Response {
 /// Tells the hub's core what a write changed. The write is in the store
 /// by now: a core that cannot be told is logged, and the write answered
 /// as what it is, landed.
-async fn tell(app: &App, change: Change) {
+pub(super) async fn tell(app: &App, change: Change) {
     if let Err(error) = app.hub.harness_changed(change).await {
         tracing::warn!(%error, "a change to the harness is written and the hub's core was not told");
     }
@@ -211,7 +213,11 @@ where
     F: FnOnce(&rusqlite::Connection, &Seen) -> Result<Result<Written, Refused>> + Send + 'static,
 {
     let labels = seen.may(Permission::DevicesRead);
-    match app.store.exec(move |conn| run(conn, &seen)).await?? {
+    let written = app.store.exec(move |conn| {
+        let written = run(conn, &seen);
+        written.map(|written| written.map(|written| written.hide_unseen(&seen.sight)))
+    });
+    match written.await?? {
         Ok(mut written) => {
             let scope = written.entry.scope.clone();
             tell(app, Change { scope, machines }).await;
@@ -236,7 +242,11 @@ pub(super) async fn harness_list(
     let labels = seen.may(Permission::DevicesRead);
     let store = app.store.clone();
     let mut entries = tokio::task::spawn_blocking(move || -> Result<_> {
-        harness::list(&store.reader()?, removed, &seen.sight)
+        let mut entries = harness::list(&store.reader()?, removed, &seen.sight)?;
+        entries
+            .iter_mut()
+            .for_each(|entry| entry.hide_unseen(&seen.sight));
+        Ok(entries)
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -258,7 +268,8 @@ pub(super) async fn harness_view(
     let labels = seen.may(Permission::DevicesRead);
     let store = app.store.clone();
     let view: Result<View, Refused> = tokio::task::spawn_blocking(move || -> Result<_> {
-        harness::view(&store.reader()?, id, query.version, &seen.sight)
+        let view = harness::view(&store.reader()?, id, query.version, &seen.sight)?;
+        Ok(view.map(|view| view.hide_unseen(&seen.sight)))
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -431,7 +442,15 @@ pub(super) async fn harness_remove(
     let now = now_ms();
     let removed = app
         .store
-        .exec(move |conn| harness::remove(conn, id, &by, &seen.sight, now))
+        .exec(move |conn| {
+            let removed = harness::remove(conn, id, &by, &seen.sight, now);
+            removed.map(|removed| {
+                removed.map(|mut entry| {
+                    entry.hide_unseen(&seen.sight);
+                    entry
+                })
+            })
+        })
         .await??;
     match removed {
         Ok(mut entry) => {

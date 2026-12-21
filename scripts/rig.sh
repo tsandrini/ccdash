@@ -226,7 +226,10 @@ up() {
 		die "port $port answers, but the rig's hub is gone: something else listens there"
 	}
 
-	setsid "$bin" collector --config "$dir/collector.toml" >"$dir/collector.log" 2>&1 &
+	# NOTE: the developer's own ~/.claude is not the rig's: what the collector finds there goes to the hub
+	mkdir -p "$dir/claude"
+	CLAUDE_CONFIG_DIR="$dir/claude" setsid "$bin" collector --config "$dir/collector.toml" \
+		>"$dir/collector.log" 2>&1 &
 	echo $! >"$dir/collector.pid"
 	within 15 grep -q "collector $host connected" "$dir/hub.log" || {
 		tail_of "$dir/collector.log"

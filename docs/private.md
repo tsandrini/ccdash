@@ -20,7 +20,7 @@ Private project**. From then on:
 | a session of the project              | yes, and the rest of the workspace too                                                                                                                                                                                                                                              |
 | a session of another project, or none | no: `recall` never finds its notes (a link to one is left out), its sessions are not among the "others active", their claims and edits are not mentioned before an edit, `tell_session` cannot reach them, and `claim(project=…)` cannot move a session into it ("no such project") |
 | a device that shows private projects  | yes, with a lock beside its name                                                                                                                                                                                                                                                    |
-| any other device                      | no: its sessions, notes, history details, worktrees, shells, reports, attachments and Workspace units are left out of everything the hub sends; its notifications say only "A private session needs you"                                                                            |
+| any other device                      | no: its sessions, notes, history details, worktrees, shells, reports, attachments, Workspace units and the instruction files and skills found in its directory are left out of everything the hub sends; its notifications say only "A private session needs you"                   |
 | a machine's desktop (tray, CLI)       | yes, unless the machine is listed under **Settings › Devices › Machines whose desktop leaves private projects out**                                                                                                                                                                 |
 
 What a session of the private project writes stays in it: no
@@ -28,6 +28,13 @@ workspace-wide note, no note of another project, no edit to one. Totals
 in History and Analytics (time, cost, tokens, models) still count the
 project; on a device that does not show it, the details (lanes, prompts,
 labels, the per-project rows) are left out.
+
+An instruction file or a skill counts as the project's by where it was
+found, not by where its text lies. A link that points into the private
+project from elsewhere is not read at all: not one in another project,
+and not one at the workspace's root (its `CLAUDE.md`, a rule under its
+`.claude/rules`, a skill), which is listed with "a link into a project:
+not read" and without a content.
 
 A session belongs to the project when it runs in its directory, was
 started for it from the panel or with `claude --project <name>`, or you

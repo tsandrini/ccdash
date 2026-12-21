@@ -148,6 +148,90 @@ protocol 25 its changes brought into the repository's own checkout and
 taken out again ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
 The machine only acts on a worktree of its own last report.
 
+What lies on a machine's disk of the files Claude Code reads goes up as
+`harness_found` (protocol 31), contents and all: the `CLAUDE.md` of the
+Claude directory, of each workspace root and of each project directory
+in one (there also `CLAUDE.local.md` and `.claude/CLAUDE.md`), the rules
+under `rules/` and each skill under `skills/` with its files. Nothing
+else of those directories is read: no settings, no credentials, no
+commands or agents, no plugin, no worktree, not the skills Claude Code
+keeps there for the account (`skills/synced`), and inside a skill
+nothing whose name starts with a dot. A report is the whole of what the
+machine has and stands in the place of the one before; it goes up after
+every welcome and when a look at the disk, every five minutes as for the
+skills' names, finds something else than was sent last. A file is read
+again only when another file is there or it changed (on Unix its device
+and inode, its size and both its times; a Nix store's files all have the
+same time), and its content is held in the collector only while it is
+reported.
+
+- What is reached without a link below its place's directory (the Claude
+  directory, the workspace's root, the project's directory) is read.
+  What is reached through a link (the item itself, its `.claude`,
+  `rules` or `skills`, a directory under them, a file of a skill) is
+  read only where one of these holds: the link that leaves the place is
+  written as an absolute path in `/nix/store`, where Home Manager keeps
+  what it links into a home, and everything from there on stays in the
+  store; a `CLAUDE.md` or a rule leads to a regular file whose name ends
+  in `.md` and starts with no dot, in its own place (for a workspace's
+  root directly in the root or under its `.claude`, never in a directory
+  under the root, which is a project's); a file or a directory of a
+  skill leads into the skill's own directory; a `.claude`, `rules`,
+  `skills` or skill directory leads into the place (for a workspace's
+  root under its `.claude`), a directory under `rules` under that
+  `rules`. A `CLAUDE.md`, a rule or a skill the rule keeps out, and a
+  skill that holds a link out of itself, is reported with where its link
+  points and why it was not read; a `rules`, a `skills` or a directory
+  under `rules` that leads elsewhere is left where it is: no report has
+  an item for it, so the collector's log names it with where it leads,
+  once while it stays so. No setting adds a place a link may lead to.
+- The walk looks every path up itself, one name at a time from the
+  place's directory on, so it knows each link on the way as it is
+  written, and opens the path that came of it. Before it reads a byte it
+  checks what it opened: the path resolved again is itself, the file
+  that lies there is the one that was opened (device and inode), and on
+  Linux the kernel names the same path for the open file, which holds
+  whatever is swapped and when; the two looks before it are two moments,
+  and elsewhere a name swapped back and forth between them passes. What
+  fails that changed while it was read: it is reported without its files
+  and nothing of it is kept.
+- A machine reports at most 400 items and 16 MiB. An item is held to
+  what a version of the hub's takes (64 files, 512 KiB a file, 2 MiB
+  together, text in its main file): one beyond that, or one that cannot
+  be read, is reported without its files, with why and how large it is.
+  The walk never fails as a whole.
+- A frame of the link takes 16 MiB and a message that comes in several
+  frames 64 MiB (the WebSocket library's defaults, on both sides). A
+  collector sends each message as one frame, and a report with its JSON
+  around it can pass 16 MiB. So a report travels in parts of at most
+  4 MiB, numbered, the last one marked, and the hub keeps it once every
+  part came in turn. A report that is cut off or out of turn is dropped,
+  and what the machine said before stays.
+- The hub checks every item again as it would a stranger's (the bounds,
+  the paths, the workspace) and leaves out what fails with a line in its
+  log. A part is read with at most 400 items and an item with at most
+  128 files (twice a version's): the one past the bound ends the
+  reading, nothing after it is built, and the message is left out like
+  one of a type the hub does not know, with the link up. For that the
+  hub reads this message straight from its text (`protocol/decode.rs`),
+  once it knows the frame's type: from its first key, where serde writes
+  it, with nothing after it looked at, and by a pass over the whole
+  frame that builds nothing where the type stands elsewhere. serde reads
+  a message of a tagged type by first keeping every value of the frame,
+  whatever the type takes, so a message of many small values in any
+  other type still costs the hub many times its size while it is read
+  (measured: 1.1 GiB for 60 MiB of numbers). What the hub holds of a
+  report while the parts come is bounded too: an item is checked when
+  its part arrives and left out at once where it says too much of itself
+  (a path, a link's target or a reason longer than a report has them),
+  at most 400 items are held, and all of them together, every text and
+  every file counted, weigh at most 32 MiB. A part of more than 8 MiB is
+  not taken and drops its report. The message makes no version and
+  decides none: that is the API's import alone
+  ([security](security.md#3-what-a-token-may-do)).
+- A collector of protocol 29 sends none of it, and a hub of 29 is sent
+  none: the panel then lists nothing for that machine.
+
 A terminal ([terminal](terminal.md), protocol 24) has a socket of its own
 on each side. The browser asks the API for a ticket and opens
 `/terminals/-/ws` with it; the hub asks the machine over its link, and the

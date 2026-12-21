@@ -111,6 +111,10 @@ mod tests {
         crate::hub::http::HarnessRestore::export_all(&cfg).unwrap();
         crate::hub::http::HarnessStale::export_all(&cfg).unwrap();
         crate::hub::http::HarnessRemoved::export_all(&cfg).unwrap();
+        crate::harness::found::FoundView::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessFoundList::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessImport::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessImported::export_all(&cfg).unwrap();
     }
 
     /// The shared settings' definitions, as the panel is built with them.

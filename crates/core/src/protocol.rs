@@ -17,13 +17,14 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 #[cfg(test)]
 use crate::state::Window;
 use crate::{
     ask::Answer,
+    harness::FoundPart,
     knowledge::{Hit, Note, NoteOp, NoteView, Query, Upsert, Written},
     machine::{MachineReport, PowerAction},
     model::{Claim, HostFeatures, Kind, Palette, RateLimits, ScopedLimit, Session, Skill, Update},
@@ -45,6 +46,9 @@ use crate::{
 /// 30: a session asks the owner for a project (`Call::ProjectRequest`, its
 /// `Reply::Said`), and the hub's own prompt on a session
 /// (`AskKind::Project`), which a collector below 30 is not sent.
+/// 31: what lies on a machine's disk of the files Claude Code reads, the
+/// `CLAUDE.md` files, the rules and the skills, with their contents
+/// (`HarnessFound` up).
 /// 29: hub and collector of different numbers work together (the two
 /// minimums; `Unsupported` up, a `Call` the hub does not know answered
 /// with an `Err`), and the keys of its configuration file a collector does
@@ -96,7 +100,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 30;
+pub const VERSION: u32 = 31;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -171,57 +175,9 @@ pub struct Unknown {
 /// The longest string of a frame that [`Unknown::echo`] keeps.
 pub const ECHO_MAX: usize = 256;
 
-/// Reads one text frame as a `T` (`ToHub` on the hub, `ToCollector` on a
-/// collector). Unknown fields are ignored at every depth; whatever else
-/// does not read comes back as [`Frame::Unknown`] instead of an error.
-pub fn decode<T: DeserializeOwned>(text: &str) -> Frame<T> {
-    if let Ok(msg) = serde_json::from_str(text) {
-        return Frame::Known(msg);
-    }
-    let value: Value = match serde_json::from_str(text) {
-        Ok(value) => value,
-        Err(e) => {
-            return Frame::Unknown(Unknown {
-                kind: "?".into(),
-                echo: Map::new(),
-                why: format!("not JSON: {e}"),
-            });
-        }
-    };
-    // NOTE: read again from the value: its complaint names no position, so it is the same
-    // for every frame of the kind and is logged once
-    let why = match T::deserialize(&value) {
-        Ok(msg) => return Frame::Known(msg),
-        // NOTE: without serde's list of every name it does know
-        Err(e) => {
-            let said = e.to_string();
-            said.split(", expected one of")
-                .next()
-                .unwrap_or(&said)
-                .to_owned()
-        }
-    };
-    let kind = value["type"].as_str().unwrap_or("?").to_owned();
-    let echo = echo_of(&value);
-    Frame::Unknown(Unknown { kind, echo, why })
-}
+mod decode;
 
-/// What [`Unknown::echo`] keeps of the frame `value`: its top-level
-/// numbers, booleans and strings up to [`ECHO_MAX`] bytes, without its
-/// `type`. Empty for what is no object.
-pub fn echo_of(value: &Value) -> Map<String, Value> {
-    value
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, value)| match value {
-            Value::Bool(_) | Value::Number(_) => true,
-            Value::String(text) => key.as_str() != "type" && text.len() <= ECHO_MAX,
-            _ => false,
-        })
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
+pub use self::decode::{ECHO_VALUES, Wire, decode, echo_in};
 
 /// Whether `what` comes up for the first time since this process started:
 /// a peer's message this build does not understand is logged once per
@@ -389,6 +345,16 @@ pub enum ToHub {
     Skills {
         skills: Vec<Skill>,
     },
+    /// The `CLAUDE.md` files, the rules and the skills on this machine's
+    /// disk where Claude Code reads them, with their contents: the whole
+    /// of what the machine found, in the place of what it said before.
+    /// Sent after each welcome and when it changed, in as many parts as
+    /// keep each within a frame of the link: the parts of one report name
+    /// the same `walk` and are counted from 0, the last one says so. The
+    /// hub takes a report once its last part came and none was missing. A
+    /// part with more items than a report has, or an item with far more
+    /// files than a version, is not read at all ([`Wire::bounded`]).
+    HarnessFound(FoundPart),
     /// The colours of this machine's desktop, if it has any. Sent after
     /// each welcome and when the wallpaper changes them.
     Palette {
@@ -891,6 +857,15 @@ pub enum ToCollector {
         what: TerminalAsk,
     },
 }
+
+impl Wire for ToHub {
+    fn bounded(kind: &str, text: &str) -> Option<serde_json::Result<Self>> {
+        let part = || serde_json::from_str(text).map(Self::HarnessFound);
+        (kind == "harness_found").then(part)
+    }
+}
+
+impl Wire for ToCollector {}
 
 #[cfg(test)]
 mod tests;

@@ -11,6 +11,7 @@
 //! are written on machines of every make, so a path is held to what all of
 //! them keep ([`check_path`]).
 
+mod found;
 mod front;
 
 use std::collections::BTreeMap;
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 use ring::digest::{SHA256, digest as sha};
 use serde::{Deserialize, Serialize};
 
+pub use self::found::*;
 use crate::{TS, visibility::Sight};
 
 /// The longest name of an entry, in characters.

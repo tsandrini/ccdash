@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS harness_versions (
     decided_by TEXT,
     decided_by_id INTEGER,
     applies TEXT,
+    found TEXT,
     PRIMARY KEY (entry, version)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS harness_versions_published
@@ -99,8 +100,12 @@ CREATE INDEX IF NOT EXISTS harness_log_entry ON harness_log (entry, id);
 
 /// Columns `harness_versions` gained after its first release (see
 /// `store::ADDED_COLUMNS`): `applies`, an [`Applies`] as JSON, filled
-/// at every open where it is missing ([`fill_applies`]).
-pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[("harness_versions", "applies", "TEXT")];
+/// at every open where it is missing ([`fill_applies`]); `found`, where
+/// an imported version came from ([`found::FoundFrom`] as JSON).
+pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("harness_versions", "applies", "TEXT"),
+    ("harness_versions", "found", "TEXT"),
+];
 
 /// The most lines of an entry's log that are read, the newest.
 pub const MAX_LOG: usize = 500;
@@ -125,19 +130,6 @@ impl Bounds {
         unpublished: MAX_UNPUBLISHED,
         waiting_bytes: MAX_WAITING_BYTES,
     };
-}
-
-/// How a file's content is written in the API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessEncoding")]
-#[serde(rename_all = "snake_case")]
-pub enum Encoding {
-    /// `content` is the file's text.
-    #[default]
-    Text,
-    /// `content` is the file's bytes in base64 (the standard alphabet,
-    /// padded).
-    Base64,
 }
 
 /// One file of a version as the API carries it, in an answer and in a
@@ -222,6 +214,8 @@ pub struct Version {
     /// When Claude Code has its text, as its main file said when the
     /// version was written.
     pub applies: Applies,
+    /// Where it came from, when it was imported from a machine's disk.
+    pub found: Option<found::FoundFrom>,
     pub created_at: i64,
     /// When it was published, rejected or withdrawn (ms); a replaced
     /// version keeps when it was published.
@@ -326,6 +320,8 @@ pub struct Event {
     /// Of `published`: whether the entry was removed and is there again
     /// by it.
     pub back: bool,
+    /// Of `made` and `draft`: where the version was imported from.
+    pub found: Option<found::FoundFrom>,
     pub by: Origin,
 }
 
@@ -340,6 +336,7 @@ impl Event {
             replaced: None,
             over: false,
             back: false,
+            found: None,
             by: by.clone(),
         }
     }
@@ -538,7 +535,7 @@ macro_rules! accept {
 const VERSION_COLUMNS: &str = "v.version, v.state, v.base,
     v.origin, v.origin_detail, v.origin_token, v.note, v.bytes, v.lines,
     (SELECT count(*) FROM harness_files f WHERE f.entry = v.entry AND f.version = v.version),
-    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies";
+    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies, v.found";
 
 /// What a stored name stands for. None for one this version of the code
 /// does not know, as a later one may have written: the row is then left
@@ -595,6 +592,7 @@ fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
         lines: row.get(at + 8)?,
         files: row.get(at + 9)?,
         applies: kept_applies(row.get(at + 15)?),
+        found: found::kept_from(row.get(at + 16)?),
         created_at: row.get(at + 10)?,
         decided_at: row.get(at + 11)?,
         decided_by,
@@ -792,9 +790,10 @@ fn log(conn: &Connection, id: i64, event: &Event) -> Result<()> {
 /// lines of it.
 fn log_of(conn: &Connection, id: i64) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT at, what, version, from_version, replaced, was_over, brought_back,
-            by_kind, by_detail, by_token
-            FROM harness_log WHERE entry = ?1 ORDER BY id DESC LIMIT ?2",
+        "SELECT l.at, l.what, l.version, l.from_version, l.replaced, l.was_over, l.brought_back,
+            l.by_kind, l.by_detail, l.by_token, (SELECT v.found FROM harness_versions v
+                WHERE v.entry = l.entry AND v.version = l.version AND l.what IN ('made', 'draft'))
+            FROM harness_log l WHERE l.entry = ?1 ORDER BY l.id DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![id, i64::try_from(MAX_LOG)?], |row| {
         let what = known("log line", &row.get::<_, String>(1)?, What::parse);
@@ -809,6 +808,7 @@ fn log_of(conn: &Connection, id: i64) -> Result<Vec<Event>> {
             replaced: row.get(4)?,
             over: row.get(5)?,
             back: row.get(6)?,
+            found: found::kept_from(row.get(10)?),
             by,
         }))
     })?;
@@ -1003,7 +1003,7 @@ pub fn create(
     if !new.scope.seen_by(sight) {
         return Ok(Err(Refused::Missing("no such workspace".into())));
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = nested::begin(conn)?;
     let workspace = new.scope.of_workspace().unwrap_or_default();
     let there: Option<(i64, Option<i64>)> = tx
         .query_row(
@@ -1085,7 +1085,7 @@ pub fn draft(
     sight: &Sight,
     now: i64,
 ) -> Result<Result<Written, Refused>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = nested::begin(conn)?;
     let entry = accept!(seen_entry(&tx, id, sight)?);
     if let Some(base) = draft.base {
         let was_published: bool = tx.query_row(
@@ -1203,7 +1203,7 @@ pub fn publish(
     sight: &Sight,
     now: i64,
 ) -> Result<Result<Written, Refused>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = nested::begin(conn)?;
     let entry = accept!(seen_entry(&tx, id, sight)?);
     let draft = accept!(a_draft(&tx, id, number, "published")?);
     if let Some(removed_at) = entry.removed_at
@@ -1496,5 +1496,7 @@ pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Insta
     Ok(installed)
 }
 
+pub mod found;
+mod nested;
 #[cfg(test)]
 mod tests;

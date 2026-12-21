@@ -7,6 +7,7 @@
 
 mod api;
 pub mod attachments;
+mod found;
 pub mod link;
 pub mod purge;
 pub mod queue;
@@ -869,6 +870,10 @@ struct Actor {
     skills: Vec<Skill>,
     skills_at: i64,
     plugin_dirs: Vec<PathBuf>,
+    /// What walks the disk for the files Claude Code reads
+    /// (`ToHub::HarnessFound`), and when it last set out.
+    found: found::Reporter,
+    found_at: i64,
     /// The desktop's colours last reported (`ToHub::Palette`) and their
     /// files' times when they were read.
     palette: Option<Palette>,
@@ -963,6 +968,8 @@ impl Actor {
             skills: Vec::new(),
             skills_at: 0,
             plugin_dirs: Vec::new(),
+            found: found::Reporter::default(),
+            found_at: 0,
             palette: None,
             palette_stamp: (None, None),
             sync: None,
@@ -1050,6 +1057,29 @@ impl Actor {
             self.skills = skills.clone();
             self.to_hub(ToHub::Skills { skills });
         }
+    }
+
+    /// Tells the hub what lies on this disk of the files Claude Code
+    /// reads, contents and all: always after a welcome, else when it
+    /// changed, looked at as often as the skills are. The walk reads the
+    /// disk on a thread of its own and sends what it found from there.
+    fn report_found(&mut self, force: bool) {
+        let now = now_ms();
+        if !force && now - self.found_at < SKILLS_EVERY_MS {
+            return;
+        }
+        // NOTE: an older hub reads none of it
+        if self.hub_protocol.is_none_or(|hub| hub < found::SINCE) {
+            return;
+        }
+        self.found_at = now;
+        let roots = found::Roots::of(&crate::sync::collector::default_root(), &self.workspaces);
+        let (reporter, hub) = (self.found.clone(), self.hub.clone());
+        tokio::task::spawn_blocking(move || {
+            reporter.report(&roots, force, &|msg| {
+                let _ = hub.send(msg);
+            });
+        });
     }
 
     /// Tells the hub the colours of this desktop: always after a welcome,
@@ -1904,6 +1934,7 @@ impl Actor {
                 ));
                 self.report_dirs(true);
                 self.report_skills(true);
+                self.report_found(true);
                 self.scan_worktrees(true);
                 self.report_palette(true);
                 #[cfg(unix)]
@@ -2235,6 +2266,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                 if a.connected {
                     a.report_dirs(false);
                     a.report_skills(false);
+                    a.report_found(false);
                     a.scan_worktrees(false);
                 }
                 let dead: Vec<u32> = a

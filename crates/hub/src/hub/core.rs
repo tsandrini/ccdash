@@ -323,6 +323,11 @@ struct Core {
     next_terminal_ask: u64,
     /// The skills each host reported.
     skills: HashMap<String, Vec<crate::model::Skill>>,
+    /// The parts that came so far of what a host found of the harness,
+    /// until its report is whole.
+    found_parts: HashMap<String, harness_changes::FoundParts>,
+    /// The task that keeps the whole reports, once there was one.
+    found_keeper: Option<harness_changes::FoundKeeper>,
     /// The workspace sync, when it is on.
     workspace: Option<WorkspaceCore>,
     /// The hub's own machine.

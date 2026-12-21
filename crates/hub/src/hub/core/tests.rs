@@ -2618,3 +2618,291 @@ async fn a_hub_restart_keeps_when_a_session_last_spoke_and_was_handed_over() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+/// A rule `name` with `text`, as a machine found it in `place`.
+fn found_rule(place: crate::harness::Place, name: &str, text: &str) -> crate::harness::Found {
+    let base = if place.workspace.is_some() {
+        ".claude/"
+    } else {
+        ""
+    };
+    crate::harness::Found {
+        place,
+        kind: crate::harness::FoundKind::Rule,
+        path: format!("{base}rules/{name}.md"),
+        link: None,
+        problem: None,
+        count: 0,
+        bytes: 0,
+        files: vec![crate::harness::FoundFile {
+            path: format!("{name}.md"),
+            content: text.to_owned(),
+            encoding: crate::harness::Encoding::Text,
+            executable: false,
+        }],
+    }
+}
+
+#[tokio::test]
+async fn what_a_machine_found_is_kept_once_its_report_is_whole_and_the_panels_are_told() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::harness_changes::MAX_PART;
+    use crate::harness::{Found, Place as At, Scope, found};
+
+    let dir = crate::fsx::Scratch::new("ccdash-core-found-report");
+    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    let hub = Hub::spawn(
+        "hub".into(),
+        "http://hub".into(),
+        Workspaces::new(&["/acme".into(), "/marks".into()], "/home"),
+        store.clone(),
+        None,
+        0,
+        None,
+        BTreeMap::new(),
+        false,
+    );
+    let (tx, _rx) = mpsc::channel(64);
+    let open = |conn: u64, tx: mpsc::Sender<ToCollector>| Cmd::CollectorOpen {
+        protocol: VERSION,
+        unknown_keys: Vec::new(),
+        host: "desk".into(),
+        conn,
+        terminals: Vec::new(),
+        features: HostFeatures::default(),
+        place: Place::default(),
+        addr: None,
+        tx,
+    };
+    hub.send(open(1, tx.clone())).await.unwrap();
+    let mut updates = hub.subscribe();
+    let part = |walk: u64, part: u32, last: bool, items: Vec<Found>| Cmd::HarnessFound {
+        host: "desk".into(),
+        walk,
+        part,
+        last,
+        items,
+    };
+    // What the store has of `desk`, by path, once every report that came is kept or
+    // dropped. The reports are kept one after the other in the order they came, so
+    // that is when a whole report of a second machine, sent after them, is there:
+    // nothing here waits a while and hopes.
+    let marks = AtomicU64::new(0);
+    let kept = || async {
+        let mark = marks.fetch_add(1, Ordering::Relaxed) + 1;
+        let name = format!("mark-{mark}");
+        let item = found_rule(At::workspace("marks"), &name, "A mark.\n");
+        let whole = Cmd::HarnessFound {
+            host: "laptop".into(),
+            walk: mark,
+            part: 0,
+            last: true,
+            items: vec![item],
+        };
+        hub.send(whole).await.unwrap();
+        let marked = format!(".claude/rules/{name}.md");
+        for _ in 0..4000 {
+            let found = store
+                .exec(|conn| found::list(conn, &Sight::everything()))
+                .await
+                .unwrap()
+                .unwrap();
+            let of = |host: &str, item: &found::FoundItem| {
+                let has = |copy: &found::FoundCopy| copy.machines.iter().any(|on| on == host);
+                item.copies.iter().any(has)
+            };
+            let laptops: Vec<&str> = found
+                .iter()
+                .filter(|item| of("laptop", item))
+                .map(|item| item.path.as_str())
+                .collect();
+            if laptops == [marked.as_str()] {
+                let desks = found.iter().filter(|item| of("desk", item));
+                return desks.map(|item| item.path.clone()).collect::<Vec<String>>();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the report of the second machine was never kept");
+    };
+    // the scopes of `desk` the panels were told of since the last look
+    let mut told = move || {
+        let mut scopes = Vec::new();
+        while let Ok(update) = updates.try_recv() {
+            if let Update::Harness { scope } = update
+                && scope != Scope::workspace("marks")
+            {
+                scopes.push(scope);
+            }
+        }
+        scopes
+    };
+    let everywhere = || found_rule(At::everywhere(), "git", "Small commits.\n");
+    let acme = || found_rule(At::workspace("acme"), "money", "In cents.\n");
+    let elsewhere = found_rule(
+        At::workspace("elsewhere"),
+        "x",
+        "No workspace of the hub's.\n",
+    );
+
+    // a report in two parts: nothing is kept before the last one came, and the report
+    // another machine sends meanwhile is its own
+    hub.send(part(1, 0, false, vec![everywhere()]))
+        .await
+        .unwrap();
+    assert_eq!(kept().await, [] as [&str; 0]);
+    hub.send(part(1, 1, true, vec![acme(), elsewhere]))
+        .await
+        .unwrap();
+    assert_eq!(kept().await, ["rules/git.md", ".claude/rules/money.md"]);
+    assert_eq!(told(), [Scope::Everywhere, Scope::workspace("acme")]);
+    // the same once more tells nothing
+    hub.send(part(2, 0, true, vec![everywhere(), acme()]))
+        .await
+        .unwrap();
+    assert_eq!(kept().await.len(), 2);
+    assert_eq!(told(), []);
+    // a part out of turn drops its report, and what the machine said before stays
+    hub.send(part(3, 1, true, Vec::new())).await.unwrap();
+    hub.send(part(4, 0, false, vec![everywhere()]))
+        .await
+        .unwrap();
+    hub.send(part(5, 1, true, Vec::new())).await.unwrap();
+    hub.send(part(6, 0, false, Vec::new())).await.unwrap();
+    hub.send(part(6, 2, true, Vec::new())).await.unwrap();
+    assert_eq!(kept().await.len(), 2);
+    // so does a link that closes in the middle of one
+    hub.send(part(7, 0, false, Vec::new())).await.unwrap();
+    hub.send(Cmd::CollectorClosed {
+        host: "desk".into(),
+        conn: 1,
+    })
+    .await
+    .unwrap();
+    hub.send(open(2, tx)).await.unwrap();
+    hub.send(part(7, 1, true, Vec::new())).await.unwrap();
+    assert_eq!(kept().await.len(), 2);
+    assert_eq!(told(), []);
+    // and a part that weighs more than a part may: the report is let go, its last part
+    // comes out of turn
+    let unread = |path: &str, problem: String| Found {
+        problem: Some(problem),
+        count: 1,
+        files: Vec::new(),
+        ..found_rule(At::everywhere(), path, "")
+    };
+    hub.send(part(8, 0, false, vec![everywhere()]))
+        .await
+        .unwrap();
+    let heavy = unread("heavy", "x".repeat(MAX_PART + 1));
+    hub.send(part(8, 1, false, vec![heavy])).await.unwrap();
+    hub.send(part(8, 2, true, Vec::new())).await.unwrap();
+    assert_eq!(kept().await.len(), 2);
+    assert_eq!(told(), []);
+    // a part 0 starts a report anew: what an open one held is gone with it
+    hub.send(part(9, 0, false, vec![everywhere()]))
+        .await
+        .unwrap();
+    hub.send(part(10, 0, false, vec![acme()])).await.unwrap();
+    hub.send(part(10, 1, true, Vec::new())).await.unwrap();
+    assert_eq!(kept().await, [".claude/rules/money.md"]);
+    assert_eq!(told(), [Scope::Everywhere]);
+    // a whole report stands in the place of the last: what it leaves out is gone, and
+    // an item that says too much of itself is left out of it
+    let long = unread("long", "x".repeat(4096));
+    hub.send(part(11, 0, true, vec![long, everywhere()]))
+        .await
+        .unwrap();
+    assert_eq!(kept().await, ["rules/git.md"]);
+    assert_eq!(told(), [Scope::Everywhere, Scope::workspace("acme")]);
+    // a forgotten machine's go with it, and every scope is told; the other machine's stay
+    hub.send(Cmd::CollectorClosed {
+        host: "desk".into(),
+        conn: 2,
+    })
+    .await
+    .unwrap();
+    ask(&hub, |reply| Cmd::ForgetHost {
+        host: "desk".into(),
+        reply,
+    })
+    .await
+    .unwrap();
+    assert_eq!(kept().await, [] as [&str; 0]);
+    assert_eq!(told(), [Scope::Everywhere, Scope::workspace("acme")]);
+}
+
+#[test]
+fn what_an_open_report_holds_is_bounded_whatever_a_machine_sends() {
+    use super::harness_changes::{FoundParts, MAX_OPEN, MAX_PART, weight};
+    use crate::harness::{
+        Encoding, Found, FoundFile, MAX_FOUND_BYTES, MAX_FOUND_ITEMS, MAX_FOUND_PART, Place as At,
+    };
+
+    let unread = |path: String, link: Option<String>, problem: String| Found {
+        link,
+        problem: Some(problem),
+        count: 1,
+        files: Vec::new(),
+        path,
+        ..found_rule(At::everywhere(), "x", "")
+    };
+    let fine = |name: &str, text: &str| found_rule(At::everywhere(), name, text);
+    const { assert!(MAX_OPEN <= 2 * MAX_FOUND_BYTES && MAX_PART <= 2 * MAX_FOUND_PART) };
+
+    // An item that says too much of itself is left out when its part comes: sixty parts,
+    // each under what a part may weigh and without a file, leave nothing held. (Parts
+    // were put together unchecked, and only contents weighed: these were all held.)
+    let huge = "x".repeat(MAX_PART / 4);
+    let mut parts = FoundParts::new(1);
+    for n in 0..60 {
+        let short = || "not read".to_owned();
+        let item = match n % 3 {
+            0 => unread("rules/a.md".into(), None, huge.clone()),
+            1 => unread(format!("rules/{huge}.md"), None, short()),
+            _ => unread("rules/a.md".into(), Some(huge.clone()), short()),
+        };
+        assert!(weight(&item) > MAX_PART / 4);
+        assert_eq!(parts.take(vec![item]), Ok(()), "part {n}");
+        assert_eq!(parts.held(), (0, 0), "part {n}");
+    }
+
+    // a part that weighs more than a part may is not taken at all
+    let mut parts = FoundParts::new(1);
+    parts.take(vec![fine("git", "Small commits.\n")]).unwrap();
+    let held = parts.held();
+    assert_eq!(held.0, 1);
+    let heavy = unread("rules/a.md".into(), None, "x".repeat(MAX_PART + 1));
+    assert!(parts.take(vec![heavy]).is_err());
+    // files with no name and no content weigh too
+    let empty = FoundFile {
+        path: String::new(),
+        content: String::new(),
+        encoding: Encoding::Text,
+        executable: false,
+    };
+    let mut hollow = fine("hollow", "");
+    hollow.files = vec![empty; MAX_PART / size_of::<FoundFile>() + 1];
+    assert!(parts.take(vec![hollow]).is_err());
+    assert_eq!(parts.held(), held);
+
+    // items that are each fine: together no more than the bound, however many parts come
+    let mut parts = FoundParts::new(1);
+    let text = "y".repeat(1024 * 1024);
+    for n in 0..48 {
+        parts.take(vec![fine(&format!("r{n}"), &text)]).unwrap();
+        let (items, weight) = parts.held();
+        assert!(items <= n + 1 && weight <= MAX_OPEN, "part {n}: {weight}");
+    }
+    let (items, weight) = parts.held();
+    assert_eq!(items, 31, "what 32 MiB hold of items a little over 1 MiB");
+    assert!(weight > MAX_OPEN - 2 * 1024 * 1024);
+
+    // and no more items than a machine reports
+    let mut parts = FoundParts::new(1);
+    for n in 0..5 {
+        let items = (0..100).map(|m| fine(&format!("r{n}-{m}"), "x"));
+        parts.take(items.collect()).unwrap();
+    }
+    assert_eq!(parts.held().0, MAX_FOUND_ITEMS);
+}

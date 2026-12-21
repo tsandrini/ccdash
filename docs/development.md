@@ -723,6 +723,7 @@ stand in files under `hub/http/`, one per area: `sessions.rs`,
 `launches.rs`, `past.rs`, `worktrees.rs`, `machines.rs`, `devices.rs`
 (tokens and keys), `shared_settings.rs`, `figures.rs` (history,
 analytics, limits), `notes.rs`, `harness.rs` (instructions and skills),
+`harness_found.rs` (the ones the machines have on disk),
 `web_push.rs`, `state_sync.rs`, `workspace_sync.rs`, and `seen.rs` for
 what a caller is told (`Seen`).
 A line added to one of them moves that area's handlers and no others:
@@ -869,12 +870,18 @@ it at `http://127.0.0.1:7840/#token=demo`:
 - eight small files on Files, attached in those sessions: four pictures
   (a wide one, a tall one, a small one, a photo), two short videos, a
   recording and a table;
+- eight instructions and skills with their versions, and what the two
+  machines have on disk beside them: files that are not in the hub, one
+  the same as what is published, one that differs, one that waits as a
+  draft, one that reads differently on the two machines, one that was
+  not read;
 - while it runs, two stand-in collectors keep four sessions open (working,
   waiting on a permission prompt, the owner's turn) and report the machines'
   numbers, the hub's own included, all made up.
 
-The content is `crates/hub/src/demo/script.rs`. Screenshots come from the
-demo, never from a real hub.
+The content is `crates/hub/src/demo/script.rs`, and
+`crates/hub/src/demo/found.rs` for what lies on the machines' disks.
+Screenshots come from the demo, never from a real hub.
 
 The files are `crates/hub/src/demo/files/` (93 kB together, compiled into
 the binary) and a line each in `FILES` of the script. All of them are made
@@ -1036,6 +1043,10 @@ up --push`, `restart --push`): the hub then makes a key pair of its
 - **The collector** is a real one, called `rig`, with everything that
   looks at this machine or starts something on it turned off (niri, the
   process poll, `/usage`, launches); it never calls `claude`. Its
+  Claude directory is an empty one of the rig's own
+  (`target/rig/claude`, as `CLAUDE_CONFIG_DIR`), so nothing of your
+  `~/.claude` reaches the rig's hub: put a `CLAUDE.md`, a rule or a
+  skill there to see `rig` report it. Its
   sessions are the ones `emit` plays; a `sleep` stands in for each
   session's Claude Code process, and `target/rig/agents.sh` for
   `claude agents`. Stop in the panel does not end a played session: on

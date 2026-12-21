@@ -28,6 +28,7 @@ use crate::{
     },
     config::HubLink,
     fsx::Scratch,
+    harness,
     hub::{collect, core::Hub},
     model::{HostFeatures, HostStatus},
     store::Store,
@@ -93,6 +94,8 @@ where
 /// protocol `min` on; `rig` is the machine every link is taken for.
 struct TestHub {
     hub: Hub,
+    /// The hub's store, to seed and to look into.
+    store: Store,
     addr: SocketAddr,
     _changed: watch::Sender<u64>,
     _dir: Scratch,
@@ -100,12 +103,18 @@ struct TestHub {
 
 impl TestHub {
     async fn start(name: &str, min: u32) -> Self {
+        Self::with(name, min, Workspaces::configured(&[])).await
+    }
+
+    /// The same, of a hub that has `workspaces`.
+    async fn with(name: &str, min: u32, workspaces: Workspaces) -> Self {
         let dir = scratch(name);
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
-            Workspaces::configured(&[]),
-            Store::open(&dir.join("t.db"), Default::default()).unwrap(),
+            workspaces,
+            store.clone(),
             None,
             0,
             None,
@@ -130,6 +139,7 @@ impl TestHub {
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
             hub,
+            store,
             addr,
             _changed: tx,
             _dir: dir,
@@ -248,6 +258,217 @@ async fn a_hub_serves_the_recorded_collector_of_the_number_before() {
         .hub
         .worktree_ask("rig", "/nowhere", WorktreeAsk::Summary);
     assert!(asked.await.unwrap().unwrap_err().contains("no worktree at"));
+}
+
+/// The entries of the harness as the store keeps them, row by row, with
+/// every content a version names: what only a caller of the API changes.
+fn harness_as_kept(conn: &rusqlite::Connection) -> Vec<String> {
+    let mut kept = Vec::new();
+    for (table, order) in [
+        ("harness_entries", "id"),
+        ("harness_versions", "entry, version"),
+        ("harness_files", "entry, version, path"),
+        ("harness_log", "id"),
+        ("harness_contents", "digest"),
+    ] {
+        let named = match table {
+            "harness_contents" => "WHERE digest IN (SELECT digest FROM harness_files)",
+            _ => "",
+        };
+        let sql = format!("SELECT * FROM {table} {named} ORDER BY {order}");
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let values: Vec<String> = (0..columns)
+                .map(|at| format!("{:?}", row.get_ref(at).unwrap()))
+                .collect();
+            kept.push(format!("{table}: {}", values.join(" | ")));
+        }
+    }
+    kept
+}
+
+#[tokio::test]
+async fn nothing_a_collector_sends_makes_or_decides_a_version_of_the_harness() {
+    let workspaces = Workspaces::new(&["/acme".into()], "/home");
+    let hub = TestHub::with("hub-harness", MIN_COLLECTOR, workspaces).await;
+    // an instruction with a published version and a draft that waits, and a removed one
+    let seeded = hub.store.exec(|conn| {
+        let all = crate::visibility::Sight::everything();
+        let owner = harness::Origin::panel(Some(1), "owner");
+        let new = |name: &str| harness::NewEntry {
+            kind: harness::Kind::Instruction,
+            scope: harness::Scope::workspace("acme"),
+            name: name.into(),
+            files: vec![harness::File::text(&format!("{name}.md"), "Published.\n")],
+            note: "first".into(),
+            origin: owner.clone(),
+        };
+        let bounds = harness::Bounds::HUB;
+        let made = harness::create(conn, &new("errors"), &bounds, &all, 10);
+        let id = made.unwrap().unwrap().entry.id;
+        let how = harness::Publish::default();
+        harness::publish(conn, id, 1, how, &owner, &all, 20)
+            .unwrap()
+            .unwrap();
+        let draft = harness::Draft {
+            base: Some(1),
+            files: vec![harness::File::text("errors.md", "A draft that waits.\n")],
+            note: "second".into(),
+            origin: owner.clone(),
+        };
+        harness::draft(conn, id, &draft, &bounds, &all, 30)
+            .unwrap()
+            .unwrap();
+        let old = harness::create(conn, &new("old"), &bounds, &all, 40);
+        let old = old.unwrap().unwrap().entry.id;
+        harness::remove(conn, old, &owner, &all, 50)
+            .unwrap()
+            .unwrap();
+        harness_as_kept(conn)
+    });
+    let seeded = seeded.await.unwrap();
+    assert_eq!(seeded.len(), 2 + 3 + 3 + 5 + 2, "{seeded:#?}");
+
+    let mut collector = hub.dial().await;
+    let sent = lines(VERSION, TO_HUB);
+    say(&mut collector, &sent[0]).await;
+    until(&mut collector, |m| m["type"] == "welcome").await;
+    // every message a collector has, as this build's are recorded
+    for line in sent[1..]
+        .iter()
+        .filter(|line| !line.contains(r#""type":"hello""#))
+    {
+        say(&mut collector, line).await;
+    }
+    // and what it found, said in every way to be the entry's: the draft's text and the
+    // removed entry's on disk, a path out of its root, and fields no report has
+    let found = |walk: u64, items: Value| {
+        json!({
+            "type": "harness_found", "walk": walk, "part": 0, "last": true, "items": items,
+            "host": "desk", "entry": 1, "version": 2, "publish": true, "state": "published",
+        })
+    };
+    let rule = |name: &str, text: &str| {
+        json!({
+            "place": { "workspace": "acme" }, "kind": "rule",
+            "path": format!(".claude/rules/{name}.md"),
+            "files": [{ "path": format!("{name}.md"), "content": text }],
+            "entry": 1, "version": 2, "state": "published", "publish": true, "reject": 2,
+            "remove": true, "origin": { "kind": "panel", "token": 1 },
+        })
+    };
+    let mut climbing = rule("x", "x\n");
+    climbing["path"] = json!(".claude/rules/../../../../etc/cron.d/job.md");
+    say(
+        &mut collector,
+        found(
+            8,
+            json!([
+                rule("errors", "A draft that waits.\n"),
+                rule("old", "Published.\n"),
+                rule("new", "Nothing of the hub's yet.\n"),
+                climbing,
+            ]),
+        ),
+    )
+    .await;
+    // NOTE: frames are taken in order: an answer to the last one says the link took them all
+    say(
+        &mut collector,
+        r#"{"type":"call","id":4242,"call":{"call":"guard","who":{}}}"#,
+    )
+    .await;
+    until(&mut collector, |m| m["type"] == "result" && m["id"] == 4242).await;
+    // the last report is kept: as the link's machine's, three of its four items
+    let mut found = Vec::new();
+    for _ in 0..500 {
+        let listed = hub.store.exec(|conn| {
+            let all = crate::visibility::Sight::everything();
+            harness::found::list(conn, &all)
+        });
+        found = listed.await.unwrap().unwrap();
+        if found.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let paths: Vec<&str> = found.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".claude/rules/errors.md",
+            ".claude/rules/new.md",
+            ".claude/rules/old.md"
+        ]
+    );
+    for item in &found {
+        assert_eq!(item.copies[0].machines, ["rig"], "{}", item.path);
+    }
+    // it stands to the entries, and that is all it does
+    use harness::found::Standing;
+    let standing: Vec<&Standing> = found.iter().map(|item| &item.copies[0].standing).collect();
+    assert!(
+        matches!(standing[0], Standing::Waiting { version: 2, .. }),
+        "{standing:?}"
+    );
+    assert_eq!(standing[1..], [&Standing::Absent, &Standing::Absent]);
+    let kept = hub.store.exec(|conn| harness_as_kept(conn)).await.unwrap();
+    assert_eq!(kept, seeded);
+}
+
+#[tokio::test]
+async fn a_report_past_a_bound_of_its_lists_is_left_out_and_the_link_stays() {
+    use harness::{MAX_FOUND_FILES, MAX_FOUND_ITEMS};
+    let workspaces = Workspaces::new(&["/acme".into()], "/home");
+    let hub = TestHub::with("hub-found-bounds", MIN_COLLECTOR, workspaces).await;
+    let mut collector = hub.dial().await;
+    say(&mut collector, &lines(VERSION, TO_HUB)[0]).await;
+    until(&mut collector, |m| m["type"] == "welcome").await;
+    let rule = |name: &str| {
+        json!({
+            "place": { "workspace": "acme" }, "kind": "rule",
+            "path": format!(".claude/rules/{name}.md"),
+            "files": [{ "path": format!("{name}.md"), "content": "x\n" }],
+        })
+    };
+    let found = |walk: u64, items: Vec<Value>| {
+        json!({
+            "type": "harness_found", "walk": walk, "part": 0, "last": true, "items": items,
+        })
+    };
+    // one item more than a report has, then an item of far more files than a version
+    let many = (0..=MAX_FOUND_ITEMS).map(|n| rule(&format!("r{n}")));
+    say(&mut collector, found(1, many.collect())).await;
+    let mut heavy = rule("heavy");
+    heavy["files"] = json!(vec![
+        json!({ "path": "a", "content": "" });
+        MAX_FOUND_FILES + 1
+    ]);
+    say(&mut collector, found(2, vec![heavy])).await;
+    // the link is up: the next report is taken, and a call is answered
+    say(&mut collector, found(3, vec![rule("kept")])).await;
+    say(
+        &mut collector,
+        r#"{"type":"call","id":4243,"call":{"call":"guard","who":{}}}"#,
+    )
+    .await;
+    until(&mut collector, |m| m["type"] == "result" && m["id"] == 4243).await;
+    let mut paths = Vec::new();
+    for _ in 0..500 {
+        let listed = hub.store.exec(|conn| {
+            let all = crate::visibility::Sight::everything();
+            harness::found::list(conn, &all)
+        });
+        let found = listed.await.unwrap().unwrap();
+        paths = found.into_iter().map(|item| item.path).collect();
+        if !paths.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(paths, [".claude/rules/kept.md"]);
 }
 
 #[tokio::test]

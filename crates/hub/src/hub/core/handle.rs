@@ -190,6 +190,8 @@ impl Hub {
             terminal_waits: HashMap::new(),
             next_terminal_ask: 0,
             skills: HashMap::new(),
+            found_parts: HashMap::new(),
+            found_keeper: None,
             workspace,
             wake_via,
             power_waits: HashMap::new(),

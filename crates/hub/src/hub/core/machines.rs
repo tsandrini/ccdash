@@ -199,6 +199,7 @@ impl Core {
         info!("collector {host} disconnected");
         self.links.remove(host);
         self.requests_unlinked(host);
+        self.harness_found_closed(host);
         let waiting: Vec<String> = self
             .stops
             .keys()
@@ -541,6 +542,7 @@ impl Core {
         self.worktrees.remove(host);
         self.workspaces.displace(host);
         self.store.send(host, StoreMsg::ForgetHost);
+        self.harness_found_gone(host);
         // NOTE: a removed worktree does not wait for a machine that is gone
         let gone = host.to_owned();
         self.workspace_left(move |conn| wshub::forget_holder(conn, &gone, now_ms()));

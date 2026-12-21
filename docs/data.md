@@ -86,6 +86,60 @@ cannot fill the disk: 20 drafts on one entry, 100 entries that were
 never published, 64 MiB of waiting drafts in the whole hub. `/store`
 gives these tables as a part of their own, `harness`.
 
+Beside them stands what the machines have on disk of those files, as
+their collectors report it
+([architecture](architecture.md#5-protocol)): `harness_found` (a row for
+each content of each item: where it lies, its kind and path, the digest
+over its files, its size and when Claude Code has it, or why it was not
+read), `harness_found_files` (its files, each naming its content in
+`harness_contents`, so a text a version holds too is kept once) and
+`harness_found_on` (which machine has it, what its path is a link to,
+when it was last reported). This is no history: a machine's report
+replaces its rows in one transaction, and a forgotten machine's rows go
+with it. A row no machine has any more goes then too, and so does a
+content that neither a version nor a found file names; a content a
+version names is never touched. What a machine can leave there is
+bounded by what a report takes, 400 items and 16 MiB, checked by the hub
+again; an item that fails a check is left out with a line in the log,
+and the rest of the report is kept. A version made by importing such an
+item says where it came from (`harness_versions.found`: the machines,
+the place, the path and the digest), and so does its line in the log;
+the draft and where it came from are written in one transaction. An
+import that is also to publish decides whether it may before it makes
+anything; should the hub refuse the publish all the same once the draft
+is made, the draft stays with where it came from, and the item's answer
+names both what was made and why it is not published.
+`/store` counts these three tables in the `harness` part too.
+
+Which entry a found item belongs to is read from these tables each time
+and kept nowhere. An item that lies where an entry is written (in a
+Claude directory or at a workspace's root, a rule directly under `rules`
+or a skill) belongs to the entry of its scope, kind and name, whoever
+made that entry. Every other item (a `CLAUDE.md`, whatever lies in a
+project's directory, a rule in a directory under `rules`) belongs to an
+entry only by having been imported: to the entry of its scope and kind
+that has a version from its place, kind and path, whichever version
+that is (a rejected or a replaced one too), and of several such entries
+the one whose version from there is the newest. So the `style.md` of
+three projects are three things, of which each can be imported under a
+name of its own, and a `CLAUDE.md` stays its entry's when the entry gets
+later versions. An item that belongs to no entry and is imported under a
+name an entry of its scope and kind has is refused as any second entry
+of that name (409). So is one imported under a name that another file
+has by lying where the new entry would be written, on any machine: the
+`rules/api/errors.md` that would be called `api-errors` beside a
+`rules/api-errors.md`, a project's `style.md` beside the root's, a
+`CLAUDE.md` given the name of a root's rule. The entry would be taken
+for that other file's from then on, two files in one entry, so the
+refusal names the file and asks for another name; the file that lies
+there is imported under its name as before. The name of a removed entry
+is held the same way: an import under it becomes a draft of the removed
+entry only for a file that is that entry's (the one that lies where it
+is written, or one a version of it was imported from) and for an entry
+no file was ever imported into, one made in the panel. Any other file is
+refused with the file the entry was imported from (409), since bringing
+the entry back would make the two one.
+
 The **catalog** (`catalog.db` next to the database, SQLite) is what Sessions
 › Past searches: a row per transcript the state sync holds (titles, first and
 last prompt, Claude's last text, dates, size, numbers, the machines that

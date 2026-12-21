@@ -1461,7 +1461,8 @@ async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
         log[2],
         json!({
             "at": log[2]["at"], "what": "published", "version": 3, "from": null,
-            "replaced": 2, "over": true, "back": false, "by": token(publisher, None),
+            "replaced": 2, "over": true, "back": false, "found": null,
+            "by": token(publisher, None),
         })
     );
     assert_eq!(
@@ -1864,5 +1865,351 @@ async fn a_change_to_the_harness_is_told_to_the_streams_that_read_it_and_names_n
         }
     }
     drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One file of text a machine found at `path` in its Claude directory.
+fn found_text(kind: crate::harness::FoundKind, path: &str, files: &[(&str, &str)]) -> Value {
+    let files: Vec<Value> = files
+        .iter()
+        .map(|(path, content)| json!({ "path": path, "content": content }))
+        .collect();
+    json!({ "place": {}, "kind": kind, "path": path, "files": files })
+}
+
+/// The scopes of the harness the panels were told to read again since the
+/// last look, once the core has done what it was sent.
+async fn told(
+    hub: &Hub,
+    updates: &mut tokio::sync::broadcast::Receiver<Update>,
+) -> Vec<crate::harness::Scope> {
+    hub.snapshot().await.unwrap();
+    let mut scopes = Vec::new();
+    while let Ok(update) = updates.try_recv() {
+        if let Update::Harness { scope } = update {
+            scopes.push(scope);
+        }
+    }
+    scopes
+}
+
+/// Reports `items` as the machine `desk`, the way its collector's message
+/// reaches the core, and waits until the list answers `paths`.
+async fn desk_found(
+    addr: std::net::SocketAddr,
+    hub: &Hub,
+    walk: u64,
+    items: Value,
+    paths: &[&str],
+) {
+    let cmd = Cmd::HarnessFound {
+        host: "desk".into(),
+        walk,
+        part: 0,
+        last: true,
+        items: serde_json::from_value(items).unwrap(),
+    };
+    hub.send(cmd).await.unwrap();
+    for _ in 0..500 {
+        let (_, list) = harness_call(addr, Method::GET, "/found", "boot", None).await;
+        let found = list["found"].as_array().unwrap();
+        let listed: Vec<&str> = found
+            .iter()
+            .map(|item| item["path"].as_str().unwrap())
+            .collect();
+        // NOTE: each of the test's reports gives its first item's text another length
+        if listed == paths && found[0]["copies"][0]["bytes"].as_u64() == Some(walk) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the report {walk} was not kept");
+}
+
+#[tokio::test]
+async fn what_the_machines_found_is_read_imported_and_published_each_by_its_code() {
+    use Method as M;
+
+    use crate::harness::FoundKind;
+
+    let (addr, store, dir, hub) = hub_with("harness-found").await;
+    let codes = |codes: &[&str]| json!({ "codes": codes });
+    let (_, blind) = key_of(addr, "Blind", codes(&["sessions:read"])).await;
+    let (_, reads) = key_of(addr, "Reads", codes(&["harness:read"])).await;
+    let (writer, writes) = key_of(addr, "Writes", codes(&["harness:read", "harness:write"])).await;
+    let (_, proposes) = key_of(addr, "Proposes", codes(&["harness:write"])).await;
+    let (_, names) = key_of(addr, "Names", codes(&["harness:read", "devices:read"])).await;
+    let (publisher, publishes) = key_of(
+        addr,
+        "Publishes",
+        codes(&["harness:read", "harness:write", "harness:publish"]),
+    )
+    .await;
+    let skill = "---\nname: release\ndescription: Cut a release.\n---\n\n# Release\n";
+    let report = |walk: usize, script: &str| {
+        let mut huge = found_text(FoundKind::Skill, "skills/huge", &[]);
+        huge["problem"] = json!("70 files: a version has at most 64");
+        huge["count"] = json!(70);
+        huge["bytes"] = json!(4096);
+        let mut git = found_text(
+            FoundKind::File,
+            "CLAUDE.md",
+            &[("CLAUDE.md", &"x".repeat(walk))],
+        );
+        git["link"] = json!("/nix/store/abc-claude/CLAUDE.md");
+        let release = [("SKILL.md", skill), ("scripts/tag.sh", script)];
+        json!([
+            git,
+            found_text(
+                FoundKind::Rule,
+                "rules/git.md",
+                &[("git.md", "Small commits.\n")]
+            ),
+            huge,
+            found_text(FoundKind::Skill, "skills/release", &release),
+        ])
+    };
+    let paths = ["CLAUDE.md", "rules/git.md", "skills/huge", "skills/release"];
+    desk_found(addr, &hub, 1, report(1, "#!/bin/sh\n"), &paths).await;
+
+    // harness:read: what was found, and one copy of it
+    for bearer in [&blind, &proposes] {
+        for path in ["/found", "/found/1"] {
+            let answer = harness_call(addr, M::GET, path, bearer, None).await;
+            assert_eq!(answer, (403, lacking("harness:read")), "{path}");
+        }
+    }
+    let (status, list) = harness_call(addr, M::GET, "/found", &reads, None).await;
+    assert_eq!(status, 200, "{list}");
+    let found = list["found"].as_array().unwrap();
+    let id = |path: &str| -> i64 {
+        let item = found.iter().find(|item| item["path"] == path).unwrap();
+        item["copies"][0]["id"].as_i64().unwrap()
+    };
+    let (file, git, huge, release) = (
+        id("CLAUDE.md"),
+        id("rules/git.md"),
+        id("skills/huge"),
+        id("skills/release"),
+    );
+    let seen_at = &found[1]["copies"][0]["seen_at"];
+    assert_eq!(
+        found[1],
+        json!({
+            "scope": "everywhere", "workspace": null, "project": null,
+            "kind": "rule", "path": "rules/git.md", "name": "git",
+            "copies": [{
+                "id": git, "machines": ["desk"], "seen_at": seen_at, "link": null,
+                "problem": null, "files": 1, "bytes": 15, "lines": 1,
+                "applies": { "when": "always" }, "frontmatter": false,
+                "standing": { "is": "absent" },
+            }],
+        })
+    );
+    assert_eq!(
+        found[0]["name"],
+        Value::Null,
+        "a file has no name of its own"
+    );
+    assert_eq!(
+        found[0]["copies"][0]["link"],
+        "/nix/store/abc-claude/CLAUDE.md"
+    );
+    assert_eq!(
+        found[2]["copies"][0]["problem"],
+        "70 files: a version has at most 64"
+    );
+    assert_eq!(
+        found[2]["copies"][0]["applies"],
+        json!({ "when": "unread" })
+    );
+    let opens: Vec<&Value> = found
+        .iter()
+        .map(|item| &item["copies"][0]["frontmatter"])
+        .collect();
+    assert_eq!(opens, [false, false, false, true], "the skill alone");
+    let (status, view) = harness_call(addr, M::GET, &format!("/found/{git}"), &reads, None).await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(
+        (&view["found"], &view["copy"]),
+        (&found[1], &found[1]["copies"][0])
+    );
+    assert_eq!(
+        (&view["files"], &view["warnings"]),
+        (
+            &json!([{
+                "path": "git.md", "content": "Small commits.\n", "encoding": "text",
+                "executable": false, "digest": crate::harness::digest(b"Small commits.\n"),
+            }]),
+            &json!([])
+        )
+    );
+    let answer = harness_call(addr, M::GET, "/found/987654", &reads, None).await;
+    assert_eq!(answer, (404, json!({ "error": "no such found item" })));
+
+    // harness:write: an import makes drafts; with `publish` it takes harness:publish too
+    let import = |bearer: &str, body: Value| {
+        let bearer = bearer.to_owned();
+        async move { harness_call(addr, M::POST, "/found/import", &bearer, Some(body)).await }
+    };
+    let everywhere = [crate::harness::Scope::Everywhere];
+    let mut updates = hub.subscribe();
+    let answer = import(&reads, json!({ "items": [{ "found": git }] })).await;
+    assert_eq!(answer, (403, lacking("harness:write")));
+    let (status, refused) = import(
+        &writes,
+        json!({ "items": [{ "found": git }], "publish": true }),
+    )
+    .await;
+    assert_eq!(status, 403, "{refused}");
+    assert_eq!(
+        refused,
+        json!({
+            "message": "this key may not publish what it imports: missing harness:publish",
+            "required": ["harness:write", "harness:publish"],
+            "missing": ["harness:publish"],
+        })
+    );
+    let entries = || async {
+        harness_call(addr, M::GET, "?removed=1", "boot", None)
+            .await
+            .1
+    };
+    assert_eq!(
+        entries().await,
+        json!({ "entries": [] }),
+        "a refused import makes nothing"
+    );
+    assert_eq!(told(&hub, &mut updates).await, [], "and tells nothing");
+    let body = json!({ "items": [{ "found": git }, { "found": huge }, { "found": 987_654 }, { "found": file }] });
+    let (status, done) = import(&writes, body).await;
+    assert_eq!(status, 200, "{done}");
+    let entry = done["results"][0]["entry"].as_i64().unwrap();
+    assert_eq!(
+        done,
+        json!({ "results": [
+            { "found": git, "entry": entry, "version": 1, "published": false },
+            { "found": huge, "refused": {
+                "status": 422,
+                "why": "it was not read on its machine: 70 files: a version has at most 64",
+            } },
+            { "found": 987_654, "refused": { "status": 404, "why": "no such found item" } },
+            { "found": file, "refused": {
+                "status": 422,
+                "why": "`CLAUDE.md` needs a name to be kept under: lower-case letters, digits, \
+                    `.`, `_` and `-`",
+            } },
+        ] })
+    );
+    // the panels are told once of the scope in which something was made
+    assert_eq!(told(&hub, &mut updates).await, everywhere);
+    // the draft is the caller's, and says where it came from; the log says both
+    let token =
+        |id: i64, label: Option<&str>| json!({ "kind": "panel", "detail": label, "token": id });
+    let from = json!({
+        "machines": ["desk"], "scope": "everywhere", "workspace": null, "project": null,
+        "kind": "rule", "path": "rules/git.md",
+        "digest": crate::harness::found_digest(&[crate::harness::File::text(
+            "git.md",
+            "Small commits.\n",
+        )]),
+    });
+    let (_, made) = harness_call(addr, M::GET, &format!("/{entry}"), &reads, None).await;
+    let draft = &made["versions"][0];
+    assert_eq!(
+        (&draft["state"], &draft["base"]),
+        (&json!("draft"), &Value::Null)
+    );
+    assert_eq!(draft["origin"], token(writer, None));
+    assert_eq!(draft["note"], "imported from desk: rules/git.md");
+    assert_eq!(draft["found"], from);
+    assert_eq!(
+        made["log"],
+        json!([{
+            "at": made["log"][0]["at"], "what": "made", "version": 1, "from": null,
+            "replaced": null, "over": false, "back": false, "found": from,
+            "by": token(writer, None),
+        }])
+    );
+    // who it was by name: only for a key that reads the devices
+    let (_, named) = harness_call(addr, M::GET, &format!("/{entry}"), &names, None).await;
+    assert_eq!(named["log"][0]["by"], token(writer, Some("Writes")));
+    assert_eq!(named["log"][0]["found"], from);
+    // it waits now: a second import makes no second draft
+    let (_, list) = harness_call(addr, M::GET, "/found", &reads, None).await;
+    assert_eq!(
+        list["found"][1]["copies"][0]["standing"],
+        json!({ "is": "waiting", "entry": entry, "name": "git", "version": 1 })
+    );
+    let (_, again) = import(&writes, json!({ "items": [{ "found": git }] })).await;
+    assert_eq!(again["results"][0]["refused"]["status"], 409, "{again}");
+    assert_eq!(again["results"][0].get("entry"), None, "{again}");
+    assert_eq!(
+        told(&hub, &mut updates).await,
+        [],
+        "an import that made nothing tells nothing"
+    );
+
+    // with both codes: made and published in one request, two deeds of the one token
+    let body = json!({ "items": [{ "found": release }], "publish": true, "note": "the desk's" });
+    let (status, done) = import(&publishes, body).await;
+    assert_eq!(status, 200, "{done}");
+    let skill_entry = done["results"][0]["entry"].as_i64().unwrap();
+    assert_eq!(
+        done["results"],
+        json!([{ "found": release, "entry": skill_entry, "version": 1, "published": true }])
+    );
+    let (_, shown) = harness_call(addr, M::GET, &format!("/{skill_entry}"), &reads, None).await;
+    assert_eq!(shown["entry"]["kind"], "skill");
+    assert_eq!(shown["entry"]["published"]["note"], "the desk's");
+    let deeds: Vec<(&Value, &Value)> = shown["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| (&event["what"], &event["by"]))
+        .collect();
+    let by = token(publisher, None);
+    assert_eq!(deeds, [(&json!("published"), &by), (&json!("made"), &by)]);
+    assert_eq!(told(&hub, &mut updates).await, everywhere);
+
+    // the disk moves on: published at once only over the version the caller saw
+    desk_found(addr, &hub, 2, report(2, "#!/bin/sh\nset -e\n"), &paths).await;
+    let (_, list) = harness_call(addr, M::GET, "/found", &reads, None).await;
+    let changed = &list["found"][3]["copies"][0];
+    assert_eq!(
+        changed["standing"],
+        json!({ "is": "differs", "entry": skill_entry, "name": "release", "version": 1 })
+    );
+    let changed = changed["id"].as_i64().unwrap();
+    assert_ne!(changed, release, "another content is another copy");
+    let gone = harness_call(addr, M::GET, &format!("/found/{release}"), &reads, None).await;
+    assert_eq!(gone.0, 404, "the copy no machine has any more");
+    let (_, unseen) = import(
+        &publishes,
+        json!({ "items": [{ "found": changed }], "publish": true }),
+    )
+    .await;
+    assert_eq!(
+        unseen["results"][0]["refused"],
+        json!({
+            "status": 409, "published": 1,
+            "why": "version 1 of `release` is published: name it as `over` to replace it",
+        })
+    );
+    assert_eq!(unseen["results"][0].get("entry"), None, "{unseen}");
+    let body = json!({ "items": [{ "found": changed, "over": 1 }], "publish": true });
+    let (_, over) = import(&publishes, body).await;
+    assert_eq!(
+        over["results"],
+        json!([{ "found": changed, "entry": skill_entry, "version": 2, "published": true }])
+    );
+
+    // a body with a field of its own, and more items than a machine reports, are refused
+    let (status, _) = import(&writes, json!({ "items": [], "force": true })).await;
+    assert_eq!(status, 422);
+    let many: Vec<Value> = (0..401).map(|n| json!({ "found": n })).collect();
+    let (status, refused) = import(&writes, json!({ "items": many })).await;
+    assert_eq!(status, 422, "{refused}");
+    drop((store, hub));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -18,6 +18,7 @@
 mod devices;
 mod figures;
 mod harness;
+mod harness_found;
 mod launches;
 mod machines;
 mod notes;
@@ -75,6 +76,7 @@ use crate::{
 pub(crate) use self::devices::*;
 use self::figures::*;
 pub(crate) use self::harness::*;
+pub(crate) use self::harness_found::*;
 pub(crate) use self::launches::*;
 use self::machines::*;
 pub(crate) use self::notes::*;
@@ -483,6 +485,14 @@ pub(crate) fn routes() -> Routes {
         .delete("/settings/{key}", P::SettingsWrite, setting_reset)
         .get("/harness", P::HarnessRead, harness_list)
         .get("/harness/{id}", P::HarnessRead, harness_view)
+        .get("/harness/found", P::HarnessRead, harness_found_list)
+        .get("/harness/found/{id}", P::HarnessRead, harness_found_view)
+        // NOTE: with `publish` it takes `harness:publish` too: asked in the handler
+        .post(
+            "/harness/found/import",
+            P::HarnessWrite,
+            harness_found_import,
+        )
         // NOTE: a version's files, maybe in base64: more than a body's 2 MiB
         .post(
             "/harness",

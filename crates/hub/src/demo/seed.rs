@@ -327,8 +327,9 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
 }
 
 /// Writes [`HARNESS`] through the store's own functions, each step at its
-/// time: the versions, and what was published, rejected and removed.
-fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
+/// time: the versions, and what was published, rejected and removed. Then
+/// what the machines have on disk beside them ([`super::found`]).
+pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
     let sight = crate::visibility::Sight::everything();
     let bounds = harness::Bounds::HUB;
     let owner = harness::Origin::panel(None, HARNESS_OWNER);
@@ -407,7 +408,7 @@ fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
             }
         }
     }
-    Ok(())
+    super::found::keep(conn, now)
 }
 
 #[cfg(test)]

@@ -366,6 +366,13 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
         ToHub::Terminals { shells } => Cmd::Terminals { host, shells },
         ToHub::TerminalAnswer { ask, error } => Cmd::TerminalAnswer { host, ask, error },
         ToHub::Skills { skills } => Cmd::Skills { host, skills },
+        ToHub::HarnessFound(found) => Cmd::HarnessFound {
+            host,
+            walk: found.walk,
+            part: found.part,
+            last: found.last,
+            items: found.items,
+        },
         ToHub::Palette { palette } => Cmd::Palette { host, palette },
         ToHub::Sync { status } => Cmd::SyncStatus { host, status },
         ToHub::SyncResolved { id, error, copy } => Cmd::SyncResolved {

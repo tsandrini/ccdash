@@ -110,7 +110,7 @@ permissions! {
     ProjectsManage = "projects:manage", ESCALATION,
         "Make, add, rename, remove and restore projects with their directories, download them, and answer a session that asks for one";
     HarnessRead = "harness:read", None,
-        "See Claude Code's instructions and skills as the hub keeps them, with every version";
+        "See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk";
     HarnessWrite = "harness:write", None,
         "Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine";
     HarnessPublish = "harness:publish", ESCALATION,

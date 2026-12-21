@@ -3,6 +3,7 @@
 //! of history written through the hub's own reducer; two stand-in machines
 //! keep sessions open while it runs. Nothing in it is real.
 
+mod found;
 mod live;
 mod script;
 mod seed;
