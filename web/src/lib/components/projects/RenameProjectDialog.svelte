@@ -12,6 +12,7 @@
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
+	import { PROJECT_NAME } from '#lib/project-registry.js';
 
 	let {
 		open = $bindable(false),
@@ -25,9 +26,6 @@
 	let busy = $state(false);
 	let error = $state('');
 	let done = $state<Renamed | null>(null);
-
-	/** One plain directory name, as the hub takes it. */
-	const NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 	$effect(() => {
 		if (!open) return;
@@ -52,7 +50,7 @@
 			? 'Looking at the machines…'
 			: view.sessions.length
 				? `${plural(view.sessions.length, 'session')} work in ${project}: stop them first.`
-				: !NAME.test(name)
+				: !PROJECT_NAME.test(name)
 					? "Letters, digits, '.', '_' and '-', not starting with '.' or '-'."
 					: name === project
 						? 'Type the new name.'

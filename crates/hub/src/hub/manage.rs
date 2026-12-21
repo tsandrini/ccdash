@@ -5,6 +5,8 @@
 //! copy). A removal shows first what each machine would lose, and archives
 //! of the notes and of the repository can be taken before.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Extension, Json,
     extract::{Path, Query, State},
@@ -299,7 +301,19 @@ pub(crate) struct Directory {
     standing: Standing,
 }
 
-/// `GET /manage/directories/{workspace}`: what New project offers to add.
+/// A name that is taken under a workspace: by a project, a removed one, or
+/// a directory on some machine.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct TakenName {
+    name: String,
+    standing: Standing,
+    /// The connected machines that have a directory of this name.
+    hosts: Vec<String>,
+}
+
+/// `GET /manage/directories/{workspace}`: what New project offers to add,
+/// and the names a new project cannot take.
 #[derive(Debug, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub(crate) struct Directories {
@@ -312,12 +326,21 @@ pub(crate) struct Directories {
     /// The machine's directories directly under the workspace, by name:
     /// each a project, a removed one, or neither yet.
     directories: Vec<Directory>,
+    /// Every name taken in the workspace, on whichever machine, by name:
+    /// its projects, the removed ones, and the directories that are neither.
+    taken: Vec<TakenName>,
 }
 
 /// The directories a machine has under a workspace, each with how it stands
-/// in ccdash: what New project's "Existing directory" picks from. A private
-/// project's directory is left out for a device that hides them, whether it
-/// is listed or removed; a workspace out of sight is one the hub lacks.
+/// in ccdash: what New project's "Existing directory" picks from, and with
+/// them every name of the workspace a new project cannot have (`taken`). A
+/// private project is left out of both for a device that hides them, whether
+/// it is listed or removed; a workspace out of sight is one the hub lacks.
+///
+/// # Errors
+///
+/// 404 for a workspace the hub lacks or the caller does not see, 409 for a
+/// `host` that is not connected or has no directory of the workspace.
 async fn directories(
     State(app): State<App>,
     seen: Seen,
@@ -330,7 +353,7 @@ async fn directories(
             format!("unknown workspace {workspace:?}"),
         ));
     }
-    let mut having: Vec<(String, Vec<String>)> = app
+    let having: Vec<(String, Vec<String>)> = app
         .hub
         .host_dirs()
         .await?
@@ -338,46 +361,61 @@ async fn directories(
         .filter_map(|(host, mut dirs)| Some((host, dirs.remove(&workspace)?)))
         .collect();
     let hosts: Vec<String> = having.iter().map(|(host, _)| host.clone()).collect();
-    let picked = match &query.host {
-        Some(host) => having.iter().position(|(h, _)| h == host),
-        None => (!having.is_empty()).then_some(0),
-    };
-    let Some((host, mut names)) = picked.map(|i| having.swap_remove(i)) else {
-        return match query.host {
-            Some(host) => Err(refuse(
+    let host = match query.host {
+        Some(host) if hosts.contains(&host) => Some(host),
+        Some(host) => {
+            return Err(refuse(
                 StatusCode::CONFLICT,
                 format!("{host} is not connected, or has no directory of {workspace}"),
-            )),
-            None => Ok(Json(Directories {
-                workspace,
-                host: None,
-                hosts,
-                directories: Vec::new(),
-            })),
-        };
+            ));
+        }
+        None => hosts.first().cloned(),
     };
-    names.retain(|name| projects::valid_name(name) && seen.sight.sees(&workspace, Some(name)));
-    names.sort();
+    let sees = |name: &str| projects::valid_name(name) && seen.sight.sees(&workspace, Some(name));
+    let mut on: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (host, names) in having {
+        for name in names.into_iter().filter(|name| sees(name)) {
+            on.entry(name).or_default().push(host.clone());
+        }
+    }
     let (store, ws) = (app.store.clone(), workspace.clone());
-    let directories = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Directory>> {
+    let rows = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.reader()?;
-        names
-            .into_iter()
-            .map(|name| {
-                Ok(Directory {
-                    standing: registry::standing(&conn, &ws, &name)?,
-                    name,
-                })
-            })
-            .collect()
+        let removed = registry::removed(&conn, &ws)?;
+        Ok((registry::listed(&conn, &ws)?, removed))
     })
     .await
     .map_err(anyhow::Error::from)??;
+    let (listed, removed) = rows;
+    let mut standing: BTreeMap<String, Standing> = BTreeMap::new();
+    standing.extend(listed.into_iter().map(|name| (name, Standing::Listed)));
+    standing.extend(removed.into_iter().map(|t| (t.name, Standing::Removed)));
+    // NOTE: a project no connected machine has a directory of is taken all the same
+    for name in standing.keys().filter(|name| sees(name)) {
+        on.entry(name.clone()).or_default();
+    }
+    let taken: Vec<TakenName> = on
+        .into_iter()
+        .map(|(name, hosts)| TakenName {
+            standing: standing.get(&name).copied().unwrap_or(Standing::None),
+            name,
+            hosts,
+        })
+        .collect();
+    let directories = taken
+        .iter()
+        .filter(|t| host.as_ref().is_some_and(|host| t.hosts.contains(host)))
+        .map(|t| Directory {
+            name: t.name.clone(),
+            standing: t.standing,
+        })
+        .collect();
     Ok(Json(Directories {
         workspace,
-        host: Some(host),
+        host,
         hosts,
         directories,
+        taken,
     }))
 }
 

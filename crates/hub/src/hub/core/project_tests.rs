@@ -4,7 +4,7 @@
 use std::{path::Path, time::Duration};
 
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 use super::{
     tests::{envelope, hub_on_navi, navi_at, next},
@@ -23,6 +23,9 @@ use crate::{
 
 const ONE: &str = "aaaa7777-0000-4000-8000-000000000000";
 const TWO: &str = "bbbb7777-0000-4000-8000-000000000000";
+/// How long a test waits for what the store does off the core's task: far
+/// past what a loaded machine takes, since nothing else orders it.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A hub whose machine `navi` has the directories `p` (a project), `cv` and
 /// `old` under the workspace `w`, with the sessions `ids` at its root.
@@ -88,12 +91,43 @@ async fn result(rx: &mut mpsc::Receiver<ToCollector>, want: u64) -> Result<Reply
     }
 }
 
-/// What a session is told of the call it just made, when the hub holds it:
-/// nothing yet.
-async fn waits(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, id: u64) {
-    // NOTE: a round trip through the store and the core, so an answer would be there
-    for _ in 0..5 {
-        hub.snapshot().await.unwrap();
+/// Makes the call `id`, a request for `project`, and waits until the hub
+/// holds it for the owner: the request open, the caller waiting on it,
+/// nothing answered yet.
+async fn held(
+    hub: &Hub,
+    rx: &mut mpsc::Receiver<ToCollector>,
+    id: u64,
+    session: &str,
+    project: &str,
+) {
+    let mut updates = hub.subscribe();
+    call(hub, id, request(session, project)).await;
+    // NOTE: sent once the caller waits on the request, a second caller of one too
+    let waiting = async {
+        loop {
+            match updates.recv().await {
+                Ok(Update::Notes { workspace }) if workspace == "w" => break,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => panic!("the hub's updates ended: {e}"),
+            }
+        }
+    };
+    if tokio::time::timeout(PATIENCE, waiting).await.is_err() {
+        panic!("call {id} for {project} was never held");
+    }
+    let patience = tokio::time::Instant::now() + PATIENCE;
+    while !hub
+        .requests()
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.name == project)
+    {
+        assert!(
+            tokio::time::Instant::now() < patience,
+            "no request for {project}"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     while let Ok(msg) = rx.try_recv() {
@@ -101,6 +135,19 @@ async fn waits(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, id: u64) {
             !matches!(&msg, ToCollector::Result { id: got, .. } if *got == id),
             "call {id} is answered before the owner did: {msg:?}"
         );
+    }
+}
+
+/// Waits until `ready` has a value: for what the store writes after the
+/// core has answered.
+async fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+    let patience = tokio::time::Instant::now() + PATIENCE;
+    loop {
+        if let Some(value) = ready() {
+            return value;
+        }
+        assert!(tokio::time::Instant::now() < patience, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -227,23 +274,11 @@ async fn a_directory_is_a_project_only_as_a_row() {
     })
     .await
     .unwrap();
-    for _ in 0..50 {
-        if crate::knowledge::get(&conn, "w", "offline")
-            .unwrap()
-            .is_some()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(
-        crate::knowledge::get(&conn, "w", "offline")
-            .unwrap()
-            .expect("the queued note")
-            .project
-            .as_deref(),
-        Some("cv")
-    );
+    let queued = until("the queued note is kept", || {
+        crate::knowledge::get(&conn, "w", "offline").unwrap()
+    })
+    .await;
+    assert_eq!(queued.project.as_deref(), Some("cv"));
     assert_eq!(standing(&dir, "cv"), Standing::None);
 
     // the workspace lets Claude add projects: the write lists the directory
@@ -298,8 +333,7 @@ async fn a_removed_project_comes_back_only_by_the_owner() {
     assert_eq!(standing(&dir, "old"), Standing::Removed);
 
     // the request waits for the owner, the setting on or not
-    call(&hub, 3, request(ONE, "old")).await;
-    waits(&hub, &mut rx, 3).await;
+    held(&hub, &mut rx, 3, ONE, "old").await;
     let (ask, kind) = prompt(&hub, ONE).await.expect("the prompt on the session");
     assert_eq!(kind, ProjectAsk::Restore);
     let open = hub.requests().await.unwrap();
@@ -339,10 +373,8 @@ async fn a_removed_project_comes_back_only_by_the_owner() {
 #[tokio::test]
 async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
     let (hub, mut rx, dir) = hub_with("registry-request", &[ONE, TWO]).await;
-    call(&hub, 1, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 1).await;
-    call(&hub, 2, request(TWO, "cv")).await;
-    waits(&hub, &mut rx, 2).await;
+    held(&hub, &mut rx, 1, ONE, "cv").await;
+    held(&hub, &mut rx, 2, TWO, "cv").await;
     let open = hub.requests().await.unwrap();
     assert_eq!(open.len(), 1, "{open:?}");
     assert_eq!(open[0].session, ONE);
@@ -419,8 +451,7 @@ async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
 #[tokio::test]
 async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
     let (hub, mut rx, dir) = hub_with("registry-refuse", &[ONE]).await;
-    call(&hub, 1, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 1).await;
+    held(&hub, &mut rx, 1, ONE, "cv").await;
     let (ask, _) = prompt(&hub, ONE).await.unwrap();
     hub.answer_request(
         &ask,
@@ -449,8 +480,7 @@ async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
     assert_eq!((state.as_str(), by.as_str()), ("refused", "panel:test"));
 
     // asked again, added as private: its mark is set with its row
-    call(&hub, 2, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 2).await;
+    held(&hub, &mut rx, 2, ONE, "cv").await;
     let (ask, _) = prompt(&hub, ONE).await.unwrap();
     hub.answer_request(
         &ask,
@@ -481,10 +511,8 @@ async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
 #[tokio::test]
 async fn a_request_passes_on_or_is_withdrawn_when_its_session_ends() {
     let (hub, mut rx, dir) = hub_with("registry-withdraw", &[ONE, TWO]).await;
-    call(&hub, 1, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 1).await;
-    call(&hub, 2, request(TWO, "cv")).await;
-    waits(&hub, &mut rx, 2).await;
+    held(&hub, &mut rx, 1, ONE, "cv").await;
+    held(&hub, &mut rx, 2, TWO, "cv").await;
 
     // the first ends: the second, which asked for the same, holds it now
     hook(&hub, ONE, "SessionEnd").await;
@@ -499,13 +527,14 @@ async fn a_request_passes_on_or_is_withdrawn_when_its_session_ends() {
     let withdrawn = result(&mut rx, 2).await.unwrap_err();
     assert!(withdrawn.contains("withdrawn"), "{withdrawn}");
     assert!(hub.requests().await.unwrap().is_empty());
-    hub.snapshot().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
-    let state: String = conn
-        .query_row("SELECT state FROM project_requests", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(state, "withdrawn");
+    until("the request is withdrawn in the store", || {
+        let state: String = conn
+            .query_row("SELECT state FROM project_requests", [], |r| r.get(0))
+            .unwrap();
+        (state == "withdrawn").then_some(())
+    })
+    .await;
     assert_eq!(standing(&dir, "cv"), Standing::None);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -513,8 +542,7 @@ async fn a_request_passes_on_or_is_withdrawn_when_its_session_ends() {
 #[tokio::test]
 async fn a_call_gives_up_after_its_budget_and_the_answer_comes_as_a_message() {
     let (hub, mut rx, dir) = hub_with("registry-budget", &[ONE]).await;
-    call(&hub, 1, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 1).await;
+    held(&hub, &mut rx, 1, ONE, "cv").await;
     hub.send(Cmd::Tick(now_ms() + REQUEST_BUDGET_MS + 1_000))
         .await
         .unwrap();
@@ -532,17 +560,20 @@ async fn a_call_gives_up_after_its_budget_and_the_answer_comes_as_a_message() {
         registry::add(&conn, "w", "cv", "panel", registry::Origin::Existing, 9).unwrap();
     }
     hub.projects_changed("w").await.unwrap();
-    for _ in 0..50 {
-        if hub.requests().await.unwrap().is_empty() {
-            break;
-        }
+    let patience = tokio::time::Instant::now() + PATIENCE;
+    while !hub.requests().await.unwrap().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < patience,
+            "the request stays open"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(hub.requests().await.unwrap().is_empty());
     assert_eq!(prompt(&hub, ONE).await, None, "{ask} is closed");
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
-    let told = messages::pending(&conn, ONE).unwrap();
+    let told = until("the session is left a message", || {
+        Some(messages::pending(&conn, ONE).unwrap()).filter(|told| !told.is_empty())
+    })
+    .await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(
         told[0].text.contains("About your project_request")
@@ -556,8 +587,7 @@ async fn a_call_gives_up_after_its_budget_and_the_answer_comes_as_a_message() {
 #[tokio::test]
 async fn a_request_outlives_a_hub_restart() {
     let (hub, mut rx, dir) = hub_with("registry-restart", &[ONE]).await;
-    call(&hub, 1, request(ONE, "cv")).await;
-    waits(&hub, &mut rx, 1).await;
+    held(&hub, &mut rx, 1, ONE, "cv").await;
     let (ask, _) = prompt(&hub, ONE).await.unwrap();
     drop((hub, rx));
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -584,9 +614,11 @@ async fn a_request_outlives_a_hub_restart() {
     assert_eq!(standing(&dir, "cv"), Standing::Listed);
     // the call the old hub held is gone with it: the session hears it with its next prompt
     while rx.try_recv().is_ok() {}
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
-    let told = messages::pending(&conn, ONE).unwrap();
+    let told = until("the session is left a message", || {
+        Some(messages::pending(&conn, ONE).unwrap()).filter(|told| !told.is_empty())
+    })
+    .await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(
         told[0].text.contains("The owner added cv"),

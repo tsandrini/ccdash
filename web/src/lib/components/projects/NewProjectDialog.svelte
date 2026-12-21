@@ -3,7 +3,9 @@
 	// on one machine (the workspace sync carries it to the others), or a
 	// directory a machine has already, added as it is; private from the
 	// start when asked. A removed project's directory is offered to be
-	// restored instead.
+	// restored instead. A new directory's name is checked as it is typed
+	// against the names the workspace has: a project, a removed one, a
+	// directory on some machine (which is then one click from being added).
 	import { goto } from '$app/navigation';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
@@ -13,7 +15,7 @@
 		restoreProject,
 		type LaunchTarget
 	} from '#lib/api/index.js';
-	import type { Directory } from '#lib/api/types.js';
+	import type { Directory, TakenName } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -23,7 +25,13 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
 	import { privacy } from '#lib/private.svelte.js';
-	import { candidates } from '#lib/project-registry.js';
+	import {
+		candidates,
+		checkName,
+		hostWith,
+		machinesText,
+		type NameCheck
+	} from '#lib/project-registry.js';
 	import { projects } from '#lib/projects.svelte.js';
 
 	let {
@@ -48,14 +56,13 @@
 	let name = $state('');
 	/** The machine's directories under the workspace; null while they are asked for. */
 	let directories = $state<Directory[] | null>(null);
+	/** The names taken in the workspace, on whichever machine; empty until known. */
+	let taken = $state<TakenName[]>([]);
 	let dir = $state('');
 	let withNotes = $state(true);
 	let makePrivate = $state(false);
 	let busy = $state(false);
 	let error = $state('');
-
-	/** One plain directory name, as the hub takes it. */
-	const NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 	$effect(() => {
 		if (!open) return;
@@ -97,15 +104,18 @@
 	);
 	const where = $derived(hosts.find((h) => h.value === host)?.hint);
 
-	// the machine's directories, asked again whenever the place changes
+	// the machine's directories and the workspace's names, asked again
+	// whenever the place changes
 	$effect(() => {
-		if (!open || mode !== 'existing' || !ws || !host) return;
+		if (!open || !ws || !host) return;
 		const [w, h] = [ws, host];
 		directories = null;
+		taken = [];
 		fetchDirectories(w, h)
 			.then((found) => {
 				if (w !== ws || h !== host) return;
 				directories = found.directories;
+				taken = found.taken;
 				if (!found.directories.some((d) => d.name === dir && d.standing !== 'listed')) dir = '';
 			})
 			.catch((e) => {
@@ -121,13 +131,17 @@
 	const restoring = $derived(mode === 'existing' && picked?.standing === 'removed');
 	const stone = $derived(restoring ? removed.find((r) => r.name === dir) : undefined);
 
-	/** A directory of that name on some machine, or a project: no new one is made. */
-	const taken = $derived(
-		(targets ?? []).some((t) =>
-			t.workspaces.some((w) => w.name === ws && w.projects.includes(name.trim()))
-		)
-	);
-	const valid = $derived(mode === 'new' ? NAME.test(name.trim()) && !taken : Boolean(picked));
+	/** What stands in the way of a new directory of the name typed. */
+	const check = $derived<NameCheck>(checkName(name, taken));
+	const valid = $derived(mode === 'new' ? check.kind === 'free' : Boolean(picked));
+
+	/** Turns to "Existing directory" with `directory` picked, on a machine that has it. */
+	function pickExisting(directory: string, having: string[]) {
+		host = hostWith(having, host);
+		dir = directory;
+		mode = 'existing';
+		error = '';
+	}
 
 	function pickHost() {
 		if (hosts.some((h) => h.value === host)) return;
@@ -224,15 +238,57 @@
 			{#if mode === 'new'}
 				<label class="flex flex-col gap-1 text-sm">
 					Name
-					<Input bind:value={name} placeholder="my-project" autocomplete="off" spellcheck={false} />
-					<span class="text-xs text-muted-foreground">
-						{#if taken}
+					<Input
+						bind:value={name}
+						placeholder="my-project"
+						autocomplete="off"
+						spellcheck={false}
+						aria-invalid={!['empty', 'free'].includes(check.kind)}
+						aria-describedby="{uid}-name"
+					/>
+					<span
+						id="{uid}-name"
+						class="text-xs text-muted-foreground"
+						data-testid="new-project-name"
+					>
+						{#if check.kind === 'listed'}
 							<span class="text-destructive">{ws} has a project {name.trim()} already.</span>
-						{:else if name && !NAME.test(name.trim())}
+							<a
+								class="underline underline-offset-2"
+								href={projectHref(ws, name.trim())}
+								onclick={() => (open = false)}>Open it</a
+							>
+						{:else if check.kind === 'removed'}
+							<span class="text-destructive"
+								>{name.trim()} is a removed project of {ws}: it is restored, not made again.</span
+							>
+							{#if check.hosts.length}
+								<button
+									type="button"
+									class="underline underline-offset-2"
+									onclick={() => check.kind === 'removed' && pickExisting(name.trim(), check.hosts)}
+									>Restore it</button
+								>
+							{:else}
+								Restore it under Removed on Projects.
+							{/if}
+						{:else if check.kind === 'directory'}
+							<span class="text-destructive"
+								>{machinesText(check.hosts)}
+								{check.hosts.length === 1 ? 'has' : 'have'} a directory {name.trim()} already, which is
+								no project yet.</span
+							>
+							<button
+								type="button"
+								class="underline underline-offset-2"
+								onclick={() => check.kind === 'directory' && pickExisting(name.trim(), check.hosts)}
+								>Add that directory</button
+							>
+						{:else if check.kind === 'invalid'}
 							<span class="text-destructive"
 								>Letters, digits, '.', '_' and '-', not starting with '.' or '-'.</span
 							>
-						{:else if where && name}
+						{:else if where && name.trim()}
 							{where}/{name.trim()}
 						{:else}
 							One directory name.

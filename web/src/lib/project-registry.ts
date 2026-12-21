@@ -2,7 +2,7 @@
 // project can become (added, restored), what a session's request for one
 // says, and the answers the owner has to it.
 
-import type { Answer, Directory, ProjectAsk, Tombstone } from './api/types';
+import type { Answer, Directory, ProjectAsk, TakenName, Tombstone } from './api/types';
 import type { Choice } from './components/ui/smart-select/choice';
 
 const dayFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
@@ -94,4 +94,51 @@ export function standingOf(
 ): 'listed' | 'removed' | 'none' {
 	if (listed.includes(name)) return 'listed';
 	return removed.some((r) => r.name === name) ? 'removed' : 'none';
+}
+
+/** One plain directory name, as the hub takes it for a project. */
+export const PROJECT_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+
+/** What stands in the way of a new project of some name:
+ * - `empty`: nothing typed yet;
+ * - `invalid`: no directory name the hub takes;
+ * - `listed`: a project of the workspace already;
+ * - `removed`: a removed project, which is restored, not made again
+ *   (`hosts`: the machines that still have its directory);
+ * - `directory`: no project, but a directory on `hosts`, which is added as
+ *   it is, not made;
+ * - `free`: nothing. */
+export type NameCheck =
+	| { kind: 'empty' | 'invalid' | 'listed' | 'free' }
+	| { kind: 'removed' | 'directory'; hosts: string[] };
+
+/** Checks the name typed for a new project against the names taken in its
+ * workspace (`GET /manage/directories`), as the hub will on making it.
+ *
+ * @param name - the field's text; blanks around it do not count
+ * @param taken - the workspace's taken names; empty while not known
+ * @returns what stands in the way, `free` when nothing does
+ */
+export function checkName(name: string, taken: TakenName[]): NameCheck {
+	const wanted = name.trim();
+	if (!wanted) return { kind: 'empty' };
+	if (!PROJECT_NAME.test(wanted)) return { kind: 'invalid' };
+	const found = taken.find((t) => t.name === wanted);
+	if (!found) return { kind: 'free' };
+	if (found.standing === 'listed') return { kind: 'listed' };
+	if (found.standing === 'removed') return { kind: 'removed', hosts: found.hosts };
+	return { kind: 'directory', hosts: found.hosts };
+}
+
+/** The machine "Existing directory" is opened on for a name some machines
+ * have: the one picked when it has the directory, else the first that has. */
+export function hostWith(hosts: string[], picked: string): string {
+	return hosts.includes(picked) ? picked : (hosts[0] ?? picked);
+}
+
+const listFmt = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' });
+
+/** Machines as a phrase: "navi", "navi and desk". */
+export function machinesText(hosts: string[]): string {
+	return listFmt.format(hosts);
 }

@@ -521,7 +521,8 @@ export type DecisionUse = { source: string, decision: string, count: number, };
 export type Denied = { message: string, required: Array<Permission>, missing: Array<Permission>, };
 
 /**
- * `GET /manage/directories/{workspace}`: what New project offers to add.
+ * `GET /manage/directories/{workspace}`: what New project offers to add,
+ * and the names a new project cannot take.
  */
 export type Directories = { workspace: string, 
 /**
@@ -537,7 +538,12 @@ hosts: Array<string>,
  * The machine's directories directly under the workspace, by name:
  * each a project, a removed one, or neither yet.
  */
-directories: Array<Directory>, };
+directories: Array<Directory>, 
+/**
+ * Every name taken in the workspace, on whichever machine, by name:
+ * its projects, the removed ones, and the directories that are neither.
+ */
+taken: Array<TakenName>, };
 
 /**
  * A directory under a workspace on one machine.
@@ -3100,6 +3106,16 @@ export type TableSize = { name: string,
  * `harness` or `other`.
  */
 part: string, bytes: number, };
+
+/**
+ * A name that is taken under a workspace: by a project, a removed one, or
+ * a directory on some machine.
+ */
+export type TakenName = { name: string, standing: Standing, 
+/**
+ * The connected machines that have a directory of this name.
+ */
+hosts: Array<string>, };
 
 export type TargetWorkspace = { name: string, projects: Array<string>, 
 /**
