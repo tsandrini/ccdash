@@ -551,6 +551,11 @@ async fn world(name: &str) -> World {
                 registry::add(&conn, ws, &name, "test", registry::Origin::Created, 1).unwrap();
             }
         }
+        // NOTE: nothing is due before a test says so: a note goes out once, and a device
+        // that subscribes later (a slow machine) is never sent it
+        for wait in ["notify.delay_secs", "notify.desk_delay_secs"] {
+            crate::settings::seed(&conn, wait, json!(3600), 1).unwrap();
+        }
     }
     let workspaces = Workspaces::configured(&[MINE.into(), THEIRS.into()]);
     let repos =
@@ -2856,7 +2861,7 @@ async fn a_device_sets_its_kinds_and_where_it_stands_each_by_itself() {
 async fn a_project_request_is_seen_and_answered_only_within_sight() {
     let world = world("requests").await;
     let both = [(MINE, MINE_LIVE), (THEIRS, THEIRS_LIVE)];
-    // a directory in each workspace that is no project, and a session asking for it
+    // a directory in each workspace that is no project
     world
         .hub
         .send(Cmd::Dirs {
@@ -2868,25 +2873,6 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
         })
         .await
         .unwrap();
-    for (n, (ws, live)) in both.iter().enumerate() {
-        world
-            .hub
-            .send(Cmd::Call {
-                host: HOST.into(),
-                id: 900 + n as u64,
-                call: Call::ProjectRequest {
-                    who: Who {
-                        session: Some((*live).to_owned()),
-                        pid: None,
-                        cwd: Some(cwd(ws)),
-                    },
-                    project: format!("{ws}-extra"),
-                    why: Some(format!("{ws} notes belong there")),
-                },
-            })
-            .await
-            .unwrap();
-    }
     // two devices: one that only answers prompts, and the limited key's, which also
     // manages projects (subscribed last: the one waited for)
     let minted = world
@@ -2908,6 +2894,26 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
                 json!({ "value": 0 }),
             )
             .await;
+    }
+    // a session asks for each, once the devices are there to be told
+    for (n, (ws, live)) in both.iter().enumerate() {
+        world
+            .hub
+            .send(Cmd::Call {
+                host: HOST.into(),
+                id: 900 + n as u64,
+                call: Call::ProjectRequest {
+                    who: Who {
+                        session: Some((*live).to_owned()),
+                        pid: None,
+                        cwd: Some(cwd(ws)),
+                    },
+                    project: format!("{ws}-extra"),
+                    why: Some(format!("{ws} notes belong there")),
+                },
+            })
+            .await
+            .unwrap();
     }
     let mut open = Vec::new();
     // NOTE: a slow machine takes its time in the store; 30 s is far past it

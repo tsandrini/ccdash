@@ -2568,12 +2568,13 @@ mod tests {
         let removed = roots.claude.join("skills/removed");
         let read = move |path: &Path| {
             let name = path.to_string_lossy().into_owned();
-            if name.ends_with("rules/a.md") {
+            // NOTE: by components, not as text: Windows writes the separator as `\`
+            if path.ends_with("rules/a.md") {
                 fs::remove_dir_all(&removed)?;
             }
             if name.ends_with("gone.md")
                 || name.ends_with("gone.txt")
-                || name.ends_with("headless/SKILL.md")
+                || path.ends_with("headless/SKILL.md")
             {
                 fs::remove_file(path)?;
             }
