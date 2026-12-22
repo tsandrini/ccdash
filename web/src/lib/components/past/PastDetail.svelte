@@ -27,6 +27,7 @@
 	import { fmtBytes, fmtDuration, fmtUsd, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { provideHandoff } from '#lib/run.svelte.js';
+	import { modelName } from '#lib/models.js';
 	import {
 		cannotResume,
 		fmtAgo,
@@ -35,7 +36,6 @@
 		headless,
 		highlightTerms,
 		marks,
-		modelName,
 		pastTitle,
 		resumeCommand
 	} from '#lib/past.js';

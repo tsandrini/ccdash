@@ -32,7 +32,7 @@ use super::{
 use crate::{
     harness::{Encoding, Found, FoundFile, FoundKind, FoundPart, Place},
     hub::core::{UNAWAITED, unsupported_answer},
-    model::HostFeatures,
+    model::{HostFeatures, HostModel},
 };
 
 const DIR: &str = "src/protocol/fixtures";
@@ -128,6 +128,24 @@ fn fresh_to_hub() -> Vec<ToHub> {
             last: true,
             items: found(),
         }),
+        ToHub::Models {
+            models: vec![
+                HostModel {
+                    value: "opus".into(),
+                    resolved: Some("claude-opus-5-6".into()),
+                    label: "Opus 5.6".into(),
+                    description: "For complex work and everyday tasks".into(),
+                    efforts: vec!["low".into(), "high".into()],
+                },
+                HostModel {
+                    value: "claude-haiku-4-5-20251001".into(),
+                    resolved: None,
+                    label: "Haiku 4.5".into(),
+                    description: String::new(),
+                    efforts: Vec::new(),
+                },
+            ],
+        },
     ]
 }
 

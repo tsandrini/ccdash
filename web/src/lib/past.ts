@@ -108,15 +108,6 @@ function shellQuote(path: string): string {
 	return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`;
 }
 
-/** `claude-opus-5-5` → `Opus 5.5`. */
-export function modelName(model: string | null): string | null {
-	if (!model) return null;
-	const m = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
-	if (!m) return model;
-	const family = m[1][0].toUpperCase() + m[1].slice(1);
-	return m[3] ? `${family} ${m[2]}.${m[3]}` : `${family} ${m[2]}`;
-}
-
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const dayMonth = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const dayMonthYear = new Intl.DateTimeFormat(undefined, {

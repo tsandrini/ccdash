@@ -7,13 +7,14 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use super::{
-    script::{DIRECTORIES, LIVE, Now, PROJECTS, REMOVED, REQUEST},
+    script::{DIRECTORIES, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUEST},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
+    actions::EFFORTS,
     hub::core::{Cmd, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
-    model::{HostFeatures, ScopedLimit},
+    model::{HostFeatures, HostModel, ScopedLimit},
     protocol::{Call, Who},
     util::now_ms,
     wire::Source,
@@ -73,6 +74,27 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         tx.send(Cmd::Dirs {
             host: (*host).to_owned(),
             dirs,
+        })
+        .await?;
+    }
+    for (host, models) in MODELS {
+        let models = models
+            .iter()
+            .map(|&(value, resolved, label, description, effort)| HostModel {
+                value: value.to_owned(),
+                resolved: Some(resolved.to_owned()),
+                label: label.to_owned(),
+                description: description.to_owned(),
+                efforts: EFFORTS
+                    .iter()
+                    .filter(|_| effort)
+                    .map(|level| (*level).to_owned())
+                    .collect(),
+            })
+            .collect();
+        tx.send(Cmd::Models {
+            host: (*host).to_owned(),
+            models,
         })
         .await?;
     }

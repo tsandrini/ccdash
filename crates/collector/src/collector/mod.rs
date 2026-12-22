@@ -38,10 +38,10 @@ use crate::{
     knowledge::{self, Note, Query},
     machine::{self, MachineReport, PowerAction, Sampler, display_session},
     model::{
-        HostFeatures, HostStatus, HubFeatures, HubStatus, Palette, RateLimits, ScopedLimit,
-        Session, Skill, Snapshot, Update,
+        HostFeatures, HostModel, HostStatus, HubFeatures, HubStatus, Palette, RateLimits,
+        ScopedLimit, Session, Skill, Snapshot, Update,
     },
-    niri, otlp, palette, paths, procs,
+    models, niri, otlp, palette, paths, procs,
     projects::{self, ProjectOp},
     protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, ToHub, Who, WorkspaceDir},
     state::{AgentEntry, NiriEvent, ProcPoll, StoreMsg, Window},
@@ -65,6 +65,8 @@ pub enum LocalCmd {
     Niri(NiriEvent),
     Procs(Vec<ProcPoll>, i64),
     Usage(Vec<ScopedLimit>, i64),
+    /// The models Claude Code can run a session on here (`models::run`).
+    Models(Vec<HostModel>),
     /// Time to look at the desktop's colours again.
     PaletteTick,
     /// How this machine is doing (`machine_loop`).
@@ -492,6 +494,13 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             local.sender(),
         ));
     }
+    if !cfg.launch.command.is_empty() {
+        tokio::spawn(models::run(
+            cfg.launch.command.clone(),
+            models::EVERY,
+            local.sender(),
+        ));
+    }
     if cfg.niri.enable {
         tokio::spawn(niri::run(local.sender()));
     }
@@ -870,6 +879,9 @@ struct Actor {
     skills: Vec<Skill>,
     skills_at: i64,
     plugin_dirs: Vec<PathBuf>,
+    /// The models last reported (`ToHub::Models`); None until Claude Code
+    /// first answered.
+    models: Option<Vec<HostModel>>,
     /// What walks the disk for the files Claude Code reads
     /// (`ToHub::HarnessFound`), and when it last set out.
     found: found::Reporter,
@@ -968,6 +980,7 @@ impl Actor {
             skills: Vec::new(),
             skills_at: 0,
             plugin_dirs: Vec::new(),
+            models: None,
             found: found::Reporter::default(),
             found_at: 0,
             palette: None,
@@ -1937,6 +1950,9 @@ impl Actor {
                 self.report_found(true);
                 self.scan_worktrees(true);
                 self.report_palette(true);
+                if let Some(models) = self.models.clone() {
+                    self.to_hub(ToHub::Models { models });
+                }
                 #[cfg(unix)]
                 if let Some(shells) = &self.shells {
                     shells.report();
@@ -2302,6 +2318,12 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
             }
             LocalCmd::Procs(polls, at) => a.to_hub(ToHub::Procs { polls, at }),
             LocalCmd::Usage(limits, at) => a.to_hub(ToHub::Usage { limits, at }),
+            LocalCmd::Models(models) => {
+                if a.models.as_ref() != Some(&models) {
+                    a.models = Some(models.clone());
+                    a.to_hub(ToHub::Models { models });
+                }
+            }
             LocalCmd::Worktrees(found) => a.report_worktrees(found),
             LocalCmd::ScanWorktrees => {
                 a.scan_worktrees(true);

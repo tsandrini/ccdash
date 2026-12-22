@@ -547,14 +547,14 @@ nix shell nixpkgs#pkgsCross.mingwW64.stdenv.cc -c sh -c \
 Code that touches the operating system goes through what both sides
 share, so it builds on Windows too:
 
-| For                              | Use                                           |
-| -------------------------------- | --------------------------------------------- |
-| file modes (0700, 0600)          | `fsx::set_mode`, `fsx::ModeExt`               |
-| the collector's sockets          | `ipc`                                         |
-| starting a program               | `util::program`, `util::output_within`        |
-| the home directory, ccdash's own | `paths`                                       |
-| comparing directories and cwds   | `workspace::path_key`                         |
-| what only Linux has              | `#[cfg(unix)]`, also on tests that drive `sh` |
+| For                              | Use                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------- |
+| file modes (0700, 0600)          | `fsx::set_mode`, `fsx::ModeExt`                                               |
+| the collector's sockets          | `ipc`                                                                         |
+| starting a program               | `util::program`, `util::output_within`, `util::answer_within` (with an input) |
+| the home directory, ccdash's own | `paths`                                                                       |
+| comparing directories and cwds   | `workspace::path_key`                                                         |
+| what only Linux has              | `#[cfg(unix)]`, also on tests that drive `sh`                                 |
 
 ### The crates
 
@@ -692,13 +692,13 @@ with what calls it, on top of what the change costs anyway. So the ones
 that cost more than half a second that way stand in a small file of
 their own, which holds nothing else that changes:
 
-| File                       | Holds                                   | A line added at the top of the file it was in: `just build`, the test binaries, clippy | Now             |
-| -------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------- | --------------- |
-| `data/src/store/exec.rs`   | `Store::exec`                           | 4.8, 4.9, 3.3 s                                                                        | 2.7, 2.2, 2.3 s |
-| `data/src/push/send.rs`    | what `Push` awaits, and its `Sink`      | 4.9, 4.9, 2.7 s                                                                        | 2.6, 2.2, 2.1 s |
-| `data/src/notify/run.rs`   | `notify::run`                           | 3.8, 3.6, 2.1 s                                                                        | 2.5, 2.1, 2.1 s |
-| `data/src/settings/get.rs` | `Effective::get`                        | 3.7, 3.3, 2.1 s                                                                        | 2.4, 2.1, 2.1 s |
-| `core/src/util/awaited.rs` | `util::shutdown`, `util::output_within` | 4.9, 3.7, 3.5 s                                                                        | 3.8, 2.2, 3.5 s |
+| File                       | Holds                                                          | A line added at the top of the file it was in: `just build`, the test binaries, clippy | Now             |
+| -------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------- |
+| `data/src/store/exec.rs`   | `Store::exec`                                                  | 4.8, 4.9, 3.3 s                                                                        | 2.7, 2.2, 2.3 s |
+| `data/src/push/send.rs`    | what `Push` awaits, and its `Sink`                             | 4.9, 4.9, 2.7 s                                                                        | 2.6, 2.2, 2.1 s |
+| `data/src/notify/run.rs`   | `notify::run`                                                  | 3.8, 3.6, 2.1 s                                                                        | 2.5, 2.1, 2.1 s |
+| `data/src/settings/get.rs` | `Effective::get`                                               | 3.7, 3.3, 2.1 s                                                                        | 2.4, 2.1, 2.1 s |
+| `core/src/util/awaited.rs` | `util::shutdown`, `util::output_within`, `util::answer_within` | 4.9, 3.7, 3.5 s                                                                        | 3.8, 2.2, 3.5 s |
 
 An edit that moves no line takes 2.0, 1.8, 1.7 s in `data` and 3.0, 2.0,
 3.0 s in `core`.

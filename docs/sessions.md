@@ -20,8 +20,12 @@ sessions that need you, and the session page pins **Open on** and
 connected host, a workspace and one of its projects, the model, the
 effort (the default, or low to max), the permission mode (the host's
 default, plan, accept edits) and the prompt. The lists narrow as you type:
-the model's has the aliases (`opus` follows the newest release) and the
-versions by name, and takes any other name `claude --model` knows.
+the model's has what the picked host's Claude Code says it runs, the aliases
+(`opus` follows the newest release, and the row says which that is there)
+and the versions by name, and takes any other name `claude --model` knows;
+the effort's has the levels the picked model takes. A new model is listed
+once that host's Claude Code knows it, ten minutes after an update at the
+latest; a host that has not said what it runs offers the aliases alone.
 The panel waits until the session reports and opens its page; its prompts
 reach the phone like any other's, and a finished turn notifies "Finished".
 

@@ -238,8 +238,9 @@ What stays, and why:
   shells or worktrees, syncs, takes attachments), and so are launches:
   sessions being started.
 - `/launch-targets` and `/skills` (`sessions:read`) name the projects
-  with a directory on a machine and its skills: what a prompt field
-  offers. The projects' names are in every session's row.
+  with a directory on a machine, the models its Claude Code runs and its
+  skills: what a prompt field offers. The projects' names are in every
+  session's row.
 - `/worktrees` keeps how each worktree stands in the workspace sync: the
   worktree's own state, which its page shows. The sync's configuration,
   history and conflicts stay under `workspace:read`.

@@ -1,6 +1,6 @@
 mod awaited;
 
-pub use awaited::{output_within, shutdown};
+pub use awaited::{answer_within, output_within, shutdown};
 
 use std::{
     net::{IpAddr, UdpSocket},

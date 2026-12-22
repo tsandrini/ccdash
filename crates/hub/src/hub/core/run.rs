@@ -465,6 +465,12 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::Skills { host, skills } => {
                 core.skills.insert(host, skills);
             }
+            Cmd::Models { host, models } => {
+                core.models.insert(host, models);
+            }
+            Cmd::HostModels(reply) => {
+                let _ = reply.send(core.models.clone());
+            }
             Cmd::HarnessFound {
                 host,
                 walk,

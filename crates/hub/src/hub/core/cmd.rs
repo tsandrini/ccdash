@@ -3,7 +3,7 @@
 //! whether something waits for its answer (`UNAWAITED`,
 //! `unsupported_answer`).
 
-use std::net::IpAddr;
+use std::{collections::HashMap, net::IpAddr};
 
 use anyhow::Result;
 use serde_json::Value;
@@ -398,6 +398,13 @@ pub enum Cmd {
         host: String,
         skills: Vec<crate::model::Skill>,
     },
+    /// The models a host's Claude Code can run a session on.
+    Models {
+        host: String,
+        models: Vec<crate::model::HostModel>,
+    },
+    /// Every host's models; a host that never said is left out.
+    HostModels(oneshot::Sender<HashMap<String, Vec<crate::model::HostModel>>>),
     /// A part of what a collector found on its host's disk of the files
     /// Claude Code reads (`ToHub::HarnessFound`).
     HarnessFound {

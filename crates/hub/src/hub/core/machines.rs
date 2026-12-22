@@ -540,6 +540,7 @@ impl Core {
         info!("forgetting the machine {host}");
         self.hosts.remove(host);
         self.worktrees.remove(host);
+        self.models.remove(host);
         self.workspaces.displace(host);
         self.store.send(host, StoreMsg::ForgetHost);
         self.harness_found_gone(host);

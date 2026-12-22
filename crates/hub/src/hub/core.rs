@@ -323,6 +323,8 @@ struct Core {
     next_terminal_ask: u64,
     /// The skills each host reported.
     skills: HashMap<String, Vec<crate::model::Skill>>,
+    /// The models each host's Claude Code can run a session on.
+    models: HashMap<String, Vec<crate::model::HostModel>>,
     /// The parts that came so far of what a host found of the harness,
     /// until its report is whole.
     found_parts: HashMap<String, harness_changes::FoundParts>,

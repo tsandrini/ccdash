@@ -190,6 +190,7 @@ impl Hub {
             terminal_waits: HashMap::new(),
             next_terminal_ask: 0,
             skills: HashMap::new(),
+            models: HashMap::new(),
             found_parts: HashMap::new(),
             found_keeper: None,
             workspace,
@@ -528,6 +529,13 @@ impl Hub {
     pub async fn host_dirs(&self) -> Result<Vec<(String, Dirs)>> {
         let (tx, rx) = oneshot::channel();
         self.send(Cmd::HostDirs(tx)).await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// The models each host's Claude Code can run a session on, by host.
+    pub async fn host_models(&self) -> Result<HashMap<String, Vec<crate::model::HostModel>>> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Cmd::HostModels(tx)).await?;
         rx.await.context("hub stopped")
     }
 

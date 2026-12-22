@@ -3,7 +3,7 @@ use axum::Extension;
 use super::*;
 use crate::{
     hub::core::Dirs,
-    model::{LaunchTarget, TargetWorkspace},
+    model::{HostModel, LaunchTarget, TargetWorkspace},
 };
 
 /// `GET /who` on a router behind `auth`: the status and who it saw.
@@ -26,7 +26,7 @@ async fn who(addr: std::net::SocketAddr, bearer: Option<String>) -> (u16, String
 }
 
 #[test]
-fn targets_are_noted_projects_with_a_directory_on_the_host() {
+fn targets_are_noted_projects_with_a_directory_and_the_models_of_the_host() {
     let hosts = vec![
         (
             "navi".to_owned(),
@@ -56,7 +56,16 @@ fn targets_are_noted_projects_with_a_directory_on_the_host() {
             root: Some("/home/n/PB".into()),
         },
     );
-    let targets = launch_targets_from(hosts, &projects, &workspaces);
+    let opus = HostModel {
+        value: "opus".into(),
+        resolved: Some("claude-opus-5-6".into()),
+        label: "Opus 5.6".into(),
+        description: "For complex work".into(),
+        efforts: vec!["high".into()],
+    };
+    // NOTE: `away` said what it runs and is not connected any more
+    let models = ["navi", "away"].map(|host| (host.to_owned(), vec![opus.clone()]));
+    let targets = launch_targets_from(hosts, models.into(), &projects, &workspaces);
     assert_eq!(
         targets[0],
         LaunchTarget {
@@ -73,9 +82,12 @@ fn targets_are_noted_projects_with_a_directory_on_the_host() {
                     dir: Some("/pb/tsandrini".into()),
                 },
             ],
+            models: vec![opus],
         }
     );
+    assert_eq!(targets.len(), 2);
     assert!(targets[1].workspaces.is_empty());
+    assert!(targets[1].models.is_empty(), "flat never said");
 }
 
 #[tokio::test]

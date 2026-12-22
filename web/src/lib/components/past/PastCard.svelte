@@ -6,7 +6,8 @@
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import type { PastSession } from '#lib/api/types.js';
 	import { fmtBytes, fmtDuration, fmtUsd, place, plain, plural } from '#lib/format.js';
-	import { fmtFull, fmtWhenShort, headless, marks, modelName, pastTitle } from '#lib/past.js';
+	import { modelName } from '#lib/models.js';
+	import { fmtFull, fmtWhenShort, headless, marks, pastTitle } from '#lib/past.js';
 	import { hostColor } from '#lib/workspace.js';
 
 	let {

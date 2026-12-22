@@ -45,7 +45,7 @@
 	import { fmtBytes, place, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { fmtPct } from '#lib/machines.js';
-	import { customModel, EFFORTS, MODELS } from '#lib/models.js';
+	import { customModel, effortChoices, modelChoices } from '#lib/models.js';
 	import { issuePrompt } from '#lib/notes.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
@@ -93,7 +93,10 @@
 					.map((t) => t.host)
 			: []
 	);
-	const workspacesHere = $derived(targets?.find((t) => t.host === host)?.workspaces ?? []);
+	/** The picked machine: its workspaces, and what its Claude Code runs. */
+	const machine = $derived(targets?.find((t) => t.host === host));
+	const workspacesHere = $derived(machine?.workspaces ?? []);
+	const models = $derived(machine?.models ?? []);
 	const names = $derived(workspacesHere.find((w) => w.name === ws)?.projects);
 	/** The picked machine's directory of the workspace, when the hub can tell. */
 	const wsDir = $derived(workspacesHere.find((w) => w.name === ws)?.dir ?? null);
@@ -149,8 +152,10 @@
 						: { ...c, label: switching ? 'As it is' : 'As it was', hint: now ?? undefined }
 				)
 			: list;
-	const modelChoices = $derived(kept(MODELS, resume?.model));
-	const effortChoices = $derived(kept(EFFORTS, resume?.effort));
+	const modelRows = $derived(kept(modelChoices(models), resume?.model));
+	const effortRows = $derived(
+		kept(effortChoices(models, model || (resume?.model ?? '')), resume?.effort)
+	);
 	const modeChoices = $derived(kept(MODES));
 
 	/** "3 sessions", or nothing for none: a row's figure. */
@@ -250,6 +255,11 @@
 		const known = here.find((w) => w.name === ws)?.projects ?? [];
 		if (project !== ROOT && !known.includes(project)) project = '';
 	}
+
+	// a level the picked model does not take is let go
+	$effect(() => {
+		if (effort && !effortRows.some((e) => e.value === effort)) effort = '';
+	});
 
 	// the draft of this key, else the issue's prompt
 	$effect(() => {
@@ -464,14 +474,14 @@
 					<SmartSelect
 						label="Model"
 						bind:value={model}
-						options={modelChoices}
+						options={modelRows}
 						custom={customModel}
 						searchPlaceholder="Opus, 4.8, a full name…"
 					/>
 				</div>
 				<div class="{choiceClass} w-32">
 					Effort
-					<SmartSelect label="Effort" bind:value={effort} options={effortChoices} />
+					<SmartSelect label="Effort" bind:value={effort} options={effortRows} />
 				</div>
 				{#if !switching}
 					<div class="{choiceClass} w-36">

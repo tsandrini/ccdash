@@ -27,7 +27,10 @@ use crate::{
     harness::FoundPart,
     knowledge::{Hit, Note, NoteOp, NoteView, Query, Upsert, Written},
     machine::{MachineReport, PowerAction},
-    model::{Claim, HostFeatures, Kind, Palette, RateLimits, ScopedLimit, Session, Skill, Update},
+    model::{
+        Claim, HostFeatures, HostModel, Kind, Palette, RateLimits, ScopedLimit, Session, Skill,
+        Update,
+    },
     state::{AgentEntry, NiriEvent, ProcPoll},
     sync::{Keep, SyncStatus},
     terminal::{Shell, TerminalAsk},
@@ -49,6 +52,8 @@ use crate::{
 /// 31: what lies on a machine's disk of the files Claude Code reads, the
 /// `CLAUDE.md` files, the rules and the skills, with their contents
 /// (`HarnessFound` up).
+/// 32: the models a machine's Claude Code can run a session on (`Models`
+/// up).
 /// 29: hub and collector of different numbers work together (the two
 /// minimums; `Unsupported` up, a `Call` the hub does not know answered
 /// with an `Err`), and the keys of its configuration file a collector does
@@ -100,7 +105,7 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -344,6 +349,11 @@ pub enum ToHub {
     /// they change.
     Skills {
         skills: Vec<Skill>,
+    },
+    /// The models this host's Claude Code can run a session on, once it
+    /// said so. Sent after each welcome and when they change.
+    Models {
+        models: Vec<HostModel>,
     },
     /// The `CLAUDE.md` files, the rules and the skills on this machine's
     /// disk where Claude Code reads them, with their contents: the whole

@@ -7,7 +7,7 @@
 	import type { Item } from '#lib/api/types.js';
 	import { fmtDuration, fmtStamp, fmtTime, known, plural } from '#lib/format.js';
 	import { reportHref } from '#lib/notes.js';
-	import { modelName } from '#lib/past.js';
+	import { modelName } from '#lib/models.js';
 	import Prose from './Prose.svelte';
 
 	let {

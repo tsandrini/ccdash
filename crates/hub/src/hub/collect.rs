@@ -366,6 +366,7 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
         ToHub::Terminals { shells } => Cmd::Terminals { host, shells },
         ToHub::TerminalAnswer { ask, error } => Cmd::TerminalAnswer { host, ask, error },
         ToHub::Skills { skills } => Cmd::Skills { host, skills },
+        ToHub::Models { models } => Cmd::Models { host, models },
         ToHub::HarnessFound(found) => Cmd::HarnessFound {
             host,
             walk: found.walk,

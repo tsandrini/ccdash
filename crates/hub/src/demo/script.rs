@@ -79,6 +79,66 @@ const MODEL_OPUS: (&str, &str) = ("claude-opus-5-5", "Opus 5.5");
 const MODEL_SONNET: (&str, &str) = ("claude-sonnet-5-5", "Sonnet 5.5");
 const MODEL_FABLE: (&str, &str) = ("claude-fable-5-1", "Fable 5.1");
 
+/// A model of a stand-in's Claude Code: what `--model` takes, the full name
+/// behind it, Claude Code's name for it, what it is for, and whether it
+/// takes an effort level.
+pub type Model = (&'static str, &'static str, &'static str, &'static str, bool);
+
+/// What each machine's Claude Code can run a session on; the laptop's is an
+/// older one.
+pub const MODELS: &[(&str, &[Model])] = &[
+    (
+        "desk",
+        &[
+            ("opus", "claude-opus-5-6", "Opus 5.6", COMPLEX, true),
+            (
+                "claude-opus-5-5",
+                "claude-opus-5-5",
+                "Opus 5.5",
+                COMPLEX,
+                true,
+            ),
+            ("fable", "claude-fable-5-2", "Fable 5.2", TOUGHEST, true),
+            ("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", SIMPLER, true),
+            (
+                "claude-sonnet-5-5",
+                "claude-sonnet-5-5",
+                "Sonnet 5.5",
+                SIMPLER,
+                true,
+            ),
+            ("haiku", "claude-haiku-5-5", "Haiku 5.5", QUICK, true),
+            (
+                "claude-fable-5-1",
+                "claude-fable-5-1",
+                "Fable 5.1",
+                TOUGHEST,
+                true,
+            ),
+            (
+                "claude-haiku-4-5",
+                "claude-haiku-4-5",
+                "Haiku 4.5",
+                QUICK,
+                false,
+            ),
+        ],
+    ),
+    (
+        "laptop",
+        &[
+            ("opus", "claude-opus-5-5", "Opus 5.5", COMPLEX, true),
+            ("fable", "claude-fable-5-1", "Fable 5.1", TOUGHEST, true),
+            ("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", SIMPLER, true),
+            ("haiku", "claude-haiku-4-5", "Haiku 4.5", QUICK, false),
+        ],
+    ),
+];
+const COMPLEX: &str = "For complex work and everyday tasks";
+const TOUGHEST: &str = "For your toughest challenges";
+const SIMPLER: &str = "Most efficient for simpler tasks";
+const QUICK: &str = "Fastest for quick answers";
+
 const TESTS_CHECKOUT: &str = " ✓ src/lib/checkout/summary.test.ts (6 tests) 412ms\n\n Test Files  1 passed (1)\n      Tests  6 passed (6)\n   Duration  1.94s";
 const CARGO_INVOICE: &str = "running 23 tests\ntest invoice::totals::rounds_each_line ... ok\ntest invoice::totals::sums_in_cents ... ok\n…\ntest result: ok. 23 passed; 0 failed; 0 ignored";
 

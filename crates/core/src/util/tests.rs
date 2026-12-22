@@ -1,5 +1,34 @@
 use super::*;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_is_told_its_input_however_much_and_whether_it_reads() {
+    let limit = std::time::Duration::from_secs(20);
+    // NOTE: more than either pipe holds, so writing waits for reading
+    let input = vec![b'x'; 1 << 20];
+    let mut cat = tokio::process::Command::new("cat");
+    let out = answer_within(&mut cat, &input, limit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(out.stdout == input, "{} bytes back", out.stdout.len());
+
+    let mut deaf = tokio::process::Command::new("true");
+    let out = answer_within(&mut deaf, &input, limit).await.unwrap();
+    assert!(out.unwrap().status.success());
+
+    // stdin is closed when there is nothing to say
+    let mut cat = tokio::process::Command::new("cat");
+    let out = output_within(&mut cat, limit).await.unwrap().unwrap();
+    assert!(out.stdout.is_empty());
+
+    let mut slow = tokio::process::Command::new("sleep");
+    let soon = std::time::Duration::from_millis(50);
+    let out = answer_within(slow.arg("20"), b"now", soon).await;
+    assert!(out.is_none(), "timed out");
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn a_timed_out_batch_file_ends_with_what_it_started() {

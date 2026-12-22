@@ -1333,6 +1333,30 @@ worktrees: boolean,
 terminal: boolean, };
 
 /**
+ * A model a session on a host can run on, as that host's Claude Code
+ * lists it (`collector: models`).
+ */
+export type HostModel = { 
+/**
+ * What `claude --model` takes: an alias (`opus`) or a full name
+ * (`claude-opus-5-5`).
+ */
+value: string, 
+/**
+ * The full name `value` stands for there; none when not said.
+ */
+resolved: string | null, 
+/**
+ * Claude Code's own name for it.
+ */
+label: string, description: string, 
+/**
+ * The effort levels it takes, of `actions::EFFORTS`; empty for a model
+ * without.
+ */
+efforts: Array<string>, };
+
+/**
  * The shells a machine last reported.
  */
 export type HostShells = { host: string, shells: Array<Shell>, };
@@ -1653,7 +1677,13 @@ private?: boolean, };
  * Where a session can start: a connected host and, per workspace whose
  * directory it has, the projects that have a directory there.
  */
-export type LaunchTarget = { host: string, workspaces: Array<TargetWorkspace>, };
+export type LaunchTarget = { host: string, workspaces: Array<TargetWorkspace>, 
+/**
+ * What its Claude Code can run a session on, in Claude Code's order;
+ * empty when the host has not said (a collector before protocol 32, a
+ * Claude Code that did not answer).
+ */
+models: Array<HostModel>, };
 
 /**
  * A never-travelling directory name and what it keeps home.

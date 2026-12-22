@@ -50,6 +50,12 @@ lines; the transcript format is never parsed.
   sessions, and `claude -p /usage` every 10 minutes for the per-model
   weekly limits the statusline lacks (safe mode: no model request, no
   hooks, nothing saved; about a second of CPU).
+- Asks Claude Code which models a session can run on, at its start and
+  every 10 minutes, and tells the hub when that changes, for the start
+  sheet: `[launch] command` with the `initialize` request the Agent SDK
+  opens a session with (its `supportedModels()`), in safe mode and with no
+  prompt, so no model request, no hooks and nothing saved; about half a
+  second. The user's `availableModels` holds in the answer.
 - Reads which skills Claude Code loads on the machine (the user's, the
   plugins', each workspace's) every five minutes and tells the hub when
   they change, for the composer's `/` menu.
@@ -139,7 +145,7 @@ resolutions over the WebSocket (protocol 8). The collectors' skill reports
 came with protocol 11, the desktop's colours with protocol 12, the
 machine's report, lock and suspend with protocol 13, the `report` note
 kind with protocol 14, drafts opened in an editor on a machine with
-protocol 15.
+protocol 15, the models a machine's Claude Code runs with protocol 32.
 
 What the panel asks a machine about one of its worktrees goes down as one
 message with an id and comes back as one answer (`WorktreeAsk`, protocol

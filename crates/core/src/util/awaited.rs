@@ -40,16 +40,32 @@ pub async fn output_within(
     command: &mut tokio::process::Command,
     limit: std::time::Duration,
 ) -> Option<std::io::Result<std::process::Output>> {
+    answer_within(command, &[], limit).await
+}
+
+/// [`output_within`] for a command that is told something: `input` is
+/// written to its stdin, which is closed after it. A command that ends
+/// without reading all of it is no error.
+pub async fn answer_within(
+    command: &mut tokio::process::Command,
+    input: &[u8],
+    limit: std::time::Duration,
+) -> Option<std::io::Result<std::process::Output>> {
     use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     // NOTE: suspended until it is in its job; any creation flags set before are replaced
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
-    let child = match command.spawn() {
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => return Some(Err(e)),
     };
@@ -59,9 +75,18 @@ pub async fn output_within(
             .inspect_err(|e| tracing::debug!("a command outside a job: {e}"))
             .ok()
     });
-    let output = tokio::time::timeout(limit, child.wait_with_output())
-        .await
-        .ok();
+    let stdin = child.stdin.take();
+    // NOTE: written while the output is read: either pipe may fill first
+    let told = async move {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(input).await;
+        }
+    };
+    let output = tokio::time::timeout(limit, async {
+        tokio::join!(told, child.wait_with_output()).1
+    })
+    .await
+    .ok();
     #[cfg(windows)]
     if output.is_none()
         && let Some(job) = job

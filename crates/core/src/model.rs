@@ -823,6 +823,31 @@ pub enum Update {
 pub struct LaunchTarget {
     pub host: String,
     pub workspaces: Vec<TargetWorkspace>,
+    /// What its Claude Code can run a session on, in Claude Code's order;
+    /// empty when the host has not said (a collector before protocol 32, a
+    /// Claude Code that did not answer).
+    pub models: Vec<HostModel>,
+}
+
+/// A model a session on a host can run on, as that host's Claude Code
+/// lists it (`collector: models`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct HostModel {
+    /// What `claude --model` takes: an alias (`opus`) or a full name
+    /// (`claude-opus-5-5`).
+    pub value: String,
+    /// The full name `value` stands for there; none when not said.
+    #[serde(default)]
+    pub resolved: Option<String>,
+    /// Claude Code's own name for it.
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// The effort levels it takes, of `actions::EFFORTS`; empty for a model
+    /// without.
+    #[serde(default)]
+    pub efforts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

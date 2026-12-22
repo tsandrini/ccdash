@@ -37,6 +37,12 @@ fn messages_round_trip_through_json() {
         serde_json::from_str(&text).unwrap(),
         ToHub::Skills { ref skills } if skills.len() == 1
     ));
+    // NOTE: a model is its name; what else is said of it may be missing
+    let bare = r#"{"type":"models","models":[{"value":"opus","label":"Opus"}]}"#;
+    assert!(matches!(
+        serde_json::from_str(bare).unwrap(),
+        ToHub::Models { ref models } if models[0].efforts.is_empty()
+    ));
     let call = ToHub::Call {
         id: 3,
         call: Call::Answer {

@@ -1,6 +1,8 @@
 //! Starting a session (`/launches`): the launch itself, where one can
 //! start (`/launch-targets`) and the skills of its `/` menu (`/skills`).
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use axum::{
     Json,
@@ -16,7 +18,7 @@ use crate::{
     actions::{self, EFFORTS, MAX_PROMPT, PERMISSION_MODES},
     hub::core::{Cmd, Dirs, LaunchIssue, LaunchReq},
     knowledge::{self, NoteKind, Status, projects},
-    model::{Activity, Kind, LaunchTarget, TargetWorkspace},
+    model::{Activity, HostModel, Kind, LaunchTarget, TargetWorkspace},
     visibility::Sight,
     workspace::Workspaces,
 };
@@ -278,7 +280,8 @@ pub(super) async fn launch(
 }
 
 /// Where sessions can start: connected hosts, the workspaces whose
-/// directory they have, and the projects with a directory there.
+/// directory they have, the projects with a directory there, and the
+/// models each host's Claude Code runs.
 pub(super) async fn launch_targets(
     State(app): State<App>,
     seen: Seen,
@@ -334,6 +337,7 @@ pub(super) fn skills_for(
 
 async fn targets_of(app: &App, sight: &Sight) -> Result<Vec<LaunchTarget>, ApiError> {
     let hosts = app.hub.host_dirs().await?;
+    let models = app.hub.host_models().await?;
     let mut names = app.workspaces.names();
     names.retain(|name| sight.sees_workspace(name));
     let (store, sight) = (app.store.clone(), sight.clone());
@@ -346,13 +350,19 @@ async fn targets_of(app: &App, sight: &Sight) -> Result<Vec<LaunchTarget>, ApiEr
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(launch_targets_from(hosts, &projects, &app.workspaces))
+    Ok(launch_targets_from(
+        hosts,
+        models,
+        &projects,
+        &app.workspaces,
+    ))
 }
 
 /// Each host's workspaces (in the configured order) with the projects
-/// that have a directory on that host.
+/// that have a directory on that host, and the models it said it runs.
 pub(super) fn launch_targets_from(
     hosts: Vec<(String, Dirs)>,
+    mut models: HashMap<String, Vec<HostModel>>,
     projects: &[(String, Vec<String>)],
     workspaces: &Workspaces,
 ) -> Vec<LaunchTarget> {
@@ -370,6 +380,7 @@ pub(super) fn launch_targets_from(
                     })
                 })
                 .collect(),
+            models: models.remove(&host).unwrap_or_default(),
             host,
         })
         .collect()
