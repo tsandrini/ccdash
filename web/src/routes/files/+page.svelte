@@ -1,6 +1,7 @@
 <script lang="ts">
-	// Files: everything attached to prompts and still kept on the hub, with
-	// what it takes of the quota. Each file shows where it came from, how
+	// Files: everything attached to prompts, and what Claude showed, while
+	// the hub keeps it, with what all files take of the quota. What Claude
+	// only looked at is in its chats and counted here. Each file shows where it came from, how
 	// big it is and when the hub drops it; Keep pins it past that, Delete
 	// takes it away now. The kind and the search are in the address. A
 	// picture or a video opens over the page, and from there the others the
@@ -50,7 +51,7 @@
 
 	async function load() {
 		try {
-			data = await fetchAttachments();
+			data = await fetchAttachments({ source: ['panel', 'shown'] });
 			error = '';
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
@@ -112,8 +113,12 @@
 			{/if}
 		</div>
 		<p class="max-w-3xl text-xs text-muted-foreground">
-			What you attached to prompts: a session's machine fetches a file from here when the prompt
-			reaches it.
+			What you attached to prompts, and what Claude showed you: a session's machine fetches an
+			attached file from here when the prompt reaches it.
+			{#if data?.others}
+				{plural(data.others, 'picture')} Claude looked at {data.others === 1 ? 'is' : 'are'} in the chats
+				and not in this list.
+			{/if}
 			{#if data}
 				{data.limits.retention_days
 					? `The hub drops a file ${plural(data.limits.retention_days, 'day')} after its upload unless you keep it`
@@ -206,7 +211,9 @@
 							{:else}{from(a)}{/if}
 						</span>
 						<span class="text-xs {a.pinned ? 'text-your-turn' : 'text-muted-foreground'}">
-							{a.fetched_at ? 'Sent' : 'Never sent'} · {fate(a)}
+							{a.source === 'shown' ? 'Shown by Claude' : a.fetched_at ? 'Sent' : 'Never sent'} · {fate(
+								a
+							)}
 						</span>
 					</div>
 					<div class="mt-auto flex items-center gap-1 border-t px-1.5 py-1">

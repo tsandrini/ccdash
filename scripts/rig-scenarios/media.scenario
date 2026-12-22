@@ -1,0 +1,7 @@
+# it looks at a picture and shows a picture, a sound, a video and a text
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"{cwd}/test-results/badge-before.png"},"duration_ms":90,"tool_response":{"type":"image","file":{"base64":"{base64:badge-before.png}","type":"image/png","originalSize":5419,"dimensions":{"originalWidth":960,"originalHeight":600,"displayWidth":960,"displayHeight":600}}}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"mcp__plugin_hm_playwright__browser_take_screenshot","tool_input":{},"duration_ms":300,"tool_response":[{"type":"text","text":"Took the screenshot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{base64:badge-after.png}"}}]}
+tool file_show {"path":"crates/hub/src/demo/files/reminder-email.png","caption":"The email as customers get it"}
+tool file_show {"path":"crates/hub/src/demo/files/drip-alarm.wav","caption":"The alarm"}
+tool file_show {"path":"crates/hub/src/demo/files/cart-e2e.webm","caption":"The test run"}
+tool file_show {"path":"crates/hub/src/demo/files/moisture-raw.csv"}

@@ -20,7 +20,7 @@ use crate::{
     projects::{ProjectFacts, ProjectOp, ProjectReply},
     protocol::{Call, TelemetryRecord, ToCollector, Who},
     push::Press,
-    state::{AgentEntry, NiriEvent, ProcPoll},
+    state::{AgentEntry, NiriEvent, ProcPoll, StoreMsg},
     sync::{SyncHost, SyncStatus},
     terminal::{Shell, TerminalAsk, hub::HostShells},
     wire::Envelope,
@@ -47,6 +47,20 @@ pub enum Cmd {
         host: String,
         who: Who,
         reply: oneshot::Sender<Result<Located, String>>,
+    },
+    /// The session a caller on `host` is, by its pid or its id; none when
+    /// that machine has none such now.
+    SessionOf {
+        host: String,
+        who: Who,
+        reply: oneshot::Sender<Option<Session>>,
+    },
+    /// Something for a session's chat that came another way than its hooks
+    /// (a file it showed): kept where the rest of the chat is, so a private
+    /// one's in memory.
+    ChatEvent {
+        host: String,
+        event: StoreMsg,
     },
     Tick(i64),
     Snapshot(oneshot::Sender<Snapshot>),
@@ -598,6 +612,7 @@ pub const UNAWAITED: &[&str] = &[
     "update",
     "result",
     "private",
+    "keep_pictures",
     "purge",
     "say",
     "decision",

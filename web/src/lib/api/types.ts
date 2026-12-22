@@ -139,7 +139,7 @@ removed_at: number | null,
 notes: number, });
 
 /**
- * A file kept on the hub for a prompt.
+ * A file kept on the hub: attached to a prompt, or from Claude.
  */
 export type Attachment = { id: string, 
 /**
@@ -151,7 +151,7 @@ name: string, kind: AttachmentKind,
  */
 mime: string, bytes: number, sha256: string, 
 /**
- * The session it was attached in, when the panel said.
+ * The session it was attached in, when the panel said, or came from.
  */
 session: string | null, workspace: string | null, created_at: number, 
 /**
@@ -159,9 +159,19 @@ session: string | null, workspace: string | null, created_at: number,
  */
 fetched_at: number | null, 
 /**
- * Kept past `attachments.retention_days` and the quota.
+ * Kept past `attachments.keep_days` and the quota.
  */
-pinned: boolean, 
+pinned: boolean, source: AttachmentSource, 
+/**
+ * What Claude said about a file it showed.
+ */
+caption: string | null, 
+/**
+ * What else is known of it, for show alone: `width` and `height` (px),
+ * the `tool` it came from, its `path` on the session's machine. What
+ * is filtered, sorted or acted on is a column of its own.
+ */
+metadata: Record<string, unknown>, 
 /**
  * When the retention drops it; None when pinned or kept for good.
  */
@@ -176,6 +186,12 @@ url?: string, };
  * What an attachment is to Claude and to the panel.
  */
 export type AttachmentKind = "image" | "audio" | "video" | "file";
+
+/**
+ * How a file came to the hub, which also says whose it is: the panel's
+ * are the owner's, the others Claude's (`session` says which one's).
+ */
+export type AttachmentSource = "panel" | "shown" | "seen";
 
 /**
  * A session that wrote a note.
@@ -1544,7 +1560,16 @@ command?: string,
 /**
  * A Bash call's output, or a failed call's error, capped by the hub.
  */
-output?: string, } | { "kind": "permission", id: number, at: number, tool: string, summary: string, } | { "kind": "answered", id: number, at: number, tool: string, action: string, via: string, } | { "kind": "message", id: number, at: number, html: string, } | { "kind": "reply", id: number, at: number, html: string, } | { "kind": "error", id: number, at: number, error: string, } | { "kind": "subagent", id: number, at: number, agent_type: string, description: string | null, ms: number | null, tools: number | null, html: string, } | { "kind": "compact", id: number, at: number, trigger: string | null, html: string, } | { "kind": "task", id: number, at: number, subject: string, status: string, } | { "kind": "start", id: number, at: number, source: string, } | { "kind": "end", id: number, at: number, reason: string, } | { "kind": "continued", id: number, at: number, session: string, 
+output?: string, 
+/**
+ * The pictures the call gave Claude (a Read of one, a browser's
+ * screenshot); the hub may not have a file yet, or no longer.
+ */
+pictures?: Array<SeenPicture>, } | { "kind": "shown", id: number, at: number, 
+/**
+ * Its attachment.
+ */
+file: string, name: string, caption: string | null, } | { "kind": "permission", id: number, at: number, tool: string, summary: string, } | { "kind": "answered", id: number, at: number, tool: string, action: string, via: string, } | { "kind": "message", id: number, at: number, html: string, } | { "kind": "reply", id: number, at: number, html: string, } | { "kind": "error", id: number, at: number, error: string, } | { "kind": "subagent", id: number, at: number, agent_type: string, description: string | null, ms: number | null, tools: number | null, html: string, } | { "kind": "compact", id: number, at: number, trigger: string | null, html: string, } | { "kind": "task", id: number, at: number, subject: string, status: string, } | { "kind": "start", id: number, at: number, source: string, } | { "kind": "end", id: number, at: number, reason: string, } | { "kind": "continued", id: number, at: number, session: string, 
 /**
  * The earlier session's title; none without one.
  */
@@ -2815,6 +2840,16 @@ severity: string,
  * When `/usage` was read, in ms.
  */
 read_at: number, };
+
+/**
+ * A picture a tool call gave Claude, as the call's step in the chat names
+ * it: the file follows on its own (`collector::media`), under this id.
+ */
+export type SeenPicture = { id: string, name: string, 
+/**
+ * In pixels, when the tool said.
+ */
+width: number | null, height: number | null, };
 
 export type Session = { host: string, id: string, 
 /**

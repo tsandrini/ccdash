@@ -72,9 +72,16 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
     // What moved out of the file into the shared settings is taken over once.
     let (notify_file, knowledge_file) = (cfg.notify.clone(), cfg.knowledge.clone());
+    let attachments_file = cfg.attachments.clone();
     let taken = store
         .exec(move |conn| {
-            crate::settings::seed_from_file(conn, &notify_file, &knowledge_file, now_ms())
+            crate::settings::seed_from_file(
+                conn,
+                &notify_file,
+                &knowledge_file,
+                &attachments_file,
+                now_ms(),
+            )
         })
         .await??;
     for key in taken {

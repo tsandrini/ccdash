@@ -23,16 +23,16 @@ lock: any device can turn showing on for itself.
 
 ## 1. Tokens
 
-| Token            | Held by                             | Checked as                                                                                                |
-| ---------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| bootstrap        | `tokenFile` on the hub              | compared in constant time                                                                                 |
-| device           | each paired browser                 | random, stored as SHA-256, revocable                                                                      |
-| key              | a program (a script, a server)      | `ccd_` and random bytes, shown once, stored as SHA-256, revocable, with an expiry when given one          |
-| collector        | each workstation (`collectors`)     | names the machine; only `/collect`, `/sync/`, `/git/`, the report upload and the attachment fetch take it |
-| notification key | one prompt's buttons, on one device | made for that device from the prompt's own secret (HMAC), checked against its token at every press        |
-| view link        | one report's frame                  | HMAC-signed, an hour, key drawn at start ([reports](reports.md#6-security))                               |
-| attachment link  | one attached file                   | HMAC-signed, six hours, key drawn at start                                                                |
-| terminal ticket  | one terminal's socket               | HMAC-signed, thirty seconds, taken once, key drawn at start                                               |
+| Token            | Held by                             | Checked as                                                                                                 |
+| ---------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| bootstrap        | `tokenFile` on the hub              | compared in constant time                                                                                  |
+| device           | each paired browser                 | random, stored as SHA-256, revocable                                                                       |
+| key              | a program (a script, a server)      | `ccd_` and random bytes, shown once, stored as SHA-256, revocable, with an expiry when given one           |
+| collector        | each workstation (`collectors`)     | names the machine; only `/collect`, `/sync/`, `/git/`, the report upload and the attachment routes take it |
+| notification key | one prompt's buttons, on one device | made for that device from the prompt's own secret (HMAC), checked against its token at every press         |
+| view link        | one report's frame                  | HMAC-signed, an hour, key drawn at start ([reports](reports.md#6-security))                                |
+| attachment link  | one attached file                   | HMAC-signed, six hours, key drawn at start                                                                 |
+| terminal ticket  | one terminal's socket               | HMAC-signed, thirty seconds, taken once, key drawn at start                                                |
 
 Rotating `tokenFile` (and restarting the hub) signs out only the devices
 still on the bootstrap token.
@@ -127,7 +127,7 @@ token is not ended there (409): it is the one in `http.token_file`.
 | `harness:read`      | See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk                             |      |
 | `harness:write`     | Propose instructions and skills, and changes to them, as drafts; a draft reaches no machine                                                             |      |
 | `harness:publish`   | Publish, reject and remove instructions and skills; what is published is loaded by every Claude session on every machine and can make them run commands | more |
-| `attachments:read`  | See and open the files attached to prompts                                                                                                              |      |
+| `attachments:read`  | See and open the files of the chats                                                                                                                     |      |
 | `attachments:write` | Attach files, pin and remove them, have recordings put into words                                                                                       |      |
 | `analytics:read`    | See usage, limits and what the store keeps                                                                                                              |      |
 | `sync:read`         | See how the machines' copies of Claude Code's state stand                                                                                               |      |
@@ -532,6 +532,10 @@ of [section 3](#3-what-a-token-may-do).)
   takes a signed view link and serves the report as a sandboxed, opaque
   origin that loads nothing from the network, so a report's scripts never
   see the panel's token ([reports](reports.md#6-security)).
+- `/attachments/-/put/<id>` takes a collector's token, and a file only
+  for a session of that machine: what Claude looked at (a picture by its
+  bytes, and only while the setting keeps them) or showed. The id is the
+  machine's, a file already there under it is never replaced.
 - `/attachments/-/fetch/<id>` takes a collector's token;
   `/attachments/-/view/<key>` takes a signed link and serves the file with
   its kind read from its bytes, `nosniff` and a sandboxing policy:

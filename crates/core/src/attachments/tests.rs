@@ -22,6 +22,9 @@ fn row(id: &str, bytes: u64, created_at: i64, pinned: bool) -> Attachment {
         created_at,
         fetched_at: None,
         pinned,
+        source: Source::Panel,
+        caption: None,
+        metadata: Default::default(),
         expires_at: None,
         url: None,
     }
@@ -150,4 +153,61 @@ fn delivered_lines_name_the_path() {
     assert!(derived(A, Kind::Audio, &Derived::default()).contains("no transcript was made"));
     assert_eq!(derived(A, Kind::Image, &Derived::default()), "");
     assert!(undelivered(A, "the hub is unreachable").contains(A));
+}
+
+#[test]
+fn what_claude_only_looked_at_makes_room_first() {
+    let conn = db();
+    let of = |id: &str, at: i64, source: Source| Attachment {
+        source,
+        ..row(id, 100, at, false)
+    };
+    insert(&conn, &of("mine", 1, Source::Panel)).unwrap();
+    insert(&conn, &of("shown", 2, Source::Shown)).unwrap();
+    insert(&conn, &of("seen-old", 3, Source::Seen)).unwrap();
+    insert(&conn, &of("seen-new", 4, Source::Seen)).unwrap();
+    let go = |before, quota, incoming| to_evict(&conn, before, quota, incoming).unwrap();
+    assert_eq!(go(None, 400, 0), Vec::<String>::new());
+    assert_eq!(go(None, 400, 1), ["seen-old"]);
+    assert_eq!(go(None, 400, 150), ["seen-old", "seen-new"]);
+    assert_eq!(go(None, 400, 250), ["seen-old", "seen-new", "mine"]);
+    // age takes them alike, and the room it makes is counted before more goes
+    assert_eq!(go(Some(3), 400, 200), ["mine", "shown"]);
+    assert_eq!(go(Some(3), 0, 9_999), ["mine", "shown"]);
+}
+
+#[test]
+fn a_row_keeps_where_it_came_from_and_what_is_known_of_it() {
+    let conn = db();
+    let mut a = row(A, 7, 1, false);
+    a.source = Source::Seen;
+    a.caption = Some("the login page".into());
+    a.metadata.insert("width".into(), 800.into());
+    insert(&conn, &a).unwrap();
+    assert_eq!(get(&conn, A).unwrap(), Some(a));
+    // a source a newer hub wrote is not taken for one that goes first
+    conn.execute(
+        "UPDATE attachments SET source = 'drawn', metadata = 'no json'",
+        [],
+    )
+    .unwrap();
+    let read = get(&conn, A).unwrap().unwrap();
+    assert_eq!(read.source, Source::Panel);
+    assert!(read.metadata.is_empty());
+}
+
+#[test]
+fn a_picture_has_one_id_per_session() {
+    let id = picture_id("s1", b"bytes");
+    assert!(valid_id(&id));
+    assert_eq!(id, picture_id("s1", b"bytes"));
+    assert_ne!(id, picture_id("s2", b"bytes"));
+    assert_ne!(picture_id("a", b"bc"), picture_id("ab", b"c"));
+    let payload = serde_json::json!({ PICTURES_KEY: [
+        {"id": id, "name": "a.png", "width": 2, "height": 1},
+        {"id": "../x", "name": "b.png"}, {"name": "c.png"}, 4] });
+    let named = pictures(&payload);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].width, Some(2));
+    assert!(pictures(&serde_json::json!({})).is_empty());
 }

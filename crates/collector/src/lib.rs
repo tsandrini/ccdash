@@ -20,6 +20,7 @@ pub mod client;
 pub mod collector;
 pub mod emit;
 pub mod ipc;
+pub mod media;
 pub mod models;
 pub mod niri;
 pub mod otlp;

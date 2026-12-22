@@ -369,18 +369,22 @@ impl Core {
 }
 
 impl Core {
+    /// The session on `host` the pid names, else the id.
+    pub(super) fn session_of(&self, host: &str, who: &Who) -> Option<&Session> {
+        let state = self.states.get(host)?;
+        who.pid
+            .and_then(|pid| {
+                state
+                    .sessions()
+                    .find(|s| s.pid == Some(pid) && s.activity != Activity::Gone)
+            })
+            .or_else(|| who.session.as_deref().and_then(|id| state.session(id)))
+    }
+
     /// Places a knowledge call's author: the session the collector's pid
     /// or id names, else the directory it gave.
     pub(super) fn locate(&self, host: &str, who: &Who) -> Result<Caller, String> {
-        let state = self.states.get(host);
-        let session = state.and_then(|st| {
-            who.pid
-                .and_then(|pid| {
-                    st.sessions()
-                        .find(|s| s.pid == Some(pid) && s.activity != Activity::Gone)
-                })
-                .or_else(|| who.session.as_deref().and_then(|id| st.session(id)))
-        });
+        let session = self.session_of(host, who);
         let cwd = session
             .map(|s| s.cwd.as_str())
             .or(who.cwd.as_deref())

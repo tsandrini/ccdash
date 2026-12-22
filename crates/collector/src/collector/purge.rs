@@ -37,7 +37,10 @@ pub struct Purged {
 /// background job `short` too. Safe to repeat: what is gone is skipped.
 pub fn purge(claude: &Path, state: &Path, id: &str, short: Option<&str>) -> Result<Purged> {
     anyhow::ensure!(paths::plain_session_id(id), "not a session id: {id:?}");
-    let mut purged = Purged::default();
+    let mut purged = Purged {
+        removed: crate::media::drop_session(state, id),
+        ..Purged::default()
+    };
     let mut gone = |path: PathBuf| {
         let result = if path.is_dir() {
             fs::remove_dir_all(&path)

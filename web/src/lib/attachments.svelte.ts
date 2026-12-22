@@ -108,6 +108,15 @@ export function attachmentOf(id: string): Promise<Attachment | null> {
 	return metas[id];
 }
 
+/**
+ * {@link attachmentOf} asked anew: for a file that may have reached the
+ * hub since, and for a link that ran out.
+ */
+export function refetch(id: string): Promise<Attachment | null> {
+	delete metas[id];
+	return attachmentOf(id);
+}
+
 /** After a removal: the cached row goes. */
 export function forget(id: string) {
 	metas[id] = Promise.resolve(null);

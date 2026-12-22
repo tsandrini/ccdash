@@ -37,6 +37,7 @@ use crate::{
     fsx, git, ipc,
     knowledge::{self, Note, Query},
     machine::{self, MachineReport, PowerAction, Sampler, display_session},
+    media,
     model::{
         HostFeatures, HostModel, HostStatus, HubFeatures, HubStatus, Palette, RateLimits,
         ScopedLimit, Session, Skill, Snapshot, Update,
@@ -386,6 +387,8 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
     let features = features(&cfg, shells.is_some());
     #[cfg(not(unix))]
     let features = features(&cfg, false);
+    let waits_to_go = Arc::new(Notify::new());
+    tokio::spawn(media::send_loop(cfg.clone(), waits_to_go.clone()));
     tokio::spawn(run_actor(
         Actor::new(host.clone(), hub_tx, paths::notes_cache())
             .with_commands(
@@ -395,6 +398,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             )
             .with_features(features)
             .with_config(cfg.clone())
+            .with_media(waits_to_go)
             .with_skills(cfg.skills.plugin_dirs.clone())
             .with_sync(sync.clone())
             .with_self(local.sender())
@@ -833,6 +837,11 @@ struct Actor {
     /// what it shows (`snapshot`).
     private: Private,
     desktop_hides: bool,
+    /// Whether the pictures Claude looks at are kept; None until a hub
+    /// said (one before protocol 33 never does).
+    keep_pictures: Option<media::Keep>,
+    /// Tells the sender that a file waits in the spool.
+    media: Arc<Notify>,
     /// Private chats of this machine not purged yet (ids only, kept on disk
     /// in `purge::pending_file`).
     private_chats: std::collections::BTreeSet<String>,
@@ -948,6 +957,8 @@ impl Actor {
             rate_limits: None,
             private: Private::default(),
             desktop_hides: false,
+            keep_pictures: None,
+            media: Arc::default(),
             private_chats: purge::pending(&purge::pending_file()),
             purging: HashSet::new(),
             me: None,
@@ -1408,6 +1419,12 @@ impl Actor {
         self
     }
 
+    /// Tells `kick` whenever a file waits in the spool.
+    fn with_media(mut self, kick: Arc<Notify>) -> Self {
+        self.media = kick;
+        self
+    }
+
     /// A hook of a private chat: its files stay home from now on, and once
     /// it ends they go.
     fn note_private(&mut self, env: &Envelope) {
@@ -1523,6 +1540,44 @@ impl Actor {
         if let Some(ws) = &self.workspace {
             ws.send(cmd);
         }
+    }
+
+    /// Has the files a tool call left in the spool sent, or, where the
+    /// pictures Claude looks at are not kept, takes them back out.
+    fn note_media(&self, envelope: &mut Envelope) {
+        if envelope.payload["hook_event_name"] != "PostToolUse" {
+            return;
+        }
+        let pictures = crate::attachments::pictures(&envelope.payload);
+        if !pictures.is_empty() && !self.keeps_pictures(&envelope.payload) {
+            for one in &pictures {
+                media::drop_job(&paths::state_dir(), &one.id);
+            }
+            if let Value::Object(map) = &mut envelope.payload {
+                map.remove(crate::attachments::PICTURES_KEY);
+            }
+            return;
+        }
+        if !pictures.is_empty() || envelope.payload["tool_name"] == "SendUserFile" {
+            self.media.notify_one();
+        }
+    }
+
+    /// Whether the pictures of the session a hook's payload is from are kept.
+    fn keeps_pictures(&self, payload: &Value) -> bool {
+        if !self.features.attachments {
+            return false;
+        }
+        let Some(keep) = &self.keep_pictures else {
+            return true;
+        };
+        let session = payload["session_id"]
+            .as_str()
+            .and_then(|id| self.sessions.get(id));
+        keep.at(
+            session.and_then(|s| s.workspace.as_deref()),
+            session.and_then(|s| s.project.as_deref()),
+        )
     }
 
     /// Notes tool calls in flight (PreToolUse without PostToolUse yet), so
@@ -1984,6 +2039,9 @@ impl Actor {
                 self.save_cache();
             }
             ToCollector::Purge { session } => self.purge_chat(&session),
+            ToCollector::KeepPictures { on, places } => {
+                self.keep_pictures = Some(media::Keep { on, places });
+            }
             ToCollector::ProjectAsk {
                 id,
                 workspace,
@@ -2265,6 +2323,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                     a.kick_sync(SyncCmd::Changed);
                 }
                 a.note_private(&envelope);
+                a.note_media(&mut envelope);
                 a.note_tool(&envelope);
                 a.note_touch(&envelope);
                 a.note_interrupt(&envelope);

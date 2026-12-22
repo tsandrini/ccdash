@@ -294,7 +294,7 @@ pub fn all() -> Vec<Definition> {
         )
         .with_default(json!([]))
         .with_check(templates),
-        // --- Attachments: what goes with a prompt.
+        // --- Attachments: what goes with a prompt, and what comes back from Claude.
         setting(
             "attachments.resize",
             "Make photos smaller before they are uploaded",
@@ -312,6 +312,26 @@ pub fn all() -> Vec<Definition> {
             ]),
         )
         .with_default(json!(2576)),
+        setting(
+            "attachments.claude_pictures",
+            "Keep the pictures Claude looks at",
+            "A picture Claude reads, or a tool gives it, is shown in the chat and kept on the hub. \
+            What Claude shows you on purpose is kept either way.",
+            Kind::Switch,
+        )
+        .with_default(json!(true))
+        .per_project(),
+        setting(
+            "attachments.keep_days",
+            "Files are dropped after",
+            "Yours and Claude's alike, unless marked Keep. 0: never by age.",
+            Kind::Number {
+                min: 0,
+                max: 3650,
+                unit: "days".into(),
+            },
+        )
+        .with_default(json!(30)),
         // --- Notifications: what reaches a device at all. Each device then picks its kinds.
         setting(
             "notify.permissions",

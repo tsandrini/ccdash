@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     agent_message,
     ask::Answer,
+    attachments,
     model::{
         Activity, Ask, AskKind, Claim, HostStatus, Kind, Limit, Message, PARKED_AFTER_MS, ProcInfo,
         RateLimits, Resolved, Resources, ScopedLimit, Session, Stamped, Step, Subagent, Task,
@@ -934,6 +935,10 @@ impl State {
                     }
                     if let Some(output) = output {
                         data["output"] = output.into();
+                    }
+                    let pictures = attachments::pictures(p);
+                    if !pictures.is_empty() {
+                        data["pictures"] = json!(pictures);
                     }
                     record(store, ts, id, "tool", data);
                 }

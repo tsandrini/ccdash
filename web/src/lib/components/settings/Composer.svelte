@@ -124,6 +124,8 @@
 			{/snippet}
 		</SharedSetting>
 		<SharedSetting key="attachments.edge" disabled={!prefs.attach.resize} />
+		<SharedSetting key="attachments.claude_pictures" />
+		<SharedSetting key="attachments.keep_days" />
 	{:else}
 		<p class="py-3 text-sm text-muted-foreground">
 			Attachments are off on this hub (<code class="font-mono">[attachments] enable</code>).

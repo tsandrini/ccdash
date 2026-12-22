@@ -1,4 +1,7 @@
-//! Files the owner attaches to a prompt in the panel: a photo of some
+//! Files in a session's chat, both ways. What Claude looked at or showed
+//! ([`Source`]) is sent up by the collector of its machine
+//! (`collector::media`). What the owner attaches to a prompt in the panel
+//! goes down: a photo of some
 //! hardware, a screenshot, a recording, a document. A channel message is
 //! text and nothing else, so an attachment travels as a marker in the
 //! prompt (`[ccdash-attachment <id>]`); the file itself waits on the hub
@@ -11,8 +14,9 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use crate::TS;
+use crate::{TS, protocol::Who};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS attachments (
@@ -26,10 +30,113 @@ CREATE TABLE IF NOT EXISTS attachments (
     workspace TEXT,
     created_at INTEGER NOT NULL,
     fetched_at INTEGER,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'panel',
+    caption TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS attachments_created ON attachments (created_at);
 ";
+
+/// Columns a database from before them is given.
+pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("attachments", "source", "TEXT NOT NULL DEFAULT 'panel'"),
+    ("attachments", "caption", "TEXT"),
+    ("attachments", "metadata", "TEXT NOT NULL DEFAULT '{}'"),
+];
+
+/// How a file came to the hub, which also says whose it is: the panel's
+/// are the owner's, the others Claude's (`session` says which one's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts", rename = "AttachmentSource")]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// The owner attached it in the panel.
+    Panel,
+    /// Claude showed it to the owner (`file_show`, `SendUserFile`).
+    Shown,
+    /// Claude looked at it, and ccdash kept it by itself.
+    Seen,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Panel => "panel",
+            Source::Shown => "shown",
+            Source::Seen => "seen",
+        }
+    }
+
+    /// The source `s` names.
+    pub fn parse(s: &str) -> Option<Self> {
+        [Source::Panel, Source::Shown, Source::Seen]
+            .into_iter()
+            .find(|source| source.as_str() == s)
+    }
+}
+
+/// A picture a tool call gave Claude, as the call's step in the chat names
+/// it: the file follows on its own (`collector::media`), under this id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts", rename = "SeenPicture")]
+pub struct Picture {
+    pub id: String,
+    pub name: String,
+    /// In pixels, when the tool said.
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// What a machine says of a file it sends up (`PUT
+/// /attachments/-/put/<id>`): JSON in URL-safe base64 in [`SENT_HEADER`], since a
+/// name and a caption are any text and the body is the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// The session it is from.
+    #[serde(flatten)]
+    pub who: Who,
+    pub source: Source,
+    pub name: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub metadata: Map<String, Value>,
+}
+
+pub const SENT_HEADER: &str = "x-ccdash-file";
+
+/// Width and height of a PNG, from its header.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    let side = |at: usize| {
+        let four = bytes.get(at..at + 4)?;
+        Some(u32::from_be_bytes(four.try_into().ok()?))
+    };
+    side(16).zip(side(20))
+}
+
+/// Where a PostToolUse hook's payload carries the pictures taken out of
+/// its `tool_response`.
+pub const PICTURES_KEY: &str = "ccdash_pictures";
+/// The most pictures of one call that are kept.
+pub const PICTURES_MAX: usize = 20;
+
+/// The pictures a hook's payload names, those with an id that is none left out.
+pub fn pictures(payload: &Value) -> Vec<Picture> {
+    payload[PICTURES_KEY]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| serde_json::from_value::<Picture>(one.clone()).ok())
+        .filter(|one| valid_id(&one.id))
+        .take(PICTURES_MAX)
+        .collect()
+}
 
 /// What an attachment is to Claude and to the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -64,7 +171,7 @@ impl Kind {
     }
 }
 
-/// A file kept on the hub for a prompt.
+/// A file kept on the hub: attached to a prompt, or from Claude.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Attachment {
@@ -77,14 +184,22 @@ pub struct Attachment {
     #[ts(type = "number")]
     pub bytes: u64,
     pub sha256: String,
-    /// The session it was attached in, when the panel said.
+    /// The session it was attached in, when the panel said, or came from.
     pub session: Option<String>,
     pub workspace: Option<String>,
     pub created_at: i64,
     /// When a collector last fetched it for a session; None: never sent.
     pub fetched_at: Option<i64>,
-    /// Kept past `attachments.retention_days` and the quota.
+    /// Kept past `attachments.keep_days` and the quota.
     pub pinned: bool,
+    pub source: Source,
+    /// What Claude said about a file it showed.
+    pub caption: Option<String>,
+    /// What else is known of it, for show alone: `width` and `height` (px),
+    /// the `tool` it came from, its `path` on the session's machine. What
+    /// is filtered, sorted or acted on is a column of its own.
+    #[ts(type = "Record<string, unknown>")]
+    pub metadata: Map<String, Value>,
     /// When the retention drops it; None when pinned or kept for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -97,7 +212,7 @@ pub struct Attachment {
 }
 
 const COLUMNS: &str = "id, name, kind, mime, bytes, sha256, session, workspace, created_at, \
-    fetched_at, pinned";
+    fetched_at, pinned, source, caption, metadata";
 
 fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
@@ -112,6 +227,10 @@ fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
         created_at: r.get(8)?,
         fetched_at: r.get(9)?,
         pinned: r.get::<_, i64>(10)? != 0,
+        // NOTE: a source from a newer hub reads as the owner's, which is dropped last
+        source: Source::parse(&r.get::<_, String>(11)?).unwrap_or(Source::Panel),
+        caption: r.get(12)?,
+        metadata: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
         expires_at: None,
         url: None,
     })
@@ -120,8 +239,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
 pub fn insert(conn: &Connection, a: &Attachment) -> Result<()> {
     conn.execute(
         "INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace,
-            created_at, fetched_at, pinned)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            created_at, fetched_at, pinned, source, caption, metadata)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             a.id,
             a.name,
@@ -133,7 +252,10 @@ pub fn insert(conn: &Connection, a: &Attachment) -> Result<()> {
             a.workspace,
             a.created_at,
             a.fetched_at,
-            a.pinned
+            a.pinned,
+            a.source.as_str(),
+            a.caption,
+            serde_json::to_string(&a.metadata)?
         ],
     )?;
     Ok(())
@@ -187,10 +309,10 @@ pub fn remove(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.execute("DELETE FROM attachments WHERE id = ?1", [id])? > 0)
 }
 
-/// The ids to drop, oldest first: unpinned ones made before `before`
-/// (None keeps them whatever their age), then as many more unpinned ones
-/// as it takes for the rest plus `incoming` bytes to fit `quota` (0: no
-/// quota).
+/// The ids to drop: unpinned ones made before `before` (None keeps them
+/// whatever their age), and as many more unpinned ones as it takes for the
+/// rest plus `incoming` bytes to fit `quota` (0: no quota). What Claude
+/// only looked at goes first, then the oldest.
 pub fn to_evict(
     conn: &Connection,
     before: Option<i64>,
@@ -198,7 +320,8 @@ pub fn to_evict(
     incoming: u64,
 ) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, bytes, created_at FROM attachments WHERE pinned = 0 ORDER BY created_at, id",
+        "SELECT id, bytes, created_at FROM attachments WHERE pinned = 0
+            ORDER BY source <> 'seen', created_at, id",
     )?;
     let unpinned: Vec<(String, u64, i64)> = stmt
         .query_map([], |r| {
@@ -206,12 +329,18 @@ pub fn to_evict(
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut total = total_bytes(conn)?.saturating_add(incoming);
+    // NOTE: by age first, or a young one would go for room an old one is about to leave
+    let (old, young): (Vec<_>, Vec<_>) = unpinned
+        .into_iter()
+        .partition(|(_, _, created)| before.is_some_and(|t| *created < t));
     let mut out = Vec::new();
-    for (id, bytes, created) in unpinned {
-        let old = before.is_some_and(|t| created < t);
-        let over = quota > 0 && total > quota;
-        if !old && !over {
-            continue;
+    for (id, bytes, _) in old {
+        total = total.saturating_sub(bytes);
+        out.push(id);
+    }
+    for (id, bytes, _) in young {
+        if quota == 0 || total <= quota {
+            break;
         }
         total = total.saturating_sub(bytes);
         out.push(id);
@@ -221,6 +350,22 @@ pub fn to_evict(
 
 /// Hex characters of an id (`new_id` on the hub draws them).
 pub const ID_LEN: usize = 24;
+
+/// The id of a picture `session` looked at, from its bytes: looked at
+/// again it is the same one, and an upload tried twice lands once.
+pub fn picture_id(session: &str, bytes: &[u8]) -> String {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(session.as_bytes());
+    ctx.update(&[0]);
+    ctx.update(bytes);
+    let hex: String = ctx
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    hex[..ID_LEN].to_owned()
+}
 
 pub fn valid_id(id: &str) -> bool {
     id.len() == ID_LEN && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

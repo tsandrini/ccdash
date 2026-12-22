@@ -111,7 +111,7 @@ async fn run(cfg: &CollectorConfig, who: Who, args: &Value) -> Result<String> {
 }
 
 /// `path` as given when absolute, else under the session's directory.
-fn resolve(path: &str, cwd: Option<&str>) -> PathBuf {
+pub(crate) fn resolve(path: &str, cwd: Option<&str>) -> PathBuf {
     let path = Path::new(path);
     if path.is_absolute() {
         return path.to_owned();

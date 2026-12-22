@@ -145,7 +145,9 @@ resolutions over the WebSocket (protocol 8). The collectors' skill reports
 came with protocol 11, the desktop's colours with protocol 12, the
 machine's report, lock and suspend with protocol 13, the `report` note
 kind with protocol 14, drafts opened in an editor on a machine with
-protocol 15, the models a machine's Claude Code runs with protocol 32.
+protocol 15, the models a machine's Claude Code runs with protocol 32,
+whether the pictures Claude looks at are kept (`KeepPictures`; the
+pictures themselves go over HTTP) with protocol 33.
 
 What the panel asks a machine about one of its worktrees goes down as one
 message with an id and comes back as one answer (`WorktreeAsk`, protocol

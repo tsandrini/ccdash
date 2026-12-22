@@ -3,20 +3,27 @@
 	// grouped steps, Claude's text, subagents, compactions), a card where a
 	// call made or removed a worktree, messages between sessions at their
 	// time, and the live block for what is happening now.
+	import { onDestroy } from 'svelte';
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import type { Item, Session } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { parse } from '#lib/attachments.svelte.js';
+	import { access } from '#lib/access.svelte.js';
 	import { fmtStamp } from '#lib/format.js';
+	import { live } from '#lib/live/store.svelte.js';
+	import { provideMedia } from '#lib/media.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
+	import { isShowing, seenIn } from '#lib/seen.js';
 	import { busy, label, notice } from '#lib/session.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { eventName, eventWorktree, worktreeEvent, type WorktreeEvent } from '#lib/worktrees.js';
+	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import WorktreeCard from '#lib/components/worktrees/WorktreeCard.svelte';
 	import Attachments from './Attachments.svelte';
 	import ConvItem from './ConvItem.svelte';
 	import LiveBlock from './LiveBlock.svelte';
 	import MessageItem from './MessageItem.svelte';
+	import SeenPictures from './SeenPictures.svelte';
 	import Steps from './Steps.svelte';
 	import TaskNote from './TaskNote.svelte';
 	import type { Convo } from './convo.svelte.js';
@@ -28,13 +35,30 @@
 
 	const store = useWorktrees();
 
+	const media = provideMedia();
+	let viewer = $state<Lightbox>();
+	media.open = (id, click) => viewer?.open(id, click);
+	onDestroy(() => media.destroy());
+	const files = $derived(Boolean(live.hub?.features.attachments) && access.can('attachments:read'));
+	/** The chat's pictures and videos from Claude, in its order. */
+	const shown = $derived(
+		media.among(
+			convo.exchanges.flatMap((ex) =>
+				ex.items.flatMap((it) =>
+					it.kind === 'shown' ? [it.file] : it.kind === 'tool' ? seenIn([it]).map((p) => p.id) : []
+				)
+			)
+		)
+	);
+
 	type Part =
 		| { kind: 'steps'; key: string; items: Item[]; omitted: number }
 		| { kind: 'worktree'; key: string; item: Item; event: WorktreeEvent }
 		| { kind: 'item'; key: string; item: Item };
 
 	/** Steps grouped into runs between Claude's messages; a call that made
-	 * or removed a worktree stands between them as a card. */
+	 * or removed a worktree stands between them as a card, and one that
+	 * showed a file is left to the file's own. */
 	function parts(items: Item[], omitted: number): Part[] {
 		const out: Part[] = [];
 		let run: Item[] = [];
@@ -46,6 +70,7 @@
 			left = 0;
 		};
 		for (const item of items) {
+			if (isShowing(item)) continue;
 			const event = item.kind === 'tool' ? worktreeEvent(item) : null;
 			if (event) {
 				flush();
@@ -181,6 +206,7 @@
 								busy(s) &&
 								i === parts(ex.items, ex.omitted).length - 1}
 						/>
+						{#if files}<SeenPictures items={part.items} />{/if}
 					{:else if part.kind === 'worktree'}
 						<WorktreeCard
 							event={part.event}
@@ -209,3 +235,9 @@
 	{/if}
 	<LiveBlock session={s} {messageShown} />
 </div>
+
+<Lightbox
+	bind:this={viewer}
+	items={shown}
+	anchor={(id) => document.getElementById(`media-${id}`)}
+/>

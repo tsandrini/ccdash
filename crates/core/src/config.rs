@@ -164,8 +164,8 @@ pub struct HubAttachments {
     /// All attachments together, in MiB: over it the oldest unpinned ones
     /// go first. 0 sets no quota.
     pub quota_mb: u64,
-    /// Unpinned attachments older than this many days are dropped. 0
-    /// keeps them until the quota or the owner removes them.
+    /// A shared setting now (`attachments.keep_days`), changed in the
+    /// panel: the value here is taken over once.
     pub retention_days: u32,
 }
 

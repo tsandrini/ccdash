@@ -87,7 +87,7 @@ options](https://tsandrini.github.io/ccdash/options/home-manager.html).
 | `reports.max_mb`                                                             | `32`                                        | the largest report taken                                                                                          |
 | `attachments.enable`, `.dir`                                                 | `true`, `attachments/` next to the database | files attached to prompts ([attachments](attachments.md#6-turning-it-off-and-the-bounds))                         |
 | `attachments.max_image_mb`, `.max_audio_mb`, `.max_video_mb`, `.max_file_mb` | `25`, `50`, `300`, `50`                     | the largest file taken, by kind                                                                                   |
-| `attachments.quota_mb`, `.retention_days`                                    | `5120`, `30`                                | all attachments together; days until an unkept one is dropped (`0`: no bound)                                     |
+| `attachments.quota_mb`, `.retention_days`                                    | `5120`, `30`                                | all attachments together; the first value of the shared setting `attachments.keep_days` (`0`: no bound)           |
 | `wake.via.<host>`                                                            | —                                           | where magic packets go for a machine on another network ([machines](machines.md#4-wake))                          |
 
 **Moved to the panel**: what notifies and after how long (`notify.permissions`,

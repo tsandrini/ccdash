@@ -1,5 +1,6 @@
-//! Attachments on the hub: the files behind the markers in prompts (see
-//! `crate::attachments`). The panel uploads one at `POST
+//! Attachments on the hub: the files behind the markers in prompts, and
+//! those Claude looked at or showed (see `crate::attachments`; a collector
+//! sends one up at `PUT /attachments/-/put/<id>`). The panel uploads one at `POST
 //! /api/v1/attachments` (the body is the file, streamed to disk; its kind
 //! comes from its first bytes); it is kept as a plain file under
 //! `attachments.dir/<id>` (outside the database and its nightly copies)
@@ -8,8 +9,8 @@
 //! the panel shows or plays it through a short-lived link
 //! (`/attachments/-/view/<key>`, an HMAC over the id and the expiry with a
 //! key random per hub start), served so that nothing in a file can act in
-//! the panel's origin. Caps per kind, a quota and a retention keep the
-//! store bounded (`[attachments]`).
+//! the panel's origin. Caps per kind and a quota (`[attachments]`) and a
+//! retention (the setting `attachments.keep_days`) keep the store bounded.
 
 use std::{
     fs,
@@ -25,7 +26,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, put as put_route},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use futures_util::StreamExt;
@@ -33,6 +34,7 @@ use ring::{
     digest, hmac,
     rand::{SecureRandom, SystemRandom},
 };
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -41,16 +43,20 @@ use tracing::{info, warn};
 
 use super::{
     collect::Tokens,
+    core::Cmd,
     http::{ApiError, App, Caller, Seen},
 };
 use crate::{
-    attachments::{self as rows, Attachment, ID_LEN, Kind},
+    attachments::{self as rows, Attachment, ID_LEN, Kind, Sent, Source},
     config::HubAttachments,
     fsx::{self, ModeExt},
     permissions::Permission,
+    protocol::Who,
+    settings,
+    state::StoreMsg,
     store::Store,
     sync::hub::{Host, collector_auth},
-    util::now_ms,
+    util::{now_ms, truncate},
 };
 
 /// How long a view link works.
@@ -108,28 +114,22 @@ impl Attachments {
         self.cfg.quota_mb.saturating_mul(MIB)
     }
 
-    fn retention_ms(&self) -> Option<i64> {
-        (self.cfg.retention_days > 0).then(|| i64::from(self.cfg.retention_days) * DAY_MS)
-    }
-
     /// What the panel is told about the store's bounds.
-    fn limits(&self) -> Value {
+    fn limits(&self, days: u32) -> Value {
         json!({
             "max_image_mb": self.cfg.max_image_mb,
             "max_audio_mb": self.cfg.max_audio_mb,
             "max_video_mb": self.cfg.max_video_mb,
             "max_file_mb": self.cfg.max_file_mb,
             "quota_mb": self.cfg.quota_mb,
-            "retention_days": self.cfg.retention_days,
+            "retention_days": days,
         })
     }
 
-    /// The row as the panel gets it: with its view link and its end.
-    fn shown(&self, mut a: Attachment, now: i64) -> Attachment {
-        a.expires_at = match (a.pinned, self.retention_ms()) {
-            (false, Some(keep)) => Some(a.created_at + keep),
-            _ => None,
-        };
+    /// The row as the panel gets it: with its view link and its end, `days`
+    /// after it was made ([`keep_days`]).
+    fn shown(&self, mut a: Attachment, days: u32, now: i64) -> Attachment {
+        a.expires_at = (!a.pinned && days > 0).then(|| a.created_at + i64::from(days) * DAY_MS);
         a.url = Some(format!("/attachments/-/view/{}", self.mint(&a.id, now)));
         a
     }
@@ -183,6 +183,25 @@ impl Attachments {
     }
 }
 
+/// The setting that keeps the pictures Claude looks at.
+pub(crate) const PICTURES: &str = "attachments.claude_pictures";
+
+/// How many days a file is kept (`attachments.keep_days`); 0 is for good.
+fn keep_days(conn: &rusqlite::Connection) -> Result<u32> {
+    let def = settings::definition("attachments.keep_days").context("no such setting")?;
+    let held = settings::held(conn, def, &settings::Scope::everywhere())?;
+    Ok(held.value.as_u64().unwrap_or(0) as u32)
+}
+
+/// [`keep_days`], for a handler.
+async fn days_of(app: &App) -> Result<u32, ApiError> {
+    let store = app.store.clone();
+    let days = tokio::task::spawn_blocking(move || keep_days(&store.reader()?))
+        .await
+        .map_err(anyhow::Error::from)??;
+    Ok(days)
+}
+
 fn new_id() -> Result<String> {
     let mut raw = [0u8; ID_LEN / 2];
     SystemRandom::new()
@@ -217,10 +236,11 @@ fn gone() -> ApiError {
 /// Drops rows and files: what is too old, and what the quota (with
 /// `incoming` more bytes) has no room for. Returns how many went.
 async fn evict(store: &Store, files: &Attachments, incoming: u64, now: i64) -> Result<usize> {
-    let before = files.retention_ms().map(|keep| now - keep);
     let quota = files.quota();
     let ids = store
         .exec(move |conn| {
+            let days = keep_days(conn)?;
+            let before = (days > 0).then(|| now - i64::from(days) * DAY_MS);
             let ids = rows::to_evict(conn, before, quota, incoming)?;
             for id in &ids {
                 rows::remove(conn, id)?;
@@ -336,10 +356,76 @@ pub(crate) async fn upload(
     if let Some(key) = query.session.as_deref().filter(|s| !s.is_empty()) {
         seen.check(&app, key).await?;
     }
-    let now = now_ms();
     let id = new_id()?;
-    let path = files.path(&id).context("a fresh id is valid")?;
-    let tmp = files.dir.join(format!("{id}.part"));
+    let staged = receive(files, body).await?;
+    let session = match query.session.as_deref().filter(|s| !s.is_empty()) {
+        Some(key) => app.hub.resolve(key).await?,
+        None => None,
+    };
+    let row = Attachment {
+        id,
+        name: rows::safe_name(&query.name),
+        workspace: session.as_ref().and_then(|s| s.workspace.clone()),
+        session: session.map(|s| s.id),
+        source: Source::Panel,
+        caption: None,
+        metadata: Default::default(),
+        ..staged.row()
+    };
+    let kept = keep(&app, files, staged, row).await?;
+    let days = days_of(&app).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "attachment": files.shown(kept, days, now_ms()) })),
+    ))
+}
+
+/// A file received whole and within its kind's cap, not kept yet: it goes
+/// again unless [`keep`] takes it.
+struct Staged {
+    tmp: PathBuf,
+    kind: Kind,
+    mime: &'static str,
+    written: Written,
+    taken: bool,
+}
+
+impl Staged {
+    /// The row of the file alone, for the caller to say the rest.
+    fn row(&self) -> Attachment {
+        Attachment {
+            id: String::new(),
+            name: String::new(),
+            kind: self.kind,
+            mime: self.mime.to_owned(),
+            bytes: self.written.bytes,
+            sha256: self.written.sha256.clone(),
+            session: None,
+            workspace: None,
+            created_at: now_ms(),
+            fetched_at: None,
+            pinned: false,
+            source: Source::Panel,
+            caption: None,
+            metadata: Default::default(),
+            expires_at: None,
+            url: None,
+        }
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.taken {
+            let _ = fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// Streams `body` to a file beside the kept ones and looks at what it is.
+async fn receive(files: &Attachments, body: Body) -> Result<Staged, ApiError> {
+    // NOTE: a name of its own: what a crash left under the id would be in the way
+    let tmp = files.dir.join(format!("{}.part", new_id()?));
     let limit = u64::from(files.cfg.max_mb()) * MIB;
 
     let (tx, rx) = mpsc::channel::<Bytes>(8);
@@ -386,99 +472,270 @@ pub(crate) async fn upload(
         return Err(discard(e));
     }
     let written = written.map_err(|e| discard(e.into()))?;
-    if written.bytes == 0 {
-        return Err(discard(ApiError(
+    let (kind, mime) = rows::sniff(&written.head);
+    let staged = Staged {
+        tmp,
+        kind,
+        mime,
+        written,
+        taken: false,
+    };
+    let bytes = staged.written.bytes;
+    if bytes == 0 {
+        return Err(ApiError(
             StatusCode::UNPROCESSABLE_ENTITY,
             "the file is empty".into(),
-        )));
+        ));
     }
-    let (kind, mime) = rows::sniff(&written.head);
-    if written.bytes > files.cap(kind) {
-        return Err(discard(ApiError(
+    if bytes > files.cap(kind) {
+        return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
                 "the {} is {}; this hub takes up to {} MB of that kind ([attachments] max_{}_mb)",
                 kind.as_str(),
-                mb(written.bytes),
+                mb(bytes),
                 files.cap(kind) / MIB,
                 kind.as_str()
             ),
-        )));
+        ));
     }
     let quota = files.quota();
-    if quota > 0 && written.bytes > quota {
-        return Err(discard(ApiError(
+    if quota > 0 && bytes > quota {
+        return Err(ApiError(
             StatusCode::INSUFFICIENT_STORAGE,
             format!(
                 "the file is larger than the whole store ([attachments] quota_mb = {})",
                 files.cfg.quota_mb
             ),
-        )));
+        ));
     }
-    let session = match query.session.as_deref().filter(|s| !s.is_empty()) {
-        Some(key) => app.hub.resolve(key).await.map_err(|e| discard(e.into()))?,
-        None => None,
-    };
-    evict(&app.store, files, written.bytes, now)
-        .await
-        .map_err(|e| discard(e.into()))?;
-    let row = Attachment {
-        id: id.clone(),
-        name: rows::safe_name(&query.name),
-        kind,
-        mime: mime.to_owned(),
-        bytes: written.bytes,
-        sha256: written.sha256,
-        workspace: session.as_ref().and_then(|s| s.workspace.clone()),
-        session: session.map(|s| s.id),
-        created_at: now,
-        fetched_at: None,
-        pinned: false,
-        expires_at: None,
-        url: None,
-    };
+    Ok(staged)
+}
+
+/// Makes room for a received file, writes its row and puts it in its place.
+async fn keep(
+    app: &App,
+    files: &Attachments,
+    mut staged: Staged,
+    row: Attachment,
+) -> Result<Attachment, ApiError> {
+    let path = files.path(&row.id).context("a kept file's id is valid")?;
+    let quota = files.quota();
+    evict(&app.store, files, row.bytes, now_ms()).await?;
     let (kept, total) = app
         .store
-        .exec({
-            let row = row.clone();
-            move |conn| {
-                rows::insert(conn, &row)?;
-                anyhow::Ok((row, rows::total_bytes(conn)?))
-            }
+        .exec(move |conn| {
+            rows::insert(conn, &row)?;
+            anyhow::Ok((row, rows::total_bytes(conn)?))
         })
-        .await
-        .map_err(|e| discard(e.into()))?
-        .map_err(|e: anyhow::Error| discard(e.into()))?;
+        .await??;
+    let undo = || async {
+        let id = kept.id.clone();
+        let _ = app.store.exec(move |conn| rows::remove(conn, &id)).await;
+    };
     if quota > 0 && total > quota {
         // NOTE: everything else is pinned, so nothing could make room
-        let _ = app
-            .store
-            .exec({
-                let id = id.clone();
-                move |conn| rows::remove(conn, &id)
-            })
-            .await;
-        return Err(discard(ApiError(
+        undo().await;
+        return Err(ApiError(
             StatusCode::INSUFFICIENT_STORAGE,
             format!(
                 "the store is full of pinned attachments ({} of {} MB): remove or unpin some in Files",
                 mb(total - kept.bytes),
                 files.cfg.quota_mb
             ),
-        )));
+        ));
     }
-    fs::rename(&tmp, &path)
-        .with_context(|| format!("placing {}", path.display()))
-        .map_err(|e| discard(e.into()))?;
+    if let Err(e) = fs::rename(&staged.tmp, &path) {
+        undo().await;
+        return Err(anyhow!("placing {}: {e}", path.display()).into());
+    }
+    staged.taken = true;
     info!(
-        "attachments: {} ({}, {}) kept as {id}",
+        "attachments: {} ({}, {}, {}) kept as {}",
         kept.name,
         kept.mime,
-        mb(kept.bytes)
+        mb(kept.bytes),
+        kept.source.as_str(),
+        kept.id
     );
+    Ok(kept)
+}
+
+/// What a machine may say of a file beyond the columns.
+const METADATA_KEYS: [&str; 4] = ["width", "height", "tool", "path"];
+const CAPTION_MAX: usize = 500;
+const PATH_MAX: usize = 1024;
+
+/// The metadata a machine sent that is kept: the known keys, numbers and
+/// short texts.
+fn known_metadata(sent: serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    sent.into_iter()
+        .filter(|(key, _)| METADATA_KEYS.contains(&key.as_str()))
+        .filter_map(|(key, value)| match value {
+            Value::Number(n) => Some((key, Value::Number(n))),
+            Value::String(s) => Some((key, truncate(&s, PATH_MAX).into())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The session a machine's file is from.
+struct From {
+    session: String,
+    workspace: Option<String>,
+    project: Option<String>,
+}
+
+/// The session a machine's file is from: one it has now, or one of its
+/// that ended while the file waited. A private chat that ended keeps none.
+async fn sender(app: &App, host: &str, who: &Who) -> Result<From, ApiError> {
+    let unknown = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "the hub knows no such session of this machine".into(),
+        )
+    };
+    if let Some(session) = app.hub.session_of(host, who).await? {
+        return Ok(From {
+            session: session.id,
+            workspace: session.workspace,
+            project: session.project,
+        });
+    }
+    let id = who.session.clone().ok_or_else(unknown)?;
+    if app.hub.is_private_chat(&id) {
+        return Err(ApiError(
+            StatusCode::GONE,
+            "the private chat ended: nothing of it is kept".into(),
+        ));
+    }
+    let (store, host) = (app.store.clone(), host.to_owned());
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        Ok(store
+            .reader()?
+            .query_row(
+                "SELECT id, NULLIF(workspace, ''), NULLIF(place, '') FROM sessions
+                    WHERE id = ?1 AND host = ?2",
+                [&id, &host],
+                |r| {
+                    Ok(From {
+                        session: r.get(0)?,
+                        workspace: r.get(1)?,
+                        project: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    })
+    .await
+    .map_err(anyhow::Error::from)??
+    .ok_or_else(unknown)
+}
+
+/// `PUT /attachments/-/put/<id>`, behind the collectors' tokens: a file
+/// Claude looked at or showed, from the machine of its session. Sent again
+/// it is the one kept. A file shown is said in the session's chat.
+pub(crate) async fn put(
+    State(app): State<App>,
+    Extension(Host(host)): Extension<Host>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let files = store_of(&app)?;
+    let refuse = |why: &str| ApiError(StatusCode::UNPROCESSABLE_ENTITY, why.to_owned());
+    if !rows::valid_id(&id) {
+        return Err(refuse("not an attachment's id"));
+    }
+    let sent: Sent = headers
+        .get(rows::SENT_HEADER)
+        .and_then(|v| B64.decode(v.as_bytes()).ok())
+        .and_then(|v| serde_json::from_slice::<Sent>(&v).ok())
+        .ok_or_else(|| refuse("what the file is was not said (x-ccdash-file)"))?;
+    let source = sent.source;
+    if source == Source::Panel {
+        return Err(refuse("a machine sends what Claude saw or showed"));
+    }
+    let From {
+        session,
+        workspace,
+        project,
+    } = sender(&app, &host, &sent.who).await?;
+    if source == Source::Seen {
+        let scope = settings::Scope::of_session(workspace.as_deref(), project.as_deref());
+        let store = app.store.clone();
+        let on = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let def = settings::definition(PICTURES).context("no such setting")?;
+            Ok(settings::held(&store.reader()?, def, &scope)?.value == json!(true))
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        if !on {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                format!("the pictures Claude looks at are not kept here ({PICTURES})"),
+            ));
+        }
+    }
+    if let Ok(old) = row(&app, &id).await {
+        // NOTE: an upload whose answer was lost is sent again
+        if old.session.as_deref() == Some(session.as_str()) && old.source == source {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({ "id": id, "bytes": old.bytes })),
+            ));
+        }
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "another file has that id".into(),
+        ));
+    }
+    let staged = receive(files, body).await?;
+    if source == Source::Seen && staged.kind != Kind::Image {
+        return Err(refuse("only pictures are kept without being shown"));
+    }
+    let row = Attachment {
+        id,
+        name: rows::safe_name(&sent.name),
+        session: Some(session.clone()),
+        workspace,
+        source,
+        caption: sent
+            .caption
+            .map(|c| truncate(c.trim(), CAPTION_MAX))
+            .filter(|c| !c.is_empty()),
+        metadata: known_metadata(sent.metadata),
+        ..staged.row()
+    };
+    let kept = keep(&app, files, staged, row).await?;
+    // NOTE: a private chat may have ended while the file came in
+    if app.hub.is_private_chat(&session) && app.hub.chat(&session).await?.is_none() {
+        files.forget_session(&app.store, &session).await?;
+        return Err(ApiError(
+            StatusCode::GONE,
+            "the private chat ended: nothing of it is kept".into(),
+        ));
+    }
+    if source == Source::Shown {
+        app.hub
+            .send(Cmd::ChatEvent {
+                host,
+                event: StoreMsg::Event {
+                    ts: kept.created_at,
+                    session,
+                    kind: "shown",
+                    data: json!({
+                        "file": kept.id,
+                        "name": kept.name,
+                        "caption": kept.caption,
+                    }),
+                },
+            })
+            .await?;
+    }
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "attachment": files.shown(kept, now) })),
+        Json(json!({ "id": kept.id, "bytes": kept.bytes, "kind": kept.kind })),
     ))
 }
 
@@ -486,9 +743,13 @@ pub(crate) async fn upload(
 pub(crate) struct ListQuery {
     #[serde(default)]
     session: Option<String>,
+    /// Only files from these, as `panel,shown`; every one without it.
+    #[serde(default)]
+    source: Option<String>,
 }
 
-/// `GET /attachments[?session=]`: the rows, the bytes kept and the bounds.
+/// `GET /attachments[?session=][&source=]`: the rows, how many are left out
+/// by their source, the bytes kept and the bounds.
 pub(crate) async fn list(
     State(app): State<App>,
     seen: Seen,
@@ -502,10 +763,23 @@ pub(crate) async fn list(
         }
         None => None,
     };
+    let sources: Option<Vec<Source>> = query
+        .source
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split(',').map(Source::parse).collect::<Option<_>>())
+        .map(|all| {
+            all.ok_or_else(|| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "source is a list of panel, shown and seen".into(),
+                )
+            })
+        })
+        .transpose()?;
     let store = app.store.clone();
     let live = app.hub.snapshot().await?.sessions;
     let sessions = seen.may(Permission::SessionsRead);
-    let (all, total) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (all, others, total, days) = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
         // NOTE: what was attached in a private project stays out of sight with it
         let hidden = seen.hidden_sessions(&conn, &live)?;
@@ -514,6 +788,11 @@ pub(crate) async fn list(
         };
         let mut all = rows::list(&conn, session.as_deref())?;
         all.retain(in_sight);
+        let every = all.len();
+        if let Some(sources) = &sources {
+            all.retain(|a| sources.contains(&a.source));
+        }
+        let others = every - all.len();
         let total = if seen.limited() {
             // NOTE: the bytes kept, too, are those of what a limited token sees
             let every = rows::list(&conn, None)?;
@@ -521,19 +800,20 @@ pub(crate) async fn list(
         } else {
             rows::total_bytes(&conn)?
         };
-        Ok((all, total))
+        Ok((all, others, total, keep_days(&conn)?))
     })
     .await
     .map_err(anyhow::Error::from)??;
     let now = now_ms();
     let shown: Vec<Attachment> = all
         .into_iter()
-        .map(|a| told(files.shown(a, now), sessions))
+        .map(|a| told(files.shown(a, days, now), sessions))
         .collect();
     Ok(Json(json!({
         "attachments": shown,
+        "others": others,
         "total_bytes": total,
-        "limits": files.limits(),
+        "limits": files.limits(days),
     })))
 }
 
@@ -542,6 +822,8 @@ pub(crate) async fn list(
 fn told(mut row: Attachment, sessions: bool) -> Attachment {
     if !sessions {
         row.session = None;
+        // NOTE: a path names the project it is in
+        row.metadata.remove("path");
     }
     row
 }
@@ -595,7 +877,8 @@ pub(crate) async fn one(
     AxPath(id): AxPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     let files = store_of(&app)?;
-    let row = files.shown(row_of(&app, &seen, &id).await?, now_ms());
+    let days = days_of(&app).await?;
+    let row = files.shown(row_of(&app, &seen, &id).await?, days, now_ms());
     Ok(Json(json!({
         "attachment": told(row, caller.holds(Permission::SessionsRead)),
     })))
@@ -621,7 +904,8 @@ pub(crate) async fn patch(
     app.store
         .exec(move |conn| rows::set_pinned(conn, &key, body.pinned))
         .await??;
-    let mut row = files.shown(row_of(&app, &seen, &id).await?, now_ms());
+    let days = days_of(&app).await?;
+    let mut row = files.shown(row_of(&app, &seen, &id).await?, days, now_ms());
     if !caller.holds(Permission::AttachmentsRead) {
         row.url = None;
     }
@@ -862,11 +1146,12 @@ pub(crate) async fn fetch(
     out
 }
 
-/// The routes outside `/api/v1`: view links (the key is the credential)
-/// and the collectors' fetch.
+/// The routes outside `/api/v1`: view links (the key is the credential),
+/// what the collectors fetch and what they send up.
 pub fn routes(tokens: Tokens) -> Router<App> {
     Router::new()
         .route("/attachments/-/fetch/{id}", get(fetch))
+        .route("/attachments/-/put/{id}", put_route(put))
         .layer(middleware::from_fn_with_state(tokens, collector_auth))
         .route("/attachments/-/view/{key}", get(view))
 }

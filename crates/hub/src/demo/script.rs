@@ -69,11 +69,18 @@ pub enum Step {
     },
     /// Text Claude showed between tool calls.
     Say(&'static str),
+    /// A picture Claude looked at: a name of [`FILES`].
+    Look(&'static str),
+    /// A file Claude showed (a name of [`FILES`]), and what it said of it.
+    Show(&'static str, &'static str),
 }
 
-use Step::{Asked, Bash, Say, Tool};
+use Step::{Asked, Bash, Look, Say, Show, Tool};
 
-use crate::harness::{Kind, OriginKind};
+use crate::{
+    attachments::Source,
+    harness::{Kind, OriginKind},
+};
 
 const MODEL_OPUS: (&str, &str) = ("claude-opus-5-5", "Opus 5.5");
 const MODEL_SONNET: (&str, &str) = ("claude-sonnet-5-5", "Sonnet 5.5");
@@ -774,6 +781,10 @@ pub const HISTORY: &[Session] = &[
                     "running 4 tests\n…\ntest result: ok. 4 passed; 0 failed",
                     36,
                 ),
+                Show(
+                    "reminder-email.png",
+                    "While I was here: the reminder customers get, as it is sent today.",
+                ),
             ],
             reply: "`GET /export/invoices.csv?month=2026-10` streams one row per invoice line (number, date, customer, VAT ID, net, VAT, gross, in EUR with two decimals), for the accounting role only.",
         }],
@@ -877,6 +888,11 @@ pub const LIVE: &[Live] = &[
                         r#"{"file_path":"{dir}/src/lib/cart/store.ts","old_string":"export const cartCount = cached(","new_string":"export const cartCount = derived("}"#,
                         2,
                     ),
+                    Look("badge-before.png"),
+                    Look("badge-after.png"),
+                    Say(
+                        "The badge follows the list now: 3 before, 2 after. The new test covers it.",
+                    ),
                     Bash("npx playwright test cart.spec.ts", "", 60),
                 ],
                 reply: "",
@@ -936,6 +952,11 @@ pub const LIVE: &[Live] = &[
                         1,
                     ),
                     Tool("Read", r#"{"file_path":"{dir}/server/readings.py"}"#, 1),
+                    Show(
+                        "moisture-raw.csv",
+                        "Yesterday's raw values next to the percent the firmware made of them.",
+                    ),
+                    Show("drip-alarm.wav", "What the alarm would sound like at 30 %."),
                 ],
                 reply: "The firmware maps the raw value with fixed bounds (1 200 to 3 400) from the datasheet; a capacitive sensor needs its own.\n\nTo calibrate: put the sensor in dry soil and in a glass of water and tell me the raw values the serial log shows (`raw=…`). I'll put them in `config.yaml` per sensor.",
             }],
@@ -1120,7 +1141,7 @@ pub const NOTES: &[Note] = &[
     },
 ];
 
-/// A file attached to a prompt, as Files lists it.
+/// A file of a chat: attached to a prompt, or looked at or shown by Claude.
 pub struct File {
     pub name: &'static str,
     pub bytes: &'static [u8],
@@ -1132,10 +1153,29 @@ pub struct File {
     pub sent: bool,
     /// Kept past the retention.
     pub pinned: bool,
+    pub source: Source,
+}
+
+impl File {
+    /// The start of its digest, so it is the same at every start.
+    pub fn id(&self) -> String {
+        let digest = ring::digest::digest(&ring::digest::SHA256, self.bytes);
+        let mut hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        hex.truncate(crate::attachments::ID_LEN);
+        hex
+    }
+}
+
+/// The file of [`FILES`] with this name.
+pub fn file(name: &str) -> Option<&'static File> {
+    FILES.iter().find(|f| f.name == name)
 }
 
 macro_rules! file {
     ($name:literal, $session:literal, $ago:literal, $sent:literal, $pinned:literal) => {
+        file!($name, $session, $ago, $sent, $pinned, Source::Panel)
+    };
+    ($name:literal, $session:literal, $ago:literal, $sent:literal, $pinned:literal, $source:expr) => {
         File {
             name: $name,
             bytes: include_bytes!(concat!("files/", $name)),
@@ -1143,6 +1183,7 @@ macro_rules! file {
             ago_min: $ago,
             sent: $sent,
             pinned: $pinned,
+            source: $source,
         }
     };
 }
@@ -1151,6 +1192,38 @@ macro_rules! file {
 /// photo), two short videos, a recording and a document, all drawn or
 /// generated for the demo (`docs/development.md` §4 says how).
 pub const FILES: &[File] = &[
+    file!(
+        "badge-before.png",
+        "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
+        2,
+        false,
+        false,
+        Source::Seen
+    ),
+    file!(
+        "badge-after.png",
+        "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
+        1,
+        false,
+        false,
+        Source::Seen
+    ),
+    file!(
+        "moisture-raw.csv",
+        "9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a",
+        7,
+        false,
+        false,
+        Source::Shown
+    ),
+    file!(
+        "drip-alarm.wav",
+        "9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a",
+        6,
+        false,
+        false,
+        Source::Shown
+    ),
     file!(
         "cart-badge.png",
         "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
@@ -1185,6 +1258,14 @@ pub const FILES: &[File] = &[
         2_850,
         true,
         false
+    ),
+    file!(
+        "reminder-email.png",
+        "a1b2c3d4-0e1f-4a2b-8c3d-4e5f6a7b8c06",
+        2_852,
+        false,
+        false,
+        Source::Shown
     ),
     file!(
         "whiteboard.jpg",

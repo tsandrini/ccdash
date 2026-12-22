@@ -503,6 +503,28 @@ impl Effective {
         list
     }
 
+    /// Every workspace and project the switch `key` is given a value of its
+    /// own at: `(workspace, project or the whole workspace, value)`.
+    pub fn places_of(&self, key: &str) -> Vec<(String, Option<String>, bool)> {
+        let mut list: Vec<(String, Option<String>, bool)> = self
+            .set
+            .iter()
+            .filter(|((_, _, k), _)| *k == key)
+            .filter_map(|((kind, id, _), value)| {
+                let on = value.as_bool()?;
+                match kind {
+                    ScopeKind::Everywhere => None,
+                    ScopeKind::Workspace => Some((id.clone(), None, on)),
+                    ScopeKind::Project => id
+                        .split_once('/')
+                        .map(|(ws, p)| (ws.to_owned(), Some(p.to_owned()), on)),
+                }
+            })
+            .collect();
+        list.sort();
+        list
+    }
+
     /// The given values and nothing else, for tests of what reads one.
     #[cfg(any(test, feature = "testing"))]
     pub fn of(values: &[(&str, Scope, Value)]) -> Self {
@@ -545,7 +567,7 @@ pub fn seed(conn: &Connection, key: &str, value: Value, now: i64) -> Result<bool
 }
 
 /// The preferences that were keys of the hub's file (`[notify]`,
-/// `[knowledge]`) and are shared settings now: what the file says is taken
+/// `[knowledge]`, `[attachments]`) and are shared settings now: what the file says is taken
 /// over once (`seed`).
 ///
 /// Returns the keys whose value was taken over.
@@ -553,10 +575,11 @@ pub fn seed_from_file(
     conn: &Connection,
     notify: &crate::config::Notify,
     knowledge: &crate::config::Knowledge,
+    attachments: &crate::config::HubAttachments,
     now: i64,
 ) -> Result<Vec<&'static str>> {
     use serde_json::json;
-    let from_file: [(&'static str, Value); 11] = [
+    let from_file: [(&'static str, Value); 12] = [
         ("notify.permissions", json!(notify.permissions)),
         ("notify.questions", json!(notify.questions)),
         ("notify.plans", json!(notify.plans)),
@@ -577,6 +600,7 @@ pub fn seed_from_file(
         ),
         ("knowledge.worktrees", json!(knowledge.worktrees)),
         ("knowledge.reflect", json!(knowledge.reflect)),
+        ("attachments.keep_days", json!(attachments.retention_days)),
     ];
     let mut taken = Vec::new();
     for (key, value) in from_file {

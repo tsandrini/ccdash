@@ -307,7 +307,22 @@ fill() {
 	line=${line//'{pid}'/$pid}
 	line=${line//'{cwd}'/$cwd}
 	line=${line//'{now}'/$(date +%s%3N)}
+	# NOTE: {base64:NAME} is one of the demo's files, as a tool's result holds a picture
+	while [[ $line =~ \{base64:([a-z.-]+)\} ]]; do
+		line=${line//"${BASH_REMATCH[0]}"/$(base64 -w0 "crates/hub/src/demo/files/${BASH_REMATCH[1]}")}
+	done
 	printf '%s' "$line"
+}
+
+# Calls the plugin's tool $1 with the arguments $2 (JSON) in the session, as
+# Claude would over MCP; prints what it answers.
+call_tool() {
+	{
+		printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$1" "$2"
+		# NOTE: the channel ends with its input, answered or not
+		sleep 2
+	} | CLAUDE_CODE_SESSION_ID=$session CLAUDE_PROJECT_DIR=$PWD ccdash channel |
+		sed -n 's/.*"text":\("[^}]*"\).*/tool: \1/p'
 }
 
 emit() {
@@ -354,6 +369,9 @@ emit() {
 				[ ! -f "$dir/agents/$session.json" ] ||
 					sed -i 's/"status":"waiting","waitingFor":"[a-z]*"/"status":"busy"/' "$dir/agents/$session.json"
 			) >/dev/null 2>&1 &
+			;;
+		tool)
+			call_tool "${rest%% *}" "$(fill "${rest#* }")"
 			;;
 		agent)
 			# NOTE: one line a file, agents.sh joins the lines

@@ -105,7 +105,9 @@ use crate::{
 /// `Stop`, `Open` down; `Launched`, `Stopped` up), `branch` and `launched`
 /// on sessions, `branch` on agents entries and envelopes, `launch` on
 /// envelopes.
-pub const VERSION: u32 = 32;
+/// 33: the pictures a session's tools gave Claude, kept for its chat
+/// (`KeepPictures` down; the files themselves go over HTTP).
+pub const VERSION: u32 = 33;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -693,6 +695,13 @@ pub enum ToCollector {
     Private {
         projects: Vec<(String, String)>,
         hidden: bool,
+    },
+    /// Whether the pictures Claude looks at are kept for the chat
+    /// (`attachments.claude_pictures`): `on` where nothing narrower is said,
+    /// and the places that say so, `(workspace, project or all of it, on)`.
+    KeepPictures {
+        on: bool,
+        places: Vec<(String, Option<String>, bool)>,
     },
     /// This host's sessions as the hub sees them; replaces the mirror.
     Snapshot {

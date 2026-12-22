@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One item of an exchange that is not a step: Claude's text, a reply,
-	// an error, a subagent, a compaction, a start or end divider, the seam
+	// an error, a subagent, a file Claude showed, a published report, a
+	// compaction, a start or end divider, the seam
 	// where the conversation went on as a copy of an earlier session.
 	import FileChartColumnIcon from '@lucide/svelte/icons/file-chart-column';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
@@ -9,6 +10,7 @@
 	import { reportHref } from '#lib/notes.js';
 	import { modelName } from '#lib/models.js';
 	import Prose from './Prose.svelte';
+	import ShownFile from './ShownFile.svelte';
 
 	let {
 		item,
@@ -114,6 +116,8 @@
 		<OctagonXIcon class="size-3.5" />
 		Interrupted from ccdash · {fmtTime(item.at)}
 	</div>
+{:else if item.kind === 'shown'}
+	<ShownFile {item} />
 {:else if item.kind === 'report'}
 	<div class="flex flex-col items-start gap-1">
 		<span class="flex items-center gap-1 text-xs text-muted-foreground">

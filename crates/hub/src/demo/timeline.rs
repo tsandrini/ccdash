@@ -4,9 +4,10 @@
 
 use serde_json::{Value, json};
 
-use super::script::{Now, ROOT, Session, Step};
+use super::script::{self, Now, ROOT, Session, Step};
 use crate::{
-    state::ProcPoll,
+    attachments,
+    state::{ProcPoll, StoreMsg},
     wire::{Envelope, Source},
 };
 
@@ -25,6 +26,8 @@ const WEEK_USD: f64 = 40.0;
 
 pub struct Built {
     pub envelopes: Vec<Envelope>,
+    /// What the chat says of the files Claude showed, and when.
+    pub shown: Vec<(i64, Value)>,
     /// When Claude worked, and whether a shell command ran then.
     pub busy: Vec<(i64, i64, bool)>,
     pub start: i64,
@@ -102,6 +105,7 @@ fn input(s: &Session, json: &str) -> Value {
 pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
     let mut out = Built {
         envelopes: Vec::new(),
+        shown: Vec::new(),
         busy: Vec::new(),
         start,
         end: start,
@@ -149,6 +153,41 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
                         json!({"message_id": format!("{}-{i}-{j}", &s.id[..8]), "delta": text, "final": true}),
                     ));
                     t += 2_000;
+                }
+                Step::Look(name) => {
+                    let Some(file) = script::file(name) else {
+                        continue;
+                    };
+                    let (width, height) = attachments::png_size(file.bytes).unzip();
+                    let picture =
+                        json!({"id": file.id(), "name": name, "width": width, "height": height});
+                    t += 1_000;
+                    let mut call = json!({
+                        "tool_name": "Read",
+                        "tool_input": {"file_path": format!("{}/test-results/{name}", cwd(s))},
+                        "duration_ms": 90,
+                    });
+                    call[attachments::PICTURES_KEY] = json!([picture]);
+                    out.envelopes.push(hook(s, t, "PostToolUse", call));
+                }
+                Step::Show(name, caption) => {
+                    let Some(file) = script::file(name) else {
+                        continue;
+                    };
+                    t += 1_000;
+                    let shown = json!({"file": file.id(), "name": name, "caption": caption});
+                    out.shown.push((t, shown));
+                    let tool = "mcp__plugin_ccdash_ccdash__file_show";
+                    out.envelopes.push(hook(
+                        s,
+                        t + 200,
+                        "PostToolUse",
+                        json!({
+                            "tool_name": tool,
+                            "tool_input": {"path": name, "caption": caption},
+                            "duration_ms": 200,
+                        }),
+                    ));
                 }
                 Step::Tool(name, json, secs) => {
                     let tool_input = input(s, json);
@@ -258,10 +297,23 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
     out
 }
 
+/// The event of a file `session` showed.
+pub fn shown(session: &str, ts: i64, data: Value) -> StoreMsg {
+    StoreMsg::Event {
+        ts,
+        session: session.to_owned(),
+        kind: "shown",
+        data,
+    }
+}
+
 /// Moves a built session by `by` ms.
 pub fn shift(b: &mut Built, by: i64) {
     for e in b.envelopes.iter_mut().chain(b.ask.as_mut()) {
         e.ts += by;
+    }
+    for (at, _) in &mut b.shown {
+        *at += by;
     }
     for span in &mut b.busy {
         span.0 += by;

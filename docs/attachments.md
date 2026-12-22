@@ -3,7 +3,8 @@
 A photo of a board taken at work, a screenshot of an error, a log, a PDF,
 a short video: the panel attaches files to a prompt, from the phone or
 the desk, and Claude opens them on the machine its session runs on. The
-microphone dictates a prompt instead of typing it.
+microphone dictates a prompt instead of typing it. The other way round,
+the pictures Claude looks at and the files it shows you are in the chat.
 
 1. [Attaching](#1-attaching)
 2. [What Claude gets](#2-what-claude-gets)
@@ -13,7 +14,8 @@ microphone dictates a prompt instead of typing it.
 6. [Turning it off, and the bounds](#6-turning-it-off-and-the-bounds)
 7. [Dictation](#7-dictation)
 8. [Recordings and videos](#8-recordings-and-videos)
-9. [Not yet](#9-not-yet)
+9. [What Claude looks at and shows](#9-what-claude-looks-at-and-shows)
+10. [Not yet](#10-not-yet)
 
 ## 1. Attaching
 
@@ -102,7 +104,8 @@ they are, and a GIF keeps its frames.
 
 ## 4. Files: what is kept, and for how long
 
-**Files** in the sidebar lists everything attached and still on the hub:
+**Files** in the sidebar lists everything attached, and what Claude
+[showed](#9-what-claude-looks-at-and-shows), while it is on the hub:
 the picture or the kind, the session it came from, the size, whether a
 machine ever fetched it, and when the hub drops it. The row above the
 list narrows it to one kind (Pictures, Sound, Video, Other) and to the
@@ -122,7 +125,8 @@ are where you were in the list. **Download** and **Open in a new tab**
 are at its top; Ctrl with a click or the middle button still opens a
 file in a tab of its own, as a click on any other file does.
 
-- A file is dropped 30 days after its upload (`retention_days`).
+- A file is dropped 30 days after its upload (Settings › Composer ›
+  Attachments, "Files are dropped after").
 - All files together may take 5 GB (`quota_mb`); when the store is full,
   the oldest ones go first.
 - **Keep** pins a file past both; **Delete** takes it away now.
@@ -157,19 +161,20 @@ there; the hub's copy is the one that counts.
 On the hub (`services.ccdash-hub.attachments` in the NixOS module, or
 `[attachments]` in its configuration):
 
-| Key              | Default                             | Is                                                |
-| ---------------- | ----------------------------------- | ------------------------------------------------- |
-| `enable`         | `true`                              | off: no attaching in the panel, no Files area     |
-| `dir`            | `attachments/` next to the database | where the files are                               |
-| `max_image_mb`   | `25`                                | the largest picture                               |
-| `max_audio_mb`   | `50`                                | the largest sound recording                       |
-| `max_video_mb`   | `300`                               | the largest video                                 |
-| `max_file_mb`    | `50`                                | the largest file of another kind                  |
-| `quota_mb`       | `5120`                              | all files together; `0`: no quota                 |
-| `retention_days` | `30`                                | when an unkept file is dropped; `0`: never by age |
+| Key              | Default                             | Is                                                       |
+| ---------------- | ----------------------------------- | -------------------------------------------------------- |
+| `enable`         | `true`                              | off: no attaching in the panel, no Files area            |
+| `dir`            | `attachments/` next to the database | where the files are                                      |
+| `max_image_mb`   | `25`                                | the largest picture                                      |
+| `max_audio_mb`   | `50`                                | the largest sound recording                              |
+| `max_video_mb`   | `300`                               | the largest video                                        |
+| `max_file_mb`    | `50`                                | the largest file of another kind                         |
+| `quota_mb`       | `5120`                              | all files together; `0`: no quota                        |
+| `retention_days` | `30`                                | the first value of the setting "Files are dropped after" |
 
-The NixOS module sizes nginx's body limit for the upload from the largest
-of the four caps.
+`retention_days` is read once, when a hub that has the setting first
+starts; from then on the setting counts. The NixOS module sizes nginx's
+body limit for the uploads from the largest of the four caps.
 
 On a workstation (`services.ccdash.settings.attachments`, or
 `[attachments]` in the collector's configuration):
@@ -249,7 +254,51 @@ goes out when that is done, and the chat shows it as sent meanwhile.
 | `video.frames`, `.edge`   | `12`, `1568` | how many frames, and their longest side in pixels     |
 | `video.timeout_secs`      | `300`        | cutting is stopped after this long                    |
 
-## 9. Not yet
+## 9. What Claude looks at and shows
+
+**What it looks at** shows by itself: when Claude reads a picture, or a
+tool gives it one (a browser's screenshot), the chat has it as a
+thumbnail under the steps it belongs to. A click opens it over the page,
+and the arrows go through the chat's other pictures and videos. It is the
+picture as Claude got it: Claude Code makes a large one smaller first. A
+subagent's pictures are left out, as its steps are.
+
+**What it shows** is a card of its own, with Claude's words about it: a
+picture or a video large, a sound with the player, the first lines of a
+text, anything else to download. Claude does it with the plugin's
+`file_show` tool (`path`, and a `caption` if it likes), and every session
+is told the tool is there; ask for it in your own words:
+
+```text
+Record the bug as a short video and show it to me.
+```
+
+A file sent with Claude Code's own `SendUserFile` becomes the same card.
+An HTML page is a [report](reports.md) instead.
+
+What is shown is in **Files** too; what Claude only looked at is not
+listed there, the page says how many there are. Both take room under the
+same quota and go after the same number of days, and when the store is
+full the pictures Claude only looked at go before anything else.
+
+| Setting (Settings › Composer › Attachments) | Default | Is                                                                                                                             |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Keep the pictures Claude looks at           | on      | off: they stay on the machine. Also per workspace and per project, on the project's own Settings tab. `file_show` works anyway |
+| Files are dropped after                     | 30 days | for every file not marked Keep; `0`: until the quota or you remove it                                                          |
+
+How a picture gets there: the hook that reports the tool call takes it
+out of the call's result into `media/` in ccdash's state directory
+(readable by you alone), and the collector sends it to the hub
+(`PUT /attachments/-/put/<id>`) and deletes it. With the hub away it
+waits there, up to 7 days and 256 MiB. The file is never opened again
+from its path, so a screenshot written over a second later is still the
+one Claude saw. `file_show` sends the file itself while Claude waits, and
+tells Claude when that did not work: no such file, too large, the hub
+away.
+
+In a private chat both show while it runs and are deleted with it.
+
+## 10. Not yet
 
 - Recording a voice message or a video inside the panel as an attachment:
   the phone's own camera and recorder do it through **Photo or file**.

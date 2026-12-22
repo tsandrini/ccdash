@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::{
     ipc,
     knowledge::tools,
-    paths,
+    media, paths,
     protocol::Injection,
     util::now_ms,
     wire::{self, Envelope, Source},
@@ -42,11 +42,15 @@ pub const INTERRUPT_CONTEXT: &str = "The user stopped this turn from their ccdas
     If a command just ended abruptly, that is why. Stop here: call no more tools, do not go on \
     with the task, and end your reply in one short line.";
 
+/// The most of a hook's payload that is read: a cut one is no JSON, and the
+/// event is lost. NOTE: a tool's pictures come in base64, several at once.
+const INPUT_MAX: u64 = 64 << 20;
+
 /// Forwards stdin to the daemon. With a `command`, also runs it on the same
 /// stdin and returns its exit code (statusline tee).
 pub fn run(source: Source, command: &[String]) -> i32 {
     let mut input = Vec::new();
-    let _ = std::io::stdin().take(4 << 20).read_to_end(&mut input);
+    let _ = std::io::stdin().take(INPUT_MAX).read_to_end(&mut input);
     send(source, &input);
 
     let Some((program, args)) = command.split_first() else {
@@ -66,9 +70,12 @@ pub fn run(source: Source, command: &[String]) -> i32 {
 }
 
 fn send(source: Source, input: &[u8]) {
-    let Ok(payload) = serde_json::from_slice::<Value>(input) else {
+    let Ok(mut payload) = serde_json::from_slice::<Value>(input) else {
         return;
     };
+    if source == Source::Hook {
+        media::take(&mut payload, &paths::state_dir());
+    }
     let applied_title = match source {
         Source::Hook => apply_pending_title(&payload),
         Source::Statusline => None,

@@ -95,6 +95,12 @@
 		<SharedSetting key="knowledge.worktrees" />
 	</SettingsGroup>
 
+	{#if live.hub?.features.attachments}
+		<SettingsGroup id="place-files" title="Files" where="shared">
+			<SharedSetting key="attachments.claude_pictures" />
+		</SettingsGroup>
+	{/if}
+
 	{#if !project}
 		<SettingsGroup id="place-projects" title="Projects" where="shared">
 			<SharedSetting key="projects.claude_adds" />

@@ -13,7 +13,7 @@ use crate::{
 
 /// Tool names, in the order `tools/list` shows them.
 #[cfg(any(test, feature = "testing"))]
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
     "recall",
     "remember",
     "verify",
@@ -22,6 +22,7 @@ pub const NAMES: [&str; 15] = [
     "progress",
     "doc_write",
     "report_publish",
+    "file_show",
     "tell_session",
     "claim",
     "release",
@@ -38,6 +39,12 @@ const MAX_WHY: usize = 300;
 /// ([`crate::protocol::REQUEST_BUDGET_MS`]) and not for the hub alone.
 pub fn waits_for_owner(name: &str) -> bool {
     name == "project_request"
+}
+
+/// Whether `name` is a tool that sends a file to the hub, a video perhaps:
+/// it takes as long as the upload does.
+pub fn sends_a_file(name: &str) -> bool {
+    name == "file_show"
 }
 
 /// Whether `name` is a tool the channel runs itself, on this machine,
@@ -184,6 +191,22 @@ pub fn definitions() -> Vec<Value> {
                     "body": string("The abstract, markdown: the question the report answers, the key findings and numbers, what the reader should do; what `recall` shows without the HTML. Link notes as [[slug]]."),
                     "project": string("Repo directory name the report belongs to (default: the session's project)."),
                     "date": string("When the report was made, YYYY-MM-DD, for an older file (default: today).")
+                }
+            }
+        }),
+        json!({
+            "name": "file_show",
+            "description": "Show the user a file in ccdash, in this session's chat: a picture large, a sound \
+                or a video with a player, a text file as a preview, anything else to download. Use it for \
+                what the user should look at, listen to or read: a recording or a video you made or found, \
+                a chart, a log worth seeing. A picture you Read is in the chat already: show it only when \
+                it is a result. An HTML page is a report (`report_publish`). You get no content back.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": string("The file on this machine, absolute or relative to the session's directory."),
+                    "caption": string("One line under it: what it is, or what to look for.")
                 }
             }
         }),

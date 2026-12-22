@@ -336,8 +336,8 @@ fn done(result: Result<Reply, String>, message: &str) -> Value {
 }
 
 /// Runs a knowledge tool: on the hub when the link is up, else writes are
-/// queued and reads come from the cache. `report_publish` is carried out
-/// here (the file is on this machine) and never queued.
+/// queued and reads come from the cache. `report_publish` and `file_show`
+/// are carried out here (the file is on this machine) and never queued.
 async fn tool(
     local: &Local,
     cfg: &CollectorConfig,
@@ -347,6 +347,10 @@ async fn tool(
 ) -> Result<Value> {
     if name == super::reports::TOOL {
         let (ok, text) = super::reports::publish(cfg, who, args).await;
+        return Ok(tool_reply(ok, text));
+    }
+    if name == crate::media::TOOL {
+        let (ok, text) = crate::media::show(cfg, who, args).await;
         return Ok(tool_reply(ok, text));
     }
     let call = match tools::call(name, args, who.clone()) {

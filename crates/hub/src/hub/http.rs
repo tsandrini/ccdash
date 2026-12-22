@@ -760,4 +760,7 @@ mod permission_tests;
 mod leak_tests;
 
 #[cfg(test)]
+mod media_tests;
+
+#[cfg(test)]
 mod skills_tests;

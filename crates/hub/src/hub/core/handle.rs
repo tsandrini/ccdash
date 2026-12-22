@@ -168,6 +168,7 @@ impl Hub {
             settings: Arc::default(),
             private: private_tx,
             desktops: Vec::new(),
+            pictures: (false, Vec::new()),
             chats: chats::Chats::default(),
             chat_ids: chats_tx,
             chats_ended: HashSet::new(),
@@ -544,6 +545,18 @@ impl Hub {
     pub async fn locate(&self, host: &str, who: &Who) -> Result<Result<Located, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Locate {
+            host: host.to_owned(),
+            who: who.clone(),
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// The session a caller on `host` is, while that machine has it.
+    pub async fn session_of(&self, host: &str, who: &Who) -> Result<Option<Session>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::SessionOf {
             host: host.to_owned(),
             who: who.clone(),
             reply,

@@ -22,7 +22,7 @@ use super::{
     usage,
 };
 use crate::{
-    attachments::{self, Attachment, ID_LEN},
+    attachments::{self, Attachment},
     fsx::ModeExt,
     harness,
     hub::{projects as registry, reports::Reports},
@@ -41,6 +41,8 @@ const DAY: i64 = 24 * 60 * MINUTE;
 
 enum Item {
     Hook(Envelope),
+    /// A file its session (the id) showed.
+    Shown(&'static str, Value),
     Polls(Vec<ProcPoll>),
 }
 
@@ -77,6 +79,12 @@ pub async fn seed(
         }
         timeline.extend(
             built
+                .shown
+                .into_iter()
+                .map(|(ts, data)| (ts, s.host, Item::Shown(s.id, data))),
+        );
+        timeline.extend(
+            built
                 .envelopes
                 .into_iter()
                 .map(|e| (e.ts, s.host, Item::Hook(e))),
@@ -110,6 +118,7 @@ pub async fn seed(
                 state.apply(&env, &mut fx);
             }
             Item::Polls(polls) => state.resources(polls, ts, &mut fx),
+            Item::Shown(session, data) => fx.store.push(timeline::shown(session, ts, data)),
         }
         for msg in fx.store {
             store.send(host, msg);
@@ -277,8 +286,7 @@ fn report_body(r: &DemoReport) -> String {
 }
 
 /// Keeps [`FILES`] as the hub keeps an upload: each a plain file
-/// `dir/<id>` with its row, the kind read from its first bytes. The id
-/// is the start of the file's digest, so it is the same at every start.
+/// `dir/<id>` with its row, the kind read from its first bytes.
 fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     for file in FILES {
@@ -294,7 +302,7 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let id = sha256[..ID_LEN].to_owned();
+        let id = file.id();
         let (kind, mime) = attachments::sniff(file.bytes);
         std::fs::OpenOptions::new()
             .write(true)
@@ -318,6 +326,9 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
                 created_at,
                 fetched_at: file.sent.then_some(created_at + MINUTE / 6),
                 pinned: file.pinned,
+                source: file.source,
+                caption: None,
+                metadata: Default::default(),
                 expires_at: None,
                 url: None,
             },

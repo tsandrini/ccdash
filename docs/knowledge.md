@@ -34,7 +34,9 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 (`ccdash channel`), which the Home Manager module gives every session
 (`claudeCode.plugin.enable`, on by default; the channel is not needed):
 `recall`, `remember`, `verify`, `issue_add`, `issue_update`, `progress`,
-`doc_write`, `report_publish` ([reports](reports.md)), `project_request`
+`doc_write`, `report_publish` ([reports](reports.md)), `file_show`
+([what Claude shows](attachments.md#9-what-claude-looks-at-and-shows)),
+`project_request`
 (asks you to make a directory a project, or to restore a removed one),
 and between sessions `claim`, `release` and `tell_session`. The plugin
 also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`

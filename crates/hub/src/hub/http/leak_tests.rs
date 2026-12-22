@@ -830,6 +830,9 @@ async fn world(name: &str) -> World {
                             created_at: now,
                             fetched_at: None,
                             pinned: false,
+                            source: crate::attachments::Source::Panel,
+                            caption: None,
+                            metadata: Default::default(),
                             expires_at: None,
                             url: None,
                         }

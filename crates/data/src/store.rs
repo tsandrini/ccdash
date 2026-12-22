@@ -780,6 +780,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         .chain(crate::sync::hub::ADDED_COLUMNS)
         .chain(crate::workspace::hub::ADDED_COLUMNS)
         .chain(crate::harness::ADDED_COLUMNS)
+        .chain(crate::attachments::ADDED_COLUMNS)
     {
         let exists: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",

@@ -227,6 +227,13 @@ fn fresh_to_collector() -> Vec<ToCollector> {
                 "storefront is a project in ccdash now: the owner added it.".into(),
             )),
         },
+        ToCollector::KeepPictures {
+            on: true,
+            places: vec![
+                ("acme".into(), None, false),
+                ("acme".into(), Some("storefront".into()), true),
+            ],
+        },
     ]
 }
 

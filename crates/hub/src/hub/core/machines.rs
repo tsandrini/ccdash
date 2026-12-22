@@ -177,6 +177,7 @@ impl Core {
         };
         self.tell(&host, welcome);
         self.tell(&host, self.private_down(&host));
+        self.tell(&host, self.pictures_down());
         self.tell(&host, snapshot);
         if let Some(ws) = &self.workspace {
             let setup = ws.setup.clone();

@@ -39,7 +39,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{info, warn};
 
-use super::chats;
+use super::{attachments::PICTURES, chats};
 use crate::{
     machine::PowerAction,
     model::{
@@ -275,6 +275,9 @@ struct Core {
     private: watch::Sender<Private>,
     /// The machines whose desktop leaves private projects out.
     desktops: Vec<String>,
+    /// Whether the pictures Claude looks at are kept, and the workspaces
+    /// and projects that say otherwise (`ToCollector::KeepPictures`).
+    pictures: (bool, Vec<(String, Option<String>, bool)>),
     /// The private chats running, in memory (see `chats`).
     chats: chats::Chats,
     /// Every private chat seen since the start, shared with the sync.
@@ -679,6 +682,14 @@ impl Core {
         }
         let private = settings.private();
         let desktops: Vec<String> = settings.get(visibility::DESKTOPS, &Scope::everywhere());
+        let pictures = if self.hub.features.attachments {
+            (
+                settings.get(PICTURES, &Scope::everywhere()),
+                settings.places_of(PICTURES),
+            )
+        } else {
+            (false, Vec::new())
+        };
         self.settings = settings;
         // NOTE: a kind turned off takes its waiting notes with it
         self.refresh_notes();
@@ -694,6 +705,34 @@ impl Core {
             for host in hosts {
                 self.tell(&host, self.private_down(&host));
             }
+        }
+        if self.pictures != pictures {
+            self.pictures = pictures;
+            let hosts: Vec<String> = self.links.keys().cloned().collect();
+            for host in hosts {
+                self.tell(&host, self.pictures_down());
+            }
+        }
+    }
+
+    /// What every collector is told of the pictures Claude looks at.
+    fn pictures_down(&self) -> ToCollector {
+        ToCollector::KeepPictures {
+            on: self.pictures.0,
+            places: self.pictures.1.clone(),
+        }
+    }
+
+    /// Keeps `event` where the rest of its session's chat is.
+    fn chat_event(&mut self, host: &str, event: StoreMsg) {
+        let private = chats::session_of(&event)
+            .filter(|id| self.chat_ids.borrow().contains(*id))
+            .map(str::to_owned);
+        match private {
+            // NOTE: one that ended meanwhile gets no new memory
+            Some(id) if self.chats.get(&id).is_none() => {}
+            Some(id) => self.chats.write(&id, host, vec![event]),
+            None => self.store.send(host, event),
         }
     }
 

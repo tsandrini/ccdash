@@ -883,7 +883,7 @@ The content is `crates/hub/src/demo/script.rs`, and
 `crates/hub/src/demo/found.rs` for what lies on the machines' disks.
 Screenshots come from the demo, never from a real hub.
 
-The files are `crates/hub/src/demo/files/` (93 kB together, compiled into
+The files are `crates/hub/src/demo/files/` (125 kB together, compiled into
 the binary) and a line each in `FILES` of the script. All of them are made
 up: the pictures were drawn as SVG and rendered with `rsvg-convert`
 (the screenshots cut to 16 colours and passed through `oxipng`, the photo
@@ -1065,12 +1065,15 @@ up --push`, `restart --push`): the hub then makes a key pair of its
   | `end`        | it ends, its process is gone                                       |
   | `background` | a new background session (`claude --bg`) at work                   |
   | `worktree`   | a new session in a worktree (`.claude/worktrees/<task>`)           |
+  | `media`      | it looks at two pictures and shows a file of every kind            |
 
   `start`, `background` and `worktree` make a session; the others go on
   in the last one made, or in the one named. A scenario is a text file, a
-  line a step: `hook`, `statusline` or `ask` with a payload, `agent` with
+  line a step: `hook`, `statusline` or `ask` with a payload, `tool` with a
+  tool of the plugin and its arguments, `agent` with
   the session's entry in `claude agents`, `new`, `cwd`, `sleep`, `gone`;
-  `{session}`, `{short}`, `{pid}`, `{cwd}` and `{now}` are filled in. For
+  `{session}`, `{short}`, `{pid}`, `{cwd}`, `{now}` and `{base64:<file>}`
+  (one of the demo's files) are filled in. For
   a payload of your own, `just rig status` prints the environment a hook
   needs.
 

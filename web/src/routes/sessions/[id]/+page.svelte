@@ -56,6 +56,11 @@
 
 	let scroller = $state<HTMLDivElement | null>(null);
 	let atEnd = $state(true);
+	/** Growth this soon after a click or a key is what the user unfolded. */
+	const OWN_DOING_MS = 700;
+	let content = $state<HTMLDivElement | null>(null);
+	let lastTop = 0;
+	let touchedAt = -Infinity;
 	let editing = $state(false);
 	let title = $state('');
 	let renameError = $state('');
@@ -91,21 +96,35 @@
 		});
 	});
 
-	// The composer growing or the window resizing keeps the end in view too.
+	// The composer growing, the window resizing and a picture that arrives
+	// keep the end in view too; what the user unfolds stays where it is.
 	$effect(() => {
-		const el = scroller;
-		if (!el) return;
-		const observer = new ResizeObserver(() => {
-			if (atEnd && tab !== 'details') scrollToEnd();
+		const [el, inner] = [scroller, content];
+		if (!el || !inner) return;
+		const observer = new ResizeObserver((entries) => {
+			const own = performance.now() - touchedAt < OWN_DOING_MS;
+			if (own && entries.every((e) => e.target === inner)) atEnd = near();
+			else if (atEnd && tab !== 'details') scrollToEnd();
 		});
 		observer.observe(el);
+		observer.observe(inner);
 		return () => observer.disconnect();
 	});
 
+	function near(): boolean {
+		return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+	}
+
 	function onscroll() {
 		if (!scroller) return;
-		atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+		// NOTE: only a move up leaves the end: content that grew meanwhile does not
+		if (near()) atEnd = true;
+		else if (scroller.scrollTop < lastTop) atEnd = false;
+		lastTop = scroller.scrollTop;
 	}
+
+	/** Notes that what grows next is the user's own doing. */
+	const touched = () => (touchedAt = performance.now());
 
 	function scrollToEnd() {
 		if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -348,7 +367,12 @@
 					{onscroll}
 					class="relative min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-4"
 				>
-					<div class="mx-auto max-w-3xl">
+					<div
+						bind:this={content}
+						class="mx-auto max-w-3xl"
+						onclickcapture={touched}
+						onkeydowncapture={touched}
+					>
 						<Tabs.Content value="chat"><ChatTab {convo} session={s} /></Tabs.Content>
 						<Tabs.Content value="shell"><ShellTab {convo} /></Tabs.Content>
 						<Tabs.Content value="details"><DetailsTab session={s} {convo} /></Tabs.Content>

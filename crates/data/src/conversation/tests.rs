@@ -496,6 +496,7 @@ fn tool_output_and_command_ride_along() {
             description: None,
             command: Some("make\nmake test".into()),
             output: Some("Exit code 2".into()),
+            pictures: Vec::new(),
         }
     );
     let json = serde_json::to_value(&c.exchanges[0].items[0]).unwrap();
@@ -510,6 +511,7 @@ fn tool_output_and_command_ride_along() {
         description: None,
         command: None,
         output: None,
+        pictures: Vec::new(),
     })
     .unwrap();
     assert!(json.get("output").is_none() && json.get("command").is_none());
@@ -616,6 +618,41 @@ fn stats_count_and_time() {
             permission_ms: 0,
             your_turn_ms: 5,
             parked_ms: 0,
+        }
+    );
+}
+
+#[test]
+fn a_calls_pictures_and_a_shown_file_are_in_the_exchange() {
+    use serde_json::json;
+    let conn = db();
+    event(&conn, 1, "prompt", json!({"text": "look"}));
+    event(
+        &conn,
+        2,
+        "tool",
+        json!({"name": "Read", "summary": "a.png", "ok": true, "pictures": [
+            {"id": "0123456789abcdef01234567", "name": "a.png", "width": 800, "height": 450}]}),
+    );
+    event(
+        &conn,
+        3,
+        "shown",
+        json!({"file": "89abcdef0123456789abcdef", "name": "clip.mp4", "caption": "the bug"}),
+    );
+    let c = conversation(&conn, "s", None, 10).unwrap();
+    let Item::Tool { pictures, .. } = &c.exchanges[0].items[0] else {
+        panic!("{:?}", c.exchanges[0].items);
+    };
+    assert_eq!((pictures.len(), pictures[0].width), (1, Some(800)));
+    assert_eq!(
+        c.exchanges[0].items[1],
+        Item::Shown {
+            id: 3,
+            at: 3,
+            file: "89abcdef0123456789abcdef".into(),
+            name: "clip.mp4".into(),
+            caption: Some("the bug".into()),
         }
     );
 }

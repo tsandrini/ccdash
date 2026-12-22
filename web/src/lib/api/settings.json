@@ -251,6 +251,39 @@
 		},
 		{
 			"default": true,
+			"help": "A picture Claude reads, or a tool gives it, is shown in the chat and kept on the hub. What Claude shows you on purpose is kept either way.",
+			"key": "attachments.claude_pictures",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Keep the pictures Claude looks at",
+			"scopes": [
+				"everywhere",
+				"workspace",
+				"project"
+			],
+			"section": "attachments",
+			"workspaces": false
+		},
+		{
+			"default": 30,
+			"help": "Yours and Claude's alike, unless marked Keep. 0: never by age.",
+			"key": "attachments.keep_days",
+			"kind": {
+				"max": 3650,
+				"min": 0,
+				"type": "number",
+				"unit": "days"
+			},
+			"label": "Files are dropped after",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "attachments",
+			"workspaces": false
+		},
+		{
+			"default": true,
 			"help": "",
 			"key": "notify.permissions",
 			"kind": {

@@ -88,12 +88,12 @@ scene lightbox /files
 	see data-testid=lightbox >> data-testid=lightbox-image
 	see data-testid=lightbox-name "cart-badge.png"
 	see data-testid=lightbox-facts "10 kB"
-	see data-testid=lightbox-count "1 of 6"
+	see data-testid=lightbox-count "1 of 7"
 	see [data-testid=lightbox-prev][aria-disabled=true]
 	shot picture
 	click data-testid=lightbox-next
 	see data-testid=lightbox-name "sensor-readout.webm"
-	see data-testid=lightbox-count "2 of 6"
+	see data-testid=lightbox-count "2 of 7"
 	see data-testid=lightbox-video
 	gone data-testid=lightbox-image
 	pause
@@ -104,18 +104,20 @@ scene lightbox /files
 	gone data-testid=lightbox-video
 	shot small
 	press ArrowRight
+	see data-testid=lightbox-name "reminder-email.png"
+	press ArrowRight
 	see data-testid=lightbox-name "whiteboard.jpg"
 	press ArrowRight
 	see data-testid=lightbox-name "cart-e2e.webm"
 	press ArrowRight
 	see data-testid=lightbox-name "checkout-summary.png"
-	see data-testid=lightbox-count "6 of 6"
+	see data-testid=lightbox-count "7 of 7"
 	see [data-testid=lightbox-next][aria-disabled=true]
 	press ArrowRight
 	see data-testid=lightbox-name "checkout-summary.png"
 	shot last
 	press ArrowLeft
-	see data-testid=lightbox-count "5 of 6"
+	see data-testid=lightbox-count "6 of 7"
 	press Escape
 	gone data-testid=lightbox
 	see [data-testid=file]:has-text("cart-e2e.webm") >> [data-testid=file-open]:focus
@@ -143,7 +145,7 @@ scene lightbox-narrowed /files?kind=video&q=e
 # page is still Files, and the focus is on the tile of the file shown last.
 scene lightbox-swipe /files
 	click [data-testid=file]:has-text("cart-badge.png") >> data-testid=file-open
-	see data-testid=lightbox-count "1 of 6"
+	see data-testid=lightbox-count "1 of 7"
 	swipe data-testid=lightbox-stage right
 	see data-testid=lightbox-name "cart-badge.png"
 	swipe data-testid=lightbox-stage left
@@ -152,7 +154,7 @@ scene lightbox-swipe /files
 	swipe data-testid=lightbox-stage left
 	see data-testid=lightbox-name "favicon.png"
 	swipe data-testid=lightbox-stage right
-	see data-testid=lightbox-count "2 of 6"
+	see data-testid=lightbox-count "2 of 7"
 	back
 	gone data-testid=lightbox
 	see [data-testid=file]:has-text("sensor-readout.webm") >> [data-testid=file-open]:focus

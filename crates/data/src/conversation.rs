@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::{
     TS,
     agent_message::{self, AgentMessage},
+    attachments::Picture,
     history::{Transition, segments},
     markdown,
     model::Activity,
@@ -136,6 +137,20 @@ pub enum Item {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         output: Option<String>,
+        /// The pictures the call gave Claude (a Read of one, a browser's
+        /// screenshot); the hub may not have a file yet, or no longer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<Picture>>")]
+        pictures: Vec<Picture>,
+    },
+    /// A file Claude showed the owner.
+    Shown {
+        id: i64,
+        at: i64,
+        /// Its attachment.
+        file: String,
+        name: String,
+        caption: Option<String>,
     },
     Permission {
         id: i64,
@@ -460,6 +475,14 @@ fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
             description: data["description"].as_str().map(str::to_owned),
             command: data["command"].as_str().map(str::to_owned),
             output: data["output"].as_str().map(str::to_owned),
+            pictures: serde_json::from_value(data["pictures"].clone()).unwrap_or_default(),
+        },
+        "shown" => Item::Shown {
+            id,
+            at,
+            file: text(data, "file"),
+            name: text(data, "name"),
+            caption: data["caption"].as_str().map(str::to_owned),
         },
         "permission" => Item::Permission {
             id,

@@ -22,6 +22,7 @@ import type {
 	RemoveProject,
 	Removed,
 	Attachment,
+	AttachmentSource,
 	Analytics,
 	Answer,
 	Changes,
@@ -363,11 +364,21 @@ export type AttachmentLimits = {
 };
 export type Attachments = {
 	attachments: Attachment[];
+	/** Files of the sources that were not asked for. */
+	others: number;
 	total_bytes: number;
 	limits: AttachmentLimits;
 };
-export const fetchAttachments = (session?: string) =>
-	getJson<Attachments>(`attachments${query({ session })}`);
+/**
+ * What the hub keeps, newest first.
+ *
+ * @param params - One session's files alone, and the sources to list (all
+ *   of them when left out).
+ */
+export const fetchAttachments = (params: { session?: string; source?: AttachmentSource[] } = {}) =>
+	getJson<Attachments>(
+		`attachments${query({ session: params.session, source: params.source?.join(',') })}`
+	);
 export const pinAttachment = (id: string, pinned: boolean) =>
 	patchJson<{ attachment: Attachment }>(`attachments/${id}`, { pinned });
 export const deleteAttachment = (id: string) => del<{ removed: string }>(`attachments/${id}`);

@@ -35,13 +35,17 @@ const INSTRUCTIONS: &str = "Messages in <channel source=\"…ccdash…\"> come f
     knowledge in ccdash (memories, issues, progress, documents) and the awareness between \
     sessions: recall before asking the user about the past, remember and verify facts, file \
     and update issues, log progress, write shared documents, claim what you are working on \
-    and tell_session the others. The worktree tools make, list and remove the git worktrees \
+    and tell_session the others. A picture you Read is shown to the user in ccdash by \
+    itself; for a sound, a video, a text file or a result they should look at, call \
+    file_show (an HTML page is a report). The worktree tools make, list and remove the git worktrees \
     sessions change repositories in.";
 const RECONNECT: Duration = Duration::from_secs(2);
 /// A tool call's budget, so a dead link fails fast instead of stalling a prompt.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a tool run on this machine may take: git checks a tree out.
 const LOCAL_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+/// A tool that sends a file to the hub: a video over a slow link.
+const SEND_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 /// A tool that waits for the owner's answer: the hub's own budget, and
 /// time for the collector to say that the hub never answered.
 const OWNER_TOOL_TIMEOUT: Duration =
@@ -105,6 +109,8 @@ async fn tool_call(id: Value, params: &Value, pid: u32) -> Value {
     } else {
         let limit = if tools::waits_for_owner(name) {
             OWNER_TOOL_TIMEOUT
+        } else if tools::sends_a_file(name) {
+            SEND_TOOL_TIMEOUT
         } else {
             TOOL_TIMEOUT
         };

@@ -113,6 +113,10 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 core.set_inbox(&session, Vec::new());
             }
             Cmd::Injected { host, session } => core.injected(&host, &session),
+            Cmd::SessionOf { host, who, reply } => {
+                let _ = reply.send(core.session_of(&host, &who).cloned());
+            }
+            Cmd::ChatEvent { host, event } => core.chat_event(&host, event),
             Cmd::Answer {
                 key,
                 ask,

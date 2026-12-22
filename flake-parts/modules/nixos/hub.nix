@@ -46,6 +46,17 @@ let
   stateDir = "/var/lib/ccdash-hub";
   webDir = "/etc/ccdash/web";
   proxyEndpoint = "127.0.0.1:${toString cfg.port}";
+  attachmentBodyMb =
+    1
+    + lib.foldl' lib.max 0 (
+      with cfg.attachments;
+      [
+        maxImageMb
+        maxAudioMb
+        maxVideoMb
+        maxFileMb
+      ]
+    );
   # NOTE: the workspace sync and worktrees alone keep the same repositories
   repositories = cfg.workspace.enable || cfg.worktrees.sync;
   local = cfg.localCollector;
@@ -305,8 +316,10 @@ in
         type = types.ints.unsigned;
         default = 30;
         description = ''
-          Attachments not marked Keep are dropped this many days after their
-          upload. 0 keeps them until the quota or the owner removes them.
+          The first value of the panel's setting "Files are dropped after"
+          (`attachments.keep_days`): read once, when a hub that has the
+          setting first starts, and without effect after that. 0 keeps
+          files until the quota or the owner removes them.
         '';
       };
     };
@@ -530,29 +543,18 @@ in
         "= /api/v1/attachments" = mkIf cfg.attachments.enable {
           proxyPass = "http://${proxyEndpoint}";
           extraConfig = ''
-            client_max_body_size ${
-              toString (
-                1
-                + lib.foldl' lib.max 0 (
-                  with cfg.attachments;
-                  [
-                    maxImageMb
-                    maxAudioMb
-                    maxVideoMb
-                    maxFileMb
-                  ]
-                )
-              )
-            }m;
+            client_max_body_size ${toString attachmentBodyMb}m;
             proxy_request_buffering off;
             proxy_read_timeout 10m;
             proxy_send_timeout 10m;
           '';
         };
-        # NOTE: view links and the collectors' fetch: a video goes out as it is read
+        # NOTE: view links and the collectors' fetch and put: a video goes as it is read
         "/attachments/" = mkIf cfg.attachments.enable {
           proxyPass = "http://${proxyEndpoint}";
           extraConfig = ''
+            client_max_body_size ${toString attachmentBodyMb}m;
+            proxy_request_buffering off;
             proxy_buffering off;
             proxy_read_timeout 10m;
             proxy_send_timeout 10m;

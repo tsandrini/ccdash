@@ -303,17 +303,27 @@ fn a_file_s_value_is_taken_over_once_and_the_hub_reads_what_is_in_effect() {
         worktrees: true,
         ..Default::default()
     };
-    let taken = seed_from_file(&conn, &notify, &knowledge, 9).unwrap();
+    let attachments = crate::config::HubAttachments {
+        retention_days: 90,
+        ..Default::default()
+    };
+    let taken = seed_from_file(&conn, &notify, &knowledge, &attachments, 9).unwrap();
     assert_eq!(
         taken,
-        ["notify.turns", "notify.workspaces", "knowledge.worktrees"]
+        [
+            "notify.turns",
+            "notify.workspaces",
+            "knowledge.worktrees",
+            "attachments.keep_days"
+        ]
     );
     assert!(
-        seed_from_file(&conn, &notify, &knowledge, 10)
+        seed_from_file(&conn, &notify, &knowledge, &attachments, 10)
             .unwrap()
             .is_empty()
     );
     assert_eq!(get::<Vec<String>>(&conn, "notify.workspaces"), ["work"]);
+    assert_eq!(get::<u32>(&conn, "attachments.keep_days"), 90);
     // the markers are no settings: they show nowhere
     assert_eq!(
         all(&conn, &everywhere).unwrap().values.len(),
@@ -370,4 +380,27 @@ fn a_setting_is_set_read_and_taken_away() {
     assert_eq!((back.from, back.value), (None, before));
     let none = unset(&conn, "no.such", &everywhere).unwrap();
     assert!(matches!(none, Err(Refused::Unknown(_))));
+}
+
+#[test]
+fn the_places_a_switch_is_set_at_are_listed() {
+    let conn = db();
+    let key = "attachments.claude_pictures";
+    for (scope, on) in [
+        (Scope::everywhere(), false),
+        (Scope::workspace("acme"), true),
+        (Scope::project("acme", "shop"), false),
+    ] {
+        set(&conn, key, &scope, json!(on), None, 1)
+            .unwrap()
+            .unwrap();
+    }
+    let effective = Effective::load(&conn).unwrap();
+    assert_eq!(
+        effective.places_of(key),
+        [
+            ("acme".to_owned(), None, true),
+            ("acme".to_owned(), Some("shop".to_owned()), false),
+        ]
+    );
 }
