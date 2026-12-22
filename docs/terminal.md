@@ -166,11 +166,12 @@ started as a login shell, so it has the environment an SSH login has.
 
 ## 6. Keys, the clipboard and a phone
 
-| Key             | Does                                                     |
-| --------------- | -------------------------------------------------------- |
-| `Ctrl+Shift+C`  | copies the selection                                     |
-| `Ctrl+Shift+V`  | pastes (the browser's paste works too)                   |
-| everything else | goes to the shell, `Ctrl+C`, `Ctrl+R` and `Tab` included |
+| Key              | Does                                                     |
+| ---------------- | -------------------------------------------------------- |
+| `Ctrl+Backspace` | cuts the word before the cursor (sent as `Ctrl+W`)       |
+| `Ctrl+Shift+C`   | copies the selection                                     |
+| `Ctrl+Shift+V`   | pastes (the browser's paste works too)                   |
+| everything else  | goes to the shell, `Ctrl+C`, `Ctrl+R` and `Tab` included |
 
 A program may set the clipboard (OSC 52); none can read it. Web addresses
 in the output open in a new tab.
@@ -217,7 +218,8 @@ also trust with SSH, and keep the hub on your LAN or VPN
 
 - No Windows machines: tmux keeps the shells.
 - The browser keeps a few keys to itself: `Ctrl+W` closes the tab instead
-  of cutting a word, `Ctrl+T` and `Ctrl+N` open a tab and a window.
+  of cutting a word (`Ctrl+Backspace` cuts it), `Ctrl+T` and `Ctrl+N` open
+  a tab and a window.
 - One browser per shell at a time.
 - The name of the program in a shell's foreground, and its directory,
   follow within half a minute.
