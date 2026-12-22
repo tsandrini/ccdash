@@ -25,6 +25,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 	{
 		title: 'A terminal',
 		keys: [
+			['Ctrl ⌫', 'Cut the word before the cursor (the browser keeps Ctrl W)'],
 			['Ctrl Shift C', 'Copy the selection'],
 			['Ctrl Shift V', 'Paste'],
 			['Any other key', 'Goes to the shell: Ctrl K, Esc and ? too']

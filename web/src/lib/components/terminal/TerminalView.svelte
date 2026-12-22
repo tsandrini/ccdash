@@ -21,6 +21,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { binary, CLOSE, control, parse, socketUrl, typed } from '#lib/terminal/frames.js';
+	import { shellKey } from '#lib/terminal/keys.js';
 	import { terminalFont, terminalTheme } from '#lib/terminal/theme.js';
 	import { cn } from '#lib/utils.js';
 	import KeyBar from './KeyBar.svelte';
@@ -277,6 +278,13 @@
 			if (event.type === 'keydown' && event.ctrlKey && event.shiftKey && event.code === 'KeyC') {
 				const selection = term?.getSelection();
 				if (selection) navigator.clipboard?.writeText(selection);
+				event.preventDefault();
+				return false;
+			}
+			const own = event.type === 'keydown' ? shellKey(event) : null;
+			if (own !== null) {
+				// NOTE: as typed input, so xterm scrolls down and drops the selection
+				term?.input(own);
 				event.preventDefault();
 				return false;
 			}
