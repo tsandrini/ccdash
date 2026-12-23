@@ -699,12 +699,15 @@ mod tests {
 
     #[test]
     fn a_sent_file_is_named_not_copied() {
+        // NOTE: a path without a drive is not absolute on Windows
+        const ROOT: &str = if cfg!(windows) { r"C:\w" } else { "/w" };
         let state = state();
+        let clip = Path::new(ROOT).join("a.mp4");
         let mut payload = json!({
-            "hook_event_name": "PostToolUse", "session_id": "s1", "cwd": "/w", "tool_name": "SendUserFile",
+            "hook_event_name": "PostToolUse", "session_id": "s1", "cwd": ROOT, "tool_name": "SendUserFile",
             "tool_input": {"files": ["a.mp4"], "caption": "the clip"},
             "tool_response": {"caption": "the clip", "attachments": [
-                {"path": "/w/a.mp4", "size": 3}, {"path": "relative.txt"}]},
+                {"path": clip, "size": 3}, {"path": "relative.txt"}]},
         });
         // a result of another shape: the call's own words, from where it ran
         let mut other = payload.clone();
@@ -715,7 +718,7 @@ mod tests {
             cwd: None,
         };
         let jobs = sent_files(&other, &who);
-        assert_eq!(jobs[0].file.as_deref(), Some(Path::new("/w/a.mp4")));
+        assert_eq!(jobs[0].file.as_deref(), Some(clip.as_path()));
         assert_eq!(jobs.len(), 1);
         take(&mut payload, &state);
         let mut jobs = waiting(&state);
@@ -723,9 +726,9 @@ mod tests {
         jobs.sort_by(|a, b| a.job.file.cmp(&b.job.file));
         assert_eq!(
             jobs[1].job.file.as_deref(),
-            Some(Path::new("/w/relative.txt"))
+            Some(Path::new(ROOT).join("relative.txt").as_path())
         );
-        assert_eq!(jobs[0].job.file.as_deref(), Some(Path::new("/w/a.mp4")));
+        assert_eq!(jobs[0].job.file.as_deref(), Some(clip.as_path()));
         assert_eq!(jobs[0].job.sent.source, Source::Shown);
         assert_eq!(jobs[0].job.sent.caption.as_deref(), Some("the clip"));
         assert_eq!(jobs[0].bytes, 0);
