@@ -28,8 +28,9 @@ scene kinds /files
 	see [data-testid=file][data-kind=audio] "voice-note.wav"
 
 # A recording plays in its tile: its picture and its length show before
-# it plays; it plays to its end, where its clock stops; the speed button
-# steps to the next speed; Home and End on the seek bar go to its ends.
+# it plays; it plays to its end, where its clock stops; another
+# speed is picked from the list; Home and End on the seek bar go to its ends;
+# the loop shows its two ends.
 scene sound /files?kind=audio
 	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-player][data-wave=true]
 	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-length "0:01"
@@ -40,6 +41,7 @@ scene sound /files?kind=audio
 	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-player][data-playing=false]
 	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-at "0:01"
 	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-rate
+	click role=menuitemradio[name="1.25×"]
 	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-rate "1.25×"
 	shot played
 	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-seek
@@ -49,6 +51,11 @@ scene sound /files?kind=audio
 	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-seek][aria-valuenow="1"]
 	press Home
 	see [data-testid=file]:has-text("voice-note.wav") >> [data-testid=audio-seek][aria-valuenow="0"]
+	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-loop
+	see [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-seek-from
+	shot loop
+	click [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-loop
+	gone [data-testid=file]:has-text("voice-note.wav") >> data-testid=audio-seek-from
 
 # Typing narrows the list by name, within the kind picked; a name no file
 # has says so; the field emptied, every file is back.
@@ -78,7 +85,8 @@ scene address /files?kind=image&q=CHECK
 	shot narrowed
 
 # A picture opens over the page with its name, size, date and place among
-# the pictures and videos; Next goes to a video, which plays; the arrow
+# the pictures and videos; Next goes to a video, which plays, takes its
+# keys and offers no frame where no message is written; the arrow
 # keys go on, past a small picture that is not blown up, and stop at the
 # last file; Escape closes, the page is still Files, and the focus is on
 # the tile of the file shown last. Moving replaced one history entry: one
@@ -99,6 +107,11 @@ scene lightbox /files
 	pause
 	hover data-testid=lightbox-video
 	shot video
+	press m
+	see data-testid=lightbox-video >> [data-testid=player-mute][data-muted=true]
+	press m
+	see data-testid=lightbox-video >> [data-testid=player-mute][data-muted=false]
+	gone data-testid=lightbox-video >> data-testid=video-still
 	press ArrowRight
 	see data-testid=lightbox-name "favicon.png"
 	gone data-testid=lightbox-video

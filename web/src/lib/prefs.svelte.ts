@@ -27,6 +27,7 @@ const REPORT_SIZE_KEY = 'ccdash.reportsize';
 const TEXT_SIZE_KEY = 'ccdash.textsize';
 const FORMAT_BAR_KEY = 'ccdash.formatbar';
 const DICTATION_HOST_KEY = 'ccdash.dictationhost';
+const VOLUME_KEY = 'ccdash.volume';
 
 /** How photos are attached. */
 export type AttachPrefs = {
@@ -55,6 +56,12 @@ export const PHONE_TEXT_SIZE = 87.5;
 const PHONE_SHORT_SIDE = 600;
 const isTextSize = (x: unknown): x is number =>
 	typeof x === 'number' && TEXT_SIZES.some((s) => s.value === x);
+
+/** A kept volume; 1 for none and for what is none. */
+const volumeOf = (kept: string | null): number => {
+	const volume = Number(kept);
+	return volume > 0 && volume <= 1 ? volume : 1;
+};
 
 export type Template = { name: string; text: string };
 
@@ -197,6 +204,8 @@ class Prefs {
 	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
 	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');
+	/** How loud the players play, above 0 up to 1. */
+	volume = $state<number>(browser ? volumeOf(localStorage.getItem(VOLUME_KEY)) : 1);
 	/** The machine whose editor "Edit in the editor" opens; empty picks the
 	 * session's host, else the first connected one that can. */
 	editHost = $state<string>(browser ? (localStorage.getItem(EDIT_HOST_KEY) ?? '') : '');
@@ -311,6 +320,11 @@ class Prefs {
 	setSidebar(on: boolean) {
 		this.sidebar = on;
 		localStorage.setItem(SIDEBAR_KEY, on ? 'on' : 'off');
+	}
+
+	setVolume(volume: number) {
+		this.volume = volume;
+		localStorage.setItem(VOLUME_KEY, String(volume));
 	}
 
 	setCodeWrap(on: boolean) {

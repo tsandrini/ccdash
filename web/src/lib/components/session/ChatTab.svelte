@@ -12,6 +12,7 @@
 	import { fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { provideMedia } from '#lib/media.svelte.js';
+	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
 	import { isShowing, seenIn } from '#lib/seen.js';
 	import { busy, label, notice } from '#lib/session.js';
@@ -36,6 +37,7 @@
 	const store = useWorktrees();
 
 	const media = provideMedia();
+	const prompt = usePromptFiles();
 	let viewer = $state<Lightbox>();
 	media.open = (id, click) => viewer?.open(id, click);
 	onDestroy(() => media.destroy());
@@ -240,4 +242,5 @@
 	bind:this={viewer}
 	items={shown}
 	anchor={(id) => document.getElementById(`media-${id}`)}
+	onstill={prompt?.take}
 />

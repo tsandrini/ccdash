@@ -71,7 +71,7 @@
 	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchSkills, type Editing, type Prompt } from '#lib/api/index.js';
-	import AudioButton from '#lib/components/audio/AudioButton.svelte';
+	import AudioButton from '#lib/components/player/AudioButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';

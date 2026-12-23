@@ -156,6 +156,15 @@ What is decided once and then the same everywhere:
   `onclick={(e) => viewer?.open(id, e)}` on each file's own link, which
   stays a link. The open file is a history entry of the page
   (`page.state.lightbox`), so Back closes it; one instance per page.
+- **A recording is an `AudioPlayer`** (an `AudioButton` where there is no
+  room), **a video a `VideoPlayer`** (`components/player/`), never a bare
+  `<audio controls>` or `<video controls>`. Give it the link, the name and
+  the file's id: with the same id a newer link keeps the playback, and
+  `onproblem` tells the page that the old one is `gone`. All are made of
+  one `Track` (`lib/player/`) and share the `SeekBar`, so one thing plays
+  at a time and the speed and the sound are the page's. A `VideoPlayer`
+  with `onstill` offers its frame to the page; on a session's page that is
+  `usePromptFiles()?.take`, the message being written.
 - **A setting has one home** ([configuration](configuration.md)): what
   runs where is a key in a daemon's file; anything else is a **shared
   setting** unless it makes no sense on another device (then it is in

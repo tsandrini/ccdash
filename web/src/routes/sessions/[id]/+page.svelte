@@ -39,6 +39,7 @@
 	import { fmtStamp, fmtUsd, known } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
+	import { providePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { provideRunner } from '#lib/run.svelte.js';
 	import { claimPaths, isAgent, label, linkName, signature, shown } from '#lib/session.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
@@ -46,6 +47,7 @@
 	import { sessionWorktrees, standing } from '#lib/worktrees.js';
 
 	const id = $derived(page.params.id!);
+	providePromptFiles();
 	let convo = $state<Convo>(new Convo(''));
 	const session = $derived(
 		live.sessions.get(id) ??

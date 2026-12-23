@@ -1,18 +1,20 @@
 <script lang="ts">
 	// A prompt's attachments in the chat: pictures as thumbnails that open
-	// large, recordings with the panel's player, videos with the browser's,
-	// other files as a chip to download. One the hub no longer has, or that did not reach the
+	// large, recordings and videos with the panel's players, other files as a
+	// chip to download. One the hub no longer has, or that did not reach the
 	// session's machine, says so instead.
 	import FileIcon from '@lucide/svelte/icons/file';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Unauthorized } from '#lib/api/client.js';
 	import type { Attachment } from '#lib/api/types.js';
-	import { attachmentOf } from '#lib/attachments.svelte.js';
-	import AudioPlayer from '#lib/components/audio/AudioPlayer.svelte';
+	import { attachmentOf, refetch } from '#lib/attachments.svelte.js';
+	import AudioPlayer from '#lib/components/player/AudioPlayer.svelte';
+	import VideoPlayer from '#lib/components/player/VideoPlayer.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtBytes } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 
 	let {
 		ids,
@@ -31,6 +33,18 @@
 	/** undefined: loading; null: the hub no longer has it. */
 	let rows = $state<Record<string, Attachment | null>>({});
 	let open = $state<Attachment | null>(null);
+	const prompt = usePromptFiles();
+	const renewed: Record<string, true> = {};
+
+	/** A link that ran out: a newer one, once per file. */
+	function renew(id: string) {
+		if (renewed[id]) return;
+		renewed[id] = true;
+		refetch(id).then(
+			(a) => (rows[id] = a),
+			() => {}
+		);
+	}
 
 	$effect(() => {
 		for (const id of ids) {
@@ -71,6 +85,7 @@
 					name={a.name}
 					id={a.id}
 					bytes={a.bytes}
+					onproblem={(problem) => problem === 'gone' && renew(a.id)}
 					class="w-72 max-w-full rounded-lg border bg-card p-2"
 				/>
 				<span class="text-xs text-muted-foreground">
@@ -79,13 +94,14 @@
 					{fmtBytes(a.bytes)}
 				</span>
 			{:else if a.kind === 'video' && a.url}
-				<!-- svelte-ignore a11y_media_has_caption -->
-				<video
-					controls
-					preload="metadata"
+				<VideoPlayer
 					src={a.url}
-					class="max-h-56 max-w-full rounded-lg border bg-black"
-				></video>
+					name={a.name}
+					id={a.id}
+					onstill={prompt?.take}
+					onproblem={(problem) => problem === 'gone' && renew(a.id)}
+					class="border [--h:14rem]"
+				/>
 				<span class="text-xs text-muted-foreground">{a.name} · {fmtBytes(a.bytes)}</span>
 			{:else}
 				<a
