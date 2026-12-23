@@ -1,14 +1,20 @@
-// The audio player's arithmetic (`audio/track.svelte.ts`,
-// `components/audio/`): times as a clock, the picture of a recording as
-// bars, where a click or a key moves the playback, the speeds, which
-// recordings get a picture, and what a failed one says. Nothing here holds
-// state or imports anything, so the tests read it too.
+// The players' arithmetic (`player/track.svelte.ts`, `components/player/`):
+// times as a clock, the picture of a recording as bars, where a click or a
+// key moves the playback, the part that loops, the speeds, which recordings
+// get a picture, a still's name, and what a failed one says. Nothing here
+// holds state or imports anything, so the tests read it too.
 
-/** The speeds the speed button steps through, in order; 1 comes first. */
-export const RATES = [1, 1.25, 1.5, 2, 0.75] as const;
+/** The speeds to pick from; 1 is as recorded. */
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
 /** Seconds an arrow key moves the playback. */
 export const STEP_S = 5;
+
+/** The shortest part that loops, in seconds. */
+export const PART_MIN_S = 0.2;
+
+/** A video's frame, in seconds, until its own rate is seen: 30 a second. */
+export const FRAME_S = 1 / 30;
 
 /** Points of a recording's picture kept per file; a player shows fewer. */
 export const PEAKS = 600;
@@ -35,8 +41,8 @@ export type Problem = 'gone' | 'unplayable' | 'unreachable';
 
 /** What a player says of each {@link Problem}. */
 export const PROBLEMS: Record<Problem, string> = {
-	gone: 'The hub no longer has this recording, or its link ran out: reload the page.',
-	unplayable: 'This browser cannot play this kind of recording.',
+	gone: 'The hub no longer has this file, or its link ran out: reload the page.',
+	unplayable: 'This browser cannot play this kind of file.',
 	unreachable: 'The hub cannot be reached: try again once it is.'
 };
 
@@ -165,16 +171,116 @@ export function moveBy(key: string, at: number, length: number): number | null {
 	return to === null ? null : Math.min(length, Math.max(0, to));
 }
 
+/** A stretch of a file, in seconds from its start. */
+export type Part = { from: number; to: number };
+
 /**
- * The speed after `rate` in {@link RATES}.
+ * The part between two places, for it to loop.
  *
- * @param rate - The speed now.
- * @returns The next one, the first after the last; 1 for a speed that is
- *   not among them.
+ * @param a - One end, in seconds.
+ * @param b - The other; either may come first.
+ * @param length - The file's length.
+ * @returns The part in order and within the file, or null for one shorter
+ *   than {@link PART_MIN_S} and for a file whose length is not known.
+ *
+ * @example
+ * partOf(8, 3, 60) // { from: 3, to: 8 }
+ * partOf(3, 3.1, 60) // null
  */
-export function nextRate(rate: number): number {
-	const at = RATES.findIndex((r) => r === rate);
-	return at < 0 ? 1 : RATES[(at + 1) % RATES.length];
+export function partOf(a: number, b: number, length: number): Part | null {
+	if (!Number.isFinite(length) || length <= 0) return null;
+	const held = (x: number) => Math.min(length, Math.max(0, x));
+	const [from, to] = [held(Math.min(a, b)), held(Math.max(a, b))];
+	return to - from >= PART_MIN_S ? { from, to } : null;
+}
+
+/**
+ * A part with one of its ends moved: the end stops short of the other one.
+ *
+ * @param part - The part as it is.
+ * @param end - Which end moves.
+ * @param to - Where to, in seconds.
+ * @param length - The file's length.
+ * @returns The new part, never shorter than {@link PART_MIN_S} in a file
+ *   that is longer than that.
+ *
+ * @example
+ * moveEnd({ from: 3, to: 8 }, 'from', 5, 60) // { from: 5, to: 8 }
+ * moveEnd({ from: 3, to: 8 }, 'from', 20, 60) // { from: 7.8, to: 8 }
+ */
+export function moveEnd(part: Part, end: 'from' | 'to', to: number, length: number): Part {
+	return end === 'from'
+		? { from: Math.max(0, Math.min(to, part.to - PART_MIN_S)), to: part.to }
+		: { from: part.from, to: Math.min(length, Math.max(to, part.from + PART_MIN_S)) };
+}
+
+/** What a key does on a player, wherever in it the focus is. */
+export type Command =
+	| { do: 'toggle' }
+	| { do: 'mute' }
+	| { do: 'fullscreen' }
+	| { do: 'step'; by: -1 | 1 }
+	| { do: 'skip'; by: -1 | 1 };
+
+/**
+ * What a key pressed on a player asks for.
+ *
+ * @param key - `KeyboardEvent.key`.
+ * @returns Space and K play or pause, M mutes, F fills the screen, `,` and
+ *   `.` go a frame back and on, Left and Right skip {@link STEP_S}; null
+ *   for any other key.
+ *
+ * @example
+ * command(' ') // { do: 'toggle' }
+ * command('.') // { do: 'step', by: 1 }
+ */
+export function command(key: string): Command | null {
+	switch (key.toLowerCase()) {
+		case ' ':
+		case 'k':
+			return { do: 'toggle' };
+		case 'm':
+			return { do: 'mute' };
+		case 'f':
+			return { do: 'fullscreen' };
+		case ',':
+			return { do: 'step', by: -1 };
+		case '.':
+			return { do: 'step', by: 1 };
+		case 'arrowleft':
+			return { do: 'skip', by: -1 };
+		case 'arrowright':
+			return { do: 'skip', by: 1 };
+		default:
+			return null;
+	}
+}
+
+/**
+ * How much a bar of the picture grows as the playhead passes it.
+ *
+ * @param distance - How many bars it is from the playhead.
+ * @returns 0 for a bar far from it, up to 1 for the one under it.
+ */
+export function swell(distance: number): number {
+	const d = distance / 3;
+	return Math.abs(d) > 3 ? 0 : Math.exp(-d * d);
+}
+
+/**
+ * The name of a still taken from a video: the video's, and where in it.
+ *
+ * @param name - The video's name.
+ * @param at - Where the still is, in seconds.
+ * @returns A file name Claude reads the moment from.
+ *
+ * @example
+ * stillName('cart e2e.webm', 72.46) // 'cart e2e-at-1m12.4s.jpg'
+ */
+export function stillName(name: string, at: number): string {
+	const stem = name.replace(/\.[^.]+$/, '') || 'video';
+	const tenths = Math.floor(Math.max(0, Number.isFinite(at) ? at : 0) * 10 + 1e-6);
+	return `${stem}-at-${Math.floor(tenths / 600)}m${String(Math.floor((tenths % 600) / 10)).padStart(2, '0')}.${tenths % 10}s.jpg`;
 }
 
 /**

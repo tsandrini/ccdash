@@ -1,19 +1,34 @@
-// A recording to play: the element that sounds, where the playback is, how
-// long the recording is, why it does not play, and the picture of its
-// sound. A component makes one per recording it shows and destroys it with
-// itself; `components/audio/AudioPlayer.svelte` and `AudioButton.svelte`
-// are built on it. Nothing is asked of the hub until the recording is on
-// the screen (`load`, `want`). The bytes stream from the link as they
-// play, so a long recording starts at once; the picture is made of a small
-// one only, fetched whole once for the page's life. One track sounds at a
-// time on a page, and the speed is the page's, the same for every track.
+// A file to play, sound or video: the element that plays it, where the
+// playback is, how long the file is, what of it is here, whether it or a
+// part of it loops, why it does not play, and the picture of its sound. A
+// component makes one per file it shows and destroys it with itself;
+// `components/player/` is built on it. A sound's element is the track's
+// own; a video's is the one on the page, handed over with `attach`. Nothing
+// is asked of the hub until the file is on the screen (`load`, `want`). The
+// bytes stream from the link as they play, so a long file starts at once;
+// the picture is made of a small sound only, fetched whole once for the
+// page's life. One track plays at a time on a page; the speed and the sound
+// being off are the page's, the volume the device's (`prefs`), the same for
+// every track.
 
-import { PEAKS, peaks, problemOf, waveFits, type Problem } from './player';
+import { prefs } from '#lib/prefs.svelte.js';
+import { PEAKS, peaks, problemOf, waveFits, type Part, type Problem } from './player';
 
 /** The track that sounds, or sounded last. */
-let sounding: { pause: () => void; rate: (rate: number) => void } | null = null;
-/** The page's speed: every track plays at it. */
-const speed = $state({ rate: 1 });
+let sounding: { pause: () => void; tune: () => void } | null = null;
+/** The page's speed, and whether its sound is off: the same for every track. */
+const page = $state({ rate: 1, muted: false });
+
+let settable: boolean | undefined;
+/** Whether a page may set the volume: on an iPhone or iPad only the buttons do. */
+export function volumeSettable(): boolean {
+	if (settable === undefined) {
+		const probe = new Audio();
+		probe.volume = 0.5;
+		settable = probe.volume === 0.5;
+	}
+	return settable;
+}
 
 /** NOTE: the buffer kept is a sixth of 48 kHz's; the decoding itself takes the file's own rate (`waveFits`) */
 const PICTURE_RATE = 8000;
@@ -102,7 +117,7 @@ function silence() {
 
 const absolute = (src: string) => new URL(src, location.href).href;
 
-/** One recording a page may play. */
+/** One file a page may play. */
 export class Track {
 	/** It was started and not paused (it may be waiting for data). */
 	playing = $state(false);
@@ -110,16 +125,26 @@ export class Track {
 	waiting = $state(false);
 	/** Where the playback is, in seconds. */
 	position = $state(0);
-	/** The recording's length in seconds; 0 while not known. */
+	/** The file's length in seconds; 0 while not known. */
 	duration = $state(0);
 	/** Why it does not play; the next `play` tries again. */
 	problem = $state<Problem | null>(null);
 	/** Its sound as values from 0 to 1 along its length, once made. */
 	wave = $state.raw<number[] | null>(null);
+	/** What of it the browser has, in order. */
+	buffered = $state.raw<Part[]>([]);
+	/** It starts over at its end, or at the end of `part`. */
+	loop = $state(false);
+	/** The part that loops; null: the whole file. */
+	part = $state.raw<Part | null>(null);
 	/** Its name, for the lock screen. */
 	name = '';
 
-	#audio: HTMLAudioElement | null = null;
+	#media: HTMLMediaElement | null = null;
+	/** The element has been given the link: its length is known or on its way. */
+	#opened = false;
+	/** Asked for before the page's element was there. */
+	#early = false;
 	#src = '';
 	#key = '';
 	#bytes: number | undefined;
@@ -130,16 +155,32 @@ export class Track {
 	#resume: number | null = null;
 	#frame = 0;
 	#off: (() => void)[] = [];
-	readonly #handle = {
-		pause: () => this.pause(),
-		rate: (rate: number) => {
-			if (this.#audio) this.#audio.playbackRate = rate;
-		}
-	};
+	readonly #handle = { pause: () => this.pause(), tune: () => this.#tune() };
+
+	/**
+	 * @param kind - `audio` plays through an element of its own; `video`
+	 *   waits for the page's (`attach`).
+	 */
+	constructor(readonly kind: 'audio' | 'video' = 'audio') {}
 
 	/** The page's speed (1 is as recorded). */
 	get rate(): number {
-		return speed.rate;
+		return page.rate;
+	}
+
+	/** The sound is off, on the whole page. */
+	get muted(): boolean {
+		return page.muted;
+	}
+
+	/** How loud it plays, 0 to 1; 0 while the sound is off. */
+	get volume(): number {
+		return page.muted ? 0 : prefs.volume;
+	}
+
+	/** The element is on its way to a place it was asked for. */
+	get seeking(): boolean {
+		return this.#media?.seeking ?? false;
 	}
 
 	/**
@@ -158,6 +199,12 @@ export class Track {
 		this.#bytes = options.bytes;
 		this.#src = src;
 		if (key === this.#key) {
+			// NOTE: the page fetched a newer link because the old one had run out
+			if (this.problem === 'gone' && this.#media && absolute(src) !== this.#media.src) {
+				this.problem = null;
+				this.#reload();
+				if (this.#wants) this.play();
+			}
 			// NOTE: a picture whose fetch failed is tried again with the newer link
 			this.#picture();
 			return;
@@ -170,34 +217,54 @@ export class Track {
 		this.position = this.duration = 0;
 		this.problem = null;
 		this.wave = null;
-		if (this.#audio) {
-			this.#audio.pause();
-			this.#audio.src = src;
+		this.buffered = [];
+		this.setLoop(false);
+		if (this.#media && this.#opened) {
+			this.#media.pause();
+			this.#media.src = src;
 		}
 	}
 
-	/** The recording is on the screen: its length is read now. */
+	/**
+	 * Takes the page's element to play a video through.
+	 *
+	 * @param media - The element; its `src` is the track's to set.
+	 * @returns Ends the playback and lets the element's connection go.
+	 */
+	attach(media: HTMLMediaElement): () => void {
+		this.#wire(media);
+		if (this.#early) this.#open();
+		if (this.#wants) this.play();
+		return () => {
+			if (this.#media === media) this.destroy();
+		};
+	}
+
+	/** The file is on the screen: its length is read now. */
 	load() {
-		this.#element();
+		this.#open();
 	}
 
 	/** As `load`, and its picture is made too, when it gets one. */
 	want() {
 		this.#wanted = true;
-		this.#element();
+		this.#open();
 		this.#picture();
 	}
 
 	play() {
-		const audio = this.#element();
 		this.#wants = true;
+		const audio = this.#open();
+		if (!audio) return;
 		if (this.problem || audio.error) {
 			this.problem = null;
 			this.#reload();
 		}
 		if (sounding !== this.#handle) sounding?.pause();
 		sounding = this.#handle;
-		audio.playbackRate = speed.rate;
+		this.#tune();
+		const part = this.part;
+		if (part && (this.position < part.from || this.position >= part.to)) this.#jump(part.from);
 		audio.play().catch((e: unknown) => {
 			// NOTE: a pause ends a play that was starting; a failed source is the error event's
 			if (e instanceof DOMException && e.name === 'NotAllowedError') this.playing = false;
@@ -206,7 +273,7 @@ export class Track {
 
 	pause() {
 		this.#wants = false;
-		this.#audio?.pause();
+		this.#media?.pause();
 	}
 
 	toggle() {
@@ -214,20 +281,64 @@ export class Track {
 		else this.play();
 	}
 
-	/** Moves the playback to `seconds`, held within the recording. */
+	/** Moves the playback to `seconds`, held within the file; a place
+	 * outside the part that loops lets the part go. */
 	seek(seconds: number) {
-		const audio = this.#audio;
-		if (!audio || !(this.duration > 0) || !Number.isFinite(seconds)) return;
+		if (!this.#media || !(this.duration > 0) || !Number.isFinite(seconds)) return;
 		const to = Math.min(this.duration, Math.max(0, seconds));
-		audio.currentTime = to;
-		this.position = to;
+		if (this.part && (to < this.part.from || to > this.part.to)) {
+			this.part = null;
+			this.#tune();
+		}
+		this.#jump(to);
+	}
+
+	/**
+	 * Pauses and goes a frame back or on.
+	 *
+	 * @param by - Which way.
+	 * @param frame - How long a frame lasts, in seconds.
+	 */
+	step(by: -1 | 1, frame: number) {
+		this.pause();
+		// NOTE: the middle of the frame: its exact start may still show the one before
+		this.seek((Math.floor(this.position / frame + 1e-3) + by + 0.5) * frame);
+	}
+
+	/** Loops the whole file, or nothing. */
+	setLoop(on: boolean) {
+		this.loop = on;
+		this.part = null;
+		this.#tune();
+	}
+
+	/** Loops a part of the file; the playback moves into it. */
+	setPart(part: Part) {
+		this.loop = true;
+		this.part = part;
+		this.#tune();
+		if (this.position < part.from || this.position > part.to) this.#jump(part.from);
 	}
 
 	/** Sets the page's speed, for this track and every other. */
 	setRate(rate: number) {
-		speed.rate = rate;
-		sounding?.rate(rate);
-		this.#handle.rate(rate);
+		page.rate = rate;
+		this.#tuneAll();
+	}
+
+	/** Sets the device's volume, 0 to 1, for every track; 0 turns the sound
+	 * off and keeps the volume for when it is back on. */
+	setVolume(volume: number) {
+		const to = Math.min(1, Math.max(0, volume));
+		page.muted = to === 0;
+		if (to > 0) prefs.setVolume(to);
+		this.#tuneAll();
+	}
+
+	/** Turns the page's sound off or on. */
+	toggleMuted() {
+		page.muted = !page.muted;
+		this.#tuneAll();
 	}
 
 	/** Stops it and lets the element and its connection go. */
@@ -235,12 +346,14 @@ export class Track {
 		this.#halt();
 		for (const off of this.#off) off();
 		this.#off = [];
-		const audio = this.#audio;
-		this.#audio = null;
-		if (audio) {
-			audio.pause();
-			audio.removeAttribute('src');
-			audio.load();
+		const media = this.#media;
+		this.#media = null;
+		this.#opened = this.#wants = false;
+		this.playing = this.waiting = false;
+		if (media) {
+			media.pause();
+			media.removeAttribute('src');
+			media.load();
 		}
 		if (sounding === this.#handle) {
 			sounding = null;
@@ -248,11 +361,52 @@ export class Track {
 		}
 	}
 
-	#element(): HTMLAudioElement {
-		if (this.#audio) return this.#audio;
-		const audio = new Audio();
+	#jump(to: number) {
+		if (!this.#media) return;
+		this.#media.currentTime = to;
+		this.position = to;
+	}
+
+	#tune() {
+		const media = this.#media;
+		if (!media) return;
+		media.playbackRate = page.rate;
+		media.muted = page.muted;
+		media.volume = prefs.volume;
+		media.loop = this.loop && !this.part;
+	}
+
+	#tuneAll() {
+		sounding?.tune();
+		this.#tune();
+	}
+
+	/** Back to the start of the part once its end is reached. */
+	#round() {
+		const [media, part] = [this.#media, this.part];
+		if (media && part && !media.paused && !media.seeking && media.currentTime >= part.to)
+			this.#jump(part.from);
+	}
+
+	/** The element with its link; null while a video's is not on the page yet. */
+	#open(): HTMLMediaElement | null {
+		if (!this.#media && this.kind === 'audio') this.#wire(new Audio());
+		const media = this.#media;
+		if (!media) {
+			this.#early = true;
+			return null;
+		}
+		if (!this.#opened && this.#src) {
+			this.#opened = true;
+			media.src = this.#src;
+		}
+		return media;
+	}
+
+	#wire(audio: HTMLMediaElement) {
 		audio.preload = 'metadata';
-		this.#audio = audio;
+		this.#media = audio;
+		this.#tune();
 		const on = (type: keyof HTMLMediaElementEventMap, run: () => void) => {
 			audio.addEventListener(type, run);
 			this.#off.push(() => audio.removeEventListener(type, run));
@@ -263,6 +417,14 @@ export class Track {
 		const sync = () => {
 			if (this.#resume === null) this.position = audio.currentTime;
 		};
+		const have = () => {
+			const { buffered } = audio;
+			this.buffered = Array.from({ length: buffered.length }, (_, i) => ({
+				from: buffered.start(i),
+				to: buffered.end(i)
+			}));
+		};
+		on('progress', have);
 		on('loadedmetadata', () => {
 			length();
 			if (this.#resume !== null) {
@@ -287,23 +449,32 @@ export class Track {
 			sync();
 		});
 		on('ended', () => {
+			// NOTE: a part that reaches the file's end ends with it
+			if (this.part) {
+				this.#jump(this.part.from);
+				audio.play().catch(() => {});
+				return;
+			}
 			this.#halt();
 			this.#wants = this.playing = this.waiting = false;
 			length();
 			this.position = this.duration || audio.currentTime;
 		});
-		on('seeked', sync);
+		on('seeked', () => {
+			sync();
+			have();
+		});
 		on('timeupdate', () => {
+			// NOTE: a tab in the background gets no frames, and its part loops too
+			this.#round();
 			if (!this.#frame) sync();
 		});
 		on('error', () => void this.#fail(audio));
-		if (this.#src) audio.src = this.#src;
-		return audio;
 	}
 
 	/** The newest link, from where the playback was. */
 	#reload() {
-		const audio = this.#audio;
+		const audio = this.#media;
 		if (!audio) return;
 		this.#resume = this.position;
 		audio.src = this.#src;
@@ -311,7 +482,7 @@ export class Track {
 
 	/** The element gave up: a newer link is tried quietly first, then the hub
 	 * is asked about the link that failed, to say why. */
-	async #fail(audio: HTMLAudioElement) {
+	async #fail(audio: HTMLMediaElement) {
 		const code = audio.error?.code;
 		if (!code || code === MediaError.MEDIA_ERR_ABORTED) return;
 		this.#halt();
@@ -333,12 +504,12 @@ export class Track {
 				// NOTE: no answer is the answer
 			}
 		}
-		if (this.#audio === audio && this.#key === key) this.problem = problemOf(code, status);
+		if (this.#media === audio && this.#key === key) this.problem = problemOf(code, status);
 	}
 
 	/** NOTE: decided once the element has read the recording's length: decoding takes memory by the minute. */
 	#picture() {
-		const [audio, key] = [this.#audio, this.#key];
+		const [audio, key] = [this.#media, this.#key];
 		if (!this.#wanted || !audio || !key || this.wave) return;
 		if (audio.readyState < HTMLMediaElement.HAVE_METADATA) return;
 		if (!waveFits(this.#bytes, audio.duration)) return;
@@ -354,7 +525,8 @@ export class Track {
 	#run() {
 		cancelAnimationFrame(this.#frame);
 		const step = () => {
-			if (this.#audio && this.#resume === null) this.position = this.#audio.currentTime;
+			this.#round();
+			if (this.#media && this.#resume === null) this.position = this.#media.currentTime;
 			this.#frame = requestAnimationFrame(step);
 		};
 		this.#frame = requestAnimationFrame(step);

@@ -1,7 +1,7 @@
 <script lang="ts">
 	// A picture or a video over the page, as large as fits the window and
 	// never cropped: a picture never larger than it is, a video as large as
-	// the window lets it be, playing, with the browser's own controls.
+	// the window lets it be, playing, with the panel's player.
 	// Previous and next go through `items` in their order and stop at the
 	// ends (the buttons, Left and Right, a swipe); Escape, the cross and a
 	// click beside the file close it.
@@ -20,23 +20,26 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
 	import XIcon from '@lucide/svelte/icons/x';
+	import VideoPlayer from '#lib/components/player/VideoPlayer.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtBytes, fmtDate } from '#lib/format.js';
 	import { loaded, plainClick, step, swipe, type Media } from '#lib/lightbox.js';
+	import type { TakeFile } from '#lib/prompt-files.svelte.js';
 
 	let {
 		items,
-		anchor
+		anchor,
+		onstill = null
 	}: {
 		/** The pictures and videos to go through, in the page's order. */
 		items: Media[];
 		/** The element a file is opened from (its tile, its thumbnail): the
 		 * focus goes back to the last shown file's when the lightbox closes. */
 		anchor?: (id: string) => HTMLElement | null | undefined;
+		/** Takes a video's still into the message being written on the page. */
+		onstill?: TakeFile | null;
 	} = $props();
 
-	/** A video's own controls take a finger's moves in its lowest part (CSS pixels). */
-	const CONTROLS_PX = 80;
 	const CONTROL =
 		'inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white outline-none hover:bg-white/20 focus-visible:ring-3 focus-visible:ring-white/60 [&_svg]:size-5';
 	// NOTE: never on the file: beside it on a wide window, beside its name on a narrow one
@@ -56,16 +59,15 @@
 	let last = '';
 	let leaving = false;
 	let touch: { x: number; y: number } | null = null;
-	/** Whether the video has the focus from a click or a tap, not from Tab. */
-	let pointed = false;
+	/** The open video's, when it is one. */
+	let player = $state<VideoPlayer>();
 
 	// NOTE: by the open file's id alone: a list fetched anew has new links for
-	// the same files, and a new link would start a playing video again
+	// the same files, and a new link would load a picture again
 	$effect.pre(() => {
 		const id = current?.id;
 		untrack(() => {
 			around = loaded(items, id);
-			pointed = false;
 			if (id) last = id;
 			else {
 				broken = [];
@@ -111,13 +113,13 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		// NOTE: a video reached with Tab keeps the arrows for its own controls (they seek)
-		if (event.target instanceof HTMLMediaElement && !pointed) return;
+		// NOTE: what the player's own controls take (its seek bar the arrows) is not a move
+		if (event.defaultPrevented) return;
 		// NOTE: with Alt they are the browser's Back and Forward
 		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		if (event.key === 'ArrowLeft') move(-1);
 		else if (event.key === 'ArrowRight') move(1);
-		else return;
+		else return player?.key(event);
 		event.preventDefault();
 	}
 
@@ -125,9 +127,7 @@
 		touch = null;
 		if (event.touches.length !== 1) return;
 		const { clientX: x, clientY: y } = event.touches[0];
-		const on = event.target;
-		if (on instanceof HTMLVideoElement && y > on.getBoundingClientRect().bottom - CONTROLS_PX)
-			return;
+		if (event.target instanceof Element && event.target.closest('[data-player-controls]')) return;
 		touch = { x, y };
 	}
 
@@ -143,16 +143,6 @@
 	/** A click beside the file and its controls closes. */
 	function beside(event: MouseEvent) {
 		if (event.target === event.currentTarget) close();
-	}
-
-	/** Ends a video for good when it leaves the page: no sound from a file
-	 * that is no longer shown, and no more of it fetched. */
-	function ends(video: HTMLVideoElement) {
-		return () => {
-			video.pause();
-			video.removeAttribute('src');
-			video.load();
-		};
 	}
 </script>
 
@@ -252,23 +242,17 @@
 							onerror={() => broken.push(item.id)}
 						/>
 					{:else}
-						<!-- svelte-ignore a11y_media_has_caption (a file as it was attached: there are no captions to give) -->
-						<video
-							src={item.url}
-							controls
+						<VideoPlayer
+							bind:this={player}
+							src={items.find((i) => i.id === item.id)?.url ?? item.url}
+							name={item.name}
+							id={item.id}
 							autoplay
-							playsinline
-							aria-label={item.name}
-							class="h-auto w-[min(100cqw,calc(100cqh*var(--ratio,1.778)))] bg-black"
-							data-testid="lightbox-video"
-							onloadedmetadata={({ currentTarget: video }) =>
-								// NOTE: its box is the picture's own, so a click beside it closes and the controls sit on it
-								video.style.setProperty('--ratio', `${video.videoWidth / video.videoHeight}`)}
-							onpointerdown={() => (pointed = true)}
-							onblur={() => (pointed = false)}
-							onerror={() => broken.push(item.id)}
-							{@attach ends}
-						></video>
+							arrows={false}
+							{onstill}
+							testid="lightbox-video"
+							class="w-[min(100cqw,calc(100cqh*var(--ratio)))] rounded-none"
+						/>
 					{/if}
 				{/each}
 			</div>

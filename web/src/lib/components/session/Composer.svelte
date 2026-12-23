@@ -22,7 +22,7 @@
 		replyTo,
 		type Session
 	} from '#lib/api/index.js';
-	import { Tray } from '#lib/attachments.svelte.js';
+	import { Tray, TRAY_MAX } from '#lib/attachments.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import {
 		clearDraft,
@@ -36,6 +36,7 @@
 	} from '#lib/drafts.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs } from '#lib/prefs.svelte.js';
+	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { busy as working } from '#lib/session.js';
 	import PromptField from './PromptField.svelte';
 
@@ -67,6 +68,18 @@
 
 	$effect(() => {
 		noteDraft(key, text);
+	});
+
+	// a video's still, from the chat above, goes to the files of this message
+	const prompt = usePromptFiles();
+	$effect(() => {
+		if (!prompt || !canAttach || draft?.editing) return;
+		prompt.take = (file) => {
+			if (tray.items.length >= TRAY_MAX) return `A message carries at most ${TRAY_MAX} files.`;
+			tray.add([file]);
+			return null;
+		};
+		return () => (prompt.take = null);
 	});
 
 	// what the hub says (another device, an editor) lands unless typed over

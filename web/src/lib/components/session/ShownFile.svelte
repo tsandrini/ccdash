@@ -1,16 +1,18 @@
 <script lang="ts">
-	// A file Claude showed (`file_show`, SendUserFile): a picture or a video
-	// large, a recording with the panel's player, a text's first lines, and
+	// A file Claude showed (`file_show`, SendUserFile): a picture large,
+	// a video or a recording with the panel's player, a text's first lines, and
 	// anything else as a chip to download; Claude's words about it below.
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileIcon from '@lucide/svelte/icons/file';
 	import FileOutputIcon from '@lucide/svelte/icons/file-output';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
-	import AudioPlayer from '#lib/components/audio/AudioPlayer.svelte';
+	import AudioPlayer from '#lib/components/player/AudioPlayer.svelte';
+	import VideoPlayer from '#lib/components/player/VideoPlayer.svelte';
 	import type { Attachment, Item } from '#lib/api/types.js';
 	import { fmtBytes, fmtStamp } from '#lib/format.js';
 	import { langOf } from '#lib/harness.js';
 	import { useMedia } from '#lib/media.svelte.js';
+	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import CodeBlock from './CodeBlock.svelte';
 
 	let { item }: { item: Extract<Item, { kind: 'shown' }> } = $props();
@@ -20,6 +22,7 @@
 	const FOLDED = 20;
 
 	const media = useMedia();
+	const prompt = usePromptFiles();
 	const row = $derived(media.rows[item.file]);
 	const isText = $derived(row?.kind === 'file' && row.mime.startsWith('text/'));
 	let text = $state<string | null>(null);
@@ -95,20 +98,19 @@
 			name={row.name}
 			id={row.id}
 			bytes={row.bytes}
+			onproblem={(problem) => problem === 'gone' && onerror()}
 			class="w-96 max-w-full rounded-lg border bg-card p-2"
 		/>
-	{:else if row.kind === 'video'}
-		<!-- svelte-ignore a11y_media_has_caption -->
-		<video
-			controls
-			playsinline
-			preload="metadata"
+	{:else if row.kind === 'video' && row.url}
+		<VideoPlayer
 			src={row.url}
-			aria-label={row.name}
-			class="max-h-96 max-w-full rounded-lg border bg-black"
-			data-testid="shown-video"
-			{onerror}
-		></video>
+			name={row.name}
+			id={row.id}
+			onstill={prompt?.take}
+			onproblem={(problem) => problem === 'gone' && onerror()}
+			testid="shown-video"
+			class="border"
+		/>
 	{:else if isText && text}
 		<div class="w-full min-w-0" data-testid="shown-text">
 			<CodeBlock code={body} lang={langOf(row.name)} class="my-0" bodyClass="max-h-[70dvh]" />

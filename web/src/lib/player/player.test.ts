@@ -1,18 +1,22 @@
-// The audio player's arithmetic: the clock, the picture's bars, seeking by
-// pointer and by key, the speeds, which recordings get a picture, and why
-// one does not play.
+// The players' arithmetic: the clock, the picture's bars, seeking by
+// pointer and by key, the part that loops, the keys, which
+// recordings get a picture, a still's name, and why one does not play.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
 	bars,
 	clock,
+	command,
 	fraction,
 	moveBy,
-	nextRate,
+	moveEnd,
+	PART_MIN_S,
+	partOf,
 	peaks,
 	problemOf,
-	RATES,
 	STEP_S,
+	stillName,
+	swell,
 	WAVE_MAX_BYTES,
 	WAVE_MAX_SECONDS,
 	WAVE_UNKNOWN_MAX_BYTES,
@@ -87,19 +91,6 @@ test('other keys, and a recording of no known length, do not move it', () => {
 	assert.equal(moveBy('End', 0, NaN), null);
 });
 
-test('the speed button goes through every speed and comes back to 1', () => {
-	assert.equal(RATES[0], 1);
-	let rate: number = RATES[0];
-	const seen: number[] = [];
-	for (let i = 0; i < RATES.length; i++) {
-		seen.push(rate);
-		rate = nextRate(rate);
-	}
-	assert.deepEqual(seen, [...RATES]);
-	assert.equal(rate, 1);
-	assert.equal(nextRate(3), 1);
-});
-
 test('a small, short recording gets a picture, a large or long one none', () => {
 	assert.equal(waveFits(100_000, 24), true);
 	assert.equal(waveFits(WAVE_MAX_BYTES, WAVE_MAX_SECONDS), true);
@@ -129,4 +120,49 @@ test('a recording that does not play is gone, out of reach or not for this brows
 	assert.equal(problemOf(unsupported, 206), 'unplayable');
 	assert.equal(problemOf(network, 200), 'unreachable');
 	assert.equal(problemOf(network, 404), 'gone');
+});
+
+test('a part is in order, within the file, and never too short to hear', () => {
+	assert.deepEqual(partOf(3, 8, 60), { from: 3, to: 8 });
+	assert.deepEqual(partOf(8, 3, 60), { from: 3, to: 8 });
+	assert.deepEqual(partOf(-4, 90, 60), { from: 0, to: 60 });
+	assert.equal(partOf(3, 3.1, 60), null);
+	assert.equal(partOf(70, 90, 60), null);
+	assert.equal(partOf(3, 8, 0), null);
+	assert.equal(partOf(3, 8, Infinity), null);
+});
+
+test("a part's end moves up to the other end and to the file's", () => {
+	const part = { from: 3, to: 8 };
+	assert.deepEqual(moveEnd(part, 'from', 5, 60), { from: 5, to: 8 });
+	assert.deepEqual(moveEnd(part, 'from', 20, 60), { from: 8 - PART_MIN_S, to: 8 });
+	assert.deepEqual(moveEnd(part, 'from', -1, 60), { from: 0, to: 8 });
+	assert.deepEqual(moveEnd(part, 'to', 99, 60), { from: 3, to: 60 });
+	assert.deepEqual(moveEnd(part, 'to', 1, 60), { from: 3, to: 3 + PART_MIN_S });
+});
+
+test('a key on a player, whatever its case', () => {
+	assert.deepEqual(command(' '), { do: 'toggle' });
+	assert.deepEqual(command('K'), { do: 'toggle' });
+	assert.deepEqual(command('m'), { do: 'mute' });
+	assert.deepEqual(command('F'), { do: 'fullscreen' });
+	assert.deepEqual(command(','), { do: 'step', by: -1 });
+	assert.deepEqual(command('ArrowRight'), { do: 'skip', by: 1 });
+	assert.equal(command('ArrowUp'), null);
+	assert.equal(command('i'), null);
+	assert.equal(command('Escape'), null);
+});
+
+test('the bars swell under the playhead only', () => {
+	assert.equal(swell(0), 1);
+	assert.ok(swell(2) < 1 && swell(2) > swell(4));
+	assert.equal(swell(-2), swell(2));
+	assert.equal(swell(20), 0);
+});
+
+test('a still is named after its video and its moment', () => {
+	assert.equal(stillName('cart-e2e.webm', 72.46), 'cart-e2e-at-1m12.4s.jpg');
+	assert.equal(stillName('a.b.mp4', 0), 'a.b-at-0m00.0s.jpg');
+	assert.equal(stillName('.mp4', NaN), 'video-at-0m00.0s.jpg');
+	assert.equal(stillName('long.mp4', 3599.99), 'long-at-59m59.9s.jpg');
 });

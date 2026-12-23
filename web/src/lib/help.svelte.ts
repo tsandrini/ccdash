@@ -41,6 +41,17 @@ export const KEY_GROUPS: KeyGroup[] = [
 		]
 	},
 	{
+		title: 'A video or a sound',
+		note: 'Once it has been clicked, or is open over the page.',
+		keys: [
+			['Space', 'Play and pause'],
+			['← →', 'Five seconds back and on; over the page they go to the next file'],
+			[', .', 'A video: one frame back and on'],
+			['M', 'Sound off and on'],
+			['F', 'A video: fill the screen, and back']
+		]
+	},
+	{
 		title: 'Writing a prompt',
 		note: 'Enter is always a new line, so a long prompt never goes out by accident.',
 		keys: [

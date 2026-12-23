@@ -3,16 +3,16 @@
 	// round button whose ring fills as it plays. Where the playback is and
 	// how long the recording is are its tooltip; why it does not play is its
 	// tooltip and its label, and a click then tries again. It never starts
-	// by itself, starting it pauses any other recording of the page, and it
+	// by itself, starting it pauses anything else the page plays, and it
 	// plays at the page's speed. Where there is room: `AudioPlayer`, which
-	// also seeks and changes the speed.
+	// also seeks, loops and changes the speed.
 	import { onDestroy, untrack } from 'svelte';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PauseIcon from '@lucide/svelte/icons/pause';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import { clock, PROBLEMS } from '#lib/audio/player.js';
-	import { Track } from '#lib/audio/track.svelte.js';
+	import { clock, PROBLEMS } from '#lib/player/player.js';
+	import { Track } from '#lib/player/track.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	let {

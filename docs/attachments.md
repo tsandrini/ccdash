@@ -32,35 +32,55 @@ waits for the uploads. A prompt may be nothing but its files. Uploaded
 files of a prompt you have not sent yet survive a reload on that device.
 
 In the chat a prompt's pictures show as thumbnails that open large,
-recordings get the panel's player (below), videos the browser's, anything
+recordings and videos get the panel's players (below), anything
 else a chip to download. A recording in the field's row of files has a
 round button that plays it, so you can hear what you attached before you
 send it; its ring fills as it plays.
 
-The player shows the recording's sound as its seek bar, where the
-playback is, its length and the speed (a click steps through 1×, 1.25×,
-1.5×, 2× and 0.75×; the speed is the page's, the same for every
-recording on it). A click, a tap or a sideways drag along the bar moves
-the playback, as do the arrows (5 seconds), Page Up and Page Down (a
-tenth), Home and End once the bar has the focus; a finger moving up or
-down over it scrolls the page. Nothing plays by itself, and starting one
-recording pauses any other of the page; a phone's lock screen shows the
-name and takes play, pause and skip. In the chat the recording's name
-below the player downloads it.
+**Both players** share their controls. Where the playback is shows on
+the seek bar: a click, a tap or a sideways drag moves it, as do the
+arrows (5 seconds), Page Up and Page Down (a tenth), Home and End once
+the bar has the focus; the time under the mouse shows above it, and a
+finger moving up or down over it scrolls the page. The speed is picked from a
+list, 0.5× to 2×. The speaker turns the sound off
+(`M`), and with a mouse a slider above it sets the volume, which the
+device keeps; on a phone its own buttons do. The speed and the sound are
+the page's, the same in every player. **Loop** starts over at the end,
+and its two green ends drag inwards to loop a part. Nothing plays by
+itself in the chat, and starting one pauses any other of the page; a
+phone's lock screen shows the name and takes play, pause and skip.
+`Space` plays and pauses once the player has been clicked.
 
-Nothing is fetched of a recording until its player is on the screen.
+**A recording's** seek bar is the picture of its sound. Drag the mouse
+over a part of it to loop that part; a click outside the part lets it go.
+The arrow beside its length downloads the file.
+
+**A video's** controls lie over the picture and fade while it plays; the
+mouse, a tap or a key brings them back. A click on the picture plays and
+pauses, a double click or `F` fills the screen (on an iPhone with Apple's
+own player: Safari allows no other there), and the ⋮ menu has the loop,
+picture in picture (where the browser can) and the download. Paused, the
+two buttons beside Play, or `,` and `.`, go one frame back and on.
+
+**Put this frame in your message**, the picture button of a video in a
+session's chat, takes the frame shown and attaches it to the message you
+are writing, named after the moment (`cart-e2e-at-0m12.4s.jpg`). Claude
+cannot watch a video, so this is how you show it the exact moment you
+mean. Nothing is sent until you send the message.
+
+Nothing is fetched of a file until its player is on the screen.
 The picture of its sound is made of the whole file, so only of a
 recording up to 8 MB and 5 minutes, or up to 1 MB when it does not say
 how long it is (as one recorded in a browser often does); any other
 gets a plain bar and plays the same.
 
-When a recording does not play the player says why: the hub no longer
+When a file does not play the player says why: the hub no longer
 has it or its link ran out (reload the page), the hub cannot be reached,
 or the browser cannot play that kind of file (with a link to download
 it). Its button then tries again. A link lasts six hours; when the page
-already holds a newer one (it fetches the list again after Keep or
-Delete, or when the phone wakes it), the player goes on with it quietly,
-from where it was.
+already holds a newer one (Files fetches its list again after Keep or
+Delete, or when the phone wakes it; the chat asks for one when a link
+fails), the player goes on with it quietly, from where it was.
 
 ## 2. What Claude gets
 
@@ -264,7 +284,7 @@ picture as Claude got it: Claude Code makes a large one smaller first. A
 subagent's pictures are left out, as its steps are.
 
 **What it shows** is a card of its own, with Claude's words about it: a
-picture or a video large, a sound with the player, the first lines of a
+picture large, a video or a sound with its player, the first lines of a
 text, anything else to download. Claude does it with the plugin's
 `file_show` tool (`path`, and a `caption` if it likes), and every session
 is told the tool is there; ask for it in your own words:

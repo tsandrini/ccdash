@@ -22,7 +22,7 @@
 		type Attachments
 	} from '#lib/api/index.js';
 	import { forget } from '#lib/attachments.svelte.js';
-	import AudioPlayer from '#lib/components/audio/AudioPlayer.svelte';
+	import AudioPlayer from '#lib/components/player/AudioPlayer.svelte';
 	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
