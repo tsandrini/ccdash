@@ -682,7 +682,9 @@ pub fn session_start(
             `issue_add`, `issue_update`, `progress`, `doc_write`, `report_publish` (an HTML \
             report, made with the `ccdash:report` skill); between sessions \
             `claim` / `release` (what you are working on, so others keep clear) and \
-            `tell_session` (a message handed to another session at its next prompt). \
+            `tell_session` (a message handed to another session at its next prompt); \
+            `project_request` asks the owner for a project (a new one, a directory that is \
+            none yet, a removed one) and waits for the answer. \
             Knowledge lives only here, never in files: remember through the tool, verify memories you \
             confirm, file issues and log progress as you go.\n"
     );

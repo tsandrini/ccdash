@@ -37,8 +37,10 @@ const INSTRUCTIONS: &str = "Messages in <channel source=\"…ccdash…\"> come f
     and update issues, log progress, write shared documents, claim what you are working on \
     and tell_session the others. A picture you Read is shown to the user in ccdash by \
     itself; for a sound, a video, a text file or a result they should look at, call \
-    file_show (an HTML page is a report). The worktree tools make, list and remove the git worktrees \
-    sessions change repositories in.";
+    file_show (an HTML page is a report). A project is the user's to make: for a new one, a \
+    directory that is none yet or one they removed, call project_request, which asks them in \
+    ccdash and waits for the answer; never make a project's directory yourself. The worktree \
+    tools make, list and remove the git worktrees sessions change repositories in.";
 const RECONNECT: Duration = Duration::from_secs(2);
 /// A tool call's budget, so a dead link fails fast instead of stalling a prompt.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
