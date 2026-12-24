@@ -43,7 +43,7 @@ use super::{
     units::{self, Layout, RefNames, Site},
     watch::{self, Event, Registry},
 };
-use crate::{protocol::ToHub, util::now_ms};
+use crate::{collector::harness::Written, protocol::ToHub, util::now_ms};
 
 /// A burst of events settles for this long before a pass…
 const QUIET: Duration = Duration::from_millis(250);
@@ -217,6 +217,9 @@ pub struct Settings {
     pub token_file: PathBuf,
     /// The starting configuration, until the hub's arrives.
     pub starting: WorkspaceConfig,
+    /// The instructions and skills ccdash writes itself: they come from
+    /// the hub on every machine, and travel in no snapshot.
+    pub written: Written,
     /// The worktrees of sessions are units too (`worktrees.sync`).
     pub worktree_sync: bool,
     /// Called when the sync made or removed a worktree on this machine:
@@ -283,6 +286,7 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         },
         host: settings.host.clone(),
         hub_base: settings.hub_base.clone(),
+        written: settings.written.clone(),
         worktree_sync: settings.worktree_sync,
         runtime: tokio::runtime::Handle::try_current().ok(),
         registry,
@@ -362,6 +366,8 @@ fn write_setup(state: &Path, setup: &WorkspaceSetup) {
 /// What every worker shares.
 struct Shared {
     git: Git,
+    /// What ccdash wrote itself ([`Settings::written`]).
+    written: Written,
     layout: Layout,
     host: String,
     hub_base: String,
@@ -2577,7 +2583,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
         };
         if !unseen {
             // the hub knows this copy
-        } else if local.is_none() && !site.has_files() {
+        } else if local.is_none() && !site.has_files_beside(&shared.written.under(&site.dir)) {
             // NOTE: nothing here to adopt (an empty directory or repository):
             // the hub's snapshot becomes the first content, as on a new machine
             from_hub = true;
@@ -2625,6 +2631,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                 refs,
                 host: &shared.host,
                 children: &children,
+                apart: &|| shared.written.under(&repo.work_tree),
                 previous: local.as_ref(),
                 busy: &busy,
                 resync: job.resync,
@@ -2761,6 +2768,7 @@ fn run_pass(shared: &Shared, job: &PassJob, res: &mut PassResult) -> Result<()> 
                 busy: &busy,
                 prefer: job.prefer,
                 kind: job.kind,
+                apart: &shared.written.under(&repo.work_tree),
                 pushed: local
                     .as_ref()
                     .is_some_and(|l| pushed.as_deref() == Some(l.commit.as_str())),
@@ -3189,12 +3197,10 @@ fn remove(shared: &Shared, unit: &str) -> Result<String> {
 
 fn create_in(shared: &Shared, unit: &str, site: &Site, rules: &Rules) -> Result<Made> {
     let (kind, refs) = (site.kind, &site.refs);
+    let had_files = site.has_files_beside(&shared.written.under(&site.dir));
     let (repo, had_files) = match kind {
-        UnitKind::Plain => {
-            let had = site.has_files();
-            (site.ensure_hidden(&shared.git)?, had)
-        }
-        UnitKind::Git => site.create_git(&shared.git)?,
+        UnitKind::Plain => (site.ensure_hidden(&shared.git)?, had_files),
+        UnitKind::Git => (site.create_git(&shared.git)?, had_files),
         UnitKind::Worktree => site.create_worktree(&shared.git)?,
     };
     if had_files {
@@ -3236,6 +3242,7 @@ fn create_in(shared: &Shared, unit: &str, site: &Site, rules: &Rules) -> Result<
         &host,
         &sha,
         kind,
+        &shared.written.under(&site.dir),
     )?;
     if let apply::Outcome::Retry(reason) = report.outcome {
         bail!("{reason}");
@@ -3567,6 +3574,210 @@ mod tests {
             busy.covers(Path::new("/w/meteopress/radar"), 1000 + TOOL_STALE_MS + 1)
                 .is_none()
         );
+    }
+
+    /// Two machines and a hub between them, for what ccdash writes itself.
+    struct Pair {
+        dir: PathBuf,
+        machines: Vec<(Shared, PathBuf)>,
+        last: Vec<PassResult>,
+        unit: &'static str,
+    }
+
+    const WRITTEN: &str = ".claude/rules/written.md";
+    const MINE: &str = ".claude/rules/mine.md";
+
+    impl Pair {
+        fn new(name: &str, unit: &'static str) -> Self {
+            use crate::workspace::git::{Opts, tests::fixture};
+            let (dir, git, _) = fixture(name);
+            let bare = dir.join(format!("hub/{unit}.git"));
+            let init = ["init", "-q", "--bare", &bare.to_string_lossy()];
+            git.ok(None, &init, &Opts::default()).unwrap();
+            let hub_base = format!("file://{}/", dir.join("hub").display());
+            let token = dir.join("token");
+            fs::write(&token, "test").unwrap();
+            let machine = |host: &str| {
+                let root = dir.join(host);
+                fs::create_dir_all(root.join("acme/.claude/rules")).unwrap();
+                let shared = Shared {
+                    git: Git {
+                        host: host.into(),
+                        hub_base: Some(hub_base.clone()),
+                        token_file: Some(token.clone()),
+                        ..git.clone()
+                    },
+                    written: Written::one(&root.join("acme"), WRITTEN),
+                    layout: Layout::rooted(root.clone(), dir.join(format!("{host}-state"))),
+                    host: host.into(),
+                    hub_base: hub_base.clone(),
+                    worktree_sync: false,
+                    runtime: None,
+                    registry: None,
+                    busy: Busy::default(),
+                    own_cpu_ms: AtomicU64::new(0),
+                };
+                (shared, root.join("acme"))
+            };
+            let machines = vec![machine("desk"), machine("laptop")];
+            Self {
+                dir,
+                machines,
+                last: vec![PassResult::default(), PassResult::default()],
+                unit,
+            }
+        }
+
+        fn rules() -> Rules {
+            Rules {
+                always_exclude: Vec::new(),
+                sync_ignored: Vec::new(),
+                max_file_mb: 64,
+                conflicts: Default::default(),
+                paused: false,
+            }
+        }
+
+        fn run(&mut self, on: usize) {
+            let before = std::mem::take(&mut self.last[on]);
+            let job = PassJob {
+                unit: self.unit.into(),
+                kind: UnitKind::Plain,
+                rules: Self::rules(),
+                local: before.local,
+                merged: before.merged,
+                pushed: before.pushed,
+                open_conflicts: Vec::new(),
+                children: Vec::new(),
+                store: None,
+                fetch: true,
+                apply: true,
+                adopt_said: true,
+                prefer: None,
+                defer_apply: None,
+                lagging: Vec::new(),
+                resync: false,
+            };
+            let done = pass(&self.machines[on].0, &job);
+            assert_eq!((&done.error, &done.detail), (&None, &None), "on {on}");
+            self.last[on] = done;
+        }
+
+        fn put(&self, on: usize, path: &str, text: &str) {
+            fs::write(self.machines[on].1.join(path), text).unwrap();
+        }
+
+        fn read(&self, on: usize, path: &str) -> String {
+            fs::read_to_string(self.machines[on].1.join(path)).unwrap_or_default()
+        }
+
+        /// The machine `on` has these of ccdash's from now on.
+        fn wrote(&self, on: usize, paths: &[&str]) {
+            let (shared, root) = &self.machines[on];
+            shared.written.now(root, paths);
+        }
+    }
+
+    const DESK: usize = 0;
+    const LAPTOP: usize = 1;
+
+    /// A file ccdash writes itself on both travels in no pass, is not taken
+    /// off the other machine's disk by one, and what lies beside it travels
+    /// as ever: in a workspace that is a unit, and in one whose `.claude` is.
+    #[test]
+    fn what_ccdash_wrote_itself_stays_out_of_the_sync() {
+        use crate::workspace::git::Opts;
+        for (name, unit) in [("written-root", "acme"), ("written-dir", "acme/.claude")] {
+            let mut pair = Pair::new(name, unit);
+            pair.put(DESK, WRITTEN, "version 2");
+            pair.put(DESK, MINE, "mine");
+            pair.put(LAPTOP, WRITTEN, "version 1");
+            pair.run(DESK);
+            pair.run(LAPTOP);
+            assert_eq!(pair.read(LAPTOP, MINE), "mine", "{unit}");
+            assert_eq!(pair.read(LAPTOP, WRITTEN), "version 1");
+
+            pair.put(LAPTOP, MINE, "mine, changed");
+            pair.run(LAPTOP);
+            pair.run(DESK);
+            assert_eq!(pair.read(DESK, MINE), "mine, changed");
+            assert_eq!(pair.read(DESK, WRITTEN), "version 2");
+            let bare = pair.dir.join(format!("hub/{unit}.git"));
+            let bare = bare.to_string_lossy();
+            let log = ["log", "--all", "--name-only", "--format="];
+            let args = [&["--git-dir", &bare][..], &log].concat();
+            let sent = pair.machines[DESK].0.git.ok(None, &args, &Opts::default());
+            let sent = sent.unwrap().text();
+            assert!(
+                sent.contains("mine.md") && !sent.contains("written.md"),
+                "{sent}"
+            );
+            fs::remove_dir_all(&pair.dir).unwrap();
+        }
+    }
+
+    /// Somebody has a file of their own on one machine where ccdash wrote
+    /// on the other: neither is touched by the other, nothing stands still,
+    /// and once ccdash took its own away the file is there as well.
+    #[test]
+    fn a_file_of_ones_own_and_one_ccdash_wrote_do_not_meet() {
+        let mut pair = Pair::new("written-beside", "acme");
+        pair.wrote(DESK, &[]);
+        pair.put(DESK, WRITTEN, "the owner's");
+        pair.put(LAPTOP, WRITTEN, "ccdash's");
+        for on in [DESK, LAPTOP, DESK, LAPTOP] {
+            pair.run(on);
+        }
+        assert_eq!(pair.read(DESK, WRITTEN), "the owner's");
+        assert_eq!(pair.read(LAPTOP, WRITTEN), "ccdash's");
+        pair.put(DESK, WRITTEN, "the owner's, changed");
+        pair.put(LAPTOP, MINE, "mine");
+        for on in [DESK, LAPTOP, DESK] {
+            pair.run(on);
+        }
+        assert_eq!(pair.read(DESK, MINE), "mine");
+        assert_eq!(pair.read(LAPTOP, WRITTEN), "ccdash's");
+
+        // the entry is removed in the hub: ccdash's goes, the owner's stays
+        fs::remove_file(pair.machines[LAPTOP].1.join(WRITTEN)).unwrap();
+        pair.wrote(LAPTOP, &[]);
+        for on in [LAPTOP, DESK, LAPTOP] {
+            pair.run(on);
+        }
+        assert_eq!(pair.read(DESK, WRITTEN), "the owner's, changed");
+        assert_eq!(pair.read(LAPTOP, WRITTEN), "the owner's, changed");
+        // from there on it is one file on both
+        fs::remove_file(pair.machines[LAPTOP].1.join(WRITTEN)).unwrap();
+        pair.run(LAPTOP);
+        pair.run(DESK);
+        assert_eq!(pair.read(DESK, WRITTEN), "");
+        fs::remove_dir_all(&pair.dir).unwrap();
+    }
+
+    /// A machine whose workspace holds nothing but what ccdash wrote there
+    /// is filled from the hub, with nothing to adopt.
+    #[test]
+    fn a_workspace_with_ccdash_s_files_alone_is_filled_from_the_hub() {
+        let mut pair = Pair::new("written-first", "acme");
+        pair.put(DESK, MINE, "mine");
+        pair.run(DESK);
+        pair.put(LAPTOP, WRITTEN, "ccdash's");
+        let (shared, _) = &pair.machines[LAPTOP];
+        let made = create(shared, "acme", UnitKind::Plain, &Pair::rules()).unwrap();
+        assert!(matches!(made, Made::Done(_)));
+        assert_eq!(pair.read(LAPTOP, MINE), "mine");
+        assert_eq!(pair.read(LAPTOP, WRITTEN), "ccdash's");
+        // with a file of somebody's own it is to be adopted
+        let mut other = Pair::new("written-adopt", "acme");
+        other.put(DESK, MINE, "mine");
+        other.run(DESK);
+        other.put(LAPTOP, ".claude/rules/own.md", "own");
+        let (shared, _) = &other.machines[LAPTOP];
+        let made = create(shared, "acme", UnitKind::Plain, &Pair::rules()).unwrap();
+        assert!(matches!(made, Made::Adoptable));
+        for dir in [pair.dir, other.dir] {
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

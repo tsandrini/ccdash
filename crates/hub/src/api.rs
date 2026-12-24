@@ -113,6 +113,7 @@ mod tests {
         crate::hub::http::HarnessRemoved::export_all(&cfg).unwrap();
         crate::harness::found::FoundView::export_all(&cfg).unwrap();
         crate::hub::http::HarnessFoundList::export_all(&cfg).unwrap();
+        crate::hub::http::HarnessMachines::export_all(&cfg).unwrap();
         crate::hub::http::HarnessImport::export_all(&cfg).unwrap();
         crate::hub::http::HarnessImported::export_all(&cfg).unwrap();
     }

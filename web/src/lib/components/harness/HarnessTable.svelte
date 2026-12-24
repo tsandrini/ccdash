@@ -6,7 +6,7 @@
 	// and paged. With a `place` (a workspace's page, a project's) the rows
 	// are the entries that reach it, and the place column says how.
 	import type { ColumnDef } from '@tanstack/table-core';
-	import type { HarnessEntry } from '#lib/api/types.js';
+	import type { HarnessEntry, HarnessOn } from '#lib/api/types.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
 	import FacetFilter, { type Facet } from '#lib/components/data-table/FacetFilter.svelte';
@@ -30,12 +30,14 @@
 		type Reach,
 		type Standing
 	} from '#lib/harness.js';
+	import { ON_LABEL, onSummary } from '#lib/harness-machines.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import StateBadge from './StateBadge.svelte';
 
 	let {
 		entries,
+		machines = [],
 		loading = false,
 		search = $bindable(''),
 		sort = $bindable('name'),
@@ -49,6 +51,8 @@
 		emptyText
 	}: {
 		entries: HarnessEntry[];
+		/** How the entries stand on the machines. */
+		machines?: HarnessOn[];
 		/** The page the table is on: a workspace, or one project of it. Only
 		 * the entries that reach it are rows. */
 		place?: { ws: string; project: string | null } | null;
@@ -69,11 +73,14 @@
 
 	/** What the standing filter offers beyond how an entry stands. */
 	const WAITING = 'waiting';
+	const HELD = 'held';
 
 	type Row = {
 		e: HarnessEntry;
 		stands: Standing;
 		under: string[];
+		/** What its machines have of it; null where none said so. */
+		on: ReturnType<typeof onSummary>;
 		/** The project a workspace's entry is for, by its `paths`. */
 		project: string | null;
 		/** How the entry reaches `place`; null without one. */
@@ -83,16 +90,19 @@
 		where: string;
 	};
 	const REACH_ORDER: Reach[] = ['project', 'workspace', 'everywhere'];
+	const onOf = $derived(Map.groupBy(machines, (on) => on.entry));
 	const all = $derived<Row[]>(
 		entries.flatMap((e) => {
 			const reach = place ? reachOf(e, place.ws, place.project) : null;
 			if (place && !reach) return [];
 			const stands = standing(e);
 			const project = projectFor(e);
+			const on = onSummary(onOf.get(e.id) ?? [], e);
 			return {
 				e,
 				stands,
-				under: e.drafts.length ? [stands, WAITING] : [stands],
+				under: [stands, ...(e.drafts.length ? [WAITING] : []), ...(on?.held.length ? [HELD] : [])],
+				on,
 				project,
 				reach,
 				at: reach ?? scopeKey(e.scope),
@@ -143,6 +153,7 @@
 	const standingOptions = $derived<Facet[]>(
 		[
 			{ value: WAITING, label: 'Drafts waiting' },
+			{ value: HELD, label: 'Held back on a machine' },
 			...(['published', 'unpublished', 'removed'] as const).map((value) => ({
 				value,
 				label: STANDING_LABEL[value]
@@ -214,6 +225,16 @@
 			meta: { label: 'Published' }
 		},
 		{
+			id: 'machines',
+			accessorFn: (r) => (r.on ? `${r.on.held.length ? 0 : 1} ${r.on.label}` : '2'),
+			header: 'Machines',
+			cell: ({ row }) => renderSnippet(machinesCell, row.original),
+			meta: {
+				label: 'Machines',
+				title: 'How many machines have the published version, and what holds the others back'
+			}
+		},
+		{
 			id: 'drafts',
 			accessorFn: (r) => r.e.drafts.length,
 			header: 'Drafts',
@@ -253,7 +274,7 @@
 {#snippet whenCell(r: Row)}
 	{@const applies = appliesOf(r.e)}
 	<span
-		class="block max-w-56 truncate text-xs text-muted-foreground {applies.when === 'paths'
+		class="block max-w-40 truncate text-xs text-muted-foreground {applies.when === 'paths'
 			? 'font-mono'
 			: ''}"
 		title={applies.when === 'paths'
@@ -282,13 +303,35 @@
 				></span
 			>
 			{#if r.e.published.note}
-				<span class="max-w-64 truncate text-muted-foreground"
+				<span class="max-w-48 truncate text-muted-foreground"
 					><Highlight text={r.e.published.note} {words} /></span
 				>
 			{/if}
 		</span>
 	{:else}
 		<StateBadge state={r.stands} />
+	{/if}
+{/snippet}
+
+{#snippet machinesCell(r: Row)}
+	{#if r.on}
+		<a
+			href="/harness/{r.e.id}"
+			class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap hover:underline"
+			title={r.on.title}
+			data-testid="harness-row-on"
+		>
+			<span class="text-muted-foreground tabular-nums">{r.on.label}</span>
+			{#each r.on.held as kind (kind)}
+				<span
+					class="rounded-full border px-1.5 text-[11px] {kind === 'failed'
+						? 'border-critical/60 bg-critical/10'
+						: 'border-warning/60 bg-warning/10'}">{ON_LABEL[kind]}</span
+				>
+			{/each}
+		</a>
+	{:else}
+		<span class="text-xs text-muted-foreground">—</span>
 	{/if}
 {/snippet}
 
@@ -323,6 +366,7 @@
 		<span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 			<span>{KIND_LABEL[r.e.kind]} · {r.where}</span>
 			{@render publishedCell(r)}
+			{#if r.on}<span>on {@render machinesCell(r)}</span>{/if}
 			{#if r.e.drafts.length}{@render draftsCell(r)}{/if}
 			<span class="ml-auto">{ago(r.e.updated_at)}</span>
 		</span>

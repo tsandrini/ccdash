@@ -90,6 +90,10 @@ pub struct Apply<'a> {
     /// (a merge commit its guard refused) gives way to a remote snapshot
     /// of the same content, which every host can see.
     pub pushed: bool,
+    /// The files another part of ccdash writes here itself
+    /// ([`snapshot::Take::apart`](super::snapshot::Take::apart)): what the
+    /// result holds there is kept in the snapshot, and not written.
+    pub apart: &'a [String],
 }
 
 /// A snapshot commit read back.
@@ -330,6 +334,7 @@ pub fn apply(a: &Apply) -> Result<Report> {
             }
         }
     }
+    keep.extend(a.apart.iter().cloned());
     let written_work = if keep.is_empty() {
         target_work.clone()
     } else {
@@ -745,22 +750,20 @@ fn edit_tree(
 fn keep_subtrees(a: &Apply, target: &str, local: &str, paths: &[String]) -> Result<String> {
     let mut set = Vec::new();
     let mut remove = Vec::new();
-    for path in paths {
-        let gone = a.git.run(
-            Some(a.repo),
-            &["ls-tree", "-r", "-z", target, "--", path],
-            &Opts::default(),
-        )?;
+    let under = |tree: &str, paths: &[String]| {
+        let mut args = vec!["ls-tree", "-r", "-z", tree, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        a.git.run(Some(a.repo), &args, &Opts::default())
+    };
+    // NOTE: argv has limits
+    for paths in paths.chunks(200) {
+        let gone = under(target, paths)?;
         for record in gone.records() {
             if let Some((_, p)) = record.split_once('\t') {
                 remove.push(p.to_owned());
             }
         }
-        let kept = a.git.run(
-            Some(a.repo),
-            &["ls-tree", "-r", "-z", local, "--", path],
-            &Opts::default(),
-        )?;
+        let kept = under(local, paths)?;
         for record in kept.records() {
             if let Some((head, p)) = record.split_once('\t') {
                 let mut parts = head.split(' ');
@@ -1069,6 +1072,7 @@ pub fn create(
     other: &str,
     remote: &str,
     kind: UnitKind,
+    apart: &[String],
 ) -> Result<Report> {
     apply(&Apply {
         git,
@@ -1085,6 +1089,7 @@ pub fn create(
         prefer: None,
         kind,
         pushed: true,
+        apart,
     })
 }
 
@@ -1427,6 +1432,7 @@ mod tests {
             prefer,
             kind: UnitKind::Git,
             pushed,
+            apart: &[],
         })
         .unwrap()
     }
@@ -2119,6 +2125,7 @@ mod tests {
             "navi",
             &n0.commit,
             UnitKind::Git,
+            &[],
         )
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
@@ -2162,6 +2169,7 @@ mod tests {
             prefer: None,
             kind: UnitKind::Git,
             pushed: true,
+            apart: &[],
         })
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
@@ -2202,6 +2210,7 @@ mod tests {
             refs: &RefNames::default(),
             host: &git.host,
             children: &[],
+            apart: &Vec::new,
             previous: Some(prev),
             busy: &|_| None,
             resync: true,
@@ -2250,6 +2259,7 @@ mod tests {
             "navi",
             &n0.commit,
             UnitKind::Git,
+            &[],
         )
         .unwrap();
         assert_eq!(r.added, ["remote.origin", "branch.main"]);
@@ -2335,6 +2345,7 @@ mod tests {
             "navi",
             &n1.commit,
             UnitKind::Plain,
+            &[],
         )
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
@@ -2363,6 +2374,7 @@ mod tests {
                 refs: &names,
                 host: &git.host,
                 children: &[],
+                apart: &Vec::new,
                 previous: previous.as_ref(),
                 busy: &|_| None,
                 resync: false,
@@ -2407,6 +2419,7 @@ mod tests {
                 prefer: None,
                 kind: UnitKind::Git,
                 pushed: true,
+                apart: &[],
             })
             .unwrap()
         };
@@ -2484,6 +2497,7 @@ mod tests {
                 prefer: None,
                 kind: UnitKind::Git,
                 pushed: true,
+                apart: &[],
             })
         }
 
@@ -2517,6 +2531,7 @@ mod tests {
                 refs: &names,
                 host: &self.git.host,
                 children: &[],
+                apart: &Vec::new,
                 previous: previous.as_ref(),
                 busy: &|_| None,
                 resync: false,
@@ -2579,6 +2594,7 @@ mod tests {
                 prefer: None,
                 kind: UnitKind::Worktree,
                 pushed: true,
+                apart: &[],
             })
         }
 
@@ -2858,6 +2874,7 @@ mod tests {
             "navi",
             &n1.commit,
             UnitKind::Worktree,
+            &[],
         )
         .unwrap();
         assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
@@ -3056,6 +3073,7 @@ mod tests {
                 "navi",
                 &n1.commit,
                 UnitKind::Worktree,
+                &[],
             )
         };
         let refused = format!("{:#}", made(&site).unwrap_err());

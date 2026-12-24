@@ -188,6 +188,7 @@ impl Core {
             );
         }
         self.push_notes(vec![(host.clone(), tx)], None);
+        self.harness_wanted(&host);
         self.run_removals(&host);
         self.hosts_changed();
     }

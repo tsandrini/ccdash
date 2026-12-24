@@ -9,6 +9,7 @@ import type {
 	HarnessImport,
 	HarnessImported,
 	HarnessList,
+	HarnessMachines,
 	HarnessPublish,
 	HarnessView,
 	HarnessWritten,
@@ -674,6 +675,9 @@ export const withdrawHarness = (id: number, version: number) =>
 
 /** Removes an entry: its history stays. */
 export const removeHarness = (id: number) => del<HarnessEntry>(`harness/${id}`);
+
+/** How each entry stands on each machine: written there, or why not. */
+export const fetchHarnessMachines = () => getJson<HarnessMachines>('harness/machines');
 
 /** What the machines found on disk of the files Claude Code reads: each
  * `CLAUDE.md`, rule and skill with its copies and how each stands to the

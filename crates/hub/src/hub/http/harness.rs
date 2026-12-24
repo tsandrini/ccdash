@@ -29,6 +29,7 @@ use crate::{
     harness::{
         self, Bounds, Change, Draft, Entry, FileBody, Kind, NewEntry, Origin, Publish, Refused,
         Restore, Scope, View, Written,
+        machines::{self, Decided, OnMachine},
     },
     permissions::Permission,
     util::now_ms,
@@ -59,6 +60,15 @@ pub(super) struct ViewQuery {
 pub(crate) struct HarnessList {
     /// By kind, then where they apply, then name.
     entries: Vec<Entry>,
+}
+
+/// What `GET /harness/machines` answers.
+#[derive(Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct HarnessMachines {
+    /// By entry, then machine: how each entry stands on each machine that
+    /// said so.
+    machines: Vec<OnMachine>,
 }
 
 /// A new instruction or skill (`POST /harness`): it starts as a draft.
@@ -219,8 +229,12 @@ where
     });
     match written.await?? {
         Ok(mut written) => {
-            let scope = written.entry.scope.clone();
-            tell(app, Change { scope, machines }).await;
+            let change = Change {
+                scope: written.entry.scope.clone(),
+                machines,
+                decided: Decided::of(&written),
+            };
+            tell(app, change).await;
             if !labels {
                 written.hide_labels();
             }
@@ -228,6 +242,20 @@ where
         }
         Err(why) => Ok(refused(why)),
     }
+}
+
+/// How the entries in sight stand on the machines ([`HarnessMachines`]):
+/// written, not written because another file has the name, changed since,
+/// or failed. A machine that never said anything is left out.
+pub(super) async fn harness_machines(
+    State(app): State<App>,
+    seen: Seen,
+) -> Result<Json<HarnessMachines>, ApiError> {
+    let machines = app
+        .store
+        .exec(move |conn| machines::machines(conn, &seen.sight))
+        .await??;
+    Ok(Json(HarnessMachines { machines }))
 }
 
 /// The instructions and skills in sight, each with its published version
@@ -423,7 +451,8 @@ pub(super) async fn harness_reject(
 ) -> Result<Response, ApiError> {
     let by = origin(&caller);
     let now = now_ms();
-    write(&app, seen, false, move |conn, seen| {
+    // NOTE: a machine whose change is turned down writes the published version back
+    write(&app, seen, true, move |conn, seen| {
         harness::reject(conn, id, version, &by, &seen.sight, now)
     })
     .await
@@ -457,7 +486,12 @@ pub(super) async fn harness_remove(
             let scope = entry.scope.clone();
             // NOTE: a machine had it only if a version was published
             let machines = entry.published.is_some();
-            tell(&app, Change { scope, machines }).await;
+            let change = Change {
+                scope,
+                machines,
+                decided: None,
+            };
+            tell(&app, change).await;
             if !labels {
                 entry.hide_labels();
             }

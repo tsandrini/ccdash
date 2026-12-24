@@ -18,12 +18,12 @@ scene list /harness
 # version it is compared with and shows what the disk has other than it;
 # the import makes a draft of that entry, and publishing in the same step
 # says that it replaces what is published. Nothing is sent.
-scene differs /harness?tab=disk&dq=commit-messages
+scene differs /harness?tab=disk&dq=storefront-tests
 	see data-testid=found-state "differs from the hub"
 	click data-testid=found-row
-	see [data-testid=found-back][href*="dq=commit-messages"]
-	see data-testid=found-standing "It differs from version 4"
-	see data-testid=found-diff "What the disk has other than version 4"
+	see [data-testid=found-back][href*="dq=storefront-tests"]
+	see data-testid=found-standing "It differs from version 1"
+	see data-testid=found-diff "What the disk has other than version 1"
 	shot page
 	click data-testid=found-import
 	see data-testid=found-import-dialog "Becomes a draft of"

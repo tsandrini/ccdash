@@ -159,6 +159,45 @@ protocol 25 its changes brought into the repository's own checkout and
 taken out again ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
 The machine only acts on a worktree of its own last report.
 
+**What the hub publishes of the harness is written by the collectors**
+(protocol 35). After every welcome and every decision a machine is told
+what it is to have (`harness_wanted`): the published instructions and
+skills for everywhere and for the workspaces it has, each with its
+files' paths and SHA-256, and by name the ones that were removed. It
+asks for the files of a version it lacks (`harness_need`,
+`harness_files`), checks them against those digests, writes them into
+`rules/` and `skills/<name>/` of the Claude directory or of the
+workspace root's `.claude`, and says how each entry stands
+(`harness_on`). `crates/collector/src/collector/harness.rs` is the whole
+of it, and holds to this whatever the hub says:
+
+- What ccdash wrote is in a record of the collector's own
+  (`~/.local/state/ccdash/harness/written.json`), file by file with its
+  digest. The record names what is about to be written before the first
+  file is moved, so a collector that is stopped in between knows its own
+  files again.
+- A file that is there and not in the record is never written over,
+  moved or deleted, also when its text is the same: the name is
+  **taken**, and the entry waits until the file is gone.
+- A file of the record that somebody changed is left as it is and goes
+  up as a proposal (`harness_changed`), a draft of that machine. Only
+  when the owner rejects that very text is the published one written
+  over it.
+- Nothing is read or written through a symbolic link below the Claude
+  directory or the workspace's root.
+- Files are taken away only for an entry the hub names as removed, and
+  only while all of them are as they were written. What a hub merely
+  does not name (a new database, another hub) stays.
+- What lies there is looked at once more right before a file is moved
+  into its place, so an edit that comes in between stays.
+- A file is written beside its place and moved there, a skill's
+  `SKILL.md` last, and is read-only as a sign. What was written is
+  looked at again every minute; a write that failed is tried again then.
+- The workspace sync carries none of these files: they come from the hub
+  on each machine, and two ways to one file would fight. Where another
+  machine has a file of its own of that name, the snapshots keep that one
+  as it is, and it is written here once ccdash took its own away.
+
 What lies on a machine's disk of the files Claude Code reads goes up as
 `harness_found` (protocol 31), contents and all: the `CLAUDE.md` of the
 Claude directory, of each workspace root and of each project directory

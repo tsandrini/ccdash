@@ -5,9 +5,11 @@
 //! rules a name and a version's files are held to are the shared crate's,
 //! given on here.
 //!
-//! Nothing is ever deleted: a replaced, rejected or withdrawn version and
-//! a removed entry stay as the history, and what was decided of an entry
-//! is written to its log ([`Event`]). A file's content is kept once, under
+//! Nothing that was decided is ever deleted: a replaced, rejected or
+//! withdrawn version and a removed entry stay as the history, and what was
+//! decided of an entry is written to its log ([`Event`]). Only a draft of
+//! a session or a machine goes when the same one proposes again
+//! ([`machines`]). A file's content is kept once, under
 //! its digest, however many versions name it. Every function that takes a
 //! [`Sight`] answers for an entry out of it as for one that is not there.
 //!
@@ -434,6 +436,8 @@ pub struct Installed {
 pub struct Change {
     pub scope: Scope,
     pub machines: bool,
+    /// What it decided of a session's draft: that session is told.
+    pub decided: Option<machines::Decided>,
 }
 
 /// A new entry, with what its first draft is made of.
@@ -1461,6 +1465,11 @@ pub fn view(
 pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
     // NOTE: one snapshot: the entries and each one's files
     let tx = conn.unchecked_transaction()?;
+    installed(&tx, workspaces)
+}
+
+/// [`for_machine`] in the transaction the caller has open.
+fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
     // NOTE: by the state alone: who made or published a version is not read here
     let mut stmt = tx.prepare_cached(
         "SELECT e.id, e.kind, e.scope, e.workspace, e.name, v.version
@@ -1486,7 +1495,7 @@ pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Insta
             continue;
         }
         installed.push(Installed {
-            files: files_of(&tx, id, version)?,
+            files: files_of(tx, id, version)?,
             kind,
             scope,
             name,
@@ -1497,6 +1506,7 @@ pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Insta
 }
 
 pub mod found;
+pub mod machines;
 mod nested;
 #[cfg(test)]
 mod tests;

@@ -826,8 +826,8 @@ state (the snapshot, the settings). Under `hub/core/` stand `cmd.rs`
 `run.rs` (the task's loop), `flush.rs`, and the methods of `Core` by
 area, in `impl Core` blocks of the file's own: `machines.rs`,
 `launches.rs`, `replies.rs`, `workspace_sync.rs`, `knowledge_calls.rs`,
-`machine_asks.rs`, `between_sessions.rs`, `harness_changes.rs`. The
-conventions are the handlers'.
+`machine_asks.rs`, `between_sessions.rs`, `harness_changes.rs`,
+`harness_machines.rs`. The conventions are the handlers'.
 
 Async code costs more than its own lines. One of the units the compiler
 writes holds what belongs to no module, for the whole crate (what drops

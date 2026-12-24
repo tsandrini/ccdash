@@ -83,7 +83,7 @@ pub const SINCE: u32 = 31;
 /// Claude Code's own directory under the Claude directory's `skills`.
 const SYNCED: &str = "synced";
 /// Directories of a skill that are no part of it, beside what is hidden.
-const NOT_OF_A_SKILL: &[&str] = &["node_modules", "__pycache__"];
+pub(super) const NOT_OF_A_SKILL: &[&str] = &["node_modules", "__pycache__"];
 /// Where Nix keeps what Home Manager links into a home.
 const STORE: &str = "/nix/store";
 /// The most files and directories looked at under one `rules` directory,

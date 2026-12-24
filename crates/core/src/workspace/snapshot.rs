@@ -27,6 +27,8 @@ use crate::util::now_ms;
 const HELD_MIN_TRACKED: u64 = 100;
 /// The refs a snapshot carries and an apply sets.
 pub const REF_PREFIXES: [&str; 3] = ["refs/heads/", "refs/tags/", "refs/remotes/"];
+/// Paths taken out of the index by one command at most (argv has limits).
+const MAX_APART: usize = 200;
 /// Oversize files excluded from one `add` at most (argv has limits).
 const MAX_OVERSIZE_EXCLUDES: usize = 500;
 const MESSAGE_HEAD: &str = "ccdash snapshot";
@@ -209,6 +211,12 @@ pub struct Take<'a> {
     /// Directories of nested units, relative to this one: left out of
     /// the tree.
     pub children: &'a [String],
+    /// The files another part of ccdash writes on every machine by itself.
+    /// A snapshot never holds this machine's: where the one before it
+    /// holds a file there (another machine has one of its own), that stays
+    /// in it, so leaving it out here never reads as a deletion there.
+    /// Asked before and after the files are read: they come and go.
+    pub apart: &'a dyn Fn() -> Vec<String>,
     pub previous: Option<&'a Local>,
     /// The process holding a file open under a quiescent directory.
     pub busy: &'a dyn Fn(&Path) -> Option<String>,
@@ -272,6 +280,7 @@ pub fn take(t: &Take) -> Result<Report> {
         report.outcome = Outcome::Skipped(reason.into());
         return Ok(report);
     }
+    let mut apart = (t.apart)();
     fs::create_dir_all(t.scratch)?;
     let real_index = t.repo.git_dir.join("index");
     let (idx_stage, idx_work) = (t.scratch.join("idx-stage"), work_index(t.scratch));
@@ -382,7 +391,7 @@ pub fn take(t: &Take) -> Result<Report> {
             {
                 // NOTE: a dev database must not travel while its server has it open
                 if let Some(prev) = previous_tree {
-                    carry_over(t, &idx_work, prev, &path)?;
+                    carry_over(t, &idx_work, prev, std::slice::from_ref(&path))?;
                 }
                 report.waiting.push((path, process));
                 continue;
@@ -397,6 +406,10 @@ pub fn take(t: &Take) -> Result<Report> {
             }
         }
     }
+    apart.extend((t.apart)());
+    apart.sort_unstable();
+    apart.dedup();
+    set_apart(t, &idx_work, previous_tree, &apart)?;
     let work_tree = t.git.write_tree(t.repo, &idx_work)?;
     let tracked = t
         .git
@@ -586,15 +599,20 @@ fn copy_index(real: &Path, to: &Path) -> Result<()> {
     }
 }
 
-/// Puts the previous snapshot's entries under `path` into the work index.
-fn carry_over(t: &Take, index: &Path, previous_tree: &str, path: &str) -> Result<()> {
-    let listed = t.git.run(
-        Some(t.repo),
-        &["ls-tree", "-r", "-z", previous_tree, "--", path],
-        &Opts::default(),
-    )?;
+/// Puts the previous snapshot's entries under `paths` into the work index;
+/// the paths it has there.
+fn carry_over(
+    t: &Take,
+    index: &Path,
+    previous_tree: &str,
+    paths: &[String],
+) -> Result<Vec<String>> {
+    let mut args = vec!["ls-tree", "-r", "-z", previous_tree, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let mut carried = Vec::new();
+    let listed = t.git.run(Some(t.repo), &args, &Opts::default())?;
     if !listed.ok {
-        return Ok(());
+        return Ok(carried);
     }
     let mut info = Vec::new();
     for record in listed.records() {
@@ -606,9 +624,10 @@ fn carry_over(t: &Take, index: &Path, previous_tree: &str, path: &str) -> Result
             continue;
         };
         info.extend_from_slice(format!("{mode} {oid}\t{p}\0").as_bytes());
+        carried.push(p.to_owned());
     }
     if info.is_empty() {
-        return Ok(());
+        return Ok(carried);
     }
     t.git.ok(
         Some(t.repo),
@@ -619,6 +638,47 @@ fn carry_over(t: &Take, index: &Path, previous_tree: &str, path: &str) -> Result
             ..Opts::default()
         },
     )?;
+    Ok(carried)
+}
+
+/// Takes this machine's files at `apart` out of `index` again
+/// ([`Take::apart`]) and puts what the previous snapshot holds there in
+/// their place. A path that was so carried and is ccdash's no more follows
+/// the snapshot again: where nothing lies there now, its file is written.
+fn set_apart(t: &Take, index: &Path, previous: Option<&str>, apart: &[String]) -> Result<()> {
+    let note = t.scratch.join("apart");
+    let before: Vec<String> = fs::read_to_string(&note)
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut carried = Vec::new();
+    for paths in apart.chunks(MAX_APART) {
+        let mut remove = vec!["update-index", "--force-remove", "--"];
+        remove.extend(paths.iter().map(String::as_str));
+        t.git
+            .ok(Some(t.repo), &remove, &with_index(t.excludes, index))?;
+        if let Some(previous) = previous {
+            carried.extend(carry_over(t, index, previous, paths)?);
+        }
+    }
+    let free: Vec<String> = before
+        .iter()
+        .filter(|path| apart.binary_search(path).is_err())
+        .filter(|path| fs::symlink_metadata(t.repo.work_tree.join(path)).is_err())
+        .cloned()
+        .collect();
+    if let Some(previous) = previous.filter(|_| !free.is_empty()) {
+        let back = carry_over(t, index, previous, &free)?;
+        let mut args = vec!["checkout-index", "--"];
+        args.extend(back.iter().map(String::as_str));
+        if !back.is_empty() {
+            t.git
+                .ok(Some(t.repo), &args, &with_index(t.excludes, index))?;
+        }
+    }
+    if carried != before {
+        let lines: String = carried.iter().map(|path| format!("{path}\n")).collect();
+        fs::write(&note, lines).with_context(|| format!("writing {}", note.display()))?;
+    }
     Ok(())
 }
 
@@ -712,6 +772,7 @@ pub mod tests {
             refs: &RefNames::default(),
             host: &git.host,
             children: &[],
+            apart: &Vec::new,
             previous,
             busy,
             resync: false,
@@ -749,6 +810,7 @@ pub mod tests {
             refs: &RefNames::default(),
             host: &git.host,
             children: &children,
+            apart: &Vec::new,
             previous: None,
             busy: &|_| None,
             resync: false,
@@ -767,6 +829,71 @@ pub mod tests {
             .text();
         assert!(files.contains("meta/plan.md"), "{files}");
         assert!(!files.contains("child/"), "{files}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What ccdash writes itself on every machine is in no snapshot: not
+    /// untracked, not tracked, and one that is not there is no error.
+    #[test]
+    fn files_written_apart_are_in_no_snapshot() {
+        let (dir, git, repo) = fixture("apart");
+        fs::create_dir_all(repo.work_tree.join(".claude/rules")).unwrap();
+        for name in ["written", "tracked", "mine"] {
+            let at = format!(".claude/rules/{name}.md");
+            fs::write(repo.work_tree.join(at), name).unwrap();
+        }
+        let tracked = ".claude/rules/tracked.md";
+        git.ok(Some(&repo), &["add", tracked], &Opts::default())
+            .unwrap();
+        let paths = ["written", "tracked", "gone"].map(|name| format!(".claude/rules/{name}.md"));
+        let work = |apart: &[String], previous: Option<&Local>| {
+            let report = take(&Take {
+                git: &git,
+                repo: &repo,
+                scratch: &dir.join("scratch"),
+                excludes: None,
+                rules: &rules(),
+                kind: UnitKind::Git,
+                refs: &RefNames::default(),
+                host: &git.host,
+                children: &[],
+                apart: &|| apart.to_vec(),
+                previous,
+                busy: &|_| None,
+                resync: false,
+            })
+            .unwrap();
+            let Outcome::Taken(local) = report.outcome else {
+                panic!("{report:?}");
+            };
+            let entries = git.ls_tree(&repo, &local.work).unwrap();
+            let rules = entries.into_keys().filter(|path| path.contains("rules"));
+            (rules.collect::<Vec<_>>(), local)
+        };
+        let (all, before) = work(&[], None);
+        assert_eq!(all.len(), 3);
+        assert_eq!(work(&paths, None).0, [".claude/rules/mine.md"]);
+        // the user's own index is as it was
+        let staged = git.ok(Some(&repo), &["ls-files", tracked], &Opts::default());
+        assert_eq!(staged.unwrap().text().trim(), tracked);
+
+        // what the snapshot before holds there stays in it, whatever lies here
+        let at = |path: &str| repo.work_tree.join(path);
+        fs::write(at(tracked), "ccdash's").unwrap();
+        fs::write(at(".claude/rules/mine.md"), "changed").unwrap();
+        let (rules, now) = work(&paths, Some(&before));
+        assert_eq!(rules, all);
+        let of = |snapshot: &Local| git.ls_tree(&repo, &snapshot.work).unwrap();
+        assert_eq!(of(&now)[tracked], of(&before)[tracked]);
+        // and is written once ccdash took its own away
+        fs::remove_file(at(tracked)).unwrap();
+        fs::write(at(".claude/rules/mine.md"), "changed again").unwrap();
+        let (rules, _) = work(&[], Some(&now));
+        assert_eq!(rules, all);
+        assert_eq!(fs::read_to_string(at(tracked)).unwrap(), "tracked");
+        // from then on it is a file like any other
+        fs::remove_file(at(tracked)).unwrap();
+        assert_eq!(work(&[], Some(&now)).0.len(), 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 

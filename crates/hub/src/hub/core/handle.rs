@@ -193,6 +193,8 @@ impl Hub {
             skills: HashMap::new(),
             models: HashMap::new(),
             found_parts: HashMap::new(),
+            harness_keeper: None,
+            proposed: Vec::new(),
             found_keeper: None,
             workspace,
             wake_via,
@@ -207,6 +209,7 @@ impl Hub {
         }
         core.apply_settings();
         core.load_requests();
+        core.harness_proposals();
         let (placing, known) = (core.store.clone(), core.workspaces.clone());
         tokio::spawn(async move {
             match placing

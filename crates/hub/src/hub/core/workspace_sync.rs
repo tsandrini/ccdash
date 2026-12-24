@@ -589,6 +589,7 @@ impl Core {
             .collect();
         next.extend(self.workspace_notes(now));
         next.extend(self.added_notes());
+        next.extend(self.harness_notes());
         next.sort_by(|a, b| a.seq.cmp(&b.seq));
         notes.tx.send_if_modified(|current| {
             let changed = *current != next;

@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 
 use super::{Hit, NoteKind, NoteOp, NoteView, Priority, Query, Status, Written, ymd};
 use crate::{
+    harness::Proposal,
     protocol::{Call, Injection, Reply, Who},
     util::truncate,
 };
 
 /// Tool names, in the order `tools/list` shows them.
 #[cfg(any(test, feature = "testing"))]
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 17] = [
     "recall",
     "remember",
     "verify",
@@ -26,6 +27,7 @@ pub const NAMES: [&str; 16] = [
     "tell_session",
     "claim",
     "release",
+    "harness_propose",
     "project_request",
     "worktree_new",
     "worktree_list",
@@ -254,6 +256,53 @@ pub fn definitions() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
+            "name": "harness_propose",
+            "description": "Propose a change to one of Claude Code's instructions (rules) or skills that \
+                ccdash keeps, or a new one. ccdash writes those files to every machine (`~/.claude` \
+                and `<workspace>/.claude`, under `rules/` and `skills/`): never edit them on disk, \
+                propose here. The proposal is a draft: the owner reads the difference and publishes or \
+                rejects it, and the session hears of it with a later prompt. For a change send `edits` \
+                (exact text, as in the file on disk), not whole files; further changes to a proposal \
+                that still waits build on it. For a new one send its main file in `files`.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["kind", "name", "why"],
+                "properties": {
+                    "kind": { "type": "string", "enum": ["instruction", "skill"], "description": "`instruction`: `rules/<name>.md`. `skill`: `skills/<name>/`." },
+                    "name": { "type": "string", "description": "The rule's file name without `.md`, or the skill's directory.", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                    "everywhere": { "type": "boolean", "description": "It is one for every workspace (`~/.claude`), not this workspace's (default: this workspace's)." },
+                    "why": string("What changes and why, in one line: the owner reads it with the difference."),
+                    "edits": {
+                        "type": "array",
+                        "description": "Replacements in text files, applied in order.",
+                        "items": {
+                            "type": "object",
+                            "required": ["old", "new"],
+                            "properties": {
+                                "path": string("Within the skill, `references/api.md` (default: the main file)."),
+                                "old": string("The text to replace; it must be in the file exactly once."),
+                                "new": string("What takes its place.")
+                            }
+                        }
+                    },
+                    "files": {
+                        "type": "array",
+                        "description": "Whole files, new or in the place of one that is there.",
+                        "items": {
+                            "type": "object",
+                            "required": ["content"],
+                            "properties": {
+                                "path": string("Within the skill (default: the main file, `SKILL.md` or `<name>.md`)."),
+                                "content": string("The file's text."),
+                                "executable": { "type": "boolean", "description": "A script that is run." }
+                            }
+                        }
+                    },
+                    "remove": { "type": "array", "items": { "type": "string" }, "description": "Files of the skill to take out, by path." }
+                }
+            }
+        }),
+        json!({
             "name": "project_request",
             "description": "Ask the owner for a project in ccdash: to add a directory of this workspace as \
                 one, to bring back one they removed, or to make a new one (a name that nothing has \
@@ -434,6 +483,19 @@ pub fn call(name: &str, args: &Value, who: Who) -> Result<Call> {
             });
         }
         "release" => return Ok(Call::Release { who }),
+        "harness_propose" => {
+            // NOTE: the arguments are the proposal's own fields, texts untouched
+            let proposal: Proposal = serde_json::from_value(args.clone())
+                .map_err(|e| anyhow::anyhow!("the proposal does not read: {e}"))?;
+            if proposal.edits.is_empty() && proposal.files.is_empty() && proposal.remove.is_empty()
+            {
+                bail!("give edits, files or remove");
+            }
+            return Ok(Call::HarnessPropose {
+                who,
+                proposal: Box::new(proposal),
+            });
+        }
         "project_request" => {
             return Ok(Call::ProjectRequest {
                 who,

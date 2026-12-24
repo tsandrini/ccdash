@@ -1089,10 +1089,18 @@ pub(super) async fn world(name: &str) -> World {
             found_text(secret, "CLAUDE.local.md", ws),
         ]);
     }
+    // and how each entry stands on it
+    let on = [MINE, THEIRS, NOWHERE].map(|ws| harness::On {
+        id: world.id(ws, "harness").parse().unwrap(),
+        version: None,
+        state: harness::OnState::Taken,
+        why: Some(format!("`{ws}.md` is there already")),
+    });
     let found = world
         .store
         .exec(move |conn| {
             let names = [MINE.to_owned(), THEIRS.to_owned()];
+            harness::machines::stands(conn, HOST, &on, now_ms())?;
             harness::found::replace(conn, HOST, report, &names, now_ms())?;
             harness::found::list(conn, &Viewer::screen(true).sight(&Private::default()))
         })

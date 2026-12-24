@@ -262,8 +262,22 @@ async fn a_hub_serves_the_recorded_collector_of_the_number_before() {
 
 /// The entries of the harness as the store keeps them, row by row, with
 /// every content a version names: what only a caller of the API changes.
+/// Without the drafts of sessions and machines, which decide nothing: they
+/// are taken out in a transaction that is not kept, with their lines in the
+/// log and the time they put on their entry.
 fn harness_as_kept(conn: &rusqlite::Connection) -> Vec<String> {
     let mut kept = Vec::new();
+    let conn = conn.unchecked_transaction().unwrap();
+    let outside = "origin IN ('session', 'machine') AND state = 'draft'";
+    conn.execute_batch(&format!(
+        "DELETE FROM harness_log WHERE what = 'draft' AND by_kind IN ('session', 'machine')
+            AND (entry, version) IN (SELECT entry, version FROM harness_versions WHERE {outside});
+        DELETE FROM harness_files WHERE (entry, version) IN
+            (SELECT entry, version FROM harness_versions WHERE {outside});
+        DELETE FROM harness_versions WHERE {outside};
+        UPDATE harness_entries SET updated_at = 0;"
+    ))
+    .unwrap();
     for (table, order) in [
         ("harness_entries", "id"),
         ("harness_versions", "entry, version"),
@@ -290,7 +304,7 @@ fn harness_as_kept(conn: &rusqlite::Connection) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn nothing_a_collector_sends_makes_or_decides_a_version_of_the_harness() {
+async fn nothing_a_collector_sends_decides_a_version_of_the_harness() {
     let workspaces = Workspaces::new(&["/acme".into()], "/home");
     let hub = TestHub::with("hub-harness", MIN_COLLECTOR, workspaces).await;
     // an instruction with a published version and a draft that waits, and a removed one
@@ -335,7 +349,8 @@ async fn nothing_a_collector_sends_makes_or_decides_a_version_of_the_harness() {
     let sent = lines(VERSION, TO_HUB);
     say(&mut collector, &sent[0]).await;
     until(&mut collector, |m| m["type"] == "welcome").await;
-    // every message a collector has, as this build's are recorded
+    // every message a collector has, as this build's are recorded: among them a change of the
+    // published version, and a session's proposal
     for line in sent[1..]
         .iter()
         .filter(|line| !line.contains(r#""type":"hello""#))
@@ -414,8 +429,120 @@ async fn nothing_a_collector_sends_makes_or_decides_a_version_of_the_harness() {
         "{standing:?}"
     );
     assert_eq!(standing[1..], [&Standing::Absent, &Standing::Absent]);
+    // the change of the published file waits as the machine's draft, and that is all of it
+    let mut proposed = Vec::new();
+    for _ in 0..500 {
+        let listed = hub.store.exec(|conn| harness::machines::proposed(conn));
+        proposed = listed.await.unwrap().unwrap();
+        if !proposed.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let from: Vec<harness::OriginKind> = proposed.iter().map(|one| one.origin.kind).collect();
+    assert!(from.contains(&harness::OriginKind::Machine), "{proposed:?}");
     let kept = hub.store.exec(|conn| harness_as_kept(conn)).await.unwrap();
     assert_eq!(kept, seeded);
+}
+
+/// The whole way of a proposal: a session's call makes a draft that no
+/// machine is told of; published, the machine is told, is given the files
+/// it asks for and says that they are written, and the session hears of it
+/// with its next prompt.
+#[tokio::test]
+async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
+    const SESSION: &str = "9136f50c-95ce-4cab-a11e-d74b0204e781";
+    const DIR: &str = "/home/demo/code/acme/storefront";
+    let workspaces = Workspaces::new(&["/home/demo/code/acme".into()], "/home/demo");
+    let hub = TestHub::with("hub-propose", MIN_COLLECTOR, workspaces).await;
+    let mut collector = hub.dial().await;
+    let sent = lines(VERSION, TO_HUB);
+    let started = sent.iter().find(|line| line.contains("SessionStart"));
+    say(&mut collector, &sent[0]).await;
+    say(&mut collector, started.unwrap()).await;
+    let first = until(&mut collector, |m| m["type"] == "harness_wanted").await;
+    assert_eq!(
+        (&first["entries"], &first["gone"]),
+        (&json!([]), &json!([]))
+    );
+
+    let who = json!({ "session": SESSION, "pid": 3283807, "cwd": DIR });
+    let text = "Write amounts in cents.\n";
+    let propose = |id: u64, files: Value| {
+        json!({ "type": "call", "id": id, "call": { "call": "harness_propose", "who": who,
+            "proposal": { "kind": "instruction", "name": "money", "everywhere": false,
+                "why": "the totals were off by one", "files": files } } })
+    };
+    say(&mut collector, propose(1, json!([{ "content": text }]))).await;
+    let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 1).await;
+    let said = answer["result"]["Ok"]["data"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("version 1") && said.contains("/harness/1"),
+        "{answer}"
+    );
+    // one that says nothing new is refused, with the reason
+    say(&mut collector, propose(2, json!([]))).await;
+    let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 2).await;
+    assert!(answer["result"]["Err"].is_string(), "{answer}");
+
+    let decided = hub.store.exec(|conn| {
+        let all = crate::visibility::Sight::everything();
+        let owner = harness::Origin::panel(Some(1), "owner");
+        harness::publish(conn, 1, 1, harness::Publish::default(), &owner, &all, 20)
+    });
+    let written = decided.await.unwrap().unwrap().unwrap();
+    let change = harness::Change {
+        scope: written.entry.scope.clone(),
+        machines: true,
+        decided: harness::machines::Decided::of(&written),
+    };
+    hub.hub.harness_changed(change).await.unwrap();
+    let told = until(&mut collector, |m| m["type"] == "harness_wanted").await;
+    let digest = harness::digest(text.as_bytes());
+    assert_eq!(told["entries"][0]["name"], "money");
+    assert_eq!(told["entries"][0]["files"][0]["digest"], json!(digest));
+
+    say(
+        &mut collector,
+        r#"{"type":"harness_need","id":1,"version":1}"#,
+    )
+    .await;
+    let files = until(&mut collector, |m| m["type"] == "harness_files").await;
+    assert_eq!(files["files"][0]["content"], text);
+    let on = json!({ "type": "harness_on",
+        "entries": [{ "id": 1, "version": 1, "state": "written" }] });
+    say(&mut collector, on).await;
+    let mut machines = Vec::new();
+    for _ in 0..500 {
+        let all = crate::visibility::Sight::everything();
+        let listed = hub
+            .store
+            .exec(move |conn| harness::machines::machines(conn, &all));
+        machines = listed.await.unwrap().unwrap();
+        if !machines.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        (machines[0].host.as_str(), machines[0].version),
+        ("rig", Some(1))
+    );
+
+    // NOTE: the message is stored beside the answer: asked until it is there
+    let mut heard = String::new();
+    for id in 10..200_u64 {
+        let ask = json!({ "type": "call", "id": id, "call": { "call": "inject", "who": who,
+            "what": { "what": "prompt", "since": null } } });
+        say(&mut collector, ask).await;
+        let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == id).await;
+        heard = answer.to_string();
+        if heard.contains("harness_propose") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(heard.contains("The owner published it"), "{heard}");
 }
 
 #[tokio::test]

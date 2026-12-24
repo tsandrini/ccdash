@@ -220,6 +220,27 @@ pub enum Cmd {
     /// An instruction or a skill was written or decided: announced to the
     /// panel.
     HarnessChanged(harness::Change),
+    /// Entries stand otherwise on a machine than before.
+    HarnessStands,
+    /// The drafts of sessions and machines that wait, read again.
+    HarnessProposed(Vec<harness::machines::Proposed>),
+    /// A machine asks for the files of a version (`ToHub::HarnessNeed`).
+    HarnessNeed {
+        host: String,
+        id: i64,
+        version: u32,
+    },
+    /// How the entries stand on a machine (`ToHub::HarnessOn`).
+    HarnessOn {
+        host: String,
+        entries: Vec<harness::On>,
+    },
+    /// What a machine has in the place of files ccdash wrote
+    /// (`ToHub::HarnessChanged`).
+    HarnessChangedOn {
+        host: String,
+        body: harness::Body,
+    },
     /// The memory of a private chat, while it runs.
     Chat {
         session: String,
@@ -615,6 +636,8 @@ pub const UNAWAITED: &[&str] = &[
     "result",
     "private",
     "keep_pictures",
+    "harness_wanted",
+    "harness_files",
     "purge",
     "say",
     "decision",

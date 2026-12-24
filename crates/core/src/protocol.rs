@@ -24,7 +24,7 @@ use serde_json::{Map, Value};
 use crate::state::Window;
 use crate::{
     ask::Answer,
-    harness::FoundPart,
+    harness::{Body, FoundPart, Gone, On, Proposal, Wanted},
     knowledge::{Hit, Note, NoteOp, NoteView, Query, Upsert, Written},
     machine::{MachineReport, PowerAction},
     model::{
@@ -110,7 +110,12 @@ use crate::{
 /// 34: a session asks for a project nothing has yet (`ProjectAsk::Create`
 /// on the hub's prompt; a collector below it is sent the session without,
 /// [`reads_ask`]).
-pub const VERSION: u32 = 34;
+///
+/// 35: the hub's instructions and skills written on the machines
+/// (`HarnessWanted` and `HarnessFiles` down; `HarnessNeed`, `HarnessOn`
+/// and `HarnessChanged` up), and proposed by a session
+/// (`Call::HarnessPropose`).
+pub const VERSION: u32 = 35;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -370,6 +375,21 @@ pub enum ToHub {
     /// part with more items than a report has, or an item with far more
     /// files than a version, is not read at all ([`Wire::bounded`]).
     HarnessFound(FoundPart),
+    /// Asks for the files of a version `HarnessWanted` named; answered
+    /// with `HarnessFiles`.
+    HarnessNeed {
+        id: i64,
+        version: u32,
+    },
+    /// How every entry the machine was told of stands on its disk, in the
+    /// place of what it said before. Sent once the machine has gone
+    /// through what is wanted, and when it changed.
+    HarnessOn {
+        entries: Vec<On>,
+    },
+    /// What a machine has in the place of files ccdash wrote there and
+    /// somebody changed: the hub makes a draft of it.
+    HarnessChanged(Body),
     /// The colours of this machine's desktop, if it has any. Sent after
     /// each welcome and when the wallpaper changes them.
     Palette {
@@ -610,6 +630,12 @@ pub enum Call {
         project: String,
         #[serde(default)]
         why: Option<String>,
+    },
+    /// Proposes an instruction or a skill, or a change to one: a draft
+    /// the owner decides on in the panel. Answered with `Reply::Said`.
+    HarnessPropose {
+        who: Who,
+        proposal: Box<Proposal>,
     },
 }
 
@@ -887,6 +913,14 @@ pub enum ToCollector {
         path: String,
         what: WorktreeAsk,
     },
+    /// Every instruction and skill this machine is to have, and those the
+    /// owner removed. Sent after each welcome and when it changed.
+    HarnessWanted {
+        entries: Vec<Wanted>,
+        gone: Vec<Gone>,
+    },
+    /// The files of a version the machine asked for (`HarnessNeed`).
+    HarnessFiles(Body),
     /// Asks for the shell `id`: to start or attach it (the machine then
     /// dials `/collect/terminal/<id>` for its bytes), to end or to name
     /// it. Failures and what needs no socket are answered with

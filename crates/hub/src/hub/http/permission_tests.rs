@@ -1280,7 +1280,7 @@ async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
     });
 
     // harness:read: the list and an entry
-    for path in ["", "/1", "?removed=1"] {
+    for path in ["", "/1", "?removed=1", "/machines"] {
         let answer = harness_call(addr, M::GET, path, &blind, None).await;
         assert_eq!(answer, (403, lacking("harness:read")), "{path}");
     }
@@ -1762,6 +1762,7 @@ async fn a_write_to_the_harness_that_the_core_cannot_be_told_of_is_answered_as_l
     let change = crate::harness::Change {
         scope: crate::harness::Scope::Everywhere,
         machines: false,
+        decided: None,
     };
     assert!(hub.harness_changed(change).await.is_err());
 

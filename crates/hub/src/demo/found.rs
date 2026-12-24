@@ -1,13 +1,14 @@
 //! What the demo's two machines have on disk of the files Claude Code
 //! reads, as their collectors would report it: beside the harness's
-//! entries ([`HARNESS`]), so that every way a copy stands to them is met.
+//! entries ([`HARNESS`]), so that every way a copy stands to them is met;
+//! and how the entries stand on them ([`ON`]).
 //! Nothing here is real.
 
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 
 use super::script::{HARNESS, HarnessStep, WORKSPACES};
-use crate::harness::{self, Encoding, Found, FoundFile, FoundKind, Place};
+use crate::harness::{self, Encoding, Found, FoundFile, FoundKind, OnState, Place};
 
 const MINUTE: i64 = 60_000;
 /// The machines, and how many minutes before now each one's report came.
@@ -40,6 +41,17 @@ enum Holds {
 }
 
 use Holds::{Files, Problem, Version};
+
+const STOREFRONT_ON_DISK: &str = concat!(
+    "---\n",
+    "paths:\n",
+    "  - \"storefront/src/**/*.ts\"\n",
+    "---\n",
+    "\n",
+    "# Storefront tests\n",
+    "\n",
+    "- A test stands beside its file and runs with `npm test`.\n",
+);
 
 const HOME_CLAUDE: &str = concat!(
     "# Everywhere\n",
@@ -127,7 +139,7 @@ const HOME_LINK: &str =
 /// link into the Nix store; a rule that differs from the instruction
 /// published under its name; a skill with more files than a version
 /// takes. In `acme`: the root's `CLAUDE.md`; a rule the same as the
-/// published instruction; a skill that is the published version on one
+/// published instruction, and one that differs from it; a skill that is the published version on one
 /// machine and the draft that machine made on the other; in the
 /// storefront a `CLAUDE.md` and a skill with a script, neither in the
 /// hub. In `personal`: a `CLAUDE.md` that reads differently on the two.
@@ -171,6 +183,14 @@ const FOUND: &[OnDisk] = &[
         path: ".claude/rules/money-in-cents.md",
         link: None,
         holds: Version("money-in-cents", 1),
+    },
+    OnDisk {
+        hosts: BOTH,
+        place: (Some("acme"), None),
+        kind: FoundKind::Rule,
+        path: ".claude/rules/storefront-tests.md",
+        link: None,
+        holds: Files(&[("storefront-tests.md", STOREFRONT_ON_DISK, false)]),
     },
     OnDisk {
         hosts: &["desk"],
@@ -225,6 +245,65 @@ const FOUND: &[OnDisk] = &[
         holds: Files(&[("CLAUDE.md", PERSONAL_CLAUDE_LAPTOP, false)]),
     },
 ];
+
+/// How an entry stands on a machine: its name, the machine, the version
+/// that lies there, the state, and why.
+type Stands = (
+    &'static str,
+    &'static str,
+    Option<u32>,
+    OnState,
+    Option<&'static str>,
+);
+
+/// How the entries stand on the machines, as each last said. It goes with
+/// what [`FOUND`] says is on their disks.
+const ON: &[Stands] = &[
+    ("commit-messages", "desk", None, OnState::Taken, Some(TAKEN)),
+    (
+        "commit-messages",
+        "laptop",
+        None,
+        OnState::Taken,
+        Some(TAKEN),
+    ),
+    (
+        "storefront-tests",
+        "desk",
+        None,
+        OnState::Taken,
+        Some(TAKEN_TESTS),
+    ),
+    (
+        "storefront-tests",
+        "laptop",
+        None,
+        OnState::Taken,
+        Some(TAKEN_TESTS),
+    ),
+    ("incident-notes", "desk", Some(1), OnState::Written, None),
+    (
+        "incident-notes",
+        "laptop",
+        Some(1),
+        OnState::Changed,
+        Some(
+            "`SKILL.md` was changed here: left as it is until the change is published or rejected",
+        ),
+    ),
+    ("money-in-cents", "desk", Some(1), OnState::Written, None),
+    ("money-in-cents", "laptop", Some(1), OnState::Written, None),
+    (
+        "product-pages",
+        "laptop",
+        None,
+        OnState::Failed,
+        Some("No space left on device (os error 28)"),
+    ),
+];
+const TAKEN_TESTS: &str =
+    "`.claude/rules/storefront-tests.md` is there already, and ccdash did not write it";
+const TAKEN: &str = "`rules/commit-messages.md` is there already, and ccdash did not write it";
 
 /// The files of version `number` of the harness's entry `name`, as a
 /// machine that has them on disk reports them.
@@ -312,6 +391,17 @@ pub(super) fn keep(conn: &Connection, now: i64) -> Result<()> {
                 kept.refused
             );
         }
+        let mut on = Vec::new();
+        for (name, _, version, state, why) in ON.iter().filter(|one| one.1 == *host) {
+            let id = HARNESS.iter().position(|demo| demo.name == *name);
+            on.push(harness::On {
+                id: id.context("an entry of the demo")? as i64 + 1,
+                version: *version,
+                state: *state,
+                why: why.map(str::to_owned),
+            });
+        }
+        harness::machines::stands(conn, host, &on, at)?;
     }
     Ok(())
 }
@@ -369,7 +459,7 @@ mod tests {
                 .find(here)
                 .unwrap_or_else(|| panic!("no {path}"))
         };
-        assert_eq!(found.len(), 9, "{found:#?}");
+        assert_eq!(found.len(), 10, "{found:#?}");
         let entry = |name: &str| entries.iter().find(|e| e.name == name).unwrap().id;
         let stands = |item: &FoundItem| -> Vec<(Vec<String>, Standing)> {
             let copies = item.copies.iter();

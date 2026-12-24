@@ -150,7 +150,9 @@ four worker threads (a unit is in one pass at a time):
   … has checked out here" until one of the two lets go of the branch. A
   worktree's own files travel only as a unit of their own (`worktrees.sync`,
   section 2); a repository's snapshot leaves the directories of its
-  worktrees out, ignored or not.
+  worktrees out, ignored or not. It also leaves out the instructions and
+  skills ccdash writes itself under `.claude`, which each machine has
+  from the hub ([panel](panel.md#5-machines-claude-state-and-workspace)).
 - **Remotes and upstreams.** A repository's snapshot also carries its
   remotes (`remote.<name>.url`, `pushurl`, `fetch`, `push`) and branch
   upstreams (`branch.<name>.remote`, `merge`, `pushRemote`); nothing else

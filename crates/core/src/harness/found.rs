@@ -11,6 +11,7 @@
 
 use std::{fmt, marker::PhantomData};
 
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, IgnoredAny, SeqAccess, Visitor},
@@ -219,6 +220,42 @@ pub struct FoundFile {
     pub executable: bool,
 }
 
+impl FoundFile {
+    /// `file` as the link carries it: as text, or in base64 where it is
+    /// none.
+    pub fn of(file: &File) -> Self {
+        let (content, encoding) = match std::str::from_utf8(&file.content) {
+            Ok(text) => (text.to_owned(), Encoding::Text),
+            Err(_) => (B64.encode(&file.content), Encoding::Base64),
+        };
+        Self {
+            path: file.path.clone(),
+            content,
+            encoding,
+            executable: file.executable,
+        }
+    }
+
+    /// The file it carries.
+    ///
+    /// # Errors
+    ///
+    /// A content said to be base64 that is none.
+    pub fn file(self) -> Result<File, String> {
+        let content = match self.encoding {
+            Encoding::Text => self.content.into_bytes(),
+            Encoding::Base64 => B64
+                .decode(self.content.trim())
+                .map_err(|_| format!("the content of `{}` is not base64", self.path))?,
+        };
+        Ok(File {
+            path: self.path,
+            content,
+            executable: self.executable,
+        })
+    }
+}
+
 /// One thing a machine found: a `CLAUDE.md`, a rule or a skill, with its
 /// files, or with why they were not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,7 +358,9 @@ fn found_items<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<Found>, D::Er
 }
 
 /// Reads the files of an item ([`Found::files`]).
-fn found_files<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<FoundFile>, D::Error> {
+pub(super) fn found_files<'de, D: Deserializer<'de>>(
+    reader: D,
+) -> Result<Vec<FoundFile>, D::Error> {
     bounded(reader, MAX_FOUND_FILES, "files")
 }
 

@@ -536,7 +536,8 @@ Every change is a version, and a new version is a draft:
   its button names the version it goes over.
 - **Reject** and **Withdraw** (by whoever made the draft) keep it in the
   history; **Restore** there makes a draft of any older version again.
-- **Remove** takes an entry away with its history kept; publishing a
+- **Remove** takes an entry away with its history kept, and its files off
+  the machines (but for a copy that was changed there); publishing a
   draft of it brings it back.
 - **Edit** opens the published text in the composer's field, as a text
   that is no prompt: its Vim keys, wrapping, line numbers and the other
@@ -558,6 +559,27 @@ Every change is a version, and a new version is a draft:
   project of it, which is what the paths say: picking a project writes
   `<project>/**`) and the name, then opens the text. Once the text is
   changed its frontmatter is the word on the paths, and the fields say so.
+
+What is published is written to `~/.claude` or to the workspace root's
+`.claude` on every machine that has the workspace, within seconds where
+the machine is on. A skill is there for running sessions too; an
+instruction reaches a session at its next start or compaction. The
+**Machines** column counts the machines that have the published version,
+and an entry's page says of each other one what holds it back:
+
+- **name taken**: a file of that name is there and ccdash did not write
+  it. It is never touched; move or delete it, and the entry is written.
+- **changed there**: somebody changed the written file. It stays as it
+  is, and the change waits as a draft of that machine. Publishing it
+  takes it to every machine; rejecting it writes the published text back.
+  Where the hub cannot keep it as a draft, the page says why.
+- **not written**: the write failed, with the reason; it is tried again
+  every minute.
+
+A session proposes a change, or a new instruction or skill, with the tool
+`harness_propose`. It waits here as a draft like any other, you are
+notified as for a permission, and the session hears with its next prompt
+what became of it.
 
 The area's second tab, **On disk**, lists what the machines have of the
 files Claude Code reads, as their collectors last reported them: the
@@ -627,13 +649,11 @@ are on disk ("what Claude reads today"); what replaces a published
 version says so before it is sent. Each file's row then says what came of
 it; a refused one stops no other. A version that was imported says where
 it lay, on its draft's card and in the history. Nothing on a machine
-changes by an import.
+changes by an import: the file it was imported from has the name, so it
+stays, and the entry is written once you delete it.
 
 Drafting and importing need `harness:write`; publishing, rejecting and
-removing need `harness:publish` ([who may do what](security.md)). The hub
-keeps and decides these texts and reads what lies on the machines; no
-collector writes them to a machine yet, so the files under `~/.claude`
-stay as they are until that is built.
+removing need `harness:publish` ([who may do what](security.md)).
 
 **Claude state** is each machine's copy of `~/.claude` (the [state
 sync](state-sync.md)): machines with Resync, conflicts with their

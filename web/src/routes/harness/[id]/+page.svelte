@@ -10,11 +10,12 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { access } from '#lib/access.svelte.js';
-	import type { HarnessFile, HarnessVersion, HarnessView } from '#lib/api/types.js';
+	import type { HarnessFile, HarnessOn, HarnessVersion, HarnessView } from '#lib/api/types.js';
 	import { ApiError, Unauthorized } from '#lib/api/client.js';
 	import {
 		draftHarness,
 		fetchHarnessEntry,
+		fetchHarnessMachines,
 		publishHarness,
 		rejectHarness,
 		removeHarness,
@@ -24,6 +25,7 @@
 	import DraftCard from '#lib/components/harness/DraftCard.svelte';
 	import FilesEditor from '#lib/components/harness/FilesEditor.svelte';
 	import FilesView from '#lib/components/harness/FilesView.svelte';
+	import Machines from '#lib/components/harness/Machines.svelte';
 	import StateBadge from '#lib/components/harness/StateBadge.svelte';
 	import VersionDiff from '#lib/components/harness/VersionDiff.svelte';
 	import VersionsTable from '#lib/components/harness/VersionsTable.svelte';
@@ -54,6 +56,7 @@
 		whenText,
 		type Loaded
 	} from '#lib/harness.js';
+	import { publishReach } from '#lib/harness-machines.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
 
@@ -65,6 +68,9 @@
 	});
 
 	let view = $state.raw<HarnessView | null>(null);
+	/** How the entries stand on the machines, and this one. */
+	let allOn = $state.raw<HarnessOn[]>([]);
+	const machines = $derived(allOn.filter((on) => on.entry === id));
 	/** The files and warnings of the versions read so far: a version never changes. */
 	let loaded = $state<Record<number, Loaded>>({});
 	let error = $state('');
@@ -119,6 +125,17 @@
 		}
 	}
 
+	/** Reads how the entries stand on the machines; without it the page is
+	 * as it was. */
+	async function loadMachines() {
+		try {
+			allOn = (await fetchHarnessMachines()).machines;
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+			else error = (e as Error).message;
+		}
+	}
+
 	/** Reads a version's files unless they are here or on their way. */
 	function need(version: number | null) {
 		if (version === null || loaded[version] || pending[version]) return;
@@ -146,7 +163,11 @@
 	$effect(() => {
 		void id;
 		void live.harness;
-		if (live.ready && access.can('harness:read')) untrack(() => void load(null));
+		if (live.ready && access.can('harness:read'))
+			untrack(() => {
+				void load(null);
+				void loadMachines();
+			});
 	});
 
 	/** The version the history compares (null: the one shown), and what it
@@ -318,7 +339,10 @@
 	async function reject(draft: HarnessVersion) {
 		if (!entry) return;
 		if (await run(() => rejectHarness(entry.id, draft.version)))
-			notice = `Version ${draft.version} is rejected. It stays in the history.`;
+			notice =
+				draft.origin.kind === 'machine'
+					? `Version ${draft.version} is rejected. It stays in the history, and ${draft.origin.detail ?? 'the machine'} gets the published text back.`
+					: `Version ${draft.version} is rejected. It stays in the history.`;
 	}
 
 	async function withdraw(draft: HarnessVersion) {
@@ -425,6 +449,8 @@
 				{/if}
 			</div>
 		</header>
+
+		<Machines {entry} {machines} />
 
 		{#if stands === 'removed'}
 			<div
@@ -701,6 +727,9 @@
 					{#each plan.says as line (line)}
 						<span class="block">{line}</span>
 					{/each}
+					<span class="block" data-testid="harness-publish-reach"
+						>{publishReach(machines, entry)}</span
+					>
 				</Dialog.Description>
 			</Dialog.Header>
 			<Warnings warnings={loaded[confirming.draft.version]?.warnings ?? []} />
@@ -731,8 +760,8 @@
 			<Dialog.Header>
 				<Dialog.Title>Remove “{entry.name}”?</Dialog.Title>
 				<Dialog.Description>
-					It stops being what the machines are to have. Its versions and its history stay here, and
-					publishing a draft of it brings it back.
+					Its files are taken off the machines, but for a copy that was changed there, which stays.
+					Its versions and its history stay here, and publishing a draft of it brings it back.
 				</Dialog.Description>
 			</Dialog.Header>
 			<Dialog.Footer>

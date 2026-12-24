@@ -8,6 +8,7 @@
 mod api;
 pub mod attachments;
 mod found;
+pub mod harness;
 pub mod link;
 pub mod purge;
 pub mod queue;
@@ -380,7 +381,10 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
         (asks, touches)
     });
     let sync = start_sync(&cfg, &host, &hub_tx);
-    let workspace = start_workspace(&cfg, &host, &hub_tx, &local);
+    let written = harness::Written::default();
+    let record = paths::state_dir().join("harness").join("written.json");
+    let writer = harness::Writer::start(record, written.clone(), hub_tx.clone());
+    let workspace = start_workspace(&cfg, &host, &hub_tx, &local, written);
     #[cfg(unix)]
     let shells = crate::terminal::machine::Machine::start(&cfg, hub_tx.clone()).await;
     #[cfg(unix)]
@@ -400,6 +404,7 @@ async fn serve(cfg: Arc<CollectorConfig>) -> Result<()> {
             .with_config(cfg.clone())
             .with_media(waits_to_go)
             .with_skills(cfg.skills.plugin_dirs.clone())
+            .with_harness(writer)
             .with_sync(sync.clone())
             .with_self(local.sender())
             .with_workspace(workspace.clone())
@@ -697,6 +702,7 @@ fn start_workspace(
     host: &str,
     hub: &mpsc::UnboundedSender<ToHub>,
     local: &Local,
+    written: harness::Written,
 ) -> Option<WsHandle> {
     // NOTE: worktrees travel without the workspace too: the same engine,
     // with no root and only worktree units
@@ -735,6 +741,7 @@ fn start_workspace(
         hub_base: format!("{}/git/", sync::base_url(&cfg.hub.url)),
         token_file: PathBuf::from(util::expand_env(&token_file.to_string_lossy())),
         starting: cfg.workspace.starting(),
+        written,
         worktree_sync: cfg.worktrees.sync,
         // NOTE: the hub's list of this machine's worktrees follows at once
         worktrees_changed: cfg.worktrees.enable.then(|| {
@@ -895,6 +902,11 @@ struct Actor {
     /// (`ToHub::HarnessFound`), and when it last set out.
     found: found::Reporter,
     found_at: i64,
+    /// What writes the hub's instructions and skills to this disk, and
+    /// when it was last told to look at them; None in the tests that need
+    /// none.
+    harness: Option<harness::Writer>,
+    harness_at: i64,
     /// The desktop's colours last reported (`ToHub::Palette`) and their
     /// files' times when they were read.
     palette: Option<Palette>,
@@ -994,6 +1006,8 @@ impl Actor {
             models: None,
             found: found::Reporter::default(),
             found_at: 0,
+            harness: None,
+            harness_at: 0,
             palette: None,
             palette_stamp: (None, None),
             sync: None,
@@ -1097,13 +1111,30 @@ impl Actor {
             return;
         }
         self.found_at = now;
-        let roots = found::Roots::of(&crate::sync::collector::default_root(), &self.workspaces);
+        let roots = self.harness_roots();
         let (reporter, hub) = (self.found.clone(), self.hub.clone());
         tokio::task::spawn_blocking(move || {
             reporter.report(&roots, force, &|msg| {
                 let _ = hub.send(msg);
             });
         });
+    }
+
+    /// Where instructions and skills are found and written here.
+    fn harness_roots(&self) -> found::Roots {
+        found::Roots::of(&crate::sync::collector::default_root(), &self.workspaces)
+    }
+
+    /// Looks whether what ccdash wrote is as it was, about every minute.
+    fn check_harness(&mut self) {
+        let now = now_ms();
+        if now - self.harness_at < harness::EVERY_MS {
+            return;
+        }
+        self.harness_at = now;
+        if let Some(writer) = &self.harness {
+            writer.check(self.harness_roots());
+        }
     }
 
     /// Tells the hub the colours of this desktop: always after a welcome,
@@ -1148,6 +1179,11 @@ impl Actor {
 
     fn with_skills(mut self, plugin_dirs: Vec<PathBuf>) -> Self {
         self.plugin_dirs = plugin_dirs;
+        self
+    }
+
+    fn with_harness(mut self, writer: harness::Writer) -> Self {
+        self.harness = Some(writer);
         self
     }
 
@@ -2038,6 +2074,16 @@ impl Actor {
                 }
                 self.save_cache();
             }
+            ToCollector::HarnessWanted { entries, gone } => {
+                if let Some(writer) = &self.harness {
+                    writer.wanted(self.harness_roots(), entries, gone);
+                }
+            }
+            ToCollector::HarnessFiles(body) => {
+                if let Some(writer) = &self.harness {
+                    writer.files(self.harness_roots(), body);
+                }
+            }
             ToCollector::Purge { session } => self.purge_chat(&session),
             ToCollector::KeepPictures { on, places } => {
                 self.keep_pictures = Some(media::Keep { on, places });
@@ -2342,6 +2388,7 @@ async fn run_actor(mut a: Actor, mut rx: mpsc::Receiver<LocalCmd>) {
                     a.report_dirs(false);
                     a.report_skills(false);
                     a.report_found(false);
+                    a.check_harness();
                     a.scan_worktrees(false);
                 }
                 let dead: Vec<u32> = a

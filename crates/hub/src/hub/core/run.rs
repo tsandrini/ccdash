@@ -256,6 +256,14 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 let _ = core.updates.send(Update::Settings);
             }
             Cmd::HarnessChanged(change) => core.harness_changed(change),
+            Cmd::HarnessStands => core.harness_stands(),
+            Cmd::HarnessProposed(waiting) => {
+                core.proposed = waiting;
+                core.refresh_notes();
+            }
+            Cmd::HarnessNeed { host, id, version } => core.harness_need(&host, id, version),
+            Cmd::HarnessOn { host, entries } => core.harness_on(host, entries),
+            Cmd::HarnessChangedOn { host, body } => core.harness_changed_on(&host, body),
             Cmd::NotesResync { workspace } => core.notes_resync(workspace),
             Cmd::Reflect => core.reflect(),
             Cmd::Launch { req, reply } => {

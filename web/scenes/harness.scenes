@@ -1,4 +1,4 @@
-# Harness: what publishing a draft asks first, removing an entry, a new entry's two steps, the editor, what a project's and a workspace's page list, and what a key that only reads or is held to a workspace is offered
+# Harness: what publishing a draft asks first, what the machines have of an entry, removing an entry, a new entry's two steps, the editor, what a project's and a workspace's page list, and what a key that only reads or is held to a workspace is offered
 viewports phone,laptop
 
 # A draft made from an older version than the one published: the card says
@@ -48,6 +48,35 @@ scene new /harness
 	click data-testid=harness-new-write
 	see data-testid=harness-editor "name: triage"
 	shot text
+
+# What the machines have: the list counts them and names what holds one
+# back; an entry's page says of each why, and what to do. The draft a
+# machine made says what publishing and rejecting do to its copy, and the
+# publish dialog which machine it does not reach. Nothing is decided.
+scene machines /harness
+	see data-testid=harness-writes "A file ccdash did not write is never touched"
+	see data-testid=harness-row-on "name taken"
+	see data-testid=harness-row-on "changed there"
+	see data-testid=harness-row-on "2 of 2"
+	shot list
+	click data-testid=data-table >> role=link[name=/incident-notes/]
+	see data-testid=harness-on "laptop"
+	see data-testid=harness-on "waits under Drafts"
+	see data-testid=harness-on "Written as published on desk"
+	shot entry
+	click role=tab[name=/Drafts/]
+	see data-testid=harness-draft-machine "rejecting writes the published text back"
+	shot draft
+
+scene machines-taken /harness/1
+	see data-testid=harness-on "move or delete that file"
+	see data-testid=harness-on "Written as published on"
+	click role=tab[name=/Drafts/]
+	click data-testid=harness-publish
+	see data-testid=harness-publish-reach "Not written on desk (name taken), laptop (name taken)"
+	shot dialog
+	press Escape
+	gone data-testid=harness-publish-dialog
 
 # A skill's files in the editor: a file added by its path joins the list
 # and opens, and the page's own form is not sent by it (the editor stays,

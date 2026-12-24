@@ -30,7 +30,10 @@ use super::{
     Who, Wire, collector_refused, decode, echo_in, first_time, hub_refused, not_supported,
 };
 use crate::{
-    harness::{Encoding, Found, FoundFile, FoundKind, FoundPart, Place},
+    harness::{
+        Body, Edit, Encoding, Found, FoundFile, FoundKind, FoundPart, Gone, Kind, On, OnState,
+        Place, Proposal, Scope, Wanted, WantedFile, digest,
+    },
     hub::core::{UNAWAITED, unsupported_answer},
     model::{HostFeatures, HostModel},
 };
@@ -122,6 +125,39 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 why: Some("the notes on its checkout belong under it".into()),
             },
         },
+        ToHub::HarnessNeed { id: 1, version: 1 },
+        ToHub::HarnessOn {
+            entries: vec![On {
+                id: 1,
+                version: Some(1),
+                state: OnState::Changed,
+                why: Some("`errors.md` was changed here".into()),
+            }],
+        },
+        ToHub::HarnessChanged(body("Changed on the machine.\n")),
+        ToHub::Call {
+            id: 42,
+            call: Call::HarnessPropose {
+                who: Who {
+                    session: Some("s-storefront".into()),
+                    pid: None,
+                    cwd: None,
+                },
+                proposal: Box::new(Proposal {
+                    kind: Kind::Instruction,
+                    name: "errors".into(),
+                    everywhere: false,
+                    why: "the limit was raised".into(),
+                    edits: vec![Edit {
+                        path: None,
+                        old: "Published.".into(),
+                        new: "Published twice.".into(),
+                    }],
+                    files: Vec::new(),
+                    remove: Vec::new(),
+                }),
+            },
+        },
         ToHub::HarnessFound(FoundPart {
             walk: 3,
             part: 0,
@@ -147,6 +183,20 @@ fn fresh_to_hub() -> Vec<ToHub> {
             ],
         },
     ]
+}
+
+/// The one file of version 1 of the instruction `errors`, reading `text`.
+fn body(text: &str) -> Body {
+    Body {
+        id: 1,
+        version: 1,
+        files: vec![FoundFile {
+            path: "errors.md".into(),
+            content: text.into(),
+            encoding: Encoding::Text,
+            executable: false,
+        }],
+    }
 }
 
 /// What a machine found of the files Claude Code reads: one of each kind,
@@ -227,6 +277,27 @@ fn fresh_to_collector() -> Vec<ToCollector> {
                 "storefront is a project in ccdash now: the owner added it.".into(),
             )),
         },
+        ToCollector::HarnessWanted {
+            entries: vec![Wanted {
+                id: 1,
+                kind: Kind::Instruction,
+                scope: Scope::workspace("acme"),
+                name: "errors".into(),
+                version: 1,
+                files: vec![WantedFile {
+                    path: "errors.md".into(),
+                    digest: digest(b"Published.\n"),
+                    executable: false,
+                }],
+                refused: vec![digest(b"turned down")],
+            }],
+            gone: vec![Gone {
+                kind: Kind::Skill,
+                scope: Scope::Everywhere,
+                name: "old".into(),
+            }],
+        },
+        ToCollector::HarnessFiles(body("Published.\n")),
         ToCollector::KeepPictures {
             on: true,
             places: vec![

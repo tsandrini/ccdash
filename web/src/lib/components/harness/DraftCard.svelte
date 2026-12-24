@@ -73,6 +73,14 @@
 		</p>
 	{/if}
 
+	{#if draft.origin.kind === 'machine' && entry.removed_at === null}
+		<p class="text-xs text-muted-foreground" data-testid="harness-draft-machine">
+			The files on {draft.origin.detail ?? 'the machine'} were changed there, and stay as they are until
+			this is decided. Publishing takes the change to every machine; rejecting writes the published text
+			back over it.
+		</p>
+	{/if}
+
 	{#if stale && published !== null}
 		<p
 			class="rounded-md border border-warning/60 bg-warning/10 p-2 text-xs"

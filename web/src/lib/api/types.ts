@@ -1056,6 +1056,42 @@ export type HarnessList = {
 entries: Array<HarnessEntry>, };
 
 /**
+ * What `GET /harness/machines` answers.
+ */
+export type HarnessMachines = { 
+/**
+ * By entry, then machine: how each entry stands on each machine that
+ * said so.
+ */
+machines: Array<HarnessOn>, };
+
+/**
+ * How an entry stands on one machine, as that machine last said.
+ */
+export type HarnessOn = { host: string, 
+/**
+ * The entry's id.
+ */
+entry: number, 
+/**
+ * The version that lies there; null where ccdash wrote none.
+ */
+version: number | null, state: HarnessOnState, 
+/**
+ * Why it is not written, in a sentence.
+ */
+why: string | null, 
+/**
+ * Since when it stands so (ms).
+ */
+at: number, };
+
+/**
+ * How an entry stands on a machine.
+ */
+export type HarnessOnState = "written" | "taken" | "changed" | "failed";
+
+/**
  * Where a version came from, or who decided something of an entry, with
  * what names it there.
  */

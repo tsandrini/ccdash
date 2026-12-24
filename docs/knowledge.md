@@ -38,7 +38,8 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 ([what Claude shows](attachments.md#9-what-claude-looks-at-and-shows)),
 `project_request`
 (asks you to make a directory a project, to restore a removed one, or to
-make a new one),
+make a new one), `harness_propose` (a change to an instruction or a skill
+the hub keeps, or a new one, as a draft for you: [Harness](panel.md#5-machines-claude-state-and-workspace)),
 and between sessions `claim`, `release` and `tell_session`. The plugin
 also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
 skills.
@@ -116,7 +117,7 @@ tool says so) and are replayed in order when the link returns. A replayed
 note under a directory that is no project is kept under that name (nobody
 is there to be told otherwise) and shows on the board once you add the
 project; `project_request` itself is not queued, it says the hub is
-offline. Reads come
+offline, and so does `harness_propose`. Reads come
 from a cache of the live notes the hub pushes to every collector
 (`~/.local/state/ccdash/notes-cache.json`). A session that started during
 an outage catches up at its first prompt after the link returns.

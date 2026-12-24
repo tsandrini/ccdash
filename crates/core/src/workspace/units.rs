@@ -371,38 +371,50 @@ impl Site {
 
     /// Creates the repository of a git unit the hub has and this host
     /// lacks: `git init` in the (new, empty, or repository-less)
-    /// directory. Returns the repository and whether the directory held
-    /// files already (a hand-copied unit: to adopt, not to fast-forward).
+    /// directory.
     ///
     /// # Errors
     ///
     /// The directory holds a repository with commits, or git fails.
-    pub fn create_git(&self, git: &Git) -> Result<(Repo, bool)> {
+    pub fn create_git(&self, git: &Git) -> Result<Repo> {
         let dir = &self.dir;
         let repo = Repo {
             git_dir: dir.join(".git"),
             work_tree: dir.clone(),
         };
-        let had_files = dir.exists()
-            && fs::read_dir(dir)?
-                .flatten()
-                .any(|e| e.file_name() != ".git");
         if repo.git_dir.join("HEAD").is_file() {
             if git.rev(&repo, "HEAD")?.is_some() || !git.refs(&repo, "refs/")?.is_empty() {
                 bail!("{} already holds a repository with history", dir.display());
             }
-            return Ok((repo, had_files));
+            return Ok(repo);
         }
         fs::create_dir_all(dir)?;
         git.ok(Some(&repo), &["init", "-q"], &Opts::default())?;
-        Ok((repo, had_files))
+        Ok(repo)
     }
 
     /// Whether the unit's directory holds files (besides `.git`).
     pub fn has_files(&self) -> bool {
-        fs::read_dir(&self.dir)
-            .map(|d| d.flatten().any(|e| e.file_name() != ".git"))
-            .unwrap_or(false)
+        self.has_files_beside(&[])
+    }
+
+    /// Whether the unit's directory holds more than `.git` and the files
+    /// `apart` (relative to it), which ccdash writes there itself.
+    pub fn has_files_beside(&self, apart: &[String]) -> bool {
+        fn more(dir: &Path, under: &str, apart: &[String]) -> bool {
+            fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+                let path = format!("{under}{}", e.file_name().to_string_lossy());
+                let within = format!("{path}/");
+                if path == ".git" || apart.contains(&path) {
+                    false
+                } else if apart.iter().any(|one| one.starts_with(&within)) {
+                    more(&e.path(), &within, apart)
+                } else {
+                    true
+                }
+            })
+        }
+        more(&self.dir, "", apart)
     }
 
     /// Makes the worktree of a worktree unit the hub has and this host

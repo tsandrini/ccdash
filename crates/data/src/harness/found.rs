@@ -526,7 +526,7 @@ fn copy_of(conn: &Connection, item: &Taken) -> Result<i64> {
 /// Deletes the copies no machine has any more, and the contents that
 /// neither a copy's file nor a version's names: a content a version names
 /// stays, whoever else had it.
-fn drop_unheld(conn: &Connection) -> Result<()> {
+pub(super) fn drop_unheld(conn: &Connection) -> Result<()> {
     conn.execute(
         "DELETE FROM harness_found WHERE id NOT IN (SELECT found FROM harness_found_on)",
         [],

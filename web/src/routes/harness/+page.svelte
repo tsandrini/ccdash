@@ -7,9 +7,9 @@
 	// theirs and the ones for everywhere.
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { untrack } from 'svelte';
-	import type { HarnessEntry, HarnessFound, HarnessFoundCopy } from '#lib/api/types.js';
+	import type { HarnessEntry, HarnessFound, HarnessFoundCopy, HarnessOn } from '#lib/api/types.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchHarness, fetchHarnessFound } from '#lib/api/index.js';
+	import { fetchHarness, fetchHarnessFound, fetchHarnessMachines } from '#lib/api/index.js';
 	import { access } from '#lib/access.svelte.js';
 	import FoundTable from '#lib/components/harness/FoundTable.svelte';
 	import HarnessTable from '#lib/components/harness/HarnessTable.svelte';
@@ -31,7 +31,7 @@
 		kind: [] as string[],
 		at: [] as string[],
 		state: [] as string[],
-		cols: [] as string[],
+		cols: ['size'] as string[],
 		removed: false,
 		// NOTE: `kept` (the hub's entries) or `disk` (what the machines found), and the second table's view
 		tab: 'kept',
@@ -47,6 +47,7 @@
 
 	let entries = $state.raw<HarnessEntry[] | null>(null);
 	let found = $state.raw<HarnessFound[] | null>(null);
+	let machines = $state.raw<HarnessOn[]>([]);
 	let error = $state('');
 	/** The copies the import dialog is open for. */
 	let picks = $state.raw<{ item: HarnessFound; copy: HarnessFoundCopy }[] | null>(null);
@@ -74,13 +75,15 @@
 
 	async function load() {
 		// NOTE: each list by itself: one that fails does not take the other with it
-		const [kept, disk] = await Promise.allSettled([
+		const [kept, disk, on] = await Promise.allSettled([
 			fetchHarness(view.value.removed),
-			fetchHarnessFound()
+			fetchHarnessFound(),
+			fetchHarnessMachines()
 		]);
 		if (kept.status === 'fulfilled') entries = kept.value.entries;
 		if (disk.status === 'fulfilled') found = disk.value.found;
-		const failed = [kept, disk].find((one) => one.status === 'rejected');
+		if (on.status === 'fulfilled') machines = on.value.machines;
+		const failed = [kept, disk, on].find((one) => one.status === 'rejected');
 		if (failed?.reason instanceof Unauthorized) live.needToken = true;
 		error =
 			failed && !(failed.reason instanceof Unauthorized) ? (failed.reason as Error).message : '';
@@ -97,18 +100,18 @@
 	<title>Harness · ccdash</title>
 </svelte:head>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-4 p-3 sm:p-4">
+<div class="mx-auto flex max-w-7xl flex-col gap-4 p-3 sm:p-4">
 	<header class="flex flex-wrap items-start gap-x-4 gap-y-2">
 		<div class="min-w-0 flex-1">
 			<h1 class="text-lg font-semibold">Harness</h1>
 			<p class="max-w-prose text-sm text-muted-foreground">
-				What Claude Code is to be told on your machines: instructions (rules) and skills, kept here
-				with every version. A change is a draft until it is published.
+				What Claude Code is told on your machines: instructions (rules) and skills, kept here with
+				every version. A change is a draft until it is published; what is published is written to
+				every machine that has its workspace.
 			</p>
-			<!-- NOTE: until collectors write the published versions to disk -->
-			<p class="max-w-prose text-xs text-muted-foreground" data-testid="harness-not-written">
-				No machine is written to yet: the hub keeps, compares and decides these texts. What lies on
-				the machines is read and can be imported (On disk), and stays as it is.
+			<p class="max-w-prose text-xs text-muted-foreground" data-testid="harness-writes">
+				A file ccdash did not write is never touched: where one has the name already, the machine
+				says so here and keeps it.
 			</p>
 		</div>
 		<Button href="/harness/new" size="sm" needs="harness:write" data-testid="harness-new">
@@ -170,6 +173,7 @@
 	{:else}
 		<HarnessTable
 			entries={shown ?? []}
+			{machines}
 			emptyText={entries?.length
 				? 'The hub keeps no instruction and no skill for the workspaces picked above, and none for everywhere.'
 				: found?.length

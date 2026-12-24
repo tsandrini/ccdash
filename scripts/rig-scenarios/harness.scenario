@@ -1,0 +1,4 @@
+# it proposes a change to an instruction and a new skill: both wait as drafts under Harness
+tool harness_propose {"kind":"instruction","name":"commit-messages","everywhere":true,"why":"two commits this week had a body that repeated the subject","edits":[{"old":"A body only when the subject does not say why.","new":"A body only when the subject does not say why, and never the subject again."}]}
+tool harness_propose {"kind":"skill","name":"retry-policy","why":"the retry rules were explained three times this week","files":[{"path":"SKILL.md","content":"---\nname: retry-policy\ndescription: How a client retries. Load before touching a client that calls another service.\n---\n\nThree tries, with backoff, and never on a 4xx.\n"}]}
+tool harness_propose {"kind":"instruction","name":"commit-messages","everywhere":true,"why":"a text that is not there","edits":[{"old":"no such line","new":"x"}]}

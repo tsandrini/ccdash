@@ -11,8 +11,8 @@
 	import { untrack } from 'svelte';
 	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchHarness, fetchHarnessFound } from '#lib/api/index.js';
-	import type { HarnessEntry, HarnessFound, HarnessFoundCopy } from '#lib/api/types.js';
+	import { fetchHarness, fetchHarnessFound, fetchHarnessMachines } from '#lib/api/index.js';
+	import type { HarnessEntry, HarnessFound, HarnessFoundCopy, HarnessOn } from '#lib/api/types.js';
 	import FoundTable from '#lib/components/harness/FoundTable.svelte';
 	import HarnessTable from '#lib/components/harness/HarnessTable.svelte';
 	import ImportDialog from '#lib/components/harness/ImportDialog.svelte';
@@ -35,6 +35,7 @@
 	let standings = $state<string[]>([]);
 	let hidden = $state<string[]>(['size']);
 	let found = $state.raw<HarnessFound[] | null>(null);
+	let machines = $state.raw<HarnessOn[]>([]);
 	let disk = $state({
 		search: '',
 		sort: 'state',
@@ -50,10 +51,15 @@
 
 	async function load() {
 		// NOTE: each list by itself: one that fails does not take the other with it
-		const [kept, lying] = await Promise.allSettled([fetchHarness(false), fetchHarnessFound()]);
+		const [kept, lying, on] = await Promise.allSettled([
+			fetchHarness(false),
+			fetchHarnessFound(),
+			fetchHarnessMachines()
+		]);
 		if (kept.status === 'fulfilled') entries = kept.value.entries;
 		if (lying.status === 'fulfilled') found = lying.value.found;
-		const failed = [kept, lying].find((one) => one.status === 'rejected');
+		if (on.status === 'fulfilled') machines = on.value.machines;
+		const failed = [kept, lying, on].find((one) => one.status === 'rejected');
 		if (failed?.reason instanceof Unauthorized) live.needToken = true;
 		error =
 			failed && !(failed.reason instanceof Unauthorized) ? (failed.reason as Error).message : '';
@@ -124,6 +130,7 @@
 		{/if}
 		<HarnessTable
 			entries={entries ?? []}
+			{machines}
 			loading={entries === null}
 			place={{ ws, project }}
 			emptyText="The hub keeps no instruction and no skill for {here} yet."

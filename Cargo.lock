@@ -253,6 +253,7 @@ name = "ccdash-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "ccdash-no-ts",
  "futures-sink",
  "libc",

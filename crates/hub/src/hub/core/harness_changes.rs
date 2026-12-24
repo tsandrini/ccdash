@@ -1,7 +1,8 @@
 //! What the core does when an instruction or a skill changed
 //! (`crate::harness`, written by the HTTP handlers): the panels are told.
 //! A change that says the machines are to have something else
-//! (`Change::machines`) is where the linked collectors are told too.
+//! (`Change::machines`) is where the linked collectors are told too, and
+//! a session whose draft was decided hears of it (`harness_machines.rs`).
 //!
 //! And what it does with a machine's report of the files Claude Code
 //! reads on its disk (`ToHub::HarnessFound`): the parts are put together,
@@ -228,10 +229,12 @@ impl Core {
 impl Core {
     /// Tells every open panel that an entry of the change's scope is to
     /// be read again; the update holds nothing of the entry.
-    pub(super) fn harness_changed(&self, change: Change) {
+    pub(super) fn harness_changed(&mut self, change: Change) {
         let _ = self.updates.send(Update::Harness {
             scope: change.scope,
         });
+        self.harness_proposals();
+        self.harness_decided(change.machines, change.decided);
     }
 
     /// Takes a part of what `host` found. With its last part the report

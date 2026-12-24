@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use tracing::{info, warn};
 
 use super::run::AskedProject;
-use super::{Around, Caller, ClaimSpec, Cmd, Core, MINUTE_MS, session_ref};
+use super::{Around, Caller, ClaimSpec, Cmd, Core, MINUTE_MS, harness_machines, session_ref};
 use crate::{
     claims,
     hub::projects::{self as registry, Origin, Standing},
@@ -87,6 +87,7 @@ impl Core {
             | Call::Tell { who, .. }
             | Call::Claim { who, .. }
             | Call::ProjectRequest { who, .. }
+            | Call::HarnessPropose { who, .. }
             | Call::Release { who } => Some(who),
             _ => None,
         };
@@ -106,6 +107,7 @@ impl Core {
                     | Call::Claim { .. }
                     | Call::Tell { .. }
                     | Call::ProjectRequest { .. }
+                    | Call::HarnessPropose { .. }
             )
         {
             return answer(Err(
@@ -234,6 +236,7 @@ impl Core {
                         // NOTE: a claim holds for the file in every worktree of its repository
                         claimed: self.claimed_by_others(&c, &worktrees::base_path(path), at),
                         sight: self.sight_of(&c),
+                        harness: self.harness_places(&c.host),
                         ..Around::default()
                     },
                     Injection::SessionStart => Around {
@@ -318,6 +321,10 @@ impl Core {
             Call::ProjectRequest { project, why, .. } => {
                 let c = caller.expect("located above");
                 self.project_request(&c, id, &project, why, at);
+            }
+            Call::HarnessPropose { proposal, .. } => {
+                let c = caller.expect("located above");
+                self.harness_propose(&c, *proposal, answer);
             }
             Call::Import { dir, notes } => {
                 let Some((workspace, _)) = self.workspaces.locate(&dir) else {
@@ -629,7 +636,15 @@ fn inject(
                 .map(knowledge::Note::card)
                 .collect();
             let notes = knowledge::session_start(&cards, &c.workspace, c.project.as_deref(), now);
-            crate::terminal::guided(worktrees::guided(notes, around.worktrees), around.shells)
+            let text = worktrees::guided(notes, around.worktrees);
+            let text = match harness_machines::guide(conn, &c.host, &c.workspace)? {
+                Some(guide) => Some(match text {
+                    Some(text) => format!("{}\n{guide}", text.trim_end()),
+                    None => guide,
+                }),
+                None => text,
+            };
+            crate::terminal::guided(text, around.shells)
         }
         Injection::Prompt { since } => {
             let mut out = String::new();
@@ -682,6 +697,12 @@ fn inject(
                     "ccdash: this file is claimed by another session: {}. Coordinate through \
                         `tell_session` before changing it.",
                     around.claimed.join("; ")
+                ));
+            }
+            if let Some(entry) = harness_machines::entry_at(conn, &c.host, &around.harness, path)? {
+                parts.push(format!(
+                    "ccdash: this file is {entry}, which ccdash keeps and writes here. Do not edit \
+                        it on disk: call `harness_propose`, and the owner publishes the change."
                 ));
             }
             let edits =

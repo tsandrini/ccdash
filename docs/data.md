@@ -109,7 +109,16 @@ import that is also to publish decides whether it may before it makes
 anything; should the hub refuse the publish all the same once the draft
 is made, the draft stays with where it came from, and the item's answer
 names both what was made and why it is not published.
-`/store` counts these three tables in the `harness` part too.
+`harness_on` holds how each entry stands on each machine that has its
+workspace: the version that lies there, and, where it is not the
+published one, why (the name is taken, the file was changed there, the
+write failed). It is what each machine said last, replaced as a whole.
+`/store` counts these four tables in the `harness` part too.
+
+A draft of a session or of a machine is a version like any other, but
+the next one its maker drafts for the entry takes its place: its row goes,
+and its number is given to no other version. 60 of them wait at most in
+the whole hub, 10 on one entry.
 
 Which entry a found item belongs to is read from these tables each time
 and kept nowhere. An item that lies where an entry is written (in a

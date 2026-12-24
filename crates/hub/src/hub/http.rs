@@ -510,6 +510,7 @@ pub(crate) fn routes() -> Routes {
         .get("/harness", P::HarnessRead, harness_list)
         .get("/harness/{id}", P::HarnessRead, harness_view)
         .get("/harness/found", P::HarnessRead, harness_found_list)
+        .get("/harness/machines", P::HarnessRead, harness_machines)
         .get("/harness/found/{id}", P::HarnessRead, harness_found_view)
         // NOTE: with `publish` it takes `harness:publish` too: asked in the handler
         .post(

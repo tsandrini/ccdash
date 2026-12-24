@@ -248,7 +248,12 @@ pub(super) async fn harness_found_import(
         }
     }
     for (scope, machines) in changed {
-        tell(&app, Change { scope, machines }).await;
+        let change = Change {
+            scope,
+            machines,
+            decided: None,
+        };
+        tell(&app, change).await;
     }
     let results = done.into_iter().map(HarnessImportResult::of).collect();
     Ok(Json(HarnessImported { results }).into_response())

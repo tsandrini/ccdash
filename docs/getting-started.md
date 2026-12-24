@@ -70,6 +70,7 @@ default):
 | `report_publish`            | an HTML report, kept on the hub                |
 | `file_show`                 | a picture, sound, video or text in the chat    |
 | `project_request`           | asks you for a project: a directory, a new one |
+| `harness_propose`           | proposes a change to an instruction or a skill |
 | `claim`, `release`          | tell the other sessions what this one works on |
 | `tell_session`              | a message to another running session           |
 

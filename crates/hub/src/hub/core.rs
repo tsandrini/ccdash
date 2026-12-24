@@ -7,6 +7,7 @@ mod cmd;
 mod flush;
 mod handle;
 mod harness_changes;
+mod harness_machines;
 mod knowledge_calls;
 mod launches;
 mod machine_asks;
@@ -333,6 +334,11 @@ struct Core {
     found_parts: HashMap<String, harness_changes::FoundParts>,
     /// The task that keeps the whole reports, once there was one.
     found_keeper: Option<harness_changes::FoundKeeper>,
+    /// The task that answers the machines about the harness, once there
+    /// was something to do.
+    harness_keeper: Option<harness_machines::Keeper>,
+    /// The drafts of sessions and machines that wait for the owner.
+    proposed: Vec<crate::harness::machines::Proposed>,
     /// The workspace sync, when it is on.
     workspace: Option<WorkspaceCore>,
     /// The hub's own machine.
@@ -409,6 +415,9 @@ struct Around {
     shells: bool,
     /// What the session does not see (edits: who else edited the file).
     sight: Sight,
+    /// Where ccdash writes instructions and skills on the session's
+    /// machine (edits).
+    harness: Vec<(String, crate::harness::Scope)>,
 }
 
 impl Core {

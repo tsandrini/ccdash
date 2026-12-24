@@ -13,13 +13,14 @@
 
 mod found;
 mod front;
+mod wanted;
 
 use std::collections::BTreeMap;
 
 use ring::digest::{SHA256, digest as sha};
 use serde::{Deserialize, Serialize};
 
-pub use self::found::*;
+pub use self::{found::*, wanted::*};
 use crate::{TS, visibility::Sight};
 
 /// The longest name of an entry, in characters.

@@ -40,6 +40,10 @@ const WHOLE: &[(&str, &str)] = &[
         "the owner's instructions: written by hand, tens",
     ),
     ("/harness/found", "a machine's instruction files: tens"),
+    (
+        "/harness/machines",
+        "how each of those entries stands on each machine",
+    ),
     ("/launch-targets", "a menu: the projects of each machine"),
     (
         "/manage/directories/{workspace}",

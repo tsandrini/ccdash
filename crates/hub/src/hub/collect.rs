@@ -374,6 +374,9 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
             last: found.last,
             items: found.items,
         },
+        ToHub::HarnessNeed { id, version } => Cmd::HarnessNeed { host, id, version },
+        ToHub::HarnessOn { entries } => Cmd::HarnessOn { host, entries },
+        ToHub::HarnessChanged(body) => Cmd::HarnessChangedOn { host, body },
         ToHub::Palette { palette } => Cmd::Palette { host, palette },
         ToHub::Sync { status } => Cmd::SyncStatus { host, status },
         ToHub::SyncResolved { id, error, copy } => Cmd::SyncResolved {
