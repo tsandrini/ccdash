@@ -6,7 +6,7 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { access } from '#lib/access.svelte.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchAnalytics,
 		fetchSync,
@@ -94,7 +94,7 @@
 		if (!live.ready) return;
 		void host;
 		loadLive();
-		const timer = setInterval(loadLive, POLL_MS);
+		const timer = setInterval(() => background(loadLive), POLL_MS);
 		return () => clearInterval(timer);
 	});
 
@@ -106,7 +106,7 @@
 		void access.me;
 		untrack(() => loadRange(h));
 		if (!reachesNow(range, rangeState.now())) return;
-		const timer = setInterval(() => loadRange(h), 300_000);
+		const timer = setInterval(() => background(() => loadRange(h)), 300_000);
 		return () => clearInterval(timer);
 	});
 

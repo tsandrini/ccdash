@@ -14,7 +14,7 @@
 	import { goto } from '$app/navigation';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import { access } from '#lib/access.svelte.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		cancelEdit,
 		editDraft,
@@ -292,7 +292,7 @@
 		if (!id) return;
 		const timer = setInterval(async () => {
 			try {
-				live.launches.set(id, (await fetchLaunch(id)).launch);
+				live.launches.set(id, (await background(() => fetchLaunch(id))).launch);
 			} catch (e) {
 				if (e instanceof Unauthorized) live.needToken = true;
 			}
@@ -317,8 +317,8 @@
 		}
 	});
 
-	async function prompts(q?: string) {
-		return ws ? (await fetchPrompts({ workspace: ws, q, limit: q ? 100 : 50 })).prompts : [];
+	async function prompts() {
+		return ws ? (await fetchPrompts({ workspace: ws, limit: 50 })).items : [];
 	}
 
 	async function start() {

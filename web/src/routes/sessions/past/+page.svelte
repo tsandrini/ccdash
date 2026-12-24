@@ -2,7 +2,7 @@
 	// Sessions › Past: every conversation the hub holds, from every machine
 	// that syncs its Claude Code state, to find one and resume it. A search
 	// over what was said (prompts, Claude's replies, titles), the machines
-	// (any number), the project, how recent, the order; cards that tell a
+	// (any number), the project, when they ran, the order; cards that tell a
 	// session apart without opening it; its overview beside the list (its
 	// own view on a phone) with Resume on the machine you pick. Filters and
 	// the open session live in the URL.
@@ -11,8 +11,8 @@
 	import { page } from '$app/state';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchPast, type PastPage } from '#lib/api/index.js';
+	import { fetchPast } from '#lib/api/index.js';
+	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PastCard from '#lib/components/past/PastCard.svelte';
 	import PastDetail from '#lib/components/past/PastDetail.svelte';
@@ -21,9 +21,12 @@
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { dayKey, dayName } from '#lib/notes.js';
-	import { pastHref, readFilters, sinceOf, sortOf, type Filters } from '#lib/past.js';
+	import { pastHref, readFilters, sortOf, type Filters } from '#lib/past.js';
+	import { MAX_Q } from '#lib/list.js';
+	import { Paged } from '#lib/paged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { starter } from '#lib/starter.svelte.js';
+	import { rangeOf, rangeQuery } from '#lib/time-range.js';
 
 	const PAGE = 50;
 	const TYPE_MS = 250;
@@ -32,21 +35,28 @@
 	const filters = $derived(readFilters(page.url.searchParams));
 	const selected = $derived(page.url.searchParams.get('id'));
 	const workspace = $derived(scope.params().workspace);
-	// NOTE: a string, so the open session changing (`id`) does not fetch the list again
-	const listKey = $derived(JSON.stringify([filters, workspace]));
-
 	let text = $state(untrack(() => readFilters(page.url.searchParams).q));
-	let result = $state<PastPage | null>(null);
-	let loading = $state(false);
-	let more = $state(false);
-	let error = $state('');
+	const list = new Paged({
+		read: () => ({
+			limit: PAGE,
+			q: filters.q.trim() || undefined,
+			order_by: sortOf(filters),
+			host: filters.hosts.join(',') || undefined,
+			workspace,
+			project: filters.project || undefined,
+			...rangeQuery(rangeOf(filters))
+		}),
+		fetch: fetchPast,
+		key: (s) => s.id,
+		needs: 'sessions:read'
+	});
+	const result = $derived(list.answer);
 	let wide = $state(true);
 	let searchEl = $state<HTMLInputElement | null>(null);
 	let detail = $state<PastDetail | null>(null);
 	/** The phone's list scroll, kept while a session is open over it. */
 	let listScroll = 0;
 	let pushed = false;
-	let asked = 0;
 
 	const hosts = $derived(
 		[
@@ -58,7 +68,7 @@
 	);
 	const sort = $derived(sortOf(filters));
 	const grouped = $derived.by(() => {
-		const sessions = result?.sessions ?? [];
+		const sessions = list.items;
 		if (sort !== 'recent' && sort !== 'started') return [{ key: '', day: '', items: sessions }];
 		const out: { key: string; day: string; items: typeof sessions }[] = [];
 		for (const s of sessions) {
@@ -73,7 +83,7 @@
 	const indexing = $derived(Boolean(result && (!result.ready || result.pending > 20)));
 	const filtered = $derived(
 		Boolean(
-			filters.q.trim() || filters.hosts.length || filters.project || filters.when || workspace
+			filters.q.trim() || filters.hosts.length || filters.project || filters.from || workspace
 		)
 	);
 
@@ -109,44 +119,10 @@
 		});
 	});
 
-	async function load(offset: number) {
-		const f = readFilters(page.url.searchParams);
-		const n = ++asked;
-		if (offset) more = true;
-		else loading = true;
-		try {
-			const got = await fetchPast({
-				q: f.q.trim() || undefined,
-				host: f.hosts.join(',') || undefined,
-				workspace: scope.params().workspace,
-				project: f.project || undefined,
-				since: sinceOf(f.when, Date.now()),
-				sort: sortOf(f),
-				offset,
-				limit: PAGE
-			});
-			if (n !== asked) return;
-			result = offset && result ? { ...got, sessions: [...result.sessions, ...got.sessions] } : got;
-			error = '';
-		} catch (e) {
-			if (n !== asked) return;
-			if (e instanceof Unauthorized) live.needToken = true;
-			else error = (e as Error).message;
-		} finally {
-			if (n === asked) loading = more = false;
-		}
-	}
-
-	$effect(() => {
-		void listKey;
-		if (!live.ready) return;
-		untrack(() => load(0));
-	});
-
 	// While the hub reads transcripts the list grows: ask again now and then.
 	$effect(() => {
 		if (!indexing) return;
-		const timer = setInterval(() => untrack(() => load(0)), INDEXING_POLL_MS);
+		const timer = setInterval(() => list.reload(true), INDEXING_POLL_MS);
 		return () => clearInterval(timer);
 	});
 
@@ -186,10 +162,10 @@
 	}
 
 	function move(by: number) {
-		const list = result?.sessions ?? [];
-		if (!list.length) return;
-		const at = list.findIndex((s) => s.id === selected);
-		const next = list[Math.min(list.length - 1, Math.max(0, at < 0 ? 0 : at + by))];
+		const rows = list.items;
+		if (!rows.length) return;
+		const at = rows.findIndex((s) => s.id === selected);
+		const next = rows[Math.min(rows.length - 1, Math.max(0, at < 0 ? 0 : at + by))];
 		open(next.id);
 		tick().then(() =>
 			document.querySelector(`[data-session="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -216,7 +192,7 @@
 		} else if (e.key === 'Enter') {
 			if (inSearch && text.trim() !== filters.q) set({ q: text });
 			else if (selected) detail?.resumeNow();
-			else if (result?.sessions[0]) open(result.sessions[0].id);
+			else if (list.items[0]) open(list.items[0].id);
 			else return;
 			e.preventDefault();
 		} else if (e.key === 'Escape') {
@@ -250,12 +226,13 @@
 				bind:this={searchEl}
 				bind:value={text}
 				type="search"
+				maxlength={MAX_Q}
 				enterkeyhint="search"
 				autocomplete="off"
 				placeholder="Search what was said: your prompts, Claude's replies, titles"
 				class="h-10 w-full rounded-lg border border-input bg-transparent pr-10 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
 			/>
-			{#if loading}
+			{#if list.loading}
 				<LoaderCircleIcon
 					class="absolute top-1/2 right-3 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
 				/>
@@ -284,8 +261,8 @@
 			</p>
 		{/if}
 
-		{#if error}
-			<p class="text-sm text-critical" role="alert">{error}</p>
+		{#if list.error}
+			<p class="text-sm text-critical" role="alert">{list.error}</p>
 		{:else if result}
 			<p class="text-xs text-muted-foreground" role="status">
 				{#if result.matched === 'any'}
@@ -303,7 +280,7 @@
 			</p>
 		{/if}
 
-		{#if result && !result.sessions.length && !loading}
+		{#if result && !list.items.length && !list.loading}
 			<div class="flex flex-col items-start gap-2 rounded-lg border border-dashed p-4 text-sm">
 				{#if !result.indexed}
 					<p class="text-muted-foreground">
@@ -318,11 +295,11 @@
 								>Clear the search</Button
 							>
 						{/if}
-						{#if filters.hosts.length || filters.project || filters.when}
+						{#if filters.hosts.length || filters.project || filters.from}
 							<Button
 								variant="outline"
 								size="sm"
-								onclick={() => set({ hosts: [], project: '', when: '' })}
+								onclick={() => set({ hosts: [], project: '', from: '', to: '' })}
 								>All machines, projects and times</Button
 							>
 						{/if}
@@ -358,18 +335,7 @@
 			</section>
 		{/each}
 
-		{#if result && result.sessions.length < result.total}
-			<Button
-				variant="outline"
-				size="sm"
-				class="self-center"
-				disabled={more}
-				onclick={() => load(result!.sessions.length)}
-			>
-				{#if more}<LoaderCircleIcon class="animate-spin" />{/if}
-				Show more ({result.total - result.sessions.length} left)
-			</Button>
-		{/if}
+		<ShowMore left={list.left} busy={list.adding} onclick={() => list.more()} />
 	</section>
 
 	<aside

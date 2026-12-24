@@ -9,7 +9,7 @@
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import type { Card, Doc, Entry, Issue } from '#lib/api/types.js';
+	import type { Card, Doc, Issue } from '#lib/api/types.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -98,9 +98,6 @@
 		parts
 			.flatMap((p) => p.reports)
 			.sort((a: Doc, b: Doc) => Number(b.hot) - Number(a.hot) || b.updated_at - a.updated_at)
-	);
-	const progress = $derived(
-		parts.flatMap((p) => p.progress).sort((a: Entry, b: Entry) => b.logged_at - a.logged_at)
 	);
 	const memories = $derived(
 		parts
@@ -245,11 +242,7 @@
 					{#if tab === 'worktrees'}<WorktreeTable ws={[ws]} project={project ?? undefined} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="progress">
-					{#if tab === 'progress'}<ProgressTab
-							{ws}
-							{progress}
-							showProject={project === null}
-						/>{/if}
+					{#if tab === 'progress'}<ProgressTab {ws} {project} />{/if}
 				</Tabs.Content>
 				<Tabs.Content value="docs">
 					{#if tab === 'docs'}<DocsTab {ws} {docs} showProject={project === null} />{/if}

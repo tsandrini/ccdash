@@ -1,6 +1,11 @@
 // The time range History and Analytics show: quick ranges (relative to
 // now, or whole local days), or an absolute span; kept in the URL query
-// as `range` and resolved against the hub's clock when used.
+// as `range` and resolved against the hub's clock when used. A list's own
+// range, which the hub resolves, is `time-range.ts`.
+
+import { doubleSpan, shiftSpan, spanText } from './time-range';
+
+export { fromInputValue, toInputValue } from './time-range';
 
 export type Range =
 	| { kind: 'relative'; minutes: number }
@@ -102,23 +107,15 @@ export const reachesNow = (range: Range, t: number) =>
 
 /** Moves a range by its own length; forward never passes now (null then). */
 export function shiftRange(range: Range, direction: 1 | -1, t: number): Range | null {
-	const { from, to } = resolveRange(range, t);
-	const span = to - from;
-	if (direction === 1) {
-		if (to >= t - MINUTE) return null;
-		const end = Math.min(t, to + span);
-		return { kind: 'absolute', from: end - span, to: end };
-	}
-	return { kind: 'absolute', from: from - span, to: to - span };
+	const span = shiftSpan(resolveRange(range, t), direction, t);
+	return span && { kind: 'absolute', ...span };
 }
 
 /** Twice the span around the same middle, never past now or the longest span. */
-export function zoomOut(range: Range, t: number, maxMinutes = MAX_RANGE_MINUTES): Range {
-	const { from, to } = resolveRange(range, t);
-	const span = Math.min((to - from) * 2, maxMinutes * MINUTE);
-	const end = Math.min(t, (from + to) / 2 + span / 2);
-	return { kind: 'absolute', from: end - span, to: end };
-}
+export const zoomOut = (range: Range, t: number, maxMinutes = MAX_RANGE_MINUTES): Range => ({
+	kind: 'absolute',
+	...doubleSpan(resolveRange(range, t), t, maxMinutes * MINUTE)
+});
 
 /** From `from` to now: "last N days" when it starts at a local midnight. */
 export function untilNow(from: number, t: number): Range {
@@ -134,24 +131,6 @@ export function dayStart(time: number): number {
 	const day = new Date(time);
 	day.setHours(0, 0, 0, 0);
 	return day.getTime();
-}
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
-/** A moment as `<input type="datetime-local">` text, local time. */
-export function toInputValue(time: number): string {
-	const d = new Date(time);
-	return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-/** The moment a `datetime-local` value names; null when it names none. */
-export function fromInputValue(text: string): number | null {
-	const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(text.trim());
-	if (!m) return null;
-	const [year, month, day, hour, minute] = m.slice(1).map(Number);
-	const time = new Date(year, month - 1, day, hour, minute).getTime();
-	// NOTE: Date rolls 31 February over instead of refusing it
-	return toInputValue(time).startsWith(`${m[1]}-${m[2]}-${m[3]}`) ? time : null;
 }
 
 export type RangeProblem = 'incomplete' | 'backwards' | 'future' | 'too_long' | 'too_old';
@@ -206,17 +185,9 @@ export function clampRange(range: Range, maxMinutes: number): Range {
 	return { kind: 'absolute', from, to: range.to };
 }
 
-export function spanText(from: number, to: number): string {
-	const start = toInputValue(from).replace('T', ' ');
-	const end = toInputValue(to).replace('T', ' ');
-	return start.slice(0, 10) === end.slice(0, 10)
-		? `${start} – ${end.slice(11)}`
-		: `${start} – ${end}`;
-}
-
 export function quickLabel(range: Range): string {
 	if (range.kind === 'days') return range.days === 1 ? 'Today' : `Last ${range.days} days`;
-	if (range.kind === 'absolute') return spanText(range.from, range.to);
+	if (range.kind === 'absolute') return spanText(range);
 	const m = range.minutes;
 	if (m % 1440 === 0) return m === 1440 ? 'Last 24 hours' : `Last ${m / 1440} days`;
 	if (m % 60 === 0) return m === 60 ? 'Last hour' : `Last ${m / 60} hours`;

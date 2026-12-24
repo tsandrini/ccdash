@@ -3,6 +3,7 @@
 // `Forbidden` for one that lacks a permission (`errors.ts`).
 
 import { browser } from '$app/env';
+import { activity } from '../activity.svelte';
 import { DEV_KEY_HEADER } from '../dev-key';
 import { Forbidden, refusal, Unauthorized } from './errors';
 
@@ -42,11 +43,35 @@ let forbidden = () => {};
  * (`access.svelte.ts`). */
 export const onForbidden = (then: () => void) => (forbidden = then);
 
+let quiet = false;
+
+/**
+ * Runs `work` without the activity line (`ActivityBar`): for what nobody
+ * waits for, a poll or a refresh the stream asked for.
+ *
+ * @param work - What to run. NOTE: only the requests it makes before its
+ *   first `await` are quiet; one after that is wrapped by itself.
+ * @returns What `work` returns.
+ *
+ * @example
+ * setInterval(() => background(load), POLL_MS)
+ */
+export function background<T>(work: () => T): T {
+	const before = quiet;
+	quiet = true;
+	try {
+		return work();
+	} finally {
+		quiet = before;
+	}
+}
+
 export async function api(path: string, init: RequestInit = {}): Promise<Response> {
-	const res = await fetch(`/api/v1/${path}`, {
+	const answer = fetch(`/api/v1/${path}`, {
 		...init,
 		headers: { ...init.headers, Authorization: `Bearer ${token()}` }
 	});
+	const res = await (quiet ? answer : activity.track(answer));
 	devKeySigned = res.headers.has(DEV_KEY_HEADER);
 	if (res.status === 401) {
 		devKeyRefused = devKeySigned;

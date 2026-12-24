@@ -4,7 +4,7 @@
 	// configuration). The live view is polled here and handed to the
 	// section shown.
 	import { page } from '$app/state';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchWorkspace, type WorkspaceView } from '#lib/api/index.js';
 	import Config from '#lib/components/workspace/Config.svelte';
 	import Machines from '#lib/components/workspace/Machines.svelte';
@@ -48,7 +48,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		load();
-		const timer = setInterval(load, POLL_MS);
+		const timer = setInterval(() => background(load), POLL_MS);
 		return () => clearInterval(timer);
 	});
 

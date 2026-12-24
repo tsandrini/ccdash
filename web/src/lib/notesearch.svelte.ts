@@ -1,15 +1,15 @@
-// The search over every note. The Projects page and the command palette are
-// both this: full text on the hub (titles, summaries and bodies, by word
-// prefix), a kind (the buttons, or `kind:issue` in the text), the retired
-// notes, and an order.
+// The search over every note. The Projects page, the command palette and
+// the graph are all this: full text on the hub (titles, summaries and
+// bodies, by word prefix), a kind (the buttons, or `kind:issue` in the
+// text), the retired notes, an order, and a page of the answer.
 
 import { untrack } from 'svelte';
-import { access } from './access.svelte';
-import { Unauthorized } from './api/client';
-import { fetchNotes } from './api/index';
-import type { Hit, NoteKind } from './api/types';
-import { live } from './live/store.svelte';
+import { fetchNotes, type NotesQuery } from './api/index';
+import type { Hit, NoteKind, Page } from './api/types';
+import { pageQuery } from './list';
+import { Paged } from './paged.svelte';
 
+/** An order of the hub's (`knowledge::lists::NOTES`). */
 export type Sort = 'relevance' | 'updated' | 'recalls';
 
 export const SORTS: { id: Sort; label: string }[] = [
@@ -19,7 +19,6 @@ export const SORTS: { id: Sort; label: string }[] = [
 ];
 
 const WAIT_MS = 250;
-const LIMIT = 60;
 const KIND_PREFIX = /^kind:(\w+)\s*/;
 
 export type SearchInput = {
@@ -28,75 +27,88 @@ export type SearchInput = {
 	workspace?: string;
 	/** False keeps it quiet (a closed palette). */
 	enabled?: boolean;
-	/** Hits at most. */
-	limit?: number;
 };
+
+type Asked = NotesQuery & { kind?: string; limit: number };
 
 export class NoteSearch {
 	kind = $state<NoteKind | ''>('');
 	sort = $state<Sort>('relevance');
 	retired = $state(true);
-	/** The last answer; null while there is nothing to search for. */
-	hits = $state<Hit[] | null>(null);
-	searching = $state(false);
-	/** The hits in the picked order (the hub's is by match). */
-	shown = $derived.by(() => {
-		const hits = this.hits;
-		if (!hits || this.sort === 'relevance') return hits;
-		const by = this.sort === 'updated' ? 'updated_at' : 'recalls';
-		return [...hits].sort((a, b) => b[by] - a[by]);
-	});
+	/** The page, from one: the first again after any change of the search. */
+	page = $state(1);
+	size = $state(0);
+	readonly #list: Paged<Page<Hit>, Asked>;
 
-	#asked = 0;
-
-	/** Create it while a component initialises: it watches `read` for as
-	 * long as that component lives. */
-	constructor(read: () => SearchInput) {
+	/**
+	 * Create it while a component initialises: it searches for as long as
+	 * that component lives.
+	 *
+	 * @param read - What to search for.
+	 * @param size - Notes of a page.
+	 */
+	constructor(read: () => SearchInput, size: number) {
+		this.size = size;
+		// NOTE: before the list's own effect, so a changed search asks for its first page at once
 		$effect(() => {
-			const { text, workspace, enabled = true, limit = LIMIT } = read();
-			const q = text.trim();
-			const [kind, retired] = [this.kind, this.retired];
-			const asked = ++this.#asked;
-			if (!enabled || (!q && !kind)) {
-				this.hits = null;
-				this.searching = false;
-				return;
-			}
-			const timer = setTimeout(
-				() => untrack(() => this.#search(asked, q, workspace, kind, retired, limit)),
-				WAIT_MS
-			);
-			return () => clearTimeout(timer);
+			const { text, workspace } = read();
+			void [text, workspace, this.kind, this.sort, this.retired];
+			untrack(() => (this.page = 1));
+		});
+		this.#list = new Paged<Page<Hit>, Asked>({
+			read: () => {
+				const { text, workspace, enabled = true } = read();
+				const typed = text.trim();
+				if (!enabled || (!typed && !this.kind)) return null;
+				const prefix = typed.match(KIND_PREFIX);
+				return {
+					...pageQuery(this.page, this.size),
+					q: (prefix ? typed.slice(prefix[0].length) : typed) || undefined,
+					kind: prefix?.[1] ?? (this.kind || undefined),
+					workspace,
+					status: this.retired ? 'active,stale,archived,superseded' : 'active,stale',
+					order_by: this.sort
+				};
+			},
+			fetch: fetchNotes,
+			key: (hit) => `${hit.workspace}/${hit.slug}`,
+			needs: 'notes:read',
+			notes: true,
+			wait: WAIT_MS
+		});
+		// NOTE: notes archived elsewhere may leave the last page empty
+		$effect(() => {
+			const last = Math.max(1, Math.ceil(this.total / this.size));
+			if (this.shown && !this.searching && this.page > last) this.page = last;
 		});
 	}
 
-	async #search(
-		asked: number,
-		q: string,
-		workspace: string | undefined,
-		kind: NoteKind | '',
-		retired: boolean,
-		limit: number
-	) {
-		// NOTE: the palette searches on every page: nothing for a token without notes
-		if (!access.can('notes:read')) return void (this.hits = []);
-		this.searching = true;
-		const prefix = q.match(KIND_PREFIX);
-		try {
-			const { hits } = await fetchNotes({
-				q: (prefix ? q.slice(prefix[0].length) : q) || undefined,
-				kind: prefix?.[1] ?? (kind || undefined),
-				workspace,
-				status: retired ? 'active,stale,archived,superseded' : 'active,stale',
-				limit
-			});
-			// NOTE: a slow answer must not replace the one to a newer question
-			if (asked === this.#asked) this.hits = hits;
-		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-			if (asked === this.#asked) this.hits = [];
-		} finally {
-			if (asked === this.#asked) this.searching = false;
-		}
+	/** The notes of the page, in the picked order; null while there is nothing to search for. */
+	get shown(): Hit[] | null {
+		return this.#list.answer && this.#list.items;
+	}
+
+	/** Notes that match, over every page. */
+	get total(): number {
+		return this.#list.total;
+	}
+
+	/** Where the notes shown start among them. */
+	get offset(): number {
+		return this.#list.answer?.offset ?? 0;
+	}
+
+	get searching(): boolean {
+		return this.#list.loading;
+	}
+
+	/** Why the last search failed; '' when it did not. */
+	get error(): string {
+		return this.#list.error;
+	}
+
+	/** Every note that matches, `limit` at most. */
+	all(limit: number): Promise<Hit[]> {
+		return this.#list.all(limit);
 	}
 }

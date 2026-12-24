@@ -3,7 +3,7 @@
 	// collector, today's traffic and cost, the throughput of its large
 	// transfers, Resync), the last day's traffic per machine and the recent
 	// large transfers.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchWorkspaceStats,
 		workspaceResync,
@@ -57,7 +57,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		loadStats();
-		const timer = setInterval(loadStats, STATS_EVERY_MS);
+		const timer = setInterval(() => background(loadStats), STATS_EVERY_MS);
 		return () => clearInterval(timer);
 	});
 

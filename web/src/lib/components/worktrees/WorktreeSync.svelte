@@ -4,7 +4,7 @@
 	// removed on a machine, which copies are left and why. The rest of a
 	// travelling worktree (history, held snapshots, overrides) is on its
 	// unit's page.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchWorkspace, workspaceUnitOp, type WorkspaceView } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import StateChip from '#lib/components/workspace/StateChip.svelte';
@@ -55,7 +55,7 @@
 	$effect(() => {
 		if (!live.ready || !unit) return;
 		load();
-		const timer = setInterval(load, POLL_MS);
+		const timer = setInterval(() => background(load), POLL_MS);
 		return () => clearInterval(timer);
 	});
 

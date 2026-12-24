@@ -599,7 +599,7 @@ fn issues_progress_and_docs() {
             kinds: &[NoteKind::Issue],
             statuses: &[Status::Active],
             project: None,
-            limit: 0,
+            limit: 10,
             sight: &Sight::everything(),
         },
     )

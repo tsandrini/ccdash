@@ -51,7 +51,7 @@ use crate::{
 };
 
 /// In every name of the first workspace: what the limited key sees.
-const MINE: &str = "alfaok";
+pub(super) const MINE: &str = "alfaok";
 /// In every name of the second workspace: never in an answer.
 const THEIRS: &str = "zqbravo";
 /// In every name of what stands in no workspace: never in an answer.
@@ -118,8 +118,13 @@ const PROBES: &[&str] = &[
     "/notes?workspace={ws}",
     "/notes?q={ws}",
     "/notes?project={ws}-app",
+    "/progress?workspace={ws}",
+    "/progress?q={ws}",
+    "/progress?project={ws}/{ws}-app",
+    "/progress?issue={ws}-issue",
     "/reports?workspace={ws}",
     "/reports?project={ws}-app",
+    "/reports?q={ws}",
     "/projects?workspace={ws}",
     "/settings?workspace={ws}",
     "/settings?workspace={ws}&project={ws}-app",
@@ -145,8 +150,8 @@ fn unit(ws: &str) -> String {
 /// and for names the hub has nothing of. `names` are what a question's
 /// own words put into its answer (an id echoed in a refusal), blanked
 /// before two answers are compared.
-struct Ask {
-    mine: String,
+pub(super) struct Ask {
+    pub(super) mine: String,
     theirs: String,
     ghost: String,
     names: Vec<String>,
@@ -212,16 +217,16 @@ impl Ask {
 }
 
 /// The seeded hub and the keys that read it.
-struct World {
-    addr: std::net::SocketAddr,
+pub(super) struct World {
+    pub(super) addr: std::net::SocketAddr,
     store: Store,
     // NOTE: after `store`, so the database is closed before its directory goes
     _dir: Scratch,
     hub: Hub,
     /// Sees everything.
-    owner: String,
+    pub(super) owner: String,
     /// Every permission, limited to the first workspace.
-    limited: String,
+    pub(super) limited: String,
     limited_id: i64,
     /// What must be in none of the limited key's answers.
     forbidden: Vec<String>,
@@ -245,7 +250,7 @@ impl World {
     /// What to ask a route that takes a parameter with. None for a path
     /// this does not know: the walk fails there, so a new route with a
     /// parameter is given its ids here.
-    fn asks(&self, path: &str) -> Option<Ask> {
+    pub(super) fn asks(&self, path: &str) -> Option<Ask> {
         let id = |what: &'static str| (self.id(MINE, what), self.id(THEIRS, what));
         Some(match path {
             "/sessions/{id}" => Ask::with(path, MINE_LIVE, THEIRS_LIVE, GHOST_SESSION),
@@ -320,7 +325,7 @@ impl World {
             .map(String::as_str)
     }
 
-    async fn get(&self, key: &str, path: &str) -> (u16, String) {
+    pub(super) async fn get(&self, key: &str, path: &str) -> (u16, String) {
         read(
             self.addr,
             &Method::GET,
@@ -540,7 +545,7 @@ fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
 
 /// A hub with the two workspaces and what stands in none, served on
 /// loopback behind the bootstrap token `boot`.
-async fn world(name: &str) -> World {
+pub(super) async fn world(name: &str) -> World {
     let dir = Scratch::new(&format!("ccdash-leak-{name}"));
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     {
@@ -963,6 +968,19 @@ async fn world(name: &str) -> World {
             )
             .await;
         world.ids.insert((ws, "note"), slug);
+        world
+            .owner_puts(
+                Method::PUT,
+                &format!("/notes/{ws}/{ws}-entry"),
+                json!({
+                    "kind": "progress",
+                    "title": format!("{ws} got further"),
+                    "body": format!("{ws} is a step on"),
+                    "project": app(ws),
+                    "extra": { "issue": format!("{ws}-issue") },
+                }),
+            )
+            .await;
         world
             .owner_puts(
                 Method::PUT,

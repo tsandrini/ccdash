@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::{Deserialize, Serialize};
 
 use super::{COLUMNS, Card, LinkKind, LinkRef, Note, NoteKind, Status, row_note};
@@ -15,7 +15,7 @@ use crate::{
     TS,
     hub::projects::{self as registry, ProjectRequest, Tombstone},
     model::{Activity, Session},
-    visibility::{SQL_NOTE_SEEN, Sight},
+    visibility::{SQL_NOTE_SEEN, SQL_SESSION_SEEN, Sight},
 };
 
 const DAY_MS: i64 = 86_400_000;
@@ -23,7 +23,6 @@ const DAY_MS: i64 = 86_400_000;
 pub const DONE_MS: i64 = 7 * DAY_MS;
 /// A document is hot when it was written or recalled within this.
 const HOT_MS: i64 = 7 * DAY_MS;
-const PROGRESS_PER_PROJECT: usize = 60;
 
 /// `GET /projects`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -60,10 +59,8 @@ impl WorkspaceProjects {
             for issue in project.issues.iter_mut().chain(&mut project.closed) {
                 issue.working = None;
             }
-            for by in project.progress.iter_mut().filter_map(|e| e.by.as_mut()) {
-                by.host = None;
-                by.label = by.session.chars().take(8).collect();
-                by.live = false;
+            if let Some(entry) = &mut project.latest {
+                entry.leave_out_session();
             }
         }
     }
@@ -81,8 +78,9 @@ pub struct Project {
     pub docs: Vec<Doc>,
     /// Reports, newest first (`hot` as for documents).
     pub reports: Vec<Doc>,
-    /// Newest first.
-    pub progress: Vec<Entry>,
+    /// The progress entry logged last; the others are `GET /progress`'s
+    /// ([`super::lists::progress`]).
+    pub latest: Option<Entry>,
     /// Active memories first, then the flagged ones; by recalls within.
     pub memories: Vec<Card>,
 }
@@ -123,6 +121,52 @@ pub struct Entry {
     pub on: Option<LinkRef>,
     /// The session that logged it; none when the owner did, or an import.
     pub by: Option<Author>,
+}
+
+impl Entry {
+    /// The entry of a progress note, with its issue as far as `sight` goes.
+    pub(super) fn of(
+        conn: &Connection,
+        note: &Note,
+        sessions: &[Session],
+        sight: &Sight,
+    ) -> Result<Self> {
+        let on = match note.extra["issue"].as_str() {
+            None => None,
+            Some(slug) => {
+                let issue = super::get(conn, &note.workspace, slug)?
+                    .filter(|i| sight.sees(&i.workspace, i.project.as_deref()));
+                Some(LinkRef {
+                    slug: slug.to_owned(),
+                    kind: LinkKind::Relates,
+                    title: issue.as_ref().map(|i| i.title.clone()),
+                    note_kind: issue.as_ref().map(|i| i.kind),
+                    status: issue.as_ref().map(|i| i.status),
+                })
+            }
+        };
+        let by = match by_session(note.created_by.as_deref()) {
+            None => None,
+            Some(id) => Some(author(conn, id, sessions, sight)?),
+        };
+        Ok(Self {
+            card: note.card(),
+            logged_at: note.created_at,
+            on,
+            by,
+        })
+    }
+
+    /// Leaves out what the session's own record says of the one that
+    /// logged it: its machine, its title, whether it still runs. Its id
+    /// stays: the note itself says who wrote it.
+    pub fn leave_out_session(&mut self) {
+        if let Some(by) = &mut self.by {
+            by.host = None;
+            by.label = by.session.chars().take(8).collect();
+            by.live = false;
+        }
+    }
 }
 
 /// A session that wrote a note.
@@ -189,27 +233,7 @@ pub fn build(
         .filter(|n| n.kind == NoteKind::Issue && closed_at(n) >= now - DONE_MS)
         .cloned()
         .collect();
-    let any_note: HashMap<&str, &Note> = live
-        .iter()
-        .chain(&archived)
-        .map(|n| (n.slug.as_str(), n))
-        .collect();
-    let authors = authors(conn, &live, sessions)?;
-    let entry = |n: &Note| Entry {
-        card: n.card(),
-        logged_at: n.created_at,
-        on: n.extra["issue"].as_str().map(|slug| {
-            let issue = any_note.get(slug);
-            LinkRef {
-                slug: slug.to_owned(),
-                kind: LinkKind::Relates,
-                title: issue.map(|i| i.title.clone()),
-                note_kind: issue.map(|i| i.kind),
-                status: issue.map(|i| i.status),
-            }
-        }),
-        by: by_session(n.created_by.as_deref()).and_then(|id| authors.get(id).cloned()),
-    };
+    let every = sessions;
     let sessions: Vec<&Session> = sessions
         .iter()
         .filter(|s| s.activity != Activity::Gone && s.workspace.as_deref() == Some(workspace))
@@ -316,8 +340,11 @@ pub fn build(
                 })
                 .collect();
             reports.sort_by_key(|d| std::cmp::Reverse(d.card.updated_at));
-            let mut progress: Vec<&Note> = of(NoteKind::Progress);
-            progress.sort_by_key(|n| std::cmp::Reverse(n.created_at));
+            let latest = of(NoteKind::Progress)
+                .into_iter()
+                .max_by_key(|n| n.created_at)
+                .map(|n| Entry::of(conn, n, every, sight))
+                .transpose()?;
             let mut memories: Vec<&Note> = of(NoteKind::Memory);
             memories.sort_by(|a, b| {
                 (a.status == Status::Stale)
@@ -325,21 +352,17 @@ pub fn build(
                     .then(b.recalls.cmp(&a.recalls))
                     .then(b.updated_at.cmp(&a.updated_at))
             });
-            Project {
+            Ok(Project {
                 project,
                 issues,
                 closed: done,
                 docs,
                 reports,
-                progress: progress
-                    .into_iter()
-                    .take(PROGRESS_PER_PROJECT)
-                    .map(entry)
-                    .collect(),
+                latest,
                 memories: memories.into_iter().map(Note::card).collect(),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let removed = registry::removed(conn, workspace)?
         .into_iter()
         .filter(|t| sight.sees(workspace, Some(&t.name)))
@@ -353,52 +376,33 @@ pub fn build(
     })
 }
 
-/// The sessions that logged the live progress entries, by id: from the
-/// live state, else from the sessions table.
-fn authors(
-    conn: &Connection,
-    live: &[Note],
-    sessions: &[Session],
-) -> Result<HashMap<String, Author>> {
-    let mut out = HashMap::new();
-    for n in live.iter().filter(|n| n.kind == NoteKind::Progress) {
-        let Some(id) = by_session(n.created_by.as_deref()) else {
-            continue;
-        };
-        if out.contains_key(id) {
-            continue;
-        }
-        let author = match sessions.iter().find(|s| s.id == id) {
-            Some(s) => Author {
-                session: s.id.clone(),
-                host: Some(s.host.clone()),
-                label: working(s, false).label,
-                live: s.activity != Activity::Gone,
-            },
-            None => conn
-                .prepare_cached("SELECT host, COALESCE(title, name) FROM sessions WHERE id = ?1")?
-                .query_row([id], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-                })
-                .optional()?
-                .map_or_else(
-                    || Author {
-                        session: id.to_owned(),
-                        host: None,
-                        label: id.chars().take(8).collect(),
-                        live: false,
-                    },
-                    |(host, label)| Author {
-                        session: id.to_owned(),
-                        host: Some(host),
-                        label: label.unwrap_or_else(|| id.chars().take(8).collect()),
-                        live: false,
-                    },
-                ),
-        };
-        out.insert(id.to_owned(), author);
+/// The session `id`: from `sessions`, else from the sessions table as far
+/// as `sight` goes; no more than its id for one out of sight.
+fn author(conn: &Connection, id: &str, sessions: &[Session], sight: &Sight) -> Result<Author> {
+    if let Some(s) = sessions.iter().find(|s| s.id == id) {
+        return Ok(Author {
+            session: s.id.clone(),
+            host: Some(s.host.clone()),
+            label: working(s, false).label,
+            live: s.activity != Activity::Gone,
+        });
     }
-    Ok(out)
+    let known: Option<(String, Option<String>)> = conn
+        .prepare_cached(&format!(
+            "SELECT x.host, COALESCE(x.title, x.name) FROM sessions x
+                WHERE x.id = :id AND {SQL_SESSION_SEEN}"
+        ))?
+        .query_row(named_params! { ":id": id, ":sight": sight.sql() }, |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let (host, label) = known.map_or((None, None), |(host, label)| (Some(host), label));
+    Ok(Author {
+        session: id.to_owned(),
+        host,
+        label: label.unwrap_or_else(|| id.chars().take(8).collect()),
+        live: false,
+    })
 }
 
 /// Who signed a write, unless it was the owner (`panel`) or an import.

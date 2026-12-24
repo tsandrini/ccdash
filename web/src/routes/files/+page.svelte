@@ -7,6 +7,8 @@
 	// picture or a video opens over the page, and from there the others the
 	// page shows; its tile stays a link, for a new tab. A recording plays in
 	// its tile.
+	// TODO: loads and filters the whole list; it is paged on the hub like every other with
+	// ccdash--files-a-dedicated-redesign-the-list-paged-on-the-hub-like-every-othe
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileIcon from '@lucide/svelte/icons/file';
 	import PinIcon from '@lucide/svelte/icons/pin';

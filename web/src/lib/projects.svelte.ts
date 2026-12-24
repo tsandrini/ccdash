@@ -2,7 +2,7 @@
 // change or a live session's claim moves (the board derives from both).
 
 import { access } from './access.svelte';
-import { Unauthorized } from './api/client';
+import { background, Unauthorized } from './api/client';
 import { fetchProjects } from './api/index';
 import type { Projects, WorkspaceProjects } from './api/types';
 import { live } from './live/store.svelte';
@@ -50,7 +50,9 @@ class ProjectsStore {
 		this.loading = true;
 		this.error = '';
 		try {
-			const data = await fetchProjects({ workspace });
+			// NOTE: a note or a claim that changed asks again: only the first answer is waited for
+			const get = () => fetchProjects({ workspace });
+			const data = await (this.data ? background(get) : get());
 			if (this.#key === key) this.data = data;
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;

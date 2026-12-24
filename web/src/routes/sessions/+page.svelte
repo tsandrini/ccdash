@@ -3,7 +3,7 @@
 	// background agents, ended. Within a group the latest activity comes
 	// first, or what the Sort menu says.
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchHistory, type Lane, type Session } from '#lib/api/index.js';
 	import SessionCard from '#lib/components/app/SessionCard.svelte';
 	import SessionsTabs from '#lib/components/past/SessionsTabs.svelte';
@@ -43,7 +43,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		loadRecent();
-		const timer = setInterval(loadRecent, 60_000);
+		const timer = setInterval(() => background(loadRecent), 60_000);
 		return () => clearInterval(timer);
 	});
 

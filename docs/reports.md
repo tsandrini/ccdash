@@ -108,14 +108,16 @@ afterwards in the panel when the abstract should say more.
 ![A report in the panel: its title, workspace, date, size and machine above, Download, open in a tab and archive, and the report itself with its contents, search and text size](images/report.png)
 
 **Reports** in the sidebar is a table of every report in the scope
-(`GET /api/v1/reports`: no limit, abstracts included, since the panel
-searches, sorts and pages them itself; read again shortly after notes of
-a workspace in view change). A row reads as the report's overview: its
-title, its one-line summary, and while searching the stretch of the
-abstract with the words the title and summary do not show. The search
-takes every word as it is typed, anywhere in the title, summary, project,
-machine or abstract; the filters are the workspace, the project and when
-it was made (today, this week, this month, earlier). **Made** is
+(`GET /api/v1/reports`: a page at a time, searched, filtered and sorted
+on the hub, [as every list](development.md#lists); read again shortly
+after notes of a workspace in view change). A row reads as the report's
+overview: its title, its one-line summary, and while searching the
+stretch of the abstract with the words the title and summary do not
+show. The search
+takes every word as it is typed, the start of a word in the title,
+summary or abstract; the filters are the workspace, the project and when
+it was made (a quick range such as **Last 7 days** or **Previous month**,
+or two moments). **Made** is
 when it was published, or the day its publisher named for an older file
 brought in later (`--date`, `report import`), with the publish under it;
 **Recalled** counts the sessions' `recall`s; size, machine and version

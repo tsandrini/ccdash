@@ -4,6 +4,7 @@
 	// and every five minutes while the range reaches now.
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
+	import { background } from '#lib/api/client.js';
 	import { fetchAnalytics } from '#lib/api/index.js';
 	import { SECTIONS, type Section } from '#lib/analytics.js';
 	import ContextSection from '#lib/components/analytics/ContextSection.svelte';
@@ -56,7 +57,7 @@
 		const range = rangeState.current;
 		untrack(() => load(range, workspace, host));
 		if (!reachesNow(range, rangeState.now())) return;
-		const timer = setInterval(() => load(range, workspace, host, true), 300_000);
+		const timer = setInterval(() => background(() => load(range, workspace, host, true)), 300_000);
 		return () => clearInterval(timer);
 	});
 

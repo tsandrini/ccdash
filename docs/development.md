@@ -99,10 +99,20 @@ What is decided once and then the same everywhere:
   (`Highlight`, `lib/match.ts`: any order, any case, accents or not),
   filters as `FacetFilter` (several choices, each with its count), headers
   that sort, pages, a column picker, ticks with what can be done to
-  several. The rows are in memory; the page filters, the table searches,
-  sorts and pages. With a `card` snippet the rows become cards on a narrow
-  width. Worktrees and Workspace › Units are built on it; a new list
-  starts there, never with a hand-made table.
+  several. With a `card` snippet the rows become cards on a narrow width.
+  A list that grows is paged on the hub: the table gets `total` and only
+  says what to ask for ([Lists](#lists); Reports is the pattern). One that
+  is bounded by what a person set up (Worktrees, Workspace › Units) hands
+  it every row, and the table searches, sorts and pages them itself. A new
+  list starts there, never with a hand-made table.
+- **When something is from is a `TimeRangePicker`**
+  (`components/time-range/`): quick ranges that move with the clock,
+  calendar spans, or two moments. The hub resolves it.
+- **What the user waits for shows itself**: every request of the API
+  client and every navigation counts towards the thin line at the top
+  (`ActivityBar`), which shows after 300 ms. What nobody waits for, a poll
+  or a refresh the stream asked for, goes through `background()`
+  (`lib/api/client.ts`).
 - **A page's view survives**: `new ViewState('<page>', defaults)`
   (`lib/view.svelte.ts`) keeps the search, the filters, the sorting and
   the page in the address and, per browser tab, in sessionStorage; bind to
@@ -227,6 +237,55 @@ What is decided once and then the same everywhere:
   the socket, the reconnecting, the size and the colours; a page only
   places it. What is put at a prompt for the user goes through its
   `place`, never as typed bytes, and never with a line break at its end.
+
+### Lists
+
+A list of the API is searched, filtered, sorted and cut to a page on the
+hub, and says how many rows match. It is given whole only when what it
+lists is bounded by what a person set up, and then it says so: `just test
+list_tests` reads the route table and fails for a `GET` that is neither
+paged nor in the test's `WHOLE`, with the reason, or `ONE` (it answers
+one thing).
+
+Every list takes the same parameters and answers the same page:
+
+| Parameter                            | Meaning                                                                                                                                                          |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit`                              | Rows of the page, 1 to 1000; 100 without it                                                                                                                      |
+| `offset`                             | Rows before it; past the end there are no items and the true `total`                                                                                             |
+| `q`                                  | A search: every word must match, as the start of a word, in any order; 200 characters at most                                                                    |
+| `order_by`, `order_dir`              | One of the list's own names, `asc` or `desc`; without a direction the one the name reads best in                                                                 |
+| `datetime_from`, `datetime_to`, `tz` | Where rows have a time: ISO 8601, or `now`, `now-7d`, `now/d`, `now-1M/M` (units `s m h d w M y`) by the days of the IANA zone `tz`; the end is not in the range |
+
+```json
+{ "items": [], "total": 135, "limit": 100, "offset": 0 }
+```
+
+A parameter that is wrong is a 400 that says what it takes. Nothing is
+put right silently: who asks for 5000 rows and gets 1000 believes that
+those are all. The totals and a filter's counts are of what the token
+sees ([security](security.md#4-what-a-token-sees)), and a filter's
+choices are counted under every other filter.
+
+To add one, in this order:
+
+- **The query**, in `ccdash-data`: a `Spec` (what it sorts by, which order
+  is the best match, the tie-breaker) and a function over a `Where` that
+  calls `list::page`, or `list::slice` for rows the hub has in memory
+  (`crates/data/src/list.rs`; `knowledge/lists.rs` is the pattern).
+  `list::facet` counts a filter's choices, `time_range::RangeParams`
+  resolves a range.
+- **The route** checks `ListParams` against the spec and answers the
+  `Page<T>`, flattened beside what else it says. It goes into `PAGED` of
+  `crates/hub/src/hub/http/list_tests.rs`, which then asks it for pages
+  and every refusal, and into `leak_tests.rs`.
+- **The panel** reads it with a `Paged` (`lib/paged.svelte.ts`): asked
+  again when the question changes, older answers dropped, read again when
+  notes change or the link came back. A table binds its page (`DataTable`
+  with `total`), a feed ends in `ShowMore`.
+
+JSON answers of more than 1 KiB are compressed when the client takes gzip
+(a browser does); files, the stream and the terminals are not.
 
 ### The live stack
 

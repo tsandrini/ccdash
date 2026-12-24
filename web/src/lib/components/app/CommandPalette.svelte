@@ -14,6 +14,7 @@
 	import type { Hit } from '#lib/api/index.js';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
+	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { offered } from '#lib/nav.js';
 	import { findSettings, sectionLabel } from '#lib/settings-index.js';
@@ -21,16 +22,22 @@
 	import { reportHref } from '#lib/notes.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
-	import { PAST, pastHref } from '#lib/past.js';
+	import { NO_FILTERS, PAST, pastHref } from '#lib/past.js';
 	import { privacy, REVEAL_MINUTES } from '#lib/private.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { ACTIVITY, label, shown } from '#lib/session.js';
 
-	const search = new NoteSearch(() => ({
-		text: palette.query,
-		workspace: scope.params().workspace,
-		enabled: palette.open
-	}));
+	/** Notes listed: what is further down is found with another word. */
+	const NOTES = 50;
+
+	const search = new NoteSearch(
+		() => ({
+			text: palette.query,
+			workspace: scope.params().workspace,
+			enabled: palette.open
+		}),
+		NOTES
+	);
 
 	// NOTE: a filter left on would hide the next search's hits with no sign why
 	$effect(() => {
@@ -114,6 +121,7 @@
 >
 	<Command.Input
 		placeholder={palette.notesOnly ? 'Search notes…' : 'Sessions, notes, pages…'}
+		maxlength={MAX_Q}
 		bind:value={palette.query}
 	/>
 	<SearchFilters {search} class="border-b px-2 py-1.5" />
@@ -122,9 +130,11 @@
 			<p class="py-6 text-center text-sm text-muted-foreground">
 				{search.searching
 					? 'Searching…'
-					: words.length || search.kind
-						? 'Nothing found.'
-						: 'Type to search every note.'}
+					: search.error
+						? search.error
+						: words.length || search.kind
+							? 'Nothing found.'
+							: 'Type to search every note.'}
 			</p>
 		{/if}
 		{#if !palette.notesOnly && sessions.length}
@@ -154,8 +164,7 @@
 			<Command.Group heading="Past sessions">
 				<Command.Item
 					value="past {pastQuery}"
-					onSelect={() =>
-						go(pastHref({ q: pastQuery, hosts: [], project: '', when: '', sort: '' }))}
+					onSelect={() => go(pastHref({ ...NO_FILTERS, q: pastQuery }))}
 				>
 					<ArchiveRestoreIcon class="size-4 opacity-70" />
 					<span class="truncate">Search past sessions for “{pastQuery}”</span>
@@ -163,7 +172,11 @@
 			</Command.Group>
 		{/if}
 		{#if notes.length}
-			<Command.Group heading="Notes ({notes.length})">
+			<Command.Group
+				heading={search.total > notes.length
+					? `Notes (the first ${notes.length} of ${search.total}: another word narrows them)`
+					: `Notes (${notes.length})`}
+			>
 				{#each notes as hit (hit.workspace + hit.slug)}
 					<Command.Item value="note {hit.workspace} {hit.slug}" onSelect={() => pickNote(hit)}>
 						<NoteRow card={hit} kind workspace project snippet={hit.snippet} />

@@ -1,31 +1,23 @@
-// Search: the stretch of a text a match is shown in.
+// Search: the runs of a text its words are marked in.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { passage, searchWords } from './match.ts';
+import { highlightParts, searchWords } from './match.ts';
 
-const LONG =
-	'The cluster costs 4 100 a month. A third of the nodes run under 20 % CPU and could be one size smaller; the database nodes are the exception, they peak at 85 % every night during the backup window.';
+const marked = (text: string, query: string) =>
+	highlightParts(text, searchWords(query))
+		.map((part) => (part.hit ? `[${part.text}]` : part.text))
+		.join('');
 
-test('a passage is the stretch around the first word found, cut at spaces', () => {
-	const found = passage(LONG, searchWords('backup'), 60);
-	assert.ok(found);
-	assert.ok(found.startsWith('…') && !found.endsWith('…'), found);
-	assert.ok(found.includes('backup window.'), found);
-	assert.ok(found.length <= 62, found);
-	// NOTE: never a word cut in two at either end
-	assert.ok(LONG.includes(found.slice(1)), found);
+test('every word is marked wherever it is', () => {
+	assert.equal(marked('fix-login: the login form', 'log form'), 'fix-[log]in: the [log]in [form]');
+	assert.equal(marked('abcd', 'ab bc'), '[abc]d');
 });
 
-test('the first of several words decides, wherever it is', () => {
-	const found = passage(LONG, searchWords('backup cluster'), 60);
-	assert.ok(found?.startsWith('The cluster') && found.endsWith('…'), found ?? '');
+test('accents and case do not matter; the text stays as it is', () => {
+	assert.equal(marked('Žluťoučký kůň', 'KUN'), 'Žluťoučký [kůň]');
 });
 
-test('a short text comes whole; accents and case do not matter', () => {
-	assert.equal(passage('Žluťoučký kůň', searchWords('KUN')), 'Žluťoučký kůň');
-});
-
-test('no word in the text is no passage', () => {
-	assert.equal(passage(LONG, searchWords('kubernetes')), null);
-	assert.equal(passage(LONG, []), null);
+test('nothing searched, nothing marked', () => {
+	assert.deepEqual(highlightParts('a b', []), [{ text: 'a b', hit: false }]);
+	assert.deepEqual(highlightParts('', ['a']), []);
 });

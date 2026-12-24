@@ -3,7 +3,7 @@
 	// editing, and the messages between them in the last hour.
 	import { untrack } from 'svelte';
 	import type { Message, Session } from '#lib/api/types.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchSession } from '#lib/api/index.js';
 	import Clock from '#lib/components/app/Clock.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
@@ -58,7 +58,7 @@
 		void ids;
 		const list = untrack(() => sessions);
 		loadMessages(list);
-		const timer = setInterval(() => loadMessages(list), 60_000);
+		const timer = setInterval(() => background(() => loadMessages(list)), 60_000);
 		return () => clearInterval(timer);
 	});
 

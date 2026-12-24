@@ -32,6 +32,7 @@ import type {
 	Conversation,
 	Coverage,
 	Draft,
+	Entry,
 	HeldAction,
 	HistoryEntry,
 	HostStatus,
@@ -53,15 +54,15 @@ import type {
 	NoteRef,
 	NoteOp,
 	NoteView,
+	Page,
 	Projects,
 	Prompt,
 	PushOutcome,
 	PutNote,
 	ReportList,
-	PastConversation,
 	PastDetail,
+	PastItem,
 	PastPage,
-	PastSort,
 	Session,
 	SettingHeld,
 	Settings,
@@ -77,6 +78,8 @@ import type {
 	Written,
 	Skill
 } from './types';
+import type { ListQuery } from '../list';
+import type { RangeQuery } from '../time-range';
 import type { GrantBody } from '../permissions/grant';
 import type { LimitBody } from '../permissions/sight';
 
@@ -140,30 +143,26 @@ export const editDraft = (key: string, host: string, text: string) =>
 export const cancelEdit = (key: string) =>
 	postJson<{ draft: Draft }>(`drafts/${encodeURIComponent(key)}/edit/cancel`, {});
 
-/** The list of past sessions: every transcript on the hub, filtered and searched. */
-export const fetchPast = (params: {
-	q?: string;
-	/** Machines, comma-separated. */
-	host?: string;
-	/** The scope's workspaces, comma-separated. */
-	workspace?: string;
-	/** A facet key (`ProjectCount.key`). */
-	project?: string;
-	since?: number;
-	sort?: PastSort;
-	offset?: number;
-	limit?: number;
-}) => getJson<PastPage>(`past${query(params)}`);
+/** What narrows the list of past sessions, beside what every list takes. */
+export type PastQuery = ListQuery &
+	RangeQuery & {
+		/** Machines, comma-separated. */
+		host?: string;
+		/** The scope's workspaces, comma-separated. */
+		workspace?: string;
+		/** Facet keys (`ProjectCount.key`), comma-separated. */
+		project?: string;
+	};
+/** The past sessions: every transcript on the hub, those that ran at some time in the range. */
+export const fetchPast = (params: PastQuery) => getJson<PastPage>(`past${query(params)}`);
 
 /** A past session's overview; with `q`, where the search matched in it. */
 export const fetchPastSession = (id: string, q?: string) =>
 	getJson<PastDetail>(`past/${encodeURIComponent(id)}${query({ q })}`);
 
-/** A page of a past session's prompts and Claude's text, from `offset` or around a text. */
-export const fetchPastConversation = (
-	id: string,
-	params: { offset?: number; around?: number; limit?: number } = {}
-) => getJson<PastConversation>(`past/${encodeURIComponent(id)}/conversation${query(params)}`);
+/** A page of a past session's prompts and Claude's text; `around` a text instead of an `offset`. */
+export const fetchPastConversation = (id: string, params: ListQuery & { around?: number } = {}) =>
+	getJson<Page<PastItem>>(`past/${encodeURIComponent(id)}/conversation${query(params)}`);
 
 /** Connected hosts, their workspaces and the projects with notes and a directory there. */
 export const fetchTargets = () => getJson<{ hosts: LaunchTarget[] }>('launch-targets');
@@ -330,9 +329,9 @@ export const fetchWorkspaceCoverage = () => getJson<Coverage>('workspace/coverag
 export const workspaceUnitOp = (unit: string, body: WorkspaceUnitBody) =>
 	postJson<{ ok: boolean }>(`workspace/units/${unitPath(unit)}`, body);
 
-/** The last snapshots of a unit across hosts, newest first. */
-export const fetchUnitHistory = (unit: string) =>
-	getJson<{ history: HistoryEntry[] }>(`workspace/history/${unitPath(unit)}`);
+/** The snapshots of a unit across hosts, newest first. */
+export const fetchUnitHistory = (unit: string, params: ListQuery = {}) =>
+	getJson<Page<HistoryEntry>>(`workspace/history/${unitPath(unit)}${query(params)}`);
 
 /** Applies or drops the held snapshot `commit` on its host. */
 export const workspaceHeld = (host: string, unit: string, action: HeldAction, commit: string) =>
@@ -383,13 +382,9 @@ export const pinAttachment = (id: string, pinned: boolean) =>
 	patchJson<{ attachment: Attachment }>(`attachments/${id}`, { pinned });
 export const deleteAttachment = (id: string) => del<{ removed: string }>(`attachments/${id}`);
 
-export const fetchPrompts = (params: {
-	session?: string;
-	workspace?: string;
-	/** Words the prompts must all hold. */
-	q?: string;
-	limit?: number;
-}) => getJson<{ prompts: Prompt[] }>(`prompts${query(params)}`);
+/** The prompts of a session, a workspace or all of them, newest first, each text once. */
+export const fetchPrompts = (params: ListQuery & { session?: string; workspace?: string }) =>
+	getJson<Page<Prompt>>(`prompts${query(params)}`);
 
 /** The devices and keys with a token; `bootstrap` when this one is on the configured token. */
 export type Devices = { tokens: Token[]; bootstrap: boolean };
@@ -512,17 +507,25 @@ export async function exportNotes(notes: NoteRef[]): Promise<Blob> {
 /** Each limit's current window, for the Now page. */
 export const fetchLimitTracks = () => getJson<LimitTracks>('limits');
 
-export const fetchNotes = (params: {
+/** What narrows a list of notes, beside what every list takes. */
+export type NotesQuery = ListQuery & {
+	/** Workspaces, comma-separated; none is all of them. */
 	workspace?: string;
-	q?: string;
-	kind?: string;
+	/** Projects, comma-separated: `ws/project`, `ws/` for the notes of a
+	 * whole workspace, or a name alone. */
 	project?: string;
+	/** Statuses, comma-separated. */
 	status?: string;
-	limit?: number;
-}) => getJson<{ hits: Hit[] }>(`notes${query(params)}`);
+};
+export const fetchNotes = (params: NotesQuery & { kind?: string }) =>
+	getJson<Page<Hit>>(`notes${query(params)}`);
 
-/** Every report of the workspaces (of one project) with its file's facts; `status` as for notes. */
-export const fetchReports = (params: { workspace?: string; project?: string; status?: string }) =>
+/** The progress entries, newest first; `issue` for those on one issue. */
+export const fetchProgress = (params: NotesQuery & { issue?: string }) =>
+	getJson<Page<Entry>>(`progress${query(params)}`);
+
+/** The reports with their files' facts, and what each filter would leave. */
+export const fetchReports = (params: NotesQuery & RangeQuery) =>
 	getJson<ReportList>(`reports${query(params)}`);
 
 export const fetchProjects = (params: { workspace?: string }) =>

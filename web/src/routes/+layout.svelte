@@ -16,6 +16,7 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { TooltipProvider } from '#lib/components/ui/tooltip/index.js';
+	import ActivityBar from '#lib/components/app/ActivityBar.svelte';
 	import CommandPalette from '#lib/components/app/CommandPalette.svelte';
 	import ConnState from '#lib/components/app/ConnState.svelte';
 	import HelpDialog from '#lib/components/app/HelpDialog.svelte';
@@ -225,6 +226,7 @@
 	</div>
 </TooltipProvider>
 
+<ActivityBar />
 <LoginDialog />
 <CommandPalette />
 <HelpDialog />

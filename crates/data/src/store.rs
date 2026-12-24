@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_session_ts ON events (session, ts);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE INDEX IF NOT EXISTS events_prompts ON events (ts) WHERE kind = 'prompt';
 CREATE TABLE IF NOT EXISTS samples (
     ts INTEGER NOT NULL,
     host TEXT NOT NULL,

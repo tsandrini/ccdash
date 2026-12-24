@@ -8,7 +8,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ApiError, App, MAX_EXPORT, Seen, unknown_workspace};
@@ -16,14 +16,17 @@ use crate::{
     TS,
     hub::{
         projects::{self as registry, Standing},
-        reports::{ReportCard, list as list_reports},
+        reports::{REPORTS, ReportList, list as list_reports},
     },
     knowledge::{
-        self, Filter, NoteKind, NoteOp, Status, Upsert,
+        self, Hit, NoteKind, NoteOp, Status, Upsert,
         export::NoteRef,
+        lists::{self, Covers},
         projects::{self, Graph, Projects},
     },
+    list::{ListParams, Page, Refused, values},
     permissions::Permission,
+    time_range::RangeParams,
     util::now_ms,
     workspace::Workspaces,
 };
@@ -31,21 +34,44 @@ use crate::{
 // --- knowledge --------------------------------------------------------------
 
 #[derive(Deserialize)]
-pub(super) struct NotesQuery {
-    /// Comma-separated workspace names; every workspace when empty.
+pub(super) struct ProjectsQuery {
+    /// Comma-separated workspace names; every workspace in sight when empty.
     workspace: Option<String>,
-    /// Free text; without it the newest notes are listed.
-    q: Option<String>,
-    kind: Option<String>,
+}
+
+/// What narrows a list of notes; every list may be given several of each,
+/// comma-separated.
+#[derive(Deserialize)]
+pub(super) struct NotesQuery {
+    /// Workspace names; every workspace in sight when empty.
+    workspace: Option<String>,
+    /// Projects: a name, or `workspace/project`, with `workspace/` for the
+    /// notes of the whole workspace.
     project: Option<String>,
-    /// Comma-separated statuses; default active and stale.
+    kind: Option<String>,
+    /// Default active and stale.
     status: Option<String>,
-    limit: Option<usize>,
 }
 
 impl NotesQuery {
-    fn workspaces(&self, all: &Workspaces, seen: &Seen) -> Result<Vec<String>, ApiError> {
-        asked_workspaces(self.workspace.as_deref(), all, seen)
+    /// The notes it covers, among what the caller sees.
+    fn covers(&self, app: &App, seen: &Seen) -> Result<Covers, ApiError> {
+        let workspaces = values(self.workspace.as_deref());
+        if !workspaces.is_empty() {
+            asked_workspaces(self.workspace.as_deref(), &app.workspaces, seen)?;
+        }
+        Ok(Covers {
+            among: seen.workspaces(app.workspaces.names()),
+            workspaces,
+            projects: values(self.project.as_deref()),
+            kinds: values(self.kind.as_deref())
+                .iter()
+                .map(|k| {
+                    NoteKind::parse(k).ok_or_else(|| Refused(format!("unknown kind {k:?}")).into())
+                })
+                .collect::<Result<_, ApiError>>()?,
+            statuses: parse_statuses(self.status.as_deref())?,
+        })
     }
 }
 
@@ -82,9 +108,9 @@ fn asked_workspaces(
 pub(super) async fn projects_view(
     State(app): State<App>,
     seen: Seen,
-    Query(query): Query<NotesQuery>,
+    Query(query): Query<ProjectsQuery>,
 ) -> Result<Json<Projects>, ApiError> {
-    let names = query.workspaces(&app.workspaces, &seen)?;
+    let names = asked_workspaces(query.workspace.as_deref(), &app.workspaces, &seen)?;
     let (snapshot, _) = seen.snapshot(app.hub.snapshot().await?);
     let sessions = snapshot.sessions;
     let mut requests = app.hub.requests().await?;
@@ -160,118 +186,90 @@ fn parse_statuses(list: Option<&str>) -> Result<Vec<Status>, ApiError> {
     }
 }
 
-/// Search or list notes across the given workspaces.
+/// The notes of the given workspaces, searched or by their last change;
+/// the range is of that change.
 pub(super) async fn notes(
     State(app): State<App>,
     seen: Seen,
     Query(query): Query<NotesQuery>,
-) -> Result<Json<Value>, ApiError> {
-    let names = query.workspaces(&app.workspaces, &seen)?;
-    let kinds: Vec<NoteKind> = match query.kind.as_deref().filter(|k| !k.is_empty()) {
-        None => Vec::new(),
-        Some(k) => vec![NoteKind::parse(k).ok_or(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!("unknown kind {k:?}"),
-        ))?],
-    };
-    let statuses = parse_statuses(query.status.as_deref())?;
-    let limit = query.limit.unwrap_or(30).clamp(1, 200);
+    Query(params): Query<ListParams>,
+    Query(range): Query<RangeParams>,
+) -> Result<Json<Page<Hit>>, ApiError> {
+    let list = params.check(&lists::NOTES)?;
+    let range = range.resolve(now_ms())?;
+    let covers = query.covers(&app, &seen)?;
     let store = app.store.clone();
-    let hits = tokio::task::spawn_blocking(move || -> Result<Vec<knowledge::Hit>> {
-        let conn = store.reader()?;
-        if let Some(text) = query.q.as_deref().filter(|q| !q.trim().is_empty()) {
-            return knowledge::search_all(
-                &conn,
-                &names,
-                &statuses,
-                &knowledge::Query {
-                    text: Some(text.to_owned()),
-                    kinds,
-                    project: query.project.clone(),
-                    limit: Some(limit),
-                    slug: None,
-                },
-                &seen.sight,
-            );
-        }
-        let mut hits = Vec::new();
-        for ws in &names {
-            hits.extend(
-                knowledge::list(
-                    &conn,
-                    ws,
-                    &Filter {
-                        kinds: &kinds,
-                        statuses: &statuses,
-                        project: query.project.as_deref(),
-                        limit,
-                        sight: &seen.sight,
-                    },
-                )?
-                .into_iter()
-                .map(|card| knowledge::Hit {
-                    snippet: card.excerpt.clone(),
-                    card,
-                }),
-            );
-        }
-        hits.sort_by_key(|a| std::cmp::Reverse(a.card.updated_at));
-        hits.truncate(limit);
-        Ok(hits)
+    let page = tokio::task::spawn_blocking(move || {
+        lists::notes(&store.reader()?, &covers, &range, &list, &seen.sight)
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(Json(json!({ "hits": hits })))
+    Ok(Json(page))
 }
 
 #[derive(Deserialize)]
-pub(super) struct ReportsQuery {
-    /// Comma-separated workspace names; every workspace in sight when empty.
-    workspace: Option<String>,
-    project: Option<String>,
-    /// Comma-separated statuses; default active and stale.
-    status: Option<String>,
+pub(super) struct ProgressQuery {
+    /// The slug of the issue the entries are on.
+    issue: Option<String>,
 }
 
-/// What `GET /reports` answers.
-#[derive(Serialize, TS)]
-#[ts(export_to = "types.ts")]
-pub(crate) struct ReportList {
-    /// Newest published first, across the workspaces asked about; with
-    /// their abstracts, for the panel searches them itself.
-    reports: Vec<ReportCard>,
-}
-
-/// Every report of the given workspaces (of one project with `project=`)
-/// with what the hub keeps of its file: the panel's Reports table, which
-/// searches, sorts and pages them itself, so there is no limit short of
-/// the store's.
-pub(super) async fn reports_list(
+/// The progress entries, the last logged first; the range is of the day
+/// they were logged. Who logged one is said in full only to a token that
+/// reads sessions.
+pub(super) async fn progress(
     State(app): State<App>,
     seen: Seen,
-    Query(query): Query<ReportsQuery>,
-) -> Result<Json<ReportList>, ApiError> {
-    let names = asked_workspaces(query.workspace.as_deref(), &app.workspaces, &seen)?;
-    let statuses = parse_statuses(query.status.as_deref())?;
+    Query(query): Query<NotesQuery>,
+    Query(only): Query<ProgressQuery>,
+    Query(params): Query<ListParams>,
+    Query(range): Query<RangeParams>,
+) -> Result<Json<Page<projects::Entry>>, ApiError> {
+    let list = params.check(&lists::PROGRESS)?;
+    let range = range.resolve(now_ms())?;
+    let covers = query.covers(&app, &seen)?;
+    let (snapshot, _) = seen.snapshot(app.hub.snapshot().await?);
     let store = app.store.clone();
-    let reports = tokio::task::spawn_blocking(move || -> Result<Vec<ReportCard>> {
-        let conn = store.reader()?;
-        let mut all = Vec::new();
-        for ws in &names {
-            all.extend(list_reports(
-                &conn,
-                ws,
-                &statuses,
-                query.project.as_deref().filter(|p| !p.is_empty()),
-                &seen.sight,
-            )?);
+    let page = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut page = lists::progress(
+            &store.reader()?,
+            &covers,
+            only.issue.as_deref().filter(|i| !i.is_empty()),
+            &range,
+            &list,
+            &snapshot.sessions,
+            &seen.sight,
+        )?;
+        if !seen.may(Permission::SessionsRead) {
+            page.items
+                .iter_mut()
+                .for_each(projects::Entry::leave_out_session);
         }
-        all.sort_by_key(|r| std::cmp::Reverse(r.published_at.unwrap_or(r.card.updated_at)));
-        Ok(all)
+        Ok(page)
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(Json(ReportList { reports }))
+    Ok(Json(page))
+}
+
+/// The reports of the given workspaces with what the hub keeps of their
+/// files; the range is of when they were made.
+pub(super) async fn reports_list(
+    State(app): State<App>,
+    seen: Seen,
+    Query(query): Query<NotesQuery>,
+    Query(params): Query<ListParams>,
+    Query(range): Query<RangeParams>,
+) -> Result<Json<ReportList>, ApiError> {
+    let list = params.check(&REPORTS)?;
+    let range = range.resolve(now_ms())?;
+    let covers = query.covers(&app, &seen)?;
+    let store = app.store.clone();
+    let reports = tokio::task::spawn_blocking(move || {
+        list_reports(&store.reader()?, &covers, &range, &list, &seen.sight)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(reports))
 }
 
 #[derive(Deserialize, TS)]

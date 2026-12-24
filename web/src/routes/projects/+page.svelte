@@ -11,6 +11,7 @@
 	import { Unauthorized } from '#lib/api/client.js';
 	import { exportNotes, type Hit } from '#lib/api/index.js';
 	import type { Ask, ProjectRequest, Tombstone } from '#lib/api/types.js';
+	import Pager, { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import AskCard from '#lib/components/app/AskCard.svelte';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
@@ -22,6 +23,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { plural } from '#lib/format.js';
+	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { needs } from '#lib/access.svelte.js';
 	import { newNoteHref, projectHref } from '#lib/notes.js';
@@ -34,10 +36,16 @@
 	import { scope } from '#lib/scope.svelte.js';
 
 	let query = $state('');
-	const search = new NoteSearch(() => ({ text: query, workspace: scope.params().workspace }));
+	const search = new NoteSearch(
+		() => ({ text: query, workspace: scope.params().workspace }),
+		PAGE_SIZES[1]
+	);
 
-	/** The notes picked for an export, across searches. */
+	/** Notes of one export at most (`MAX_EXPORT` on the hub). */
+	const MAX_EXPORT = 500;
+	/** The notes picked for an export, across pages and searches. */
 	let picked = $state<Record<string, Hit>>({});
+	let picking = $state(false);
 	let exporting = $state(false);
 	let exportError = $state('');
 	const pickKey = (hit: Hit) => `${hit.workspace}/${hit.slug}`;
@@ -54,6 +62,20 @@
 		const hits = search.shown ?? [];
 		if (allPicked) for (const hit of hits) delete picked[pickKey(hit)];
 		else for (const hit of hits) picked[pickKey(hit)] = hit;
+	}
+
+	/** Picks every note the search found, those of its other pages too. */
+	async function pickFound() {
+		exportError = '';
+		picking = true;
+		try {
+			for (const hit of await search.all(MAX_EXPORT)) picked[pickKey(hit)] = hit;
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+			else exportError = (e as Error).message;
+		} finally {
+			picking = false;
+		}
 	}
 
 	async function runExport() {
@@ -136,6 +158,7 @@
 				bind:value={query}
 				placeholder="Search notes…"
 				aria-label="Search notes"
+				maxlength={MAX_Q}
 				class="max-w-md"
 			/>
 			<Button
@@ -154,12 +177,23 @@
 		<section class="flex flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<h2 class="text-base font-semibold">
-					{search.searching ? 'Searching…' : `Results (${search.shown.length})`}
+					{search.searching ? 'Searching…' : `Results (${search.total})`}
 				</h2>
 				{#if search.shown.length}
 					<Button variant="ghost" size="xs" onclick={pickAll}
 						>{allPicked ? 'Unpick these' : 'Pick these'}</Button
 					>
+					{#if search.total > search.shown.length}
+						<Button
+							variant="ghost"
+							size="xs"
+							disabled={picking || search.total > MAX_EXPORT}
+							title={search.total > MAX_EXPORT
+								? `An export takes ${MAX_EXPORT} notes at most`
+								: undefined}
+							onclick={pickFound}>Pick all {search.total}</Button
+						>
+					{/if}
 				{/if}
 				{#if pickedCount}
 					<Button size="xs" class="ml-auto" disabled={exporting} onclick={runExport}>
@@ -168,9 +202,13 @@
 					<Button variant="ghost" size="xs" onclick={() => (picked = {})}>Clear</Button>
 				{/if}
 			</div>
+			{#if search.error}<p class="text-xs text-critical" role="alert">{search.error}</p>{/if}
 			{#if exportError}<p class="text-xs text-critical" role="alert">{exportError}</p>{/if}
 			{#if search.shown.length}
-				<ul class="divide-y rounded-lg border bg-card">
+				<ul
+					class="divide-y rounded-lg border bg-card transition-opacity"
+					class:opacity-60={search.searching}
+				>
 					{#each search.shown as hit (hit.workspace + hit.slug)}
 						<li class="flex min-w-0 items-start">
 							<input
@@ -193,10 +231,19 @@
 						</li>
 					{/each}
 				</ul>
+				<Pager
+					bind:page={search.page}
+					bind:size={search.size}
+					total={search.total}
+					offset={search.offset}
+					noun="note"
+				/>
 			{:else if !search.searching}
 				<p class="text-sm text-muted-foreground">Nothing matches.</p>
 			{/if}
 		</section>
+	{:else if search.error}
+		<p class="text-sm text-critical" role="alert">{search.error}</p>
 	{:else if projects.error}
 		<p class="text-sm text-critical" role="alert">{projects.error}</p>
 	{:else if !projects.data}

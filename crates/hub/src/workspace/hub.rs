@@ -46,15 +46,23 @@ use super::{
 use crate::{
     fsx,
     hub::{collect::Tokens, core::Cmd},
+    list::{List, Order, Page, Spec},
     util::now_ms,
+};
+
+/// What `GET /workspace/history/{unit}` can be asked.
+pub static HISTORY: Spec = Spec {
+    orders: &[Order::desc("at", "")],
+    best: None,
+    id: "",
+    search: false,
+    turns: false,
 };
 
 /// The one configuration row.
 const SCOPE: &str = "root";
 /// A conflict blob the panel may fetch, at most.
 const MAX_BLOB: usize = 8 << 20;
-/// Snapshots a unit's history lists at most.
-const HISTORY_LIMIT: usize = 60;
 /// Event rows are kept this long.
 const EVENTS_KEEP_MS: i64 = 90 * 86_400_000;
 /// Traffic and cost rows are kept this long.
@@ -229,78 +237,53 @@ impl Repos {
             .collect())
     }
 
-    /// The last snapshots of a unit across hosts, newest first.
-    pub fn history(&self, unit: &str) -> Result<Vec<HistoryEntry>> {
-        let path = self.path(unit);
+    /// A page of a unit's snapshots across hosts, newest first; empty for
+    /// a unit without any.
+    pub fn history(&self, unit: &str, list: &List) -> Result<Page<HistoryEntry>> {
+        let empty = Page {
+            items: Vec::new(),
+            total: 0,
+            limit: list.limit,
+            offset: list.offset,
+        };
         if !self.exists(unit) {
-            return Ok(Vec::new());
+            return Ok(empty);
         }
+        let path = self.path(unit);
         let refs: Vec<String> = self.sync_refs(unit)?.into_values().collect();
         if refs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty);
         }
-        let mut args = vec![
-            "log".to_owned(),
-            format!("-n{HISTORY_LIMIT}"),
-            "--format=%H%x1f%P%x1f%ct%x1f%b%x1e".to_owned(),
-        ];
-        args.extend(refs);
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = git_ok(&arg_refs, Some(&path))?;
-        let mut entries = Vec::new();
-        for record in out.split('\x1e') {
-            let fields: Vec<&str> = record.trim_start_matches('\n').splitn(4, '\x1f').collect();
-            let [commit, parents, ct, body] = fields[..] else {
-                continue;
-            };
-            if commit.is_empty() {
-                continue;
-            }
-            let parents: Vec<&str> = parents.split_whitespace().collect();
-            let host = Repos::host_of_body(body, &path, commit);
-            let branch = body
-                .lines()
-                .find_map(|l| l.strip_prefix("branch "))
-                .filter(|b| *b != "detached")
-                .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b).to_owned());
-            let files = match parents.first() {
-                Some(parent) => git_ok(
-                    &[
-                        "diff-tree",
-                        "-r",
-                        "--name-only",
-                        "--no-commit-id",
-                        parent,
-                        commit,
-                        "--",
-                        "work",
-                    ],
-                    Some(&path),
-                )
-                .map(|o| o.lines().filter(|l| !l.is_empty()).count() as u64)
-                .unwrap_or(0),
-                None => 0,
-            };
-            entries.push(HistoryEntry {
-                commit: commit.to_owned(),
-                host,
-                at: ct.trim().parse::<i64>().unwrap_or(0) * 1000,
-                merge: parents.len() > 1,
-                files,
-                branch,
-            });
+        let of_refs = |args: &[&str]| {
+            let args: Vec<&str> = args
+                .iter()
+                .copied()
+                .chain(refs.iter().map(String::as_str))
+                .collect();
+            git_ok(&args, Some(&path))
+        };
+        let total: usize = of_refs(&["rev-list", "--count"])?.trim().parse()?;
+        // NOTE: git refuses to skip more than an i32 holds
+        if list.offset >= total {
+            return Ok(Page { total, ..empty });
         }
-        Ok(entries)
-    }
-
-    fn host_of_body(body: &str, path: &Path, commit: &str) -> String {
-        if let Some(host) = super::snapshot::Meta::host_of(
-            &git_ok(&["log", "-1", "--format=%s", commit], Some(path)).unwrap_or_default(),
-        ) {
-            return host.to_owned();
-        }
-        let _ = body;
-        String::new()
+        // NOTE: the names of the changed files come with the log: a git process per snapshot
+        // took seconds for a long page
+        let out = of_refs(&[
+            "log",
+            &format!("--skip={}", list.offset),
+            &format!("--max-count={}", list.limit),
+            "--diff-merges=first-parent",
+            "--no-renames",
+            "--name-only",
+            "--format=%x1e%H%x1f%P%x1f%ct%x1f%s%x1f%b%x1f",
+        ])?;
+        let items = out.split('\x1e').filter_map(entry).collect();
+        Ok(Page {
+            items,
+            total,
+            ..empty
+        })
     }
 
     /// A blob of a unit's repository, for the panel.
@@ -447,6 +430,40 @@ impl Repos {
 
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// A snapshot from its record in [`Repos::history`]'s log; None for what
+/// stands before the first one.
+fn entry(record: &str) -> Option<HistoryEntry> {
+    let fields: Vec<&str> = record.splitn(6, '\x1f').collect();
+    let [commit, parents, ct, subject, body, names] = fields[..] else {
+        return None;
+    };
+    let branch = body
+        .lines()
+        .find_map(|l| l.strip_prefix("branch "))
+        .filter(|b| *b != "detached")
+        .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b).to_owned());
+    // NOTE: git quotes a name with an odd character in it
+    let changed = names
+        .lines()
+        .filter(|name| name.trim_start_matches('"').starts_with("work/"))
+        .count();
+    Some(HistoryEntry {
+        commit: commit.to_owned(),
+        host: super::snapshot::Meta::host_of(subject)
+            .unwrap_or_default()
+            .to_owned(),
+        at: ct.trim().parse::<i64>().unwrap_or(0) * 1000,
+        merge: parents.contains(' '),
+        // a first snapshot changed nothing against another
+        files: if parents.is_empty() {
+            0
+        } else {
+            changed as u64
+        },
+        branch,
+    })
 }
 
 /// Runs git on the hub (no token, no excludes needed) and returns stdout.

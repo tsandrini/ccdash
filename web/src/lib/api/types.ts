@@ -685,6 +685,12 @@ export type ExportBody = { notes: Array<NoteRef>, };
  */
 export type Facets = { hosts: Array<HostCount>, projects: Array<ProjectCount>, };
 
+/**
+ * One value a filter can take and how many rows it would leave, under
+ * every other filter.
+ */
+export type FilterChoice = { value: string, count: number, };
+
 export type Forecast = { used_pct: number, 
 /**
  * When the window resets, in ms.
@@ -2132,6 +2138,16 @@ hosts: Array<string>, since: number,
 known_start: boolean, files: number, ahead: number, };
 
 /**
+ * A page of a list. An `offset` past the end has no items and the true
+ * `total`.
+ */
+export type Page<T> = { items: Array<T>, 
+/**
+ * Rows that match, over every page.
+ */
+total: number, limit: number, offset: number, };
+
+/**
  * Colours generated from a machine's wallpaper, which a panel can follow.
  */
 export type Palette = { source: PaletteSource, 
@@ -2196,19 +2212,6 @@ queued_ms: number, peak_waiting: number,
 blocked_ms: number, };
 
 /**
- * A page of a session's conversation: prompts and Claude's text in order.
- */
-export type PastConversation = { items: Array<PastItem>, 
-/**
- * Texts in the whole conversation.
- */
-total: number, 
-/**
- * Position of `items[0]`.
- */
-offset: number, };
-
-/**
  * One session's overview.
  */
 export type PastDetail = { session: PastSession, 
@@ -2243,18 +2246,21 @@ models: Array<[string, number]>,
 /**
  * Where the search matched in this session.
  */
-matches: Array<Snippet>, };
+matches: Array<Snippet>, 
+/**
+ * Matches left out of `matches`.
+ */
+more_matches: number, };
 
+/**
+ * A prompt or a stretch of Claude's text in a session's conversation.
+ */
 export type PastItem = { id: number, at: number, role: string, html: string, };
 
 /**
- * A page of the list.
+ * What `GET /past` answers.
  */
-export type PastPage = { sessions: Array<PastSession>, 
-/**
- * Sessions matching, over every page.
- */
-total: number, 
+export type PastPage = { 
 /**
  * `all` when every word matched, `any` when no session had all of
  * them and some had some; none without a search.
@@ -2271,7 +2277,11 @@ pending: number,
 /**
  * The indexer finished a pass since the hub started.
  */
-ready: boolean, };
+ready: boolean, items: Array<PastSession>, 
+/**
+ * Rows that match, over every page.
+ */
+total: number, limit: number, offset: number, };
 
 /**
  * A past session as the list shows it.
@@ -2327,11 +2337,6 @@ known: boolean,
  * Where the search matched, best first.
  */
 snippets: Array<Snippet>, };
-
-/**
- * How the list is ordered.
- */
-export type PastSort = "best" | "recent" | "started" | "prompts" | "size" | "cost";
 
 /**
  * A prompt or a reply.
@@ -2428,9 +2433,10 @@ docs: Array<Doc>,
  */
 reports: Array<Doc>, 
 /**
- * Newest first.
+ * The progress entry logged last; the others are `GET /progress`'s
+ * ([`super::lists::progress`]).
  */
-progress: Array<Entry>, 
+latest: Entry | null, 
 /**
  * Active memories first, then the flagged ones; by recalls within.
  */
@@ -2719,10 +2725,14 @@ bytes: number | null,
  */
 host: string | null, 
 /**
- * The abstract (the note's body, markdown): what the panel's search
- * reads besides the title and the summary.
+ * When it was made (ms), in the caller's zone ([`made_at`]).
  */
-body: string, workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
+made_at: number, 
+/**
+ * The stretch of the abstract (markdown) the search matched; None
+ * without a search, or when only the title or the summary did.
+ */
+passage: string | null, workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
 /**
  * The issue a progress entry is on.
  */
@@ -2731,12 +2741,15 @@ issue: string | null, excerpt: string, };
 /**
  * What `GET /reports` answers.
  */
-export type ReportList = { 
+export type ReportList = { workspaces: Array<FilterChoice>, 
 /**
- * Newest published first, across the workspaces asked about; with
- * their abstracts, for the panel searches them itself.
+ * `workspace/project`, `workspace/` for a report of the whole workspace.
  */
-reports: Array<ReportCard>, };
+projects: Array<FilterChoice>, statuses: Array<FilterChoice>, items: Array<ReportCard>, 
+/**
+ * Rows that match, over every page.
+ */
+total: number, limit: number, offset: number, };
 
 export type Resolve = { keep: Keep, };
 

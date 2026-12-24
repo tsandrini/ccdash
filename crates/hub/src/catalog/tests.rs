@@ -7,9 +7,11 @@ use std::{collections::HashSet, fs, path::PathBuf};
 use rusqlite::{Connection, params};
 use serde_json::json;
 
-use super::{Catalog, Query, Sort, conversation, detail, find, list};
+use super::{CONVERSATION, Catalog, PAST, Query, conversation, detail, find, list};
 use crate::{
+    list::List,
     sync::hub::{Put, Tree, put},
+    visibility::{Private, Viewer},
     workspace::Workspaces,
 };
 
@@ -90,13 +92,19 @@ impl Fixture {
         self.catalog.pass_now(&self.dir.join("claude"))
     }
 
-    fn list(&self, q: Query) -> super::Page {
+    /// The first page of the search `text` under the filters `q`.
+    fn list(&self, text: &str, q: Query) -> super::PastPage {
+        self.asked(&[("q", text)], q)
+    }
+
+    fn asked(&self, pairs: &[(&str, &str)], q: Query) -> super::PastPage {
         let conn = self.catalog.reader().unwrap();
         list(
             &conn,
             &self.workspaces,
             &HashSet::new(),
             &q,
+            &List::asked(&PAST, pairs),
             &crate::visibility::Sight::everything(),
             ms("2026-10-23T00:00:00Z"),
         )
@@ -123,14 +131,6 @@ fn reply(at: &str, text: &str) -> serde_json::Value {
     json!({"type": "assistant", "timestamp": at, "message": {"model": "claude-opus-5-5",
         "content": [{"type": "text", "text": text},
             {"type": "tool_use", "name": "Edit", "input": {"file_path": "/home/me/w/proj/src/main.rs"}}]}})
-}
-
-fn q(text: &str) -> Query {
-    Query {
-        text: (!text.is_empty()).then(|| text.to_owned()),
-        limit: 50,
-        ..Query::default()
-    }
 }
 
 fn seed(f: &mut Fixture) {
@@ -176,12 +176,12 @@ fn builds_lists_and_searches() {
     assert_eq!(f.pass(), 2);
     assert_eq!(f.pass(), 0, "nothing changed");
 
-    let page = f.list(q(""));
-    assert_eq!(page.total, 2);
+    let page = f.list("", Query::default());
+    assert_eq!(page.page.total, 2);
     assert_eq!(page.matched, None);
-    let ids: Vec<&str> = page.sessions.iter().map(|s| s.id.as_str()).collect();
+    let ids: Vec<&str> = page.page.items.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, [B, A], "last active first");
-    let a = &page.sessions[1];
+    let a = &page.page.items[1];
     assert_eq!(a.title.as_deref(), Some("Webcam shopping"));
     assert_eq!(a.workspace.as_deref(), Some("w"));
     assert_eq!(a.project.as_deref(), Some("proj"));
@@ -193,7 +193,7 @@ fn builds_lists_and_searches() {
     assert!(!a.known);
     assert_eq!(a.continued_in, None);
     // NOTE: the store first saw B on flat; the hub took its transcript from navi
-    let b = &page.sessions[0];
+    let b = &page.page.items[0];
     assert_eq!(
         (b.host.as_str(), b.project.as_deref(), b.known),
         ("flat", Some("ccdash"), true)
@@ -213,52 +213,91 @@ fn builds_lists_and_searches() {
         .collect();
     assert_eq!(keys, ["w/ccdash", "w/proj"]);
 
-    let page = f.list(q("webcam"));
+    let page = f.list("webcam", Query::default());
     assert_eq!(page.matched.as_deref(), Some("all"));
-    assert_eq!(page.total, 1);
-    let snippet = &page.sessions[0].snippets[0];
+    assert_eq!(page.page.total, 1);
+    let snippet = &page.page.items[0].snippets[0];
     assert!(snippet.snippet.contains("\u{2}webcam\u{3}"), "{snippet:?}");
     assert_eq!(snippet.role, "you");
 
-    let page = f.list(q("webcam flake"));
+    let page = f.list("webcam flake", Query::default());
     assert_eq!(page.matched.as_deref(), Some("any"));
-    assert_eq!(page.total, 2);
+    assert_eq!(page.page.total, 2);
 
-    let page = f.list(q("shopping"));
-    assert_eq!(page.total, 1, "titles are searched");
-    assert_eq!(page.sessions[0].snippets[0].role, "title");
+    let page = f.list("shopping", Query::default());
+    assert_eq!(page.page.total, 1, "titles are searched");
+    assert_eq!(page.page.items[0].snippets[0].role, "title");
 
-    let page = f.list(Query {
-        hosts: vec!["flat".into()],
-        ..q("")
-    });
-    assert_eq!(page.total, 1);
-    assert_eq!(page.sessions[0].id, B);
+    let page = f.list(
+        "",
+        Query {
+            hosts: vec!["flat".into()],
+            ..Query::default()
+        },
+    );
+    assert_eq!(page.page.total, 1);
+    assert_eq!(page.page.items[0].id, B);
     assert_eq!(
         page.facets.hosts.len(),
         2,
         "the machine facet ignores its own filter"
     );
 
-    let page = f.list(Query {
-        project: Some("w/proj".into()),
-        sort: Sort::Cost,
-        ..q("")
-    });
-    assert_eq!(page.total, 1);
-    assert_eq!(page.sessions[0].id, A);
+    let page = f.asked(
+        &[("order_by", "cost")],
+        Query {
+            projects: vec!["w/proj".into()],
+            ..Query::default()
+        },
+    );
+    assert_eq!(page.page.total, 1);
+    assert_eq!(page.page.items[0].id, A);
 
-    let page = f.list(Query {
-        since: Some(ms("2026-10-21T00:00:00Z")),
-        ..q("")
-    });
-    assert_eq!(page.total, 1);
+    // a range: what ran at some time in it
+    let ran = |from: &str, to: &str| {
+        let q = Query {
+            from: Some(ms(from)),
+            to: Some(ms(to)),
+            ..Query::default()
+        };
+        let page = f.list("", q);
+        page.page
+            .items
+            .into_iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ran("2026-10-21T00:00:00Z", "2026-10-22T00:00:00Z"), [B]);
+    assert_eq!(ran("2026-10-20T10:00:30Z", "2026-10-20T10:00:40Z"), [A]);
+    assert_eq!(ran("2026-10-22T00:00:00Z", "2026-10-23T00:00:00Z"), [""; 0]);
 
-    let page = f.list(Query {
-        workspaces: vec!["elsewhere".into()],
-        ..q("")
-    });
-    assert_eq!(page.total, 0);
+    // every order both ways; an unknown cost last in either
+    for (by, desc, asc) in [
+        ("recent", [B, A], [A, B]),
+        ("started", [B, A], [A, B]),
+        ("prompts", [A, B], [B, A]),
+        ("cost", [A, B], [A, B]),
+    ] {
+        for (dir, order) in [("desc", desc), ("asc", asc)] {
+            let page = f.asked(&[("order_by", by), ("order_dir", dir)], Query::default());
+            let ids: Vec<&str> = page.page.items.iter().map(|s| s.id.as_str()).collect();
+            assert_eq!(ids, order, "{by} {dir}");
+        }
+    }
+    let second = f.asked(&[("limit", "1"), ("offset", "1")], Query::default());
+    assert_eq!(
+        (second.page.items[0].id.as_str(), second.page.total),
+        (A, 2)
+    );
+
+    let page = f.list(
+        "",
+        Query {
+            workspaces: vec!["elsewhere".into()],
+            ..Query::default()
+        },
+    );
+    assert_eq!(page.page.total, 0);
 
     // a resume the hub ran came back as a copy: no mark in the transcript, the hub's link
     f.store
@@ -268,8 +307,8 @@ fn builds_lists_and_searches() {
             params![A],
         )
         .unwrap();
-    let page = f.list(q(""));
-    let a = page.sessions.iter().find(|s| s.id == A).unwrap();
+    let page = f.list("", Query::default());
+    let a = page.page.items.iter().find(|s| s.id == A).unwrap();
     assert_eq!(a.continued_in.as_deref(), Some("the-copy"));
 }
 
@@ -320,16 +359,21 @@ fn follows_appends_and_replacements() {
     assert_eq!(d.files, [("src/main.rs".to_owned(), 2)]);
     assert_eq!(d.matches.len(), 1);
     assert_eq!(d.matches[0].role, "claude");
+    assert_eq!(d.more_matches, 0);
 
-    let c = conversation(&conn, A, None, None, 50).unwrap().unwrap();
+    let c = conversation(&conn, A, None, &List::asked(&CONVERSATION, &[]))
+        .unwrap()
+        .unwrap();
     assert_eq!(c.total, 5);
     let roles: Vec<&str> = c.items.iter().map(|i| i.role.as_str()).collect();
     assert_eq!(roles, ["you", "you", "claude", "you", "claude"]);
     assert!(c.items[2].html.contains("<strong>webcams</strong>"));
-    let around = conversation(&conn, A, None, Some(c.items[4].id), 2)
+    let two = List::asked(&CONVERSATION, &[("limit", "2")]);
+    let around = conversation(&conn, A, Some(c.items[4].id), &two)
         .unwrap()
         .unwrap();
     assert_eq!(around.offset, 1, "three texts before it");
+    assert_eq!((around.items.len(), around.total), (2, 5));
 
     // replaced (a conflict resolved the other way): read again from the start
     f.write(
@@ -349,8 +393,66 @@ fn follows_appends_and_replacements() {
         .unwrap();
     assert_eq!((a.prompts, a.replies), (1, 0));
     assert_eq!(a.title, None);
-    assert_eq!(f.list(q("webcam")).total, 0, "old texts left the index");
-    assert_eq!(f.list(q("only")).total, 1);
+    assert_eq!(
+        f.list("webcam", Query::default()).page.total,
+        0,
+        "old texts left the index"
+    );
+    assert_eq!(f.list("only", Query::default()).page.total, 1);
+}
+
+#[test]
+fn a_session_out_of_sight_does_not_say_that_it_has_every_word() {
+    let mut f = Fixture::new("matched");
+    f.workspaces = Workspaces::new(&["/home/me/w".into(), "/home/me/v".into()], "/home/me");
+    let at = "2026-10-20T10:00:00Z";
+    let mine = prompt(at, "/home/me/w/proj", "Paint the fence");
+    f.write("flat", "-home-me-w-proj", A, &[mine], false);
+    let theirs = prompt(at, "/home/me/v/proj", "Paint the gate");
+    f.write("flat", "-home-me-v-proj", B, &[theirs], false);
+    f.pass();
+    let conn = f.catalog.reader().unwrap();
+    let matched = |only: &str| {
+        let viewer = Viewer::Screen {
+            shows: true,
+            only: Some([only.to_owned()].into()),
+        };
+        let page = list(
+            &conn,
+            &f.workspaces,
+            &HashSet::new(),
+            &Query::default(),
+            &List::asked(&PAST, &[("q", "paint gate")]),
+            &viewer.sight(&Private::default()),
+            ms("2026-10-23T00:00:00Z"),
+        )
+        .unwrap();
+        (page.page.total, page.matched.unwrap())
+    };
+    assert_eq!(matched("v"), (1, "all".to_owned()));
+    assert_eq!(
+        matched("w"),
+        (1, "any".to_owned()),
+        "as if there were no other"
+    );
+}
+
+#[test]
+fn a_detail_says_how_many_matches_it_leaves_out() {
+    let mut f = Fixture::new("matches");
+    let lines: Vec<_> = (0..45)
+        .map(|n| {
+            let at = format!("2026-10-20T10:{n:02}:00Z");
+            prompt(&at, "/home/me/w", &format!("Cart step {n}"))
+        })
+        .collect();
+    f.write("flat", "-home-me-w", A, &lines, false);
+    f.pass();
+    let conn = f.catalog.reader().unwrap();
+    let d = detail(&conn, &f.workspaces, &HashSet::new(), A, Some("cart"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((d.matches.len(), d.more_matches), (40, 5));
 }
 
 #[test]
@@ -371,7 +473,7 @@ fn skips_subagents_and_empty_sessions_and_partial_lines() {
         false,
     );
     f.pass();
-    assert_eq!(f.list(q("")).total, 0);
+    assert_eq!(f.list("", Query::default()).page.total, 0);
 
     // a line cut by the sync: read once whole
     let path = format!("projects/-home-me-w/{A}.jsonl");
@@ -379,7 +481,7 @@ fn skips_subagents_and_empty_sessions_and_partial_lines() {
     let (head, tail) = line.split_at(20);
     put(&mut f.store, &f.tree, "navi", &path, 0, 0, head, None, 1).unwrap();
     f.pass();
-    assert_eq!(f.list(q("")).total, 0);
+    assert_eq!(f.list("", Query::default()).page.total, 0);
     let version: i64 = f
         .store
         .query_row(
@@ -403,9 +505,9 @@ fn skips_subagents_and_empty_sessions_and_partial_lines() {
     )
     .unwrap();
     f.pass();
-    let page = f.list(q("halves"));
-    assert_eq!(page.total, 1);
-    assert_eq!(page.sessions[0].prompts, 1);
+    let page = f.list("halves", Query::default());
+    assert_eq!(page.page.total, 1);
+    assert_eq!(page.page.items[0].prompts, 1);
 }
 
 #[test]
@@ -454,8 +556,8 @@ fn a_copy_under_another_directory_is_one_session() {
         false,
     );
     f.pass();
-    let page = f.list(q(""));
-    assert_eq!(page.total, 2);
-    let a = page.sessions.iter().find(|s| s.id == A).unwrap();
+    let page = f.list("", Query::default());
+    assert_eq!(page.page.total, 2);
+    let a = page.page.items.iter().find(|s| s.id == A).unwrap();
     assert_eq!(a.cwd, "/home/me/w/proj", "the newest copy");
 }

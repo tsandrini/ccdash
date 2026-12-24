@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::{
     script::{
         CLOSED, DemoReport, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES,
-        PROJECTS, REMOVED, REMOVED_NOTES, REPORTS,
+        PAGES, PROJECTS, REMOVED, REMOVED_NOTES, REPORTS, WORK,
     },
     timeline::{self, Built, Limits, POLL_MS},
     usage,
@@ -38,6 +38,10 @@ const MINUTE: i64 = 60_000;
 /// The last line of a demo report's abstract.
 const MADE_UP: &str = "Made up for the demo: the figures, the machines and the names are not real.";
 const DAY: i64 = 24 * 60 * MINUTE;
+/// The newest entry of the storefront's older progress ([`WORK`]), and the
+/// time from one to the next.
+const OLDER: i64 = 9 * DAY;
+const BETWEEN: i64 = 19 * 60 * MINUTE;
 
 enum Item {
     Hook(Envelope),
@@ -168,6 +172,20 @@ pub async fn seed(
                     now - note.ago_min * MINUTE,
                 )?;
                 slugs.insert(written.title.clone(), (note.workspace, written.slug));
+            }
+            for (n, (page, (done, outcome))) in WORK
+                .iter()
+                .flat_map(|work| PAGES.iter().map(move |page| (page, work)))
+                .enumerate()
+            {
+                let op = NoteOp::Progress {
+                    text: format!("{page}: {done}\n\n{outcome}"),
+                    project: None,
+                    issue: None,
+                };
+                let at = now - OLDER - n as i64 * BETWEEN;
+                let everything = crate::visibility::Sight::everything();
+                knowledge::apply(conn, "acme", Some("storefront"), None, &op, &everything, at)?;
             }
             for (title, ago, by) in CLOSED {
                 let (ws, slug) = slugs.get(*title).context("a closed issue the demo lacks")?;
@@ -470,8 +488,8 @@ mod tests {
         assert_eq!(ended, sessions, "every past session ends");
         assert_eq!(
             notes,
-            (NOTES.len() + REPORTS.len() + REMOVED_NOTES.len()) as i64,
-            "the notes, the reports and what a removed project left archived"
+            (NOTES.len() + PAGES.len() * WORK.len() + REPORTS.len() + REMOVED_NOTES.len()) as i64,
+            "the notes, the older progress, the reports and what a removed project left archived"
         );
         assert!(asks > 0 && samples > 0 && procs > 0, "{counts:?}");
         assert!(

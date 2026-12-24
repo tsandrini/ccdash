@@ -15,6 +15,7 @@ ccdash-core.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+jiff.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

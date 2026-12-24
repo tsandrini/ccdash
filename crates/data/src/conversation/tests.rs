@@ -181,12 +181,18 @@ fn a_chain_pages_back_across_its_sessions() {
     assert!(!last.more);
 
     // the composer's history reaches back the same way
-    let texts: Vec<String> = prompts(&conn, Some("c"), None, None, &Sight::everything(), 10)
+    let texts: Vec<String> = prompts(&conn, Some("c"), None, &asked(&[]), &Sight::everything())
         .unwrap()
+        .items
         .into_iter()
         .map(|p| p.text)
         .collect();
     assert_eq!(texts, ["c1", "b1", "a2", "a1"]);
+}
+
+/// What `GET /prompts` is asked.
+fn asked(pairs: &[(&str, &str)]) -> List {
+    List::asked(&PROMPTS, pairs)
 }
 
 fn event(conn: &Connection, ts: i64, kind: &str, data: Value) {
@@ -560,24 +566,27 @@ fn prompts_are_distinct_and_scoped() {
         [],
     )
     .unwrap();
-    let all = prompts(&conn, None, None, None, &Sight::everything(), 10).unwrap();
+    let all = prompts(&conn, None, None, &asked(&[]), &Sight::everything()).unwrap();
+    assert_eq!(all.total, 3);
+    let all = all.items;
     assert_eq!(all[0].title.as_deref(), Some("Elsewhere, named"));
     assert_eq!(all[1].title, None);
     assert_eq!(
         all.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
         ["elsewhere", "first ", "second"]
     );
-    let mine = prompts(&conn, Some("s"), None, None, &Sight::everything(), 10).unwrap();
-    assert_eq!(mine.len(), 2);
+    let mine = prompts(&conn, Some("s"), None, &asked(&[]), &Sight::everything()).unwrap();
+    assert_eq!((mine.items.len(), mine.total), (2, 2));
     let dirs = crate::workspace::dirs_param(&["/work".to_owned()], &[]);
-    let scoped = prompts(&conn, None, Some(&dirs), None, &Sight::everything(), 10).unwrap();
-    assert_eq!(scoped.len(), 2);
-    assert_eq!(
-        prompts(&conn, None, None, None, &Sight::everything(), 1)
-            .unwrap()
-            .len(),
-        1
-    );
+    let scoped = prompts(&conn, None, Some(&dirs), &asked(&[]), &Sight::everything()).unwrap();
+    assert_eq!(scoped.total, 2);
+    // a page, counted by the texts and not by how often each was sent
+    let second = asked(&[("limit", "1"), ("offset", "1")]);
+    let page = prompts(&conn, None, None, &second, &Sight::everything()).unwrap();
+    assert_eq!((page.items[0].text.as_str(), page.total), ("first ", 3));
+    let past = asked(&[("offset", "9")]);
+    let page = prompts(&conn, None, None, &past, &Sight::everything()).unwrap();
+    assert_eq!((page.items.len(), page.total), (0, 3));
 
     // every word, in either case; `%` and `_` are plain characters
     event(
@@ -587,8 +596,9 @@ fn prompts_are_distinct_and_scoped() {
         json!({"text": "Run the 100% check_all step"}),
     );
     let found = |q: &str| -> Vec<String> {
-        prompts(&conn, None, None, Some(q), &Sight::everything(), 10)
+        prompts(&conn, None, None, &asked(&[("q", q)]), &Sight::everything())
             .unwrap()
+            .items
             .into_iter()
             .map(|p| p.text)
             .collect()

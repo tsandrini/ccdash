@@ -3,7 +3,7 @@
 	// collector) the hub knows, one card each with how it is doing, its
 	// link, the sessions on it, its copy of Claude's state and its
 	// workspace sync, and Wake when it is down; the card opens its page.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchSync, fetchWorkspace, type SyncView, type WorkspaceView } from '#lib/api/index.js';
 	import Power from '#lib/components/machines/Power.svelte';
 	import { fmtBytes, fmtDuration, plural } from '#lib/format.js';
@@ -33,7 +33,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		load();
-		const timer = setInterval(load, POLL_MS);
+		const timer = setInterval(() => background(load), POLL_MS);
 		return () => clearInterval(timer);
 	});
 

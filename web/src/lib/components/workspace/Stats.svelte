@@ -2,7 +2,7 @@
 	// Workspace › Statistics: over a day, a week, a month or a quarter —
 	// what moved, what it cost in CPU and memory per machine, the hub's
 	// repositories, conflicts.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchWorkspaceStats,
 		type CostRow,
@@ -60,7 +60,7 @@
 		const params = rangeState.params();
 		untrack(() => load(params));
 		if (!reachesNow(range, rangeState.now())) return;
-		const timer = setInterval(() => load(rangeState.params()), 120_000);
+		const timer = setInterval(() => background(() => load(rangeState.params())), 120_000);
 		return () => clearInterval(timer);
 	});
 

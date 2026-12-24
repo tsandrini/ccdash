@@ -4,8 +4,10 @@
 //! continues another as a copy (Claude Code gave the conversation a new
 //! id) shows that session's exchanges first: one chat over the chain.
 
+use std::hash::{Hash, Hasher};
+
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, named_params, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -14,6 +16,7 @@ use crate::{
     agent_message::{self, AgentMessage},
     attachments::Picture,
     history::{Transition, segments},
+    list::{self, List, Order, Spec, like_words},
     markdown,
     model::Activity,
     store,
@@ -611,39 +614,27 @@ pub struct Prompt {
     pub text: String,
 }
 
-/// The words of a history search as `LIKE` patterns, at most eight.
-fn like_patterns(query: &str) -> Vec<String> {
-    query
-        .split_whitespace()
-        .take(8)
-        .map(|word| {
-            let mut pattern = String::with_capacity(word.len() + 2);
-            pattern.push('%');
-            for c in word.chars() {
-                if matches!(c, '%' | '_' | '\\') {
-                    pattern.push('\\');
-                }
-                pattern.push(c);
-            }
-            pattern.push('%');
-            pattern
-        })
-        .collect()
-}
+/// What `GET /prompts` can be asked.
+pub static PROMPTS: Spec = Spec {
+    orders: &[Order::desc("at", "")],
+    best: None,
+    id: "",
+    search: true,
+    turns: false,
+};
 
-/// The newest `limit` distinct prompts, newest first: of one session (with
+/// A page of the distinct prompts, newest first: of one session (with
 /// those of the sessions it continues as a copy), or of every session
-/// under `dirs` (every session when None). `query` keeps the prompts that
-/// hold every one of its words (ASCII letters match in either case).
+/// under `dirs` (every session when None). The search keeps the prompts
+/// that hold every one of its words (ASCII letters match in either case).
 pub fn prompts(
     conn: &Connection,
     session: Option<&str>,
     dirs: Option<&str>,
-    query: Option<&str>,
+    list: &List,
     sight: &Sight,
-    limit: usize,
-) -> Result<Vec<Prompt>> {
-    let words = serde_json::to_string(&like_patterns(query.unwrap_or_default()))?;
+) -> Result<list::Page<Prompt>> {
+    let words = serde_json::to_string(&like_words(list.q.as_deref().unwrap_or_default()))?;
     let parts = match session {
         Some(session) => parts(conn, session)?,
         None => Vec::new(),
@@ -651,58 +642,64 @@ pub fn prompts(
     let sessions = session
         .map(|_| serde_json::to_string(&parts.iter().map(|p| &p.session).collect::<Vec<_>>()))
         .transpose()?;
+    // NOTE: written only when asked for: behind an OR it would not be read by its index
+    let of_sessions = match sessions {
+        Some(_) => "AND e.session IN (SELECT value FROM json_each(:sessions))",
+        None => "",
+    };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.ts, e.session, json_extract(e.data, '$.text'), COALESCE(x.title, x.name)
             FROM events e
             JOIN sessions x ON x.id = e.session
             WHERE e.kind = 'prompt'
-                AND (:sessions IS NULL OR e.session IN (SELECT value FROM json_each(:sessions)))
+                {of_sessions}
                 AND NOT EXISTS (SELECT 1 FROM json_each(:words) w
                     WHERE json_extract(e.data, '$.text') NOT LIKE w.value ESCAPE '\\')
                 AND {IN_SCOPE}
                 AND {SQL_SESSION_SEEN}
-            ORDER BY e.ts DESC LIMIT :scan"
+            ORDER BY e.ts DESC, e.rowid DESC"
     ))?;
-    let scan = i64::try_from(limit.saturating_mul(4).max(limit))?;
-    let rows = stmt.query_map(
-        named_params! {
-            ":sessions": sessions,
-            ":words": words,
-            ":dirs": dirs,
-            ":host": Option::<String>::None,
-            ":sight": sight.sql(),
-            ":scan": scan,
-        },
-        |r| {
-            Ok(Prompt {
-                at: r.get(0)?,
-                session: r.get(1)?,
-                title: r.get::<_, Option<String>>(3)?.filter(|t| !t.is_empty()),
-                text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            })
-        },
-    )?;
+    let sight = sight.sql();
+    let mut bound: Vec<(&str, &dyn ToSql)> = vec![
+        (":words", &words),
+        (":dirs", &dirs),
+        (":host", &None::<String>),
+        (":sight", &sight),
+    ];
+    if let Some(sessions) = &sessions {
+        bound.push((":sessions", sessions));
+    }
+    let mut rows = stmt.query(bound.as_slice())?;
     let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for row in rows {
-        let prompt = row?;
+    let mut items = Vec::new();
+    while let Some(r) = rows.next()? {
+        let (at, of): (i64, String) = (r.get(0)?, r.get(1)?);
         // NOTE: a continued session's prompts after its copy started are not the copy's
-        if parts
-            .iter()
-            .any(|p| p.session == prompt.session && prompt.at >= p.until)
-        {
+        if parts.iter().any(|p| p.session == of && at >= p.until) {
             continue;
         }
-        let key: String = prompt.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if key.is_empty() || !seen.insert(key) {
+        let text = r.get_ref(2)?.as_str().unwrap_or_default();
+        // NOTE: the words' hash, not their text: every prompt is counted, few are answered
+        let mut key = std::hash::DefaultHasher::new();
+        text.split_whitespace().for_each(|word| word.hash(&mut key));
+        if text.trim().is_empty() || !seen.insert(key.finish()) {
             continue;
         }
-        out.push(prompt);
-        if out.len() >= limit {
-            break;
+        if seen.len() > list.offset && items.len() < list.limit {
+            items.push(Prompt {
+                at,
+                session: of,
+                title: r.get::<_, Option<String>>(3)?.filter(|t| !t.is_empty()),
+                text: text.to_owned(),
+            });
         }
     }
-    Ok(out)
+    Ok(list::Page {
+        items,
+        total: seen.len(),
+        limit: list.limit,
+        offset: list.offset,
+    })
 }
 
 /// The session's process samples since `since`: `[ts, cpu %, memory bytes]`.
