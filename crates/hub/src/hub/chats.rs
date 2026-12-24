@@ -72,6 +72,7 @@ pub fn session_of(msg: &StoreMsg) -> Option<&str> {
         | StoreMsg::Sample { session, .. }
         | StoreMsg::ProcSample { session, .. }
         | StoreMsg::Claim { session, .. }
+        | StoreMsg::Placed { session, .. }
         | StoreMsg::Telemetry { session, .. } => Some(session),
         StoreMsg::Session { id, .. } => Some(id),
         StoreMsg::Draft { key, .. } | StoreMsg::DraftRemove { key } => key
@@ -89,9 +90,10 @@ pub fn session_of(msg: &StoreMsg) -> Option<&str> {
 /// that say what it was about.
 pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
     match msg {
-        StoreMsg::Sample { .. } | StoreMsg::ProcSample { .. } | StoreMsg::Telemetry { .. } => {
-            Some(msg.clone())
-        }
+        StoreMsg::Sample { .. }
+        | StoreMsg::ProcSample { .. }
+        | StoreMsg::Telemetry { .. }
+        | StoreMsg::Placed { .. } => Some(msg.clone()),
         StoreMsg::Session {
             id,
             cwd,

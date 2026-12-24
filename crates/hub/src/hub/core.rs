@@ -786,3 +786,6 @@ mod tests;
 
 #[cfg(test)]
 mod project_tests;
+
+#[cfg(test)]
+mod place_tests;

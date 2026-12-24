@@ -244,7 +244,7 @@ pub fn definitions() -> Vec<Value> {
                     },
                     "until": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes until the claim lapses by itself (default: until released or the session ends)." },
                     "issue": slug("The open issue this work is on (as `recall` lists them); the Projects board shows it in progress with this session."),
-                    "project": string("The project this session works on (a repo directory name under the workspace): a session at the workspace root is placed there, so its notes default to the project and the project's other sessions are the ones it hears about. Unknown names are refused.")
+                    "project": string("The project this session works on (a repo directory name under the workspace): a session in no project yet is placed there, so its notes default to the project and the project's other sessions are the ones it hears about. A session that is in one stays: only the user moves it. Unknown names are refused.")
                 }
             }
         }),

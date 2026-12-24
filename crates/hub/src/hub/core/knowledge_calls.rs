@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use tracing::{info, warn};
 
+use super::run::AskedProject;
 use super::{Around, Caller, ClaimSpec, Cmd, Core, MINUTE_MS, session_ref};
 use crate::{
     claims,
@@ -284,6 +285,14 @@ impl Core {
                     if let Err(e) = self.is_project(&c.workspace, &p) {
                         return answer(Err(e));
                     }
+                    // NOTE: a claim places a session, it never moves one
+                    if let Some(own) = c.project.as_ref().filter(|own| **own != p) {
+                        return answer(Err(format!(
+                            "this session is in the project {own:?} and stays there: only the \
+                            user moves a session, on its page in ccdash (Details, Project). \
+                            Claim without `project`, or ask them to move it"
+                        )));
+                    }
                     let Some(session) = c.session.clone() else {
                         return answer(Err("cannot tell which session is claiming".into()));
                     };
@@ -417,10 +426,28 @@ impl Core {
 
     /// Places a session started with `claude --project`, or keeps why not
     /// for its startup context: a bad name does not stop the session.
-    pub(super) fn ask_project(&mut self, host: &str, session: &str, project: String) {
-        if let Err(e) = self.set_project(session, Some(project)) {
+    /// A conversation that goes on keeps the project it has: `/resume` in
+    /// a process started for another project asks for that one too.
+    pub(super) fn ask_project(&mut self, host: &str, asked: AskedProject) {
+        let AskedProject {
+            session,
+            project,
+            fresh,
+        } = asked;
+        let own = self
+            .resolve(&session)
+            .and_then(|(_, s)| s.project.clone())
+            .filter(|own| !fresh && *own != project);
+        let placed = match own {
+            Some(own) => Err(format!(
+                "this conversation is in the project {own:?} and stays there; the user moves it \
+                on its page in ccdash"
+            )),
+            None => self.set_project(&session, Some(project)).map(|_| ()),
+        };
+        if let Err(e) = placed {
             warn!("session {session} on {host}: {e}");
-            self.refused_projects.insert(session.to_owned(), e);
+            self.refused_projects.insert(session, e);
         }
     }
 

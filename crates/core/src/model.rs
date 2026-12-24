@@ -356,14 +356,15 @@ pub struct Session {
     pub continued_as: Option<String>,
     pub pid: Option<u32>,
     pub cwd: String,
-    /// Configured workspace holding `cwd`.
+    /// Configured workspace holding the directory it started in.
     pub workspace: Option<String>,
     /// The project inside the workspace: set by the launch, a `claim` or
-    /// the panel, else the repo directory `cwd` is in.
+    /// the panel, else the repo directory it started in. Only the owner
+    /// moves a session that is in one.
     #[serde(default)]
     pub project: Option<String>,
     /// The project is explicit (the launch, a claim, the panel), not the
-    /// directory's: it is stored and survives a `cwd` change.
+    /// directory's.
     #[serde(default)]
     pub project_pinned: bool,
     /// The git branch of `cwd` (a detached `HEAD` as a short hash), read

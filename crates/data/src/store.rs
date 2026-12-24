@@ -221,12 +221,13 @@ ON CONFLICT (id) DO UPDATE SET
     ended_at = excluded.ended_at,
     branch = COALESCE(excluded.branch, branch),
     launched = MAX(COALESCE(launched, 0), excluded.launched),
-    project = excluded.project,
+    project = COALESCE(excluded.project, project),
     continues = COALESCE(excluded.continues, continues),
     model = COALESCE(excluded.model, model),
     effort = COALESCE(excluded.effort, effort),
-    workspace = COALESCE(excluded.workspace, workspace),
-    place = excluded.place
+    workspace = COALESCE(NULLIF(workspace, ''), excluded.workspace, workspace),
+    place = CASE WHEN excluded.project IS NULL AND NULLIF(workspace, '') IS NOT NULL
+        THEN place ELSE excluded.place END
 ";
 
 const UPSERT_HOST: &str = "
@@ -646,6 +647,14 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                     ],
                 )?;
             }
+            StoreMsg::Placed {
+                session,
+                project,
+                place,
+            } => {
+                tx.prepare_cached("UPDATE sessions SET project = ?2, place = ?3 WHERE id = ?1")?
+                    .execute(params![session, project, place])?;
+            }
             StoreMsg::Claim { session, claim } => claims::save(&tx, session, claim.as_ref())?,
             StoreMsg::Host(status) => {
                 tx.execute(UPSERT_HOST, params![host, serde_json::to_string(status)?])?;
@@ -1027,10 +1036,10 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
             })
         }))
     };
-    let (title, started_at, branch, launched, project, continues, ran_on) = conn
+    let (title, started_at, branch, launched, project, place, continues, ran_on) = conn
         .query_row(
             "SELECT title, started_at, branch, COALESCE(launched, 0), project, continues,
-                    model, effort
+                    model, effort, NULLIF(workspace, ''), place
                 FROM sessions WHERE id = ?1",
             [session],
             |r| {
@@ -1040,6 +1049,9 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, bool>(3)?,
                     r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(8)?
+                        .map(|ws| Ok::<_, rusqlite::Error>((ws, r.get::<_, Option<String>>(9)?)))
+                        .transpose()?,
                     r.get::<_, Option<String>>(5)?,
                     RanOn {
                         model: r.get(6)?,
@@ -1081,6 +1093,7 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
         launched,
         resolved: last_resolved(&conn, session)?,
         project,
+        place,
         continues,
         continued_as: continued_as(&conn, session)?,
         ran_on,
@@ -1299,7 +1312,7 @@ pub fn ended_session(
     )?;
     let saved = restored(conn, &host, &id)?;
     let last = last_stored.unwrap_or(started_at).max(started_at);
-    let (workspace, project) = match workspaces.locate(&cwd) {
+    let (workspace, project) = match saved.place.clone().or_else(|| workspaces.locate(&cwd)) {
         Some((ws, project)) => (Some(ws), project),
         None => (None, None),
     };
