@@ -62,8 +62,8 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 if let Some((launch, session)) = nonce {
                     core.link(&host, &launch, &session);
                 }
-                if let Some((session, project)) = asked_project {
-                    core.ask_project(&host, &session, project);
+                if let Some(asked) = asked_project {
+                    core.ask_project(&host, asked);
                 }
                 core.link_printed(&host);
             }
@@ -724,13 +724,25 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
     }
 }
 
+/// The project a session's hooks ask for at its start.
+pub(super) struct AskedProject {
+    pub session: String,
+    pub project: String,
+    /// The conversation is a new one, not an older one that goes on.
+    pub fresh: bool,
+}
+
 /// The session and the project its hooks ask for at its start (`claude
 /// --project`); a compaction or `/clear` also fires SessionStart, and must
 /// not undo a change made since.
-fn start_project(env: &Envelope) -> Option<(String, String)> {
+fn start_project(env: &Envelope) -> Option<AskedProject> {
     let p = &env.payload;
     let start = p["hook_event_name"] == "SessionStart"
         && matches!(p["source"].as_str(), Some("startup" | "resume"));
     let session = p["session_id"].as_str().filter(|_| start)?;
-    Some((session.to_owned(), env.project.clone()?))
+    Some(AskedProject {
+        session: session.to_owned(),
+        project: env.project.clone()?,
+        fresh: p["source"] == "startup",
+    })
 }

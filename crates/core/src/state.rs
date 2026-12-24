@@ -153,10 +153,13 @@ pub enum StoreMsg {
         ended_at: Option<i64>,
         branch: Option<String>,
         launched: bool,
-        /// The explicit project (None leaves a stored one alone).
+        /// The explicit project (None leaves a stored one alone; only
+        /// `Placed` takes one away).
         project: Option<String>,
-        /// The workspace holding `cwd`, and the project the session counts
-        /// under (the explicit one, else its directory's).
+        /// The workspace, and the project the session counts under (the
+        /// explicit one, else that of the directory it started in). Once
+        /// a workspace is stored, only an explicit project or `Placed`
+        /// changes them.
         workspace: Option<String>,
         place: Option<String>,
         /// The session it continues as a copy (None leaves a stored one alone).
@@ -164,6 +167,13 @@ pub enum StoreMsg {
         /// What it runs on (None leaves a stored one alone).
         model: Option<String>,
         effort: Option<String>,
+    },
+    /// The owner moved the session: `project` is the explicit one, None
+    /// when its directory decides, and `place` what it counts under now.
+    Placed {
+        session: String,
+        project: Option<String>,
+        place: Option<String>,
     },
     /// A scoped limit read from `/usage`.
     Limit {
@@ -243,6 +253,8 @@ pub struct Restored {
     pub resolved: Option<Resolved>,
     /// The explicit project, when one was set.
     pub project: Option<String>,
+    /// The workspace and the project it was placed in, once it was.
+    pub place: Option<(String, Option<String>)>,
     /// The session it continues as a copy, and the newest that continues it.
     pub continues: Option<String>,
     pub continued_as: Option<String>,
@@ -283,6 +295,9 @@ struct Aux {
     interrupted_at: Option<i64>,
     /// The last poll read this session's job as `done`.
     job_done: bool,
+    /// The process that left this session, and when: `/clear` goes on in
+    /// it under a new id.
+    left: Option<(u32, i64)>,
 }
 
 /// Process samples collected since the last stored one.
@@ -451,13 +466,63 @@ impl State {
             s.continued_as = s.continued_as.take().or(saved.continued_as);
             s.model = s.model.take().or(saved.ran_on.model);
             s.effort = s.effort.take().or(saved.ran_on.effort);
+            let placed = saved.place.is_some() || saved.project.is_some();
+            if let Some((workspace, project)) = saved.place {
+                s.workspace = Some(workspace);
+                if !s.project_pinned {
+                    s.project = project;
+                }
+            }
             if !s.project_pinned
                 && let Some(project) = saved.project
             {
                 s.project = Some(project);
                 s.project_pinned = true;
             }
+            if !placed {
+                self.inherit(id, fx);
+            }
         }
+    }
+
+    /// Puts a session that is in no project into the one it came out of:
+    /// that of the session which started it (an agent, a fork), else of
+    /// the one its process ran until now (`/clear`, `/branch`).
+    fn inherit(&mut self, id: &str, fx: &mut Effects) {
+        let Some(s) = self.sessions.get(id) else {
+            return;
+        };
+        if s.project.is_some() || s.project_pinned {
+            return;
+        }
+        let same_process = |o: &Session| {
+            let Some(pid) = s.pid else { return false };
+            let left = self.aux.get(&o.id).and_then(|a| a.left);
+            (o.pid == Some(pid) && o.activity != Activity::Gone)
+                || left.is_some_and(|(p, at)| p == pid && s.last_event_at - at <= SPAWN_LINK_MS)
+        };
+        let from = s
+            .parent
+            .as_ref()
+            .and_then(|parent| self.sessions.get(parent))
+            .or_else(|| {
+                self.sessions
+                    .values()
+                    .filter(|o| o.id != id && same_process(o))
+                    .max_by_key(|o| o.last_event_at)
+            })
+            .filter(|o| o.workspace.is_some() && o.workspace == s.workspace);
+        if let Some(project) = from.and_then(|o| o.project.clone()) {
+            self.set_project(id, Some(project), fx);
+        }
+    }
+
+    /// Drops a session this step created whose row could not be read:
+    /// where it belongs is not known, so it is not shown. Its next report
+    /// makes it again.
+    pub fn unread(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.aux.remove(id);
     }
 
     /// Pins the session's project (the launch, a `claim`, the panel), or
@@ -475,6 +540,11 @@ impl State {
             s.project = project;
             s.project_pinned = pinned;
             fx.store.push(session_row(s, None));
+            fx.store.push(StoreMsg::Placed {
+                session: id.to_owned(),
+                project: s.project.clone().filter(|_| pinned),
+                place: s.project.clone(),
+            });
             fx.touched.insert(id.to_owned());
         }
         true
@@ -632,6 +702,12 @@ impl State {
         };
         let ts = env.ts;
         if event == "SessionEnd" {
+            let pid = env
+                .pid
+                .or_else(|| self.sessions.get(id).and_then(|s| s.pid));
+            if let Some(aux) = self.aux.get_mut(id) {
+                aux.left = pid.map(|pid| (pid, ts));
+            }
             // NOTE: Claude Code retires idle background processes: the job stays, the poll says
             if self.sleeps_on_exit(id) {
                 self.fall_asleep(id, fx);
@@ -666,13 +742,15 @@ impl State {
             && cwd != s.cwd
         {
             s.cwd = cwd.to_owned();
-            let (workspace, project) = match self.workspaces.locate(cwd) {
-                Some((ws, project)) => (Some(ws), project),
-                None => (None, None),
-            };
-            s.workspace = workspace;
-            if !s.project_pinned {
-                s.project = project;
+            // NOTE: placed once: a `cd` never moves a session to another project or out of a private one
+            if s.workspace.is_none()
+                && let Some((workspace, project)) = self.workspaces.locate(cwd)
+            {
+                s.workspace = Some(workspace);
+                if !s.project_pinned {
+                    s.project = project;
+                }
+                store.push(session_row(s, None));
             }
         }
         if let Some(mode) = str_of(p, "permission_mode") {
@@ -701,6 +779,7 @@ impl State {
         // Only set inside a subagent (and on Subagent* events, as the subagent's own id).
         let agent_id = str_of(p, "agent_id");
         let mut focus_candidate = false;
+        let mut spawned = false;
         let mut close = false;
         match event {
             "SessionStart" => {
@@ -716,6 +795,7 @@ impl State {
                     self.spawns.retain(|(_, at)| ts - at <= SPAWN_LINK_MS);
                     if let Some(i) = self.spawns.iter().position(|(parent, _)| parent != id) {
                         s.parent = Some(self.spawns.remove(i).0);
+                        spawned = true;
                     }
                 }
                 record(store, ts, id, "start", json!({ "source": source }));
@@ -1129,6 +1209,9 @@ impl State {
         if title_changed {
             self.match_titles(fx);
         }
+        if spawned {
+            self.inherit(id, fx);
+        }
         if focus_candidate {
             self.note_focus_candidate(id, ts, fx);
         }
@@ -1239,6 +1322,7 @@ impl State {
     /// Applies one process poll; sessions missing from it lose their numbers.
     pub fn resources(&mut self, polls: Vec<ProcPoll>, now: i64, fx: &mut Effects) {
         let mut polled = HashSet::new();
+        let mut forked = Vec::new();
         for poll in polls {
             let Some(s) = self.sessions.get_mut(&poll.session) else {
                 continue;
@@ -1268,6 +1352,7 @@ impl State {
             {
                 s.parent = poll.forked_from.clone();
                 fx.touched.insert(poll.session.clone());
+                forked.push(poll.session.clone());
             }
             let aux = self.aux.entry(poll.session.clone()).or_default();
             let window = aux.proc_window.get_or_insert(ProcWindow {
@@ -1291,6 +1376,9 @@ impl State {
                 });
                 aux.proc_window = None;
             }
+        }
+        for id in forked {
+            self.inherit(&id, fx);
         }
         for s in self.sessions.values_mut() {
             if !polled.contains(&s.id) && s.resources.take().is_some() {

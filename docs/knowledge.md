@@ -82,7 +82,10 @@ what you had before with `ccdash import` ([below](#6-import-and-export)).
 <name>` in a terminal (which sets `CCDASH_PROJECT`; the `channel` wrapper
   takes the flag), else the one it `claim`s with `project`, `/ccdash:project
 <name>` asks for, or the owner picks on its page (Details), else
-  the directory it runs in, else none. Claude Code runs at the workspace
+  the directory it started in, else none. It is placed once: a `cd`, a
+  `claim`, `/resume`, a wake or a restart of the hub never moves it, and
+  what comes out of it (`/clear`, a fork, an agent it starts) is placed
+  with it. Only you move a session, on its page. Claude Code runs at the workspace
   root as a rule, so a session there is told at its start to claim its
   project; claim `paths` resolve under the project's directory, and a
   claim covers the same place on a machine that keeps the workspace under

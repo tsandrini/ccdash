@@ -281,7 +281,8 @@ impl Core {
         let launch = self.launch(LaunchReq {
             host: host.to_owned(),
             workspace,
-            project: None,
+            // NOTE: it may come back as a copy, which belongs where this one does
+            project: session.project.clone(),
             cwd: session.cwd.clone(),
             prompt: text.to_owned(),
             model: None,

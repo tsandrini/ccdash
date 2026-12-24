@@ -78,7 +78,7 @@
 	/>
 	<p class="text-xs text-muted-foreground">
 		Notes default to it; the project's other sessions are the ones this one hears about. A session
-		at the workspace root sets it with <code class="font-mono">claim</code>.
+		in no project sets it with <code class="font-mono">claim</code>; after that only you move it.
 	</p>
 	{#if error}<p class="text-xs text-critical" role="alert">{error}</p>{/if}
 </div>

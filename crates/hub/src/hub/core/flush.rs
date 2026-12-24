@@ -55,7 +55,12 @@ impl Core {
             for id in fx.created.clone() {
                 match store::restored(conn, host, &id) {
                     Ok(saved) => state.restore(&id, saved, &mut fx),
-                    Err(e) => warn!("restoring {id}: {e:#}"),
+                    Err(e) => {
+                        warn!("restoring {id}, not shown until it can be read: {e:#}");
+                        state.unread(&id);
+                        fx.store
+                            .retain(|msg| chats::session_of(msg) != Some(id.as_str()));
+                    }
                 }
             }
         }

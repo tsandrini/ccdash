@@ -36,9 +36,13 @@ and not one at the workspace's root (its `CLAUDE.md`, a rule under its
 `.claude/rules`, a skill), which is listed with "a link into a project:
 not read" and without a content.
 
-A session belongs to the project when it runs in its directory, was
+A session belongs to the project when it started in its directory, was
 started for it from the panel or with `claude --project <name>`, or you
-moved it there on its page. It cannot put itself there.
+moved it there on its page. It cannot put itself there, and it cannot get
+out: working in another directory, claiming another project, a wake or a
+restart of the hub leave it where it is, and a session that comes out of
+it (`/clear`, a fork, an agent it starts) is in the project too. Only you
+move it, on its page (**Details › Project**).
 
 ## 2. Showing them on a device
 

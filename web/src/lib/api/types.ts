@@ -2871,17 +2871,18 @@ continues: string | null,
  */
 continued_as: string | null, pid: number | null, cwd: string, 
 /**
- * Configured workspace holding `cwd`.
+ * Configured workspace holding the directory it started in.
  */
 workspace: string | null, 
 /**
  * The project inside the workspace: set by the launch, a `claim` or
- * the panel, else the repo directory `cwd` is in.
+ * the panel, else the repo directory it started in. Only the owner
+ * moves a session that is in one.
  */
 project: string | null, 
 /**
  * The project is explicit (the launch, a claim, the panel), not the
- * directory's: it is stored and survives a `cwd` change.
+ * directory's.
  */
 project_pinned: boolean, 
 /**
