@@ -66,7 +66,7 @@ use crate::{
 
 pub use self::cmd::*;
 pub use self::handle::*;
-pub use self::project_requests::{Decision, Opened, Waiter};
+pub use self::project_requests::{Decision, Opened, Outcome, Waiter};
 use self::run::*;
 
 /// A unit failing for this long notifies.

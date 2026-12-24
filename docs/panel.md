@@ -291,6 +291,15 @@ back when its session ends. **Claude adds projects without asking**
 (Settings › Knowledge, per workspace) lets a session's write add the
 directory by itself; you are then told that it did.
 
+A session can also ask for a project that nothing has yet ("Claude wants
+to make a new project **nixos-upgrade** on laptop: a new directory with
+an empty git repository"): **Make**, **Make as private** or **Refuse**.
+Make has the session's machine make the directory and run `git init` in
+it, as New directory does, and the project is listed once the machine
+says it did. This one always asks, the setting above or not. When the
+machine cannot make it, the prompt says why ("not made on laptop: laptop
+is not connected") and stays for another answer.
+
 **Removing and restoring.** A project's **Settings › Danger zone ›
 Remove…** shows first what goes, then asks you to type the project's
 name:

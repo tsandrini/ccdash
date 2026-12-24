@@ -327,8 +327,14 @@ pub fn was_removed(name: &str, what: &str) -> String {
 pub fn no_directory(name: &str, workspace: &str) -> String {
     format!(
         "{name:?} is not a project of {workspace}: no such directory under the workspace on any \
-            host"
+            host. `project_request` asks the owner to make it as a new project."
     )
+}
+
+/// What a session hears that asks for a name it cannot have: a private
+/// project out of its sight, which is said to be taken and no more.
+pub fn taken(name: &str, workspace: &str) -> String {
+    format!("{name:?} cannot be asked for: the name is taken in {workspace}")
 }
 
 /// Whether a session's `what` ("note", "report") may stand under `project`:
@@ -536,7 +542,7 @@ const ASK_PREFIX: &str = "hub-";
 pub fn request_view(conn: &Connection, request: &Request) -> Result<ProjectRequest> {
     let tombstone = match request.kind {
         ProjectAsk::Restore => tombstone(conn, &request.workspace, &request.name)?,
-        ProjectAsk::Add => None,
+        ProjectAsk::Add | ProjectAsk::Create => None,
     };
     Ok(ProjectRequest {
         id: request.id.clone(),

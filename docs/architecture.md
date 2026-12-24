@@ -131,7 +131,10 @@ protocol 16): the panel offers only that, and a hello that names none is a
 collector that only reports. A prompt the hub itself holds on a session
 (a project a session asks for, protocol 30) is a kind of prompt an older
 collector cannot read, so the hub sends it the session without
-(`protocol::HUB_ASKS`).
+(`protocol::HUB_ASKS`). The same holds for the prompt to make a project
+that nothing has yet (protocol 34, `protocol::CREATE_ASKS`): its kind is
+a name an older collector does not know. Such a collector still makes the
+directory when the owner says so, since that ask is older than both.
 
 The numbers before 29 took nothing but their own, in both directions, and
 ended the link at anything unknown; that is why both minimums start at 29

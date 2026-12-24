@@ -89,7 +89,8 @@
 	{:else if ask.kind === 'project'}
 		{@const [before, after] = requestLine(
 			{ kind: ask.request, removed_at: ask.removed_at, notes: ask.notes },
-			live.now
+			live.now,
+			live.list.find((s) => s.id === session)?.host
 		)}
 		<p data-testid="project-request">
 			{before} <strong class="font-semibold">{ask.name}</strong>{after}.

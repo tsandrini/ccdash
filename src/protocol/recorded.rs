@@ -234,7 +234,32 @@ fn fresh_to_collector() -> Vec<ToCollector> {
                 ("acme".into(), Some("storefront".into()), true),
             ],
         },
+        session_asked_to_make(),
     ]
+}
+
+/// A session with the hub's prompt to make a project on it (34). Made of
+/// a session recorded at 33: a `Session` has no short literal.
+fn session_asked_to_make() -> ToCollector {
+    let session = r#"{"type":"update","update":{"type":"session""#;
+    let line = lines(33, "to_collector")
+        .into_iter()
+        .find(|line| line.starts_with(session))
+        .expect("a session in the recording of 33");
+    let mut msg: Value = serde_json::from_str(&line).unwrap();
+    msg["update"]["session"]["asks"] = json!([{
+        "id": "hub-5d0c2a9e41b7f603",
+        "agent_id": null,
+        "at": 1_797_428_016_260_i64,
+        "kind": "project",
+        "workspace": "acme",
+        "name": "playground",
+        "request": "create",
+        "why": "a place to try the new parser",
+        "removed_at": null,
+        "notes": 0,
+    }]);
+    serde_json::from_value(msg).unwrap()
 }
 
 /// The current number's file for `direction`, as this build writes it: the

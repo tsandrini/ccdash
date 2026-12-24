@@ -409,6 +409,10 @@ impl Composer {
                         buttons.push(button("Restore", PROJECT_ALLOW));
                         format!("Claude wants a removed project back: {name}")
                     }
+                    ProjectAsk::Create => {
+                        buttons.push(button("Make", PROJECT_ALLOW));
+                        format!("Claude wants to make a project: {name}")
+                    }
                 };
                 buttons.push(button("Refuse", PROJECT_DENY));
                 let body = match why.as_deref() {

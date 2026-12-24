@@ -6,8 +6,10 @@ viewports phone,laptop
 scene requests /projects
 	see data-testid=project-requests "Claude wants to add the project"
 	see data-testid=project-requests >> role=button[name="Add as private"]
+	see data-testid=project-requests "Claude wants to make a new project"
+	see data-testid=project-requests >> role=button[name="Make as private"]
 	shot requests
-	click data-testid=project-requests >> text=Refuse with a note
+	click data-testid=project-requests >> text=Refuse with a note >> nth=0
 	see data-testid=project-requests >> role=textbox[name="Note for Claude"]
 	shot refuse-with-a-note
 
@@ -16,6 +18,16 @@ scene request-on-session /sessions/7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e
 	see data-testid=project-request "design-system"
 	see role=button[name="Add"]
 	shot prompt
+
+# A project that nothing has yet: the owner's Make has the session's
+# machine make its directory, and says so
+scene request-to-make /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
+	see data-testid=project-request "Claude wants to make a new project"
+	see data-testid=project-request "nixos-upgrade"
+	see data-testid=project-request "on laptop: a new directory with an empty git repository"
+	see role=button[name="Make"]
+	see role=button[name="Make as private"]
+	shot prompt-to-make
 
 # New project: a directory a machine has, added as it is
 scene existing /projects

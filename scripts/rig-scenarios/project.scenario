@@ -1,0 +1,2 @@
+# it asks the owner for a project that nothing has yet: the request waits on the session
+tool project_request {"project":"retry-lab","why":"A place of its own for the retry experiments, apart from storefront."}

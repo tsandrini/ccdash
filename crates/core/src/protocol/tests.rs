@@ -284,3 +284,33 @@ fn messages_round_trip_through_json() {
         assert_eq!(back, reply, "{text}");
     }
 }
+
+#[test]
+fn a_collector_is_sent_only_the_prompts_it_can_read() {
+    let project = |request| AskKind::Project {
+        workspace: "w".into(),
+        name: "cv".into(),
+        request,
+        why: None,
+        removed_at: None,
+        notes: 0,
+    };
+    let plan = AskKind::Plan { plan: "p".into() };
+    for (protocol, kind, reads) in [
+        (HUB_ASKS - 1, plan.clone(), true),
+        (HUB_ASKS - 1, project(ProjectAsk::Add), false),
+        (HUB_ASKS, project(ProjectAsk::Add), true),
+        (HUB_ASKS, project(ProjectAsk::Restore), true),
+        (CREATE_ASKS - 1, project(ProjectAsk::Create), false),
+        (CREATE_ASKS, project(ProjectAsk::Create), true),
+        (VERSION, project(ProjectAsk::Create), true),
+    ] {
+        assert_eq!(reads_ask(protocol, &kind), reads, "{protocol} {kind:?}");
+    }
+    // NOTE: the name an older collector fails on, which is why it is kept from it
+    assert_eq!(
+        serde_json::to_value(ProjectAsk::Create).unwrap(),
+        json!("create")
+    );
+    assert_eq!(ProjectAsk::parse("create"), Some(ProjectAsk::Create));
+}

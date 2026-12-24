@@ -9,7 +9,9 @@ use anyhow::Result;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Decision, Dirs, LaunchReq, Located, Opened, ProjectPlaces, Waiter, WorkspaceState};
+use super::{
+    Decision, Dirs, LaunchReq, Located, Opened, Outcome, ProjectPlaces, Waiter, WorkspaceState,
+};
 use crate::{
     ask::Answer,
     harness,
@@ -121,7 +123,7 @@ pub enum Cmd {
     ProjectDecided {
         id: String,
         decision: Decision,
-        result: Result<usize, String>,
+        result: Result<Outcome, String>,
         reply: Option<oneshot::Sender<Result<Session, String>>>,
     },
     /// The projects of `workspace` changed: one made, added, removed,

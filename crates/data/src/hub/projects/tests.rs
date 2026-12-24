@@ -238,3 +238,26 @@ fn one_request_waits_per_name_and_a_second_session_joins_it() {
         "r5"
     );
 }
+
+#[test]
+fn a_request_to_make_a_project_keeps_its_kind() {
+    let conn = crate::store::memory();
+    let make = Request {
+        kind: ProjectAsk::Create,
+        ..asked("r1", "fresh", "s1")
+    };
+    assert_eq!(request_open(&conn, &make).unwrap().kind, ProjectAsk::Create);
+    let pending = requests_pending(&conn).unwrap();
+    assert_eq!(pending[0].kind, ProjectAsk::Create);
+    let view = request_view(&conn, &pending[0]).unwrap();
+    assert_eq!(
+        (view.kind, view.removed_at, view.notes),
+        (ProjectAsk::Create, None, 0)
+    );
+    // a session that asks for the same joins it as what it was opened as
+    let joined = request_open(&conn, &asked("r2", "fresh", "s2")).unwrap();
+    assert_eq!(
+        (joined.id.as_str(), joined.kind),
+        ("r1", ProjectAsk::Create)
+    );
+}

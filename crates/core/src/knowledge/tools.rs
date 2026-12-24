@@ -255,18 +255,21 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "project_request",
-            "description": "Ask the owner to add a directory of this workspace to ccdash as a project, or to \
-                bring back a project they removed. Only when a write was refused because its project \
-                is not one in ccdash, and the note belongs there and not to the workspace as a whole. \
-                The owner answers in ccdash; this call waits for the answer, up to ten minutes, and a \
-                later answer reaches the session with a prompt. After a refusal, do not ask again: \
-                write the note workspace-wide or leave it.",
+            "description": "Ask the owner for a project in ccdash: to add a directory of this workspace as \
+                one, to bring back one they removed, or to make a new one (a name that nothing has \
+                yet: on the owner's yes this machine makes its directory with an empty git \
+                repository, and it is a project). Use it when a write was refused because its \
+                project is not one in ccdash and the note belongs there and not to the workspace as \
+                a whole, or when the user asks for a new project; never make a project's directory \
+                yourself to get it listed. The owner answers in ccdash; this call waits for the \
+                answer, up to ten minutes, and a later answer reaches the session with a prompt. \
+                After a refusal, do not ask again: write the note workspace-wide or leave it.",
             "inputSchema": {
                 "type": "object",
                 "required": ["project"],
                 "properties": {
-                    "project": string("The directory's name under the workspace."),
-                    "why": string("One line the owner reads with the request: what you want to keep under the project.")
+                    "project": string("The project's name: a directory under the workspace, or the name of the one to make (letters, digits, '.', '_', '-')."),
+                    "why": string("One line the owner reads with the request: what the project is for, or what you want to keep under it.")
                 }
             }
         }),

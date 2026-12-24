@@ -25,13 +25,23 @@ pub const REMOVED_NOTES: &[&str] = &[
     "The old checkout posts the cart twice on a slow network",
     "Old checkout: the coupon field is validated on the client only",
 ];
-/// What an open session asks the owner for: its id, the directory, why.
-pub const REQUEST: (&str, &str, &str) = (
-    "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
-    "design-system",
-    "The badge takes its colours from design-system's tokens; what I learn about them belongs \
-        under that project.",
-);
+/// What open sessions ask the owner for (the session's id, the name,
+/// why): a directory that is no project yet, and a project that nothing
+/// has yet, which the session's machine is to make.
+pub const REQUESTS: &[(&str, &str, &str)] = &[
+    (
+        "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e",
+        "design-system",
+        "The badge takes its colours from design-system's tokens; what I learn about them belongs \
+            under that project.",
+    ),
+    (
+        "0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b",
+        "nixos-upgrade",
+        "The move to 26.05 touches every host, not staging alone: a project of its own for its \
+            checklist and what breaks on the way.",
+    ),
+];
 
 pub struct Session {
     pub id: &'static str,

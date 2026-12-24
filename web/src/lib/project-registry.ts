@@ -28,12 +28,21 @@ export function removalText(removedAt: number, notes: number, now: number): stri
 
 /** A session's request as a sentence around the project's name, which
  * the page sets apart: what comes before it and what follows it directly
- * ("Claude wants to add the project", " to ccdash"). */
+ * ("Claude wants to add the project", " to ccdash"). `host` is the
+ * session's machine, where a new project's directory is made. */
 export function requestLine(
 	request: { kind: ProjectAsk; removed_at: number | null; notes: number },
-	now: number
+	now: number,
+	host?: string
 ): [string, string] {
 	if (request.kind === 'add') return ['Claude wants to add the project', ' to ccdash'];
+	if (request.kind === 'create') {
+		const where = host ? ` on ${host}` : '';
+		return [
+			'Claude wants to make a new project',
+			`${where}: a new directory with an empty git repository`
+		];
+	}
 	const left =
 		request.removed_at === null ? '' : `, ${removalText(request.removed_at, request.notes, now)}`;
 	return ['Claude wants to restore', left];
@@ -47,13 +56,15 @@ export type RequestAnswer = {
 };
 
 /** The owner's answers to a request, the refusal last. A restore with no
- * note archived has nothing to bring back or leave. */
+ * note archived has nothing to bring back or leave. A new project is made
+ * by the same two answers a directory is added with. */
 export function requestAnswers(kind: ProjectAsk, notes: number): RequestAnswer[] {
 	const refuse: RequestAnswer = { label: 'Refuse', answer: { action: 'deny' }, main: false };
-	if (kind === 'add') {
+	if (kind === 'add' || kind === 'create') {
+		const verb = kind === 'add' ? 'Add' : 'Make';
 		return [
-			{ label: 'Add', answer: { action: 'allow' }, main: true },
-			{ label: 'Add as private', answer: { action: 'project', private: true }, main: false },
+			{ label: verb, answer: { action: 'allow' }, main: true },
+			{ label: `${verb} as private`, answer: { action: 'project', private: true }, main: false },
 			refuse
 		];
 	}

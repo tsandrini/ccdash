@@ -21,6 +21,7 @@ use tracing::{info, warn};
 use super::{
     core::Cmd,
     http::{ApiError, App, Caller, Seen},
+    make::{self, NewDir, Unmade},
     projects::{self as registry, Origin, Standing},
     removals,
     routes::Routes,
@@ -209,20 +210,26 @@ async fn create(
         ));
     }
     let private = private == Some(true);
-    let scope = Scope::project(&workspace, &name);
-    // NOTE: private before it exists, so no device or session sees it for a moment
-    if private {
-        let s = scope.clone();
-        app.store
-            .exec(move |conn| {
-                settings::set(conn, visibility::SETTING, &s, json!(true), None, now_ms())
-            })
-            .await??
-            .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:?}")))?;
-        app.hub.settings_changed().await?;
-    }
     let by = caller.signed();
     if existing {
+        // NOTE: private before it is a project, so no device or session sees it for a moment
+        if private {
+            let scope = Scope::project(&workspace, &name);
+            app.store
+                .exec(move |conn| {
+                    settings::set(
+                        conn,
+                        visibility::SETTING,
+                        &scope,
+                        json!(true),
+                        None,
+                        now_ms(),
+                    )
+                })
+                .await??
+                .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:?}")))?;
+            app.hub.settings_changed().await?;
+        }
         list(&app, &workspace, &name, &by, Origin::Existing).await?;
         info!("project {workspace}/{name} added from its directory on {host}");
         return Ok((
@@ -230,38 +237,32 @@ async fn create(
             Json(json!({ "done": "added", "workspace": workspace, "name": name })),
         ));
     }
-    let (ws, n) = (workspace.clone(), name.clone());
-    app.store
-        .exec(move |conn| removals::cancel(conn, &ws, &n))
-        .await??;
-    include_unit(&app, places.unit.as_deref()).await?;
-    match app
-        .hub
-        .project_ask(&host, &workspace, &name, ProjectOp::Create)
-        .await?
-    {
-        Ok(ProjectReply::Done(done)) => {
-            list(&app, &workspace, &name, &by, Origin::Created).await?;
+    let new = NewDir {
+        workspace,
+        name,
+        host,
+        private,
+        by,
+        unit: places.unit,
+    };
+    match make::make(app.hub.cmds(), &app.store, &new).await {
+        Ok(done) => {
+            let NewDir {
+                workspace,
+                name,
+                host,
+                ..
+            } = new;
             info!("project {workspace}/{name} made on {host}");
             Ok((
                 StatusCode::CREATED,
                 Json(json!({ "done": done, "workspace": workspace, "name": name })),
             ))
         }
-        Ok(ProjectReply::Facts(_)) => {
-            Err(refuse(StatusCode::BAD_GATEWAY, "an odd answer came back"))
-        }
-        Err(why) => {
-            if private {
-                let s = scope.clone();
-                let _ = app
-                    .store
-                    .exec(move |conn| settings::unset(conn, visibility::SETTING, &s))
-                    .await;
-                app.hub.settings_changed().await?;
-            }
-            Err(refuse(StatusCode::CONFLICT, why))
-        }
+        Err(Unmade::Machine(why)) => Err(refuse(StatusCode::CONFLICT, why)),
+        Err(Unmade::Setting(why)) => Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, why)),
+        Err(Unmade::Odd) => Err(refuse(StatusCode::BAD_GATEWAY, "an odd answer came back")),
+        Err(Unmade::Hub(e)) => Err(e.into()),
     }
 }
 

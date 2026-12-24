@@ -41,6 +41,15 @@ test('a request reads as a sentence around the name', () => {
 		'Claude wants to restore',
 		''
 	]);
+	assert.deepEqual(requestLine({ kind: 'create', removed_at: null, notes: 0 }, now, 'desk'), [
+		'Claude wants to make a new project',
+		' on desk: a new directory with an empty git repository'
+	]);
+	// NOTE: a session the panel does not hold (it ended): no machine to name
+	assert.deepEqual(requestLine({ kind: 'create', removed_at: null, notes: 0 }, now), [
+		'Claude wants to make a new project',
+		': a new directory with an empty git repository'
+	]);
 });
 
 test('the answers are the hub’s: allow, the project answer, deny', () => {
@@ -65,7 +74,15 @@ test('the answers are the hub’s: allow, the project answer, deny', () => {
 		requestAnswers('restore', 0).map((a) => a.label),
 		['Restore', 'Refuse']
 	);
-	for (const kind of ['add', 'restore'] as const) {
+	assert.deepEqual(
+		requestAnswers('create', 0).map((a) => [a.label, a.answer]),
+		[
+			['Make', { action: 'allow' }],
+			['Make as private', { action: 'project', private: true }],
+			['Refuse', { action: 'deny' }]
+		]
+	);
+	for (const kind of ['add', 'restore', 'create'] as const) {
 		assert.equal(requestAnswers(kind, 3).filter((a) => a.main).length, 1);
 	}
 });

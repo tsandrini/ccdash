@@ -1,6 +1,8 @@
 //! Projects a session asks the owner for (`project_request`): a directory
-//! of the workspace added to ccdash as a project, or a removed project
-//! brought back. The hub keeps the request (`project_requests`), shows it
+//! of the workspace added to ccdash as a project, a removed project
+//! brought back, or a new one made where nothing has the name (its
+//! directory on the asking session's machine, by `hub::make` as the
+//! panel's New project). The hub keeps the request (`project_requests`), shows it
 //! as a prompt of its own on the asking session, and holds the tool call
 //! until the owner answers or the budget runs out; an answer that comes
 //! later reaches the session as a message.
@@ -12,22 +14,28 @@
 //! The methods that hold an `async` block stand first, in a block of their
 //! own (`docs/development.md`, "Where a change lands in a file").
 
+use std::{path::Path, time::Duration};
+
 use anyhow::{Result, bail};
 use serde_json::json;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
 use super::{Caller, Cmd, Core, GONE, HOUR_MS};
 use crate::{
     ask::Answer,
-    hub::projects::{self as registry, Origin, ProjectRequest, Request, RequestState, Standing},
+    hub::{
+        make::{self, NewDir},
+        projects::{self as registry, Origin, ProjectRequest, Request, RequestState, Standing},
+    },
     model::{Activity, Ask, AskKind, ProjectAsk, Session, Update},
     notify::{self, Category, Note},
-    projects,
+    projects::{self, ProjectOp, ProjectReply},
     protocol::{REQUEST_BUDGET_MS, Reply, ToCollector},
     push::Press,
     settings::{self, Scope},
     state::Effects,
+    store::Store,
     util::{self, now_ms},
     visibility,
 };
@@ -37,6 +45,9 @@ use crate::{
 const SETTLE_MS: i64 = 120_000;
 /// "Claude added the project" is worth a notification this long.
 const ADDED_KEEP_MS: i64 = HOUR_MS;
+/// A machine asked whether it has a directory answers within this, or the
+/// owner is told that it did not: the request stays open.
+const LOOK_WAIT: Duration = Duration::from_secs(20);
 
 /// A request the owner has not answered.
 pub struct Held {
@@ -79,6 +90,10 @@ pub enum Decision {
     Restore {
         notes: bool,
     },
+    /// The session's machine makes the directory, and it is a project.
+    Create {
+        private: bool,
+    },
     Refuse {
         message: Option<String>,
     },
@@ -106,9 +121,22 @@ impl Decision {
             (ProjectAsk::Restore, Answer::Project { notes, .. }) => Self::Restore {
                 notes: *notes != Some(false),
             },
+            (ProjectAsk::Create, Answer::Allow) => Self::Create { private: false },
+            (ProjectAsk::Create, Answer::Project { private, .. }) => Self::Create {
+                private: *private == Some(true),
+            },
             _ => return Err("that answer doesn't fit this prompt".into()),
         })
     }
+}
+
+/// What came of a decision that was written.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// The notes a restore brought back.
+    back: usize,
+    /// What the machine said it made, for a project that was made.
+    made: Option<String>,
 }
 
 /// A project a session added by itself, for the owner's notification.
@@ -121,8 +149,10 @@ pub struct Added {
 
 impl Core {
     /// `Call::ProjectRequest`: answers at once when there is nothing to ask
-    /// (the name is a project, or the workspace lets Claude add them), else
-    /// opens the request and holds the call.
+    /// (the name is a project, or the workspace lets Claude add the
+    /// directory it is), else opens the request and holds the call. A name
+    /// nothing has yet is always asked for: making a project is the
+    /// owner's to say, whatever the workspace lets Claude add.
     pub(super) fn project_request(
         &mut self,
         c: &Caller,
@@ -140,13 +170,14 @@ impl Core {
         };
         let name = project.trim().to_owned();
         let known = self.dirs_of(&c.workspace).contains(&name);
-        // NOTE: a private project out of sight is no project at all
-        if !projects::valid_name(&name) || !self.sight_of(c).sees(&c.workspace, Some(&name)) {
-            return self.request_result(
-                &c.host,
-                call,
-                Err(registry::no_directory(&name, &c.workspace)),
-            );
+        // NOTE: before its machine's first report a directory there looks like a new name
+        let reported = self.dirs.contains_key(&c.host);
+        if let Err(odd) = projects::dir_of(Path::new("/"), &name) {
+            return self.request_result(&c.host, call, Err(odd));
+        }
+        // NOTE: a private project out of sight is a taken name and no more
+        if !self.sight_of(c).sees(&c.workspace, Some(&name)) {
+            return self.request_result(&c.host, call, Err(registry::taken(&name, &c.workspace)));
         }
         let adds: bool = self
             .settings
@@ -178,9 +209,11 @@ impl Core {
                 .exec(move |conn| -> Result<Opened> {
                     let kind = match registry::standing(conn, &asked.workspace, &asked.name)? {
                         Standing::Listed => return Ok(Opened::Listed),
-                        Standing::None if !known => {
-                            bail!(registry::no_directory(&asked.name, &asked.workspace))
-                        }
+                        Standing::None if !known && !reported => bail!(
+                            "{} has not said yet which directories it has: ask again in a minute",
+                            asked.host
+                        ),
+                        Standing::None if !known => ProjectAsk::Create,
                         Standing::None if adds => {
                             let by = format!("session:{}", asked.session);
                             registry::add(
@@ -245,6 +278,27 @@ impl Core {
         let (store, cmds, wanted) = (self.store.clone(), self.cmds.clone(), decision.clone());
         tokio::spawn(async move {
             let id = request.id.clone();
+            // NOTE: the directory first: a request is approved only once it is there
+            let made = match wanted {
+                Decision::Create { private } => {
+                    match make_asked(&cmds, &store, &request, private).await {
+                        Ok(made) => made,
+                        Err(why) => {
+                            let why = format!("not made on {}: {why}", request.host);
+                            let _ = cmds
+                                .send(Cmd::ProjectDecided {
+                                    id,
+                                    decision,
+                                    result: Err(why),
+                                    reply,
+                                })
+                                .await;
+                            return;
+                        }
+                    }
+                }
+                _ => None,
+            };
             let result = store
                 .exec(move |conn| -> Result<usize> {
                     let now = now_ms();
@@ -262,7 +316,7 @@ impl Core {
                     let back = match (wanted, registry::standing(&tx, ws, name)?) {
                         (Decision::Refuse { .. } | Decision::Settled, _)
                         | (_, Standing::Listed) => 0,
-                        (Decision::Add { private }, standing) => {
+                        (Decision::Add { private } | Decision::Create { private }, standing) => {
                             // NOTE: private before it is a project, so no session sees it for a moment
                             if private {
                                 let scope = Scope::project(ws, name);
@@ -297,7 +351,7 @@ impl Core {
                 })
                 .await;
             let result = match result {
-                Ok(Ok(back)) => Ok(back),
+                Ok(Ok(back)) => Ok(Outcome { back, made }),
                 Ok(Err(e)) | Err(e) => Err(format!("{e:#}")),
             };
             let _ = cmds
@@ -432,7 +486,8 @@ impl Core {
                 &waiter.host,
                 waiter.call,
                 Ok(Reply::Said(format!(
-                    "{name} is a project in ccdash already: write the note again."
+                    "{name} is a project in ccdash already: nothing to ask for. A note that was \
+                        refused under it is taken now."
                 ))),
             ),
             Ok(Opened::Added) => {
@@ -682,11 +737,11 @@ impl Core {
         &mut self,
         id: &str,
         decision: &Decision,
-        result: Result<usize, String>,
+        result: Result<Outcome, String>,
         reply: Option<oneshot::Sender<Result<Session, String>>>,
     ) {
-        let back = match result {
-            Ok(back) => back,
+        let Outcome { back, made } = match result {
+            Ok(outcome) => outcome,
             Err(e) => {
                 // NOTE: closed meanwhile (another device answered): it is gone here too
                 if e == GONE {
@@ -694,7 +749,12 @@ impl Core {
                         self.drop_ask(&held.request);
                     }
                 } else if let Some(held) = self.requests.get_mut(id) {
+                    // NOTE: still open: the owner answers again (a machine that did not make it)
                     held.deciding = false;
+                    warn!(
+                        "the request for the project {}/{} stays open: {e}",
+                        held.request.workspace, held.request.name
+                    );
                 }
                 if let Some(reply) = reply {
                     let _ = reply.send(Err(e));
@@ -728,17 +788,47 @@ impl Core {
                 "The owner restored the project {name} in ccdash, without its former notes: \
                     write the note again."
             )),
-            Decision::Settled => Ok(format!(
-                "{name} is a project in ccdash now: write the note again."
+            Decision::Create { private } => Ok(format!(
+                "{} It is a{} project in ccdash now{}: work in its directory and file its notes \
+                    under it.",
+                match &made {
+                    Some(made) => format!(
+                        "The owner had {} make the new project {name}: {made}.",
+                        request.host
+                    ),
+                    None => format!("The owner added {name}, whose directory is there by now."),
+                },
+                if *private { " private" } else { "" },
+                if *private {
+                    ", which only its own sessions see"
+                } else {
+                    ""
+                },
             )),
-            Decision::Refuse { message } => Err(format!(
-                "The owner refused: {name} is not a project in ccdash{}. Do not ask again; \
-                    file the note workspace-wide (an empty `project`) or leave it.",
-                message
+            Decision::Settled => Ok(match request.kind {
+                ProjectAsk::Create => {
+                    format!("{name} is a project in ccdash now: the owner made it themselves.")
+                }
+                ProjectAsk::Add | ProjectAsk::Restore => {
+                    format!("{name} is a project in ccdash now: write the note again.")
+                }
+            }),
+            Decision::Refuse { message } => {
+                let said = message
                     .as_deref()
                     .map(|m| format!(" (\"{m}\")"))
-                    .unwrap_or_default()
-            )),
+                    .unwrap_or_default();
+                Err(match request.kind {
+                    ProjectAsk::Create => format!(
+                        "The owner refused: the project {name} is not made{said}. Do not ask \
+                            again, and do not make its directory yourself."
+                    ),
+                    ProjectAsk::Add | ProjectAsk::Restore => format!(
+                        "The owner refused: {name} is not a project in ccdash{said}. Do not ask \
+                            again; file the note workspace-wide (an empty `project`) or leave it."
+                    ),
+                })
+            }
         };
         for w in &held.waiters {
             self.request_result(&w.host, w.call, said.clone().map(Reply::Said));
@@ -757,7 +847,10 @@ impl Core {
             }
         }
         self.drop_ask(request);
-        if matches!(decision, Decision::Add { private: true }) {
+        if matches!(
+            decision,
+            Decision::Add { private: true } | Decision::Create { private: true }
+        ) {
             self.apply_settings();
             let _ = self.updates.send(Update::Settings);
         }
@@ -867,4 +960,84 @@ fn ask_of(view: &ProjectRequest) -> Ask {
             notes: view.notes,
         },
     }
+}
+
+/// Has the machine of `request`'s session make the directory of the
+/// project it asks for and lists it, when nothing has the name still.
+///
+/// # Returns
+///
+/// What the machine said it made; none when the name stands differently
+/// by now (a project, or a directory some machine has: the session's own
+/// is asked, since its last report can be a minute old), which the
+/// decision's own write then settles.
+///
+/// # Errors
+///
+/// Why the machine did not make it, in words for the owner: not connected,
+/// no answer in time, `git init` failed.
+async fn make_asked(
+    cmds: &mpsc::Sender<Cmd>,
+    store: &Store,
+    request: &Request,
+    private: bool,
+) -> Result<Option<String>, String> {
+    let words = |e: anyhow::Error| format!("{e:#}");
+    let stopped = || "hub stopped".to_owned();
+    let (ws, name) = (request.workspace.clone(), request.name.clone());
+    let standing = store
+        .exec(move |conn| registry::standing(conn, &ws, &name))
+        .await
+        .and_then(|standing| standing)
+        .map_err(words)?;
+    if standing != Standing::None {
+        return Ok(None);
+    }
+    let (reply, places) = oneshot::channel();
+    cmds.send(Cmd::ProjectPlaces {
+        workspace: request.workspace.clone(),
+        name: request.name.clone(),
+        reply,
+    })
+    .await
+    .map_err(|_| stopped())?;
+    let places = places.await.map_err(|_| stopped())?;
+    if places.hosts.iter().any(|h| h.has_dir == Some(true)) {
+        return Ok(None);
+    }
+    let (reply, facts) = oneshot::channel();
+    cmds.send(Cmd::ProjectAsk {
+        host: request.host.clone(),
+        workspace: request.workspace.clone(),
+        name: request.name.clone(),
+        op: ProjectOp::Inspect,
+        reply,
+    })
+    .await
+    .map_err(|_| stopped())?;
+    match tokio::time::timeout(LOOK_WAIT, facts).await {
+        Ok(facts) => match facts.map_err(|_| stopped())?? {
+            ProjectReply::Facts(facts) if facts.exists => return Ok(None),
+            ProjectReply::Facts(_) | ProjectReply::Done(_) => {}
+        },
+        Err(_) => {
+            return Err(format!(
+                "{} did not answer in {} s: nothing was made",
+                request.host,
+                LOOK_WAIT.as_secs()
+            ));
+        }
+    }
+    let new = NewDir {
+        workspace: request.workspace.clone(),
+        name: request.name.clone(),
+        host: request.host.clone(),
+        private,
+        by: format!("session:{}", request.session),
+        unit: places.unit,
+    };
+    make::make(cmds, store, &new)
+        .await
+        .map(Some)
+        .map_err(|unmade| unmade.to_string())
 }

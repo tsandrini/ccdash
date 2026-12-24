@@ -96,3 +96,8 @@ disk; ccdash only closes its own channels (the knowledge tools, what it
 injects, the panel, notifications, the desktop). It guards against
 leaking by accident and against a screen at work, not against a process
 that goes looking. The hub keeps its data unencrypted, as before.
+
+A private project's name is still a taken name. A session of another
+project that asks for a project of that name (`project_request`) hears
+that the name is taken in the workspace, and nothing else; New project
+says the same of its directory.

@@ -7,15 +7,16 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use super::{
-    script::{DIRECTORIES, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUEST},
+    script::{DIRECTORIES, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUESTS, ROOT},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     actions::EFFORTS,
-    hub::core::{Cmd, Hub, Input},
+    hub::core::{Cmd, Dirs, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
     model::{HostFeatures, HostModel, ScopedLimit},
-    protocol::{Call, Who},
+    projects::{ProjectFacts, ProjectOp},
+    protocol::{Call, ToCollector, Who},
     util::now_ms,
     wire::Source,
 };
@@ -23,6 +24,68 @@ use crate::{
 const HOSTS: &[&str] = &["desk", "laptop"];
 const GIB: u64 = 1 << 30;
 const MACHINES_EVERY_MS: u64 = 30_000;
+
+/// What a stand-in machine answers about its projects' directories: it
+/// has those of `dirs`, makes the one it is asked to make (and reports it),
+/// and deletes or moves none. The rest of what a machine is asked
+/// (launches, answers) goes nowhere.
+async fn stand_in(
+    tx: mpsc::Sender<Cmd>,
+    host: &'static str,
+    mut dirs: Dirs,
+    mut rx: mpsc::Receiver<ToCollector>,
+) {
+    while let Some(msg) = rx.recv().await {
+        let ToCollector::ProjectAsk {
+            id,
+            workspace,
+            name,
+            op,
+        } = msg
+        else {
+            continue;
+        };
+        let has = dirs.get(&workspace).is_some_and(|d| d.contains(&name));
+        let dir = format!("{ROOT}/{workspace}/{name}");
+        let (facts, done, error) = match op {
+            ProjectOp::Inspect => {
+                let facts = ProjectFacts {
+                    exists: has,
+                    git: has,
+                    ..ProjectFacts::default()
+                };
+                (Some(facts), None, None)
+            }
+            ProjectOp::Create if has => (None, None, Some(format!("{dir} exists already"))),
+            ProjectOp::Create => {
+                dirs.entry(workspace).or_default().push(name);
+                let report = Cmd::Dirs {
+                    host: host.to_owned(),
+                    dirs: dirs.clone(),
+                };
+                if tx.send(report).await.is_err() {
+                    return;
+                }
+                let made = format!("{dir} made, with an empty git repository");
+                (None, Some(made), None)
+            }
+            ProjectOp::Delete { .. } | ProjectOp::Rename { .. } => {
+                let stays = "a stand-in machine of the demo: its directories stay as they are";
+                (None, None, Some(stays.to_owned()))
+            }
+        };
+        let answer = Cmd::ProjectAnswer {
+            host: host.to_owned(),
+            id,
+            facts,
+            done,
+            error,
+        };
+        if tx.send(answer).await.is_err() {
+            return;
+        }
+    }
+}
 
 /// Starts the stand-ins on `hub`; `limits` goes on from the seeded week.
 pub fn spawn(hub: Hub, limits: Limits) {
@@ -37,9 +100,16 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
     let tx = hub.sender();
     let now = now_ms();
     for (conn, host) in HOSTS.iter().enumerate() {
-        let (link, mut rx) = mpsc::channel(256);
-        // NOTE: what the hub asks of a machine (launches, answers) goes nowhere
-        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let (link, rx) = mpsc::channel(256);
+        // NOTE: the projects, the removed one's directory, and what is no project yet
+        let mut dirs: Dirs = BTreeMap::new();
+        let removed: &[(&str, &[&str])] = &[(REMOVED.0, &[REMOVED.1])];
+        for (ws, names) in PROJECTS.iter().chain(DIRECTORIES).chain(removed) {
+            dirs.entry((*ws).to_owned())
+                .or_default()
+                .extend(names.iter().map(|p| (*p).to_owned()));
+        }
+        tokio::spawn(stand_in(tx.clone(), host, dirs.clone(), rx));
         tx.send(Cmd::CollectorOpen {
             protocol: crate::protocol::VERSION,
             unknown_keys: Vec::new(),
@@ -63,14 +133,6 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
             tx: link,
         })
         .await?;
-        // NOTE: the projects, the removed one's directory, and what is no project yet
-        let mut dirs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let removed: &[(&str, &[&str])] = &[(REMOVED.0, &[REMOVED.1])];
-        for (ws, names) in PROJECTS.iter().chain(DIRECTORIES).chain(removed) {
-            dirs.entry((*ws).to_owned())
-                .or_default()
-                .extend(names.iter().map(|p| (*p).to_owned()));
-        }
         tx.send(Cmd::Dirs {
             host: (*host).to_owned(),
             dirs,
@@ -148,12 +210,14 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         }
         open.push((s, built));
     }
-    // NOTE: one session waits for the owner's word on a directory that is no project
-    let (session, project, why) = REQUEST;
-    if let Some(live) = LIVE.iter().find(|live| live.session.id == session) {
+    // NOTE: sessions wait for the owner's word: on a directory that is no project, on a new one
+    for (n, &(session, project, why)) in REQUESTS.iter().enumerate() {
+        let Some(live) = LIVE.iter().find(|live| live.session.id == session) else {
+            continue;
+        };
         tx.send(Cmd::Call {
             host: live.session.host.to_owned(),
-            id: 9_000,
+            id: 9_000 + n as u64,
             call: Call::ProjectRequest {
                 who: Who {
                     session: Some(session.to_owned()),

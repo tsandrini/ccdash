@@ -9,6 +9,7 @@ pub mod collect;
 pub mod core;
 pub mod http;
 pub mod import;
+mod make;
 pub mod manage;
 pub mod projects;
 pub mod removals;

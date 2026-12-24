@@ -9,7 +9,7 @@ use super::Core;
 use crate::{
     hub::chats,
     model::{Activity, Update},
-    protocol::{HUB_ASKS, ToCollector},
+    protocol::{ToCollector, reads_ask},
     state::{Effects, StoreMsg},
     store,
 };
@@ -46,12 +46,8 @@ impl Core {
     pub(super) fn flush(&mut self, host: &str, mut fx: Effects) {
         let close = std::mem::take(&mut fx.close);
         self.hold_requests(host, &mut fx);
-        // NOTE: a collector from before the hub held prompts of its own cannot read one
-        let knows = self
-            .hosts
-            .get(host)
-            .and_then(|h| h.protocol)
-            .is_none_or(|p| p >= HUB_ASKS);
+        // NOTE: an older collector cannot read every prompt the hub holds itself
+        let speaks = self.hosts.get(host).and_then(|h| h.protocol);
         let Some(state) = self.states.get_mut(host) else {
             return;
         };
@@ -112,8 +108,8 @@ impl Core {
             if self.published.get(&key) != Some(session) {
                 self.published.insert(key, session.clone());
                 let mut sent = session.clone();
-                if !knows {
-                    sent.asks.retain(|a| !a.kind.held_by_hub());
+                if let Some(protocol) = speaks {
+                    sent.asks.retain(|a| reads_ask(protocol, &a.kind));
                 }
                 down.push(ToCollector::Update {
                     update: Box::new(Update::Session {

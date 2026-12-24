@@ -415,6 +415,12 @@ impl Hub {
         self.tx.send(cmd).await.ok().context("hub stopped")
     }
 
+    /// Where commands for the core go: for a task that outlives the caller
+    /// and a function the core's own tasks run too (`hub::make`).
+    pub(crate) fn cmds(&self) -> &mpsc::Sender<Cmd> {
+        &self.tx
+    }
+
     pub async fn resolve(&self, key: &str) -> Result<Option<Session>> {
         let (tx, rx) = oneshot::channel();
         self.send(Cmd::Resolve(key.to_owned(), tx)).await?;

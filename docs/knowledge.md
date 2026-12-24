@@ -37,7 +37,8 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 `doc_write`, `report_publish` ([reports](reports.md)), `file_show`
 ([what Claude shows](attachments.md#9-what-claude-looks-at-and-shows)),
 `project_request`
-(asks you to make a directory a project, or to restore a removed one),
+(asks you to make a directory a project, to restore a removed one, or to
+make a new one),
 and between sessions `claim`, `release` and `tell_session`. The plugin
 also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
 skills.
@@ -66,6 +67,17 @@ what you had before with `ccdash import` ([below](#6-import-and-export)).
   the write makes the directory a project by itself and you are told. A
   project you **removed** never comes back by a write: the session asks
   to restore it, and that always waits for you.
+- A session asks for a **new project** the same way: `project_request`
+  with a name that is no project and no directory on any machine. You
+  answer **Make**, **Make as private** or **Refuse**. On Make the
+  session's own machine makes the directory with an empty git repository
+  (what New project › New directory does), and only then is it a project;
+  the tool hears what was made. This always waits for you, whatever
+  **Claude adds projects without asking** says: that setting is about
+  directories that exist. If the machine cannot make it (it is away, the
+  workspace has no directory there, `git init` fails) you are told why
+  where you answered, nothing is made, and the request stays open for
+  another answer.
 - A session's project is the launch's (the panel), or `claude --project
 <name>` in a terminal (which sets `CCDASH_PROJECT`; the `channel` wrapper
   takes the flag), else the one it `claim`s with `project`, `/ccdash:project

@@ -2439,7 +2439,7 @@ memories: Array<Card>, };
 /**
  * What a session asks of a project that ccdash does not list.
  */
-export type ProjectAsk = "add" | "restore";
+export type ProjectAsk = "add" | "restore" | "create";
 
 export type ProjectCount = { 
 /**

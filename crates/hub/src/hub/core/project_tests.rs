@@ -15,8 +15,9 @@ use crate::{
     hub::projects::{self as registry, Standing},
     knowledge::NoteOp,
     messages,
-    model::{AskKind, ProjectAsk},
-    protocol::{Call, REQUEST_BUDGET_MS, Reply, ToCollector, Who},
+    model::{Ask, AskKind, HostFeatures, ProjectAsk},
+    projects::{ProjectFacts, ProjectOp, ProjectReply},
+    protocol::{CREATE_ASKS, Call, REQUEST_BUDGET_MS, Reply, ToCollector, Who},
     settings::{self, Scope},
     wire::Source,
 };
@@ -202,6 +203,78 @@ async fn prompt(hub: &Hub, session: &str) -> Option<(String, ProjectAsk)> {
         AskKind::Project { request, .. } => Some((a.id.clone(), *request)),
         _ => None,
     })
+}
+
+/// The owner's `answer` to the prompt `ask`, given while the test goes on
+/// as the machine the hub then asks.
+fn answering(
+    hub: &Hub,
+    ask: &str,
+    answer: Answer,
+) -> tokio::task::JoinHandle<Result<Session, String>> {
+    let (hub, ask) = (hub.clone(), ask.to_owned());
+    tokio::spawn(async move {
+        hub.answer_request(&ask, answer, "panel:test".into())
+            .await
+            .unwrap()
+    })
+}
+
+/// What the hub asks the machine next about a project's directory: the
+/// ask's id, the project and what is to be done.
+async fn asked(rx: &mut mpsc::Receiver<ToCollector>) -> (String, String, ProjectOp) {
+    match next(rx, |m| matches!(m, ToCollector::ProjectAsk { .. })).await {
+        ToCollector::ProjectAsk {
+            id,
+            workspace,
+            name,
+            op,
+        } => {
+            assert_eq!(workspace, "w");
+            (id, name, op)
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// The machine's answer to the ask `id`.
+async fn answers(hub: &Hub, id: String, reply: Result<ProjectReply, String>) {
+    let (facts, done, error) = match reply {
+        Ok(ProjectReply::Facts(facts)) => (Some(facts), None, None),
+        Ok(ProjectReply::Done(done)) => (None, Some(done), None),
+        Err(why) => (None, None, Some(why)),
+    };
+    hub.send(Cmd::ProjectAnswer {
+        host: "navi".into(),
+        id,
+        facts,
+        done,
+        error,
+    })
+    .await
+    .unwrap();
+}
+
+/// The machine says whether it has the directory it is asked about.
+async fn looks(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, name: &str, exists: bool) {
+    let (id, about, op) = asked(rx).await;
+    assert_eq!((about.as_str(), op), (name, ProjectOp::Inspect));
+    let facts = ProjectFacts {
+        exists,
+        ..ProjectFacts::default()
+    };
+    answers(hub, id, Ok(ProjectReply::Facts(facts))).await;
+}
+
+/// How `name` got into the registry: its origin and who added it.
+fn row(dir: &Path, name: &str) -> (String, String) {
+    let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+    conn.query_row(
+        "SELECT origin, added_by FROM projects WHERE workspace = 'w' AND name = ?1",
+        [name],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -442,9 +515,12 @@ async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
         Ok(Reply::Said(text)) => assert!(text.contains("is a project in ccdash already"), "{text}"),
         other => panic!("{other:?}"),
     }
-    // and for what is no directory: refused at once
-    call(&hub, 5, request(TWO, "nope")).await;
-    assert!(result(&mut rx, 5).await.is_err());
+    // and for what nothing has yet: the owner is asked to make it
+    held(&hub, &mut rx, 5, TWO, "nope").await;
+    assert_eq!(
+        prompt(&hub, TWO).await.map(|(_, kind)| kind),
+        Some(ProjectAsk::Create)
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -625,5 +701,281 @@ async fn a_request_outlives_a_hub_restart() {
         "{}",
         told[0].text
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_new_project_is_always_the_owner_s_to_make() {
+    let (hub, mut rx, dir) = hub_with("registry-create", &[ONE]).await;
+    // even where Claude adds a directory by itself
+    claude_adds(&hub, &dir, true).await;
+    call(&hub, 1, request(ONE, "../fresh")).await;
+    let odd = result(&mut rx, 1).await.unwrap_err();
+    assert!(odd.contains("is no project name"), "{odd}");
+
+    held(&hub, &mut rx, 2, ONE, "fresh").await;
+    let (ask, kind) = prompt(&hub, ONE).await.unwrap();
+    assert_eq!(kind, ProjectAsk::Create);
+    assert_eq!(standing(&dir, "fresh"), Standing::None);
+
+    // the owner's yes: the session's machine makes the directory, then it is a project
+    let said = answering(&hub, &ask, Answer::Allow);
+    looks(&hub, &mut rx, "fresh", false).await;
+    let (id, name, op) = asked(&mut rx).await;
+    assert_eq!((name.as_str(), op), ("fresh", ProjectOp::Create));
+    assert_eq!(standing(&dir, "fresh"), Standing::None);
+    assert!(prompt(&hub, ONE).await.is_some());
+    let made = "/w/fresh made, with an empty git repository";
+    answers(&hub, id, Ok(ProjectReply::Done(made.into()))).await;
+    let session = said.await.unwrap().unwrap();
+    assert!(session.asks.is_empty(), "{:?}", session.asks);
+    match result(&mut rx, 2).await {
+        Ok(Reply::Said(text)) => assert!(
+            text.contains("navi make the new project fresh") && text.contains(made),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(standing(&dir, "fresh"), Standing::Listed);
+    assert_eq!(
+        row(&dir, "fresh"),
+        ("created".to_owned(), format!("session:{ONE}"))
+    );
+    assert!(hub.requests().await.unwrap().is_empty());
+    assert!(!hub.private().holds("w", Some("fresh")));
+
+    // a note under it is taken now
+    call(&hub, 3, remember(ONE, "about-fresh", Some("fresh"))).await;
+    assert!(result(&mut rx, 3).await.is_ok());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_machine_that_has_not_reported_its_directories_cannot_tell_a_new_name() {
+    let (hub, _navi, dir) = hub_with("registry-create-unreported", &[]).await;
+    let (tx, mut rx) = mpsc::channel(64);
+    hub.send(Cmd::CollectorOpen {
+        protocol: crate::protocol::VERSION,
+        unknown_keys: Vec::new(),
+        host: "late".into(),
+        conn: 7,
+        terminals: Vec::new(),
+        features: HostFeatures::default(),
+        place: Place::default(),
+        addr: None,
+        tx,
+    })
+    .await
+    .unwrap();
+    let start = envelope(
+        Source::Hook,
+        None,
+        json!({"session_id": ONE, "cwd": "/w", "hook_event_name": "SessionStart",
+            "source": "startup"}),
+    );
+    hub.send(Cmd::Input("late".into(), Input::Envelope(start)))
+        .await
+        .unwrap();
+    let ask = |id| Cmd::Call {
+        host: "late".into(),
+        id,
+        call: request(ONE, "fresh"),
+    };
+    hub.send(ask(1)).await.unwrap();
+    let early = result(&mut rx, 1).await.unwrap_err();
+    assert!(early.contains("late has not said yet"), "{early}");
+    assert!(hub.requests().await.unwrap().is_empty());
+    // what is a project is one, report or not
+    hub.send(Cmd::Call {
+        host: "late".into(),
+        id: 2,
+        call: request(ONE, "p"),
+    })
+    .await
+    .unwrap();
+    assert!(result(&mut rx, 2).await.is_ok());
+
+    hub.send(Cmd::Dirs {
+        host: "late".into(),
+        dirs: Dirs::from([("w".to_owned(), vec!["p".to_owned()])]),
+    })
+    .await
+    .unwrap();
+    hub.send(ask(3)).await.unwrap();
+    let patience = tokio::time::Instant::now() + PATIENCE;
+    let open = loop {
+        let open = hub.requests().await.unwrap();
+        if !open.is_empty() {
+            break open;
+        }
+        assert!(tokio::time::Instant::now() < patience, "no request");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(
+        (open[0].kind, open[0].host.as_str()),
+        (ProjectAsk::Create, "late")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_project_the_machine_does_not_make_stays_asked_for() {
+    let (hub, mut rx, dir) = hub_with("registry-unmade", &[ONE]).await;
+    held(&hub, &mut rx, 1, ONE, "fresh").await;
+    let (ask, _) = prompt(&hub, ONE).await.unwrap();
+    let private = Answer::Project {
+        private: Some(true),
+        notes: None,
+    };
+    let said = answering(&hub, &ask, private.clone());
+    looks(&hub, &mut rx, "fresh", false).await;
+    let (id, _, op) = asked(&mut rx).await;
+    assert_eq!(op, ProjectOp::Create);
+    // private before its directory exists
+    assert!(hub.private().holds("w", Some("fresh")));
+    answers(&hub, id, Err("git init failed in /w/fresh".into())).await;
+    let why = said.await.unwrap().unwrap_err();
+    assert!(why.contains("not made on navi: git init failed"), "{why}");
+    // nothing is a project or private, and the request waits for another answer
+    assert_eq!(standing(&dir, "fresh"), Standing::None);
+    assert!(!hub.private().holds("w", Some("fresh")));
+    assert_eq!(prompt(&hub, ONE).await.unwrap().0, ask);
+    let pending: String = rusqlite::Connection::open(dir.join("t.db"))
+        .unwrap()
+        .query_row(
+            "SELECT state FROM project_requests WHERE name = 'fresh'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, "pending");
+
+    // the directory is there by now (the session made it): added, and not made again
+    let said = answering(&hub, &ask, private);
+    looks(&hub, &mut rx, "fresh", true).await;
+    said.await.unwrap().unwrap();
+    // NOTE: the next thing the machine hears is the call's answer, no second ask
+    let heard = next(&mut rx, |m| {
+        matches!(
+            m,
+            ToCollector::ProjectAsk { .. } | ToCollector::Result { .. }
+        )
+    })
+    .await;
+    match heard {
+        ToCollector::Result {
+            id: 1,
+            result: Ok(Reply::Said(text)),
+        } => assert!(
+            text.contains("whose directory is there by now") && text.contains("a private project"),
+            "{text}"
+        ),
+        other => panic!("the machine is asked again, or the call failed: {other:?}"),
+    }
+    assert_eq!(standing(&dir, "fresh"), Standing::Listed);
+    assert_eq!(row(&dir, "fresh").0, "session");
+    assert!(hub.private().holds("w", Some("fresh")));
+
+    // a refusal says that nothing is made
+    held(&hub, &mut rx, 2, ONE, "other").await;
+    let (ask, kind) = prompt(&hub, ONE).await.unwrap();
+    assert_eq!(kind, ProjectAsk::Create);
+    hub.answer_request(&ask, Answer::Deny { message: None }, "panel:test".into())
+        .await
+        .unwrap()
+        .unwrap();
+    let refused = result(&mut rx, 2).await.unwrap_err();
+    assert!(
+        refused.contains("the project other is not made"),
+        "{refused}"
+    );
+    assert_eq!(standing(&dir, "other"), Standing::None);
+
+    // a machine that is away makes nothing: the owner hears it, the request stays
+    held(&hub, &mut rx, 3, ONE, "third").await;
+    let (ask, _) = prompt(&hub, ONE).await.unwrap();
+    hub.send(Cmd::CollectorClosed {
+        host: "navi".into(),
+        conn: 1,
+    })
+    .await
+    .unwrap();
+    let why = hub
+        .answer_request(&ask, Answer::Allow, "panel:test".into())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        why.contains("not made on navi: navi is not connected"),
+        "{why}"
+    );
+    assert_eq!(standing(&dir, "third"), Standing::None);
+    assert!(
+        hub.requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.name == "third" && r.kind == ProjectAsk::Create)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_collector_from_before_is_sent_its_session_without_the_prompt_to_make() {
+    let (hub, mut first, dir) = hub_with("registry-create-old", &[ONE]).await;
+    held(&hub, &mut first, 1, ONE, "fresh").await;
+    held(&hub, &mut first, 2, ONE, "cv").await;
+    let kinds = |asks: &[Ask]| -> Vec<ProjectAsk> {
+        asks.iter()
+            .filter_map(|a| match &a.kind {
+                AskKind::Project { request, .. } => Some(*request),
+                _ => None,
+            })
+            .collect()
+    };
+    let both = hub.resolve(ONE).await.unwrap().unwrap();
+    let mut shown = kinds(&both.asks);
+    shown.sort_by_key(|k| k.name());
+    assert_eq!(shown, [ProjectAsk::Add, ProjectAsk::Create]);
+
+    // navi comes back as a collector one protocol behind: it has no name for "create"
+    let (tx, mut rx) = mpsc::channel(64);
+    hub.send(Cmd::CollectorOpen {
+        protocol: CREATE_ASKS - 1,
+        unknown_keys: Vec::new(),
+        host: "navi".into(),
+        conn: 2,
+        terminals: Vec::new(),
+        features: HostFeatures::default(),
+        place: Place::default(),
+        addr: None,
+        tx,
+    })
+    .await
+    .unwrap();
+    match next(&mut rx, |m| matches!(m, ToCollector::Snapshot { .. })).await {
+        ToCollector::Snapshot { sessions, .. } => {
+            let one = sessions.iter().find(|s| s.id == ONE).unwrap();
+            assert_eq!(kinds(&one.asks), [ProjectAsk::Add]);
+        }
+        _ => unreachable!(),
+    }
+    // and so is every later state of the session
+    hook(&hub, ONE, "UserPromptSubmit").await;
+    let sent = next(
+        &mut rx,
+        |m| matches!(m, ToCollector::Update { update } if matches!(&**update, Update::Session { .. })),
+    )
+    .await;
+    match sent {
+        ToCollector::Update { update } => match *update {
+            Update::Session { session } => assert_eq!(kinds(&session.asks), [ProjectAsk::Add]),
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    }
+    // the hub holds both still, for the panel
+    let still = hub.resolve(ONE).await.unwrap().unwrap();
+    assert_eq!(kinds(&still.asks).len(), 2);
     let _ = std::fs::remove_dir_all(dir);
 }

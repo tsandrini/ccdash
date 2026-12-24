@@ -160,10 +160,9 @@ impl Core {
         let state = &self.states[&host];
         let mut sessions: Vec<Session> = state.sessions().cloned().collect();
         sessions.sort_by_key(|s| s.started_at);
-        if protocol < crate::protocol::HUB_ASKS {
-            for s in &mut sessions {
-                s.asks.retain(|a| !a.kind.held_by_hub());
-            }
+        for s in &mut sessions {
+            s.asks
+                .retain(|a| crate::protocol::reads_ask(protocol, &a.kind));
         }
         let welcome = ToCollector::Welcome {
             v: VERSION,

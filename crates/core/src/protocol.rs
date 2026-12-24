@@ -28,8 +28,8 @@ use crate::{
     knowledge::{Hit, Note, NoteOp, NoteView, Query, Upsert, Written},
     machine::{MachineReport, PowerAction},
     model::{
-        Claim, HostFeatures, HostModel, Kind, Palette, RateLimits, ScopedLimit, Session, Skill,
-        Update,
+        AskKind, Claim, HostFeatures, HostModel, Kind, Palette, ProjectAsk, RateLimits,
+        ScopedLimit, Session, Skill, Update,
     },
     state::{AgentEntry, NiriEvent, ProcPoll},
     sync::{Keep, SyncStatus},
@@ -107,7 +107,10 @@ use crate::{
 /// envelopes.
 /// 33: the pictures a session's tools gave Claude, kept for its chat
 /// (`KeepPictures` down; the files themselves go over HTTP).
-pub const VERSION: u32 = 33;
+/// 34: a session asks for a project nothing has yet (`ProjectAsk::Create`
+/// on the hub's prompt; a collector below it is sent the session without,
+/// [`reads_ask`]).
+pub const VERSION: u32 = 34;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -614,6 +617,24 @@ pub enum Call {
 /// on a session ([`crate::model::AskKind::held_by_hub`]); one below it is
 /// sent the session without.
 pub const HUB_ASKS: u32 = 30;
+
+/// The number from which a collector reads the hub's prompt for a project
+/// that is to be made ([`ProjectAsk::Create`]): a kind an older one has no
+/// name for, which would cost it the whole session.
+pub const CREATE_ASKS: u32 = 34;
+
+/// Whether a collector that speaks `protocol` can read a prompt of `kind`
+/// on a session it is sent; one it cannot is left off that session.
+pub fn reads_ask(protocol: u32, kind: &AskKind) -> bool {
+    match kind {
+        AskKind::Project {
+            request: ProjectAsk::Create,
+            ..
+        } => protocol >= CREATE_ASKS,
+        kind if kind.held_by_hub() => protocol >= HUB_ASKS,
+        _ => true,
+    }
+}
 
 /// How long the hub lets a `Call::ProjectRequest` wait for the owner before
 /// it answers that the request stays open; whoever waits for the hub waits

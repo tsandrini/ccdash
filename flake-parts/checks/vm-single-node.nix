@@ -233,6 +233,61 @@ in
         out = mcp("/home/alice/code/proj", "recall", {"query": "VM test"})
         assert not out["isError"] and "VM test" in out["content"][0]["text"], out
 
+    with subtest("a session asks for a new project, and the owner's yes makes it on its machine"):
+        api_v1 = "http://127.0.0.1:7837/api/v1"
+        as_user = "runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000"
+        session = "5e55104e-0000-4000-8000-000000000001"
+        # NOTE: a session is one while its process lives; a sleep stands in for Claude Code
+        pid = solo.succeed(
+            "runuser -u alice -- sh -c 'setsid sleep infinity >/dev/null 2>&1 & echo $!'"
+        ).strip()
+        hook = {
+            "session_id": session,
+            "cwd": "/home/alice/code/proj",
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+        }
+        solo.succeed(
+            f"printf '%s' {shlex.quote(json.dumps(hook))} | "
+            f"{as_user} CLAUDE_PID={pid} /etc/profiles/per-user/alice/bin/ccdash emit"
+        )
+        solo.wait_until_succeeds(f"{call} -f {api_v1}/sessions/{session}")
+        asked = {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {
+                "name": "project_request",
+                "arguments": {"project": "made", "why": "From the VM."},
+            },
+        }
+        # the call waits for the owner: it goes on beside the test
+        # NOTE: every stream of the group goes elsewhere, or the driver waits for it to end
+        solo.succeed(
+            f"(cd /home/alice/code/proj && (printf '%s\\n' {shlex.quote(json.dumps(asked))}; sleep 40) | "
+            f"{as_user} CLAUDE_PID={pid} CLAUDE_CODE_SESSION_ID={session} "
+            "timeout 60 /etc/profiles/per-user/alice/bin/ccdash channel >/tmp/asked.out 2>&1) "
+            ">/dev/null 2>&1 </dev/null &"
+        )
+        solo.wait_until_succeeds(
+            f"{call} -f {api_v1}/projects | grep -q '\"name\":\"made\"'"
+        )
+        requests = json.loads(solo.succeed(f"{call} -f {api_v1}/projects"))["requests"]
+        assert [(r["name"], r["kind"], r["host"]) for r in requests] == [
+            ("made", "create", "solo")
+        ], requests
+        # nothing is made before the owner says so
+        solo.fail("test -e /home/alice/code/made")
+        assert solo.succeed("cat /tmp/asked.out").strip() == "", "answered before the owner did"
+        answer = f"{api_v1}/sessions/{session}/asks/{requests[0]['ask']}"
+        solo.succeed(f"{call} -f -d '{{\"action\":\"allow\"}}' {answer}")
+        solo.succeed("test -d /home/alice/code/made/.git")
+        assert solo.succeed("stat -c %U /home/alice/code/made").strip() == "alice"
+        solo.wait_until_succeeds("grep -q 'make the new project made' /tmp/asked.out")
+        out = mcp("/home/alice/code/made", "remember", note)
+        assert not out["isError"], out
+        # answered once: the prompt is gone
+        solo.fail(f"{call} -f -d '{{\"action\":\"allow\"}}' {answer}")
+        solo.succeed(f"kill {pid}")
+
     with subtest("a shell opened through the hub outlives the collector"):
         api = f"curl -sf -H 'Authorization: Bearer {token}' -H 'content-type: application/json'"
         as_alice = "runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000"

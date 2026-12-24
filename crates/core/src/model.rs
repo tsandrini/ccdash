@@ -249,6 +249,9 @@ pub enum ProjectAsk {
     Add,
     /// A removed project comes back.
     Restore,
+    /// A project nothing has yet is made: a new directory with an empty
+    /// git repository on the asking session's machine.
+    Create,
 }
 
 impl ProjectAsk {
@@ -256,6 +259,7 @@ impl ProjectAsk {
         match self {
             Self::Add => "add",
             Self::Restore => "restore",
+            Self::Create => "create",
         }
     }
 
@@ -263,6 +267,7 @@ impl ProjectAsk {
         match name {
             "add" => Some(Self::Add),
             "restore" => Some(Self::Restore),
+            "create" => Some(Self::Create),
             _ => None,
         }
     }
