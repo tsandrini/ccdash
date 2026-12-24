@@ -53,7 +53,7 @@ projects**:
   home), off everywhere else. A new device starts with it off, and so does
   the hub's shared token.
 - **Show them for a while**: ten minutes, then they are hidden again. Press
-  **Shift P** anywhere outside a text field to do the same; the topbar shows
+  **Shift p** anywhere outside a text field to do the same; the topbar shows
   a chip with the minutes left, and clicking it hides them at once. The
   command palette has it too (type "private").
 

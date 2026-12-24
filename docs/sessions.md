@@ -102,7 +102,7 @@ offered this: change it there.
 ### Finding it: Sessions › Past
 
 **Past** (`/sessions/past`, also **Resume…** on Now and "Search past
-sessions for …" in `Ctrl K`) lists every conversation the hub holds: the
+sessions for …" in `Ctrl k`) lists every conversation the hub holds: the
 transcripts of every machine that syncs, the ones from before ccdash too,
 newest first and grouped by day.
 

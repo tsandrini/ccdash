@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The plus: everything the panel can make, from any page. It knows the
 	// project the page is about, so a session or an issue started here
-	// lands there. `C` opens it, then each row has its letter. `look` is
+	// lands there. `c` opens it, then each row has its letter. `look` is
 	// where it is: the rail's square with a menu, or the phone's tab bar
 	// with a sheet.
 	import type { Component } from 'svelte';
@@ -70,7 +70,7 @@
 
 	const rows = $derived<Row[]>([
 		{
-			key: 'S',
+			key: 's',
 			label: 'Session',
 			about: 'Claude on one of your machines',
 			icon: MessageSquarePlusIcon,
@@ -78,7 +78,7 @@
 			run: session
 		},
 		{
-			key: 'T',
+			key: 't',
 			label: 'Terminal',
 			about: shells.length ? `A shell on ${shells[0]}` : 'No machine keeps shells now',
 			icon: SquareTerminalIcon,
@@ -87,7 +87,7 @@
 			off: !shells.length
 		},
 		{
-			key: 'I',
+			key: 'i',
 			label: 'Issue',
 			about: 'Something to do or to fix',
 			icon: CircleDotIcon,
@@ -96,7 +96,7 @@
 			line: true
 		},
 		{
-			key: 'D',
+			key: 'd',
 			label: 'Document',
 			about: 'A plan, a spec, a write-up',
 			icon: FileTextIcon,
@@ -104,7 +104,7 @@
 			run: () => goto(newNoteHref(noteWs, 'doc', here?.project))
 		},
 		{
-			key: 'P',
+			key: 'p',
 			label: 'Project',
 			about: 'A new directory, or one you have',
 			icon: FolderKanbanIcon,
@@ -113,7 +113,7 @@
 			line: true
 		},
 		{
-			key: 'H',
+			key: 'h',
 			label: 'Instruction or skill',
 			about: 'What Claude is told on every machine',
 			icon: ScrollTextIcon,
@@ -127,7 +127,7 @@
 		row.run();
 	}
 
-	/** `C` outside a field opens the one that is on screen. */
+	/** `c` outside a field opens the one that is on screen. */
 	function onwindowkey(event: KeyboardEvent) {
 		if (event.key !== 'c' || event.ctrlKey || event.metaKey || event.altKey) return;
 		const field = 'input, textarea, select, [contenteditable], [role=dialog], [role=menu], .xterm';
@@ -138,13 +138,13 @@
 
 	function onmenukey(event: KeyboardEvent) {
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		const row = rows.find((r) => r.key === event.key.toUpperCase());
+		const row = rows.find((r) => r.key === event.key.toLowerCase());
 		if (!row) return;
 		// NOTE: else the menu's own type-ahead takes the letter
 		event.preventDefault();
 		// NOTE: with several machines the row opens the list of them
-		if (row.key === 'T' && shells.length > 1) {
-			const machines = '[data-testid=new-T]';
+		if (row.key === 't' && shells.length > 1) {
+			const machines = '[data-testid=new-t]';
 			(event.currentTarget as HTMLElement).querySelector<HTMLElement>(machines)?.click();
 			return;
 		}
@@ -191,7 +191,7 @@
 					>
 						{@render what(row, row.about)}
 					</button>
-					{#if row.key === 'T' && shells.length > 1}
+					{#if row.key === 't' && shells.length > 1}
 						<div class="flex flex-wrap gap-1.5 pr-3 pb-2 pl-11.5">
 							{#each shells as host (host)}
 								<Button
@@ -221,7 +221,7 @@
 					class={className}
 					aria-label="New"
 					data-testid="new"
-					title="Make something (C)"
+					title="Make something (c)"
 				>
 					<PlusIcon />
 				</Button>
@@ -239,7 +239,7 @@
 			>
 			{#each rows as row (row.key)}
 				{#if row.line}<DropdownMenu.Separator />{/if}
-				{#if row.key === 'T' && shells.length > 1}
+				{#if row.key === 't' && shells.length > 1}
 					<DropdownMenu.Sub>
 						<DropdownMenu.SubTrigger
 							class="gap-2.5 px-2 py-1.5"

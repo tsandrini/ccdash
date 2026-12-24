@@ -26,7 +26,7 @@
 		type="button"
 		class={cn(className)}
 		aria-label={label}
-		title="{label} (M)"
+		title="{label} (m)"
 		onclick={() => track.toggleMuted()}
 		data-testid="player-mute"
 		data-muted={track.muted}

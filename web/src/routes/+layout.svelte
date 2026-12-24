@@ -218,8 +218,8 @@
 					<Button
 						variant="ghost"
 						size="icon"
-						aria-label="Search (Ctrl K)"
-						title="Search (Ctrl K)"
+						aria-label="Search (Ctrl k)"
+						title="Search (Ctrl k)"
 						onclick={() => palette.show()}
 					>
 						<SearchIcon />

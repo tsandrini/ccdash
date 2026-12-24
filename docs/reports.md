@@ -131,7 +131,7 @@ hand), **Open in a new tab**, **Load again**; a new version published
 while the page is open reloads it; **Archive** takes a report out of the
 lists (the file stays; the **Archived** switch of a Reports table lists
 them, **Restore** brings one back). The Projects overview counts them;
-`Ctrl K` finds them (kind `report`) and opens the viewer; the note itself
+`Ctrl k` finds them (kind `report`) and opens the viewer; the note itself
 (the abstract, its links, the graph) is one click away and has **Open the
 report**. The notes export puts a report's `.html` next to its `.md`.
 

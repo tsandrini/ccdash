@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The graph tab, for exploring. The bar narrows what is shown: full-text
-	// search (the search of Projects and Ctrl K), kinds, retired notes,
+	// search (the search of Projects and Ctrl k), kinds, retired notes,
 	// projects, isolated notes; Display sets how it looks and moves, in 2D or
 	// 3D. A click selects a note: the inspector beside the graph shows what
 	// it links to, opens a local graph around it or the shortest way to

@@ -23,7 +23,7 @@
 	const transcribers = $derived(live.hosts.filter((h) => h.features.transcribe));
 	/** Machines whose collector opens an editor from the panel. */
 	const editors = $derived(live.hosts.filter((h) => h.features.edit));
-	/** Where Ctrl G would open the editor from this device right now. */
+	/** Where Ctrl g would open the editor from this device right now. */
 	const opensOn = $derived(editHostFor(null));
 	const firefox = /firefox/i.test(navigator.userAgent);
 	let helper = $state(false);
@@ -69,7 +69,7 @@
 			{:else if firefox}
 				<span class="text-warning">The helper is not on this page.</span>
 			{/if}
-			Ctrl Shift V and Shift Insert never ask, in either browser.
+			Ctrl Shift v and Shift Insert never ask, in either browser.
 		{/snippet}
 	</SharedSetting>
 	<SharedSetting key="composer.hop" />
@@ -184,7 +184,7 @@
 				the session's machine.
 			{/if}
 			{#if opensOn}
-				Right now Ctrl G would open on
+				Right now Ctrl g would open on
 				<span class="font-medium text-foreground">{opensOn}</span>.
 			{/if}
 			{#if !editors.length}

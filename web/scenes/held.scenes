@@ -7,7 +7,7 @@ viewports phone,laptop
 # dictated or handed to an editor before there is a session, with why.
 scene start /
 	click data-testid=new
-	click data-testid=new-S
+	click data-testid=new-s
 	see role=dialog "the draft stays on this device"
 	fill role=dialog >> .cm-content "Tidy the billing tests"
 	pause
@@ -20,7 +20,7 @@ scene start /
 	click role=dialog >> [data-slot=dialog-close]
 	gone role=dialog
 	click data-testid=new
-	click data-testid=new-S
+	click data-testid=new-s
 	see role=dialog >> .cm-content "Tidy the billing tests"
 	shot kept
 

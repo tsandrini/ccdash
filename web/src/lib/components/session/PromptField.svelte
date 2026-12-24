@@ -176,7 +176,7 @@
 		onquick?: (index: number) => void;
 		/** Ctrl . : stop what the session is doing. */
 		onstop?: () => void;
-		/** Ctrl G: open the text in an editor on `editHost`. */
+		/** Ctrl g: open the text in an editor on `editHost`. */
 		onedit?: () => void;
 		oncanceledit?: () => void;
 		/** `:w` in vim: keep the draft now. */
@@ -464,7 +464,7 @@
 		}
 		if (key === 'e') format('block');
 		else if (key === 'b' || key === 'i') {
-			// NOTE: vim's normal mode has its own Ctrl B and Ctrl I
+			// NOTE: vim's normal mode has its own Ctrl b and Ctrl i
 			if (vimOn && mode !== 'insert') return false;
 			format(key === 'b' ? 'bold' : 'italic');
 		} else if (key === 'p') preview = !preview;
@@ -533,7 +533,7 @@
 		return false;
 	}
 
-	/** NOTE: the editor is hidden during a preview, so its own keys stop: Ctrl P
+	/** NOTE: the editor is hidden during a preview, so its own keys stop: Ctrl p
 	 * would reach the browser and print. */
 	function onwindowkey(event: KeyboardEvent) {
 		if (!preview || event.defaultPrevented) return;
@@ -583,11 +583,11 @@
 	const frameClass =
 		'flex min-h-0 flex-col rounded-lg border bg-background transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/40';
 	const FORMAT_BUTTONS = [
-		['bold', 'Bold (Ctrl B)', BoldIcon],
-		['italic', 'Italic (Ctrl I)', ItalicIcon],
+		['bold', 'Bold (Ctrl b)', BoldIcon],
+		['italic', 'Italic (Ctrl i)', ItalicIcon],
 		['strike', 'Strikethrough', StrikethroughIcon],
 		['code', 'Code', CodeIcon],
-		['block', 'Code block (Ctrl E)', SquareCodeIcon],
+		['block', 'Code block (Ctrl e)', SquareCodeIcon],
 		['link', 'Link', LinkIcon],
 		['bullet', 'Bulleted list', ListIcon],
 		['number', 'Numbered list', ListOrderedIcon],
@@ -624,7 +624,7 @@
 			size="sm"
 			type="button"
 			class="ml-auto shrink-0"
-			title="Preview the markdown (Ctrl P)"
+			title="Preview the markdown (Ctrl p)"
 			aria-label="Preview"
 			aria-pressed={preview}
 			onclick={() => (preview = !preview)}
@@ -830,7 +830,7 @@
 					variant="ghost"
 					size="icon-sm"
 					type="button"
-					title="Prompt history (Ctrl R)"
+					title="Prompt history (Ctrl r)"
 					aria-label="Prompt history"
 					onclick={openHistory}
 				>
@@ -858,7 +858,7 @@
 					size="icon-sm"
 					type="button"
 					class={dictateHost ? 'max-sm:hidden' : ''}
-					title={big ? 'Back to the page (Ctrl Shift F)' : 'Expand the field (Ctrl Shift F)'}
+					title={big ? 'Back to the page (Ctrl Shift f)' : 'Expand the field (Ctrl Shift f)'}
 					aria-label={big ? 'Shrink the field' : 'Expand the field'}
 					onclick={toggleExpand}
 				>

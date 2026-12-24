@@ -78,7 +78,7 @@
 				its sessions or reach them with a message. A device shows it only when it shows private
 				projects (<a class="underline underline-offset-2" href="/settings/devices#device.private"
 					>Settings › Devices</a
-				>), or for a few minutes after Shift P. This keeps ccdash's own channels closed; every
+				>), or for a few minutes after Shift p. This keeps ccdash's own channels closed; every
 				session still runs as you and can read the files.
 			{/snippet}
 			<SharedSetting key="private.project">
@@ -164,7 +164,7 @@
 			<Dialog.Description>
 				This device does not show private projects, so {project} leaves this page and the Projects list
 				once it is private; you go back to the overview. To see it again, press
-				<kbd class="rounded border px-1 font-mono text-xs">Shift P</kbd> (it shows private projects for
+				<kbd class="rounded border px-1 font-mono text-xs">Shift p</kbd> (it shows private projects for
 				10 minutes), or turn them on for this device under Settings › Devices.
 			</Dialog.Description>
 		</Dialog.Header>

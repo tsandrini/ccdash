@@ -162,7 +162,7 @@ scene held /harness
 	shot applies
 
 # The editor is the composer's field for a text that is no prompt: no
-# prompt history, and its preview (Ctrl P) shows the frontmatter as the
+# prompt history, and its preview (Ctrl p) shows the frontmatter as the
 # block it is, the text under it as markdown. The entry says which project
 # it is for and when Claude has it. Nothing is saved.
 scene editor /harness/2

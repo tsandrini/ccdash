@@ -8,10 +8,10 @@ export const KEY_GROUPS: KeyGroup[] = [
 	{
 		title: 'Everywhere',
 		keys: [
-			['Ctrl K', 'Search everything: sessions, notes, pages'],
-			['C', 'Make something: a session, a project, a note; then the letter beside it'],
+			['Ctrl k', 'Search everything: sessions, notes, pages'],
+			['c', 'Make something: a session, a project, a note; then the letter beside it'],
 			['?', 'This help'],
-			['Shift P', 'Show private projects for a few minutes, or hide them again'],
+			['Shift p', 'Show private projects for a few minutes, or hide them again'],
 			['Esc', 'Close a dialog, a menu or a sheet']
 		]
 	},
@@ -26,17 +26,17 @@ export const KEY_GROUPS: KeyGroup[] = [
 	{
 		title: 'A terminal',
 		keys: [
-			['Ctrl ⌫', 'Cut the word before the cursor (the browser keeps Ctrl W)'],
-			['Ctrl Shift C', 'Copy the selection'],
-			['Ctrl Shift V', 'Paste'],
-			['Any other key', 'Goes to the shell: Ctrl K, Esc and ? too']
+			['Ctrl ⌫', 'Cut the word before the cursor (the browser keeps Ctrl w)'],
+			['Ctrl Shift c', 'Copy the selection'],
+			['Ctrl Shift v', 'Paste'],
+			['Any other key', 'Goes to the shell: Ctrl k, Esc and ? too']
 		]
 	},
 	{
 		title: 'A session',
 		keys: [
 			['i', 'Into the message field'],
-			['Ctrl J', 'To the open question or permission prompt'],
+			['Ctrl j', 'To the open question or permission prompt'],
 			['Ctrl .', 'Stop the turn'],
 			['Ctrl Shift 1–9', 'Send that quick reply']
 		]
@@ -48,8 +48,8 @@ export const KEY_GROUPS: KeyGroup[] = [
 			['Space', 'Play and pause'],
 			['← →', 'Five seconds back and on; over the page they go to the next file'],
 			[', .', 'A video: one frame back and on'],
-			['M', 'Sound off and on'],
-			['F', 'A video: fill the screen, and back']
+			['m', 'Sound off and on'],
+			['f', 'A video: fill the screen, and back']
 		]
 	},
 	{
@@ -59,23 +59,23 @@ export const KEY_GROUPS: KeyGroup[] = [
 			['Ctrl Enter', 'Send'],
 			['Ctrl Shift Enter', 'Next prompt: hand the text over without starting a turn'],
 			['Ctrl ↑ ↓', 'Walk the prompt history'],
-			['Ctrl R', 'Search the prompt history'],
-			['Ctrl G', 'Edit in your editor on a machine'],
-			['Ctrl Shift F', 'Expand the field to the screen, and back'],
+			['Ctrl r', 'Search the prompt history'],
+			['Ctrl g', 'Edit in your editor on a machine'],
+			['Ctrl Shift f', 'Expand the field to the screen, and back'],
 			['/', 'Skills, at the start of the message'],
 			['[[', 'Link a note'],
-			['Ctrl V, or a drop', 'Attach a copied screenshot or file'],
-			['Ctrl Shift D', 'Dictate: record, then Done; the words land at the cursor']
+			['Ctrl v, or a drop', 'Attach a copied screenshot or file'],
+			['Ctrl Shift d', 'Dictate: record, then Done; the words land at the cursor']
 		]
 	},
 	{
 		title: 'Formatting',
 		note: 'The Aa button shows these as a bar above the field.',
 		keys: [
-			['Ctrl B', 'Bold'],
-			['Ctrl I', 'Italic'],
-			['Ctrl E', 'Code block around the selection'],
-			['Ctrl P', 'Preview the markdown']
+			['Ctrl b', 'Bold'],
+			['Ctrl i', 'Italic'],
+			['Ctrl e', 'Code block around the selection'],
+			['Ctrl p', 'Preview the markdown']
 		]
 	},
 	{

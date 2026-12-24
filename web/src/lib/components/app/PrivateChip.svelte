@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Private projects in the topbar: while a reveal runs, a chip with the
 	// minutes it has left that hides them again; nothing otherwise, so a
-	// screen at work does not say there is anything to show. Shift P
+	// screen at work does not say there is anything to show. Shift p
 	// outside a field starts a reveal, or ends the one running.
 	import { needs } from '#lib/access.svelte.js';
 	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
@@ -32,7 +32,7 @@
 	<button
 		type="button"
 		class="inline-flex items-center gap-1 rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-xs text-foreground hover:bg-warning/20 disabled:opacity-60"
-		title="Private projects are shown for {privacy.minutesLeft} more min. Hide them now (Shift P)"
+		title="Private projects are shown for {privacy.minutesLeft} more min. Hide them now (Shift p)"
 		disabled={privacy.busy}
 		onclick={() => privacy.hide()}
 		data-testid="private-chip"

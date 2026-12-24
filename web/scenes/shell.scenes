@@ -5,14 +5,14 @@ viewports laptop
 scene new /projects/acme/billing
 	click data-testid=new
 	see data-testid=new-menu "New in billing"
-	see data-testid=new-S
-	see data-testid=new-H
+	see data-testid=new-s
+	see data-testid=new-h
 	shot open
-	press P
+	press p
 	see data-testid=new-project
 	shot project
 
-# The C key opens it, but not from a field
+# The c key opens it, but not from a field
 scene new-key /settings/composer
 	press c
 	see data-testid=new-menu

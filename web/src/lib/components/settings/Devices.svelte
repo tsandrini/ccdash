@@ -228,7 +228,7 @@
 	<SettingRow
 		id="devices.reveal"
 		label="Show them for a while"
-		help="For {REVEAL_MINUTES} minutes, then they are left out again; Shift P outside a field does the same."
+		help="For {REVEAL_MINUTES} minutes, then they are left out again; Shift p outside a field does the same."
 	>
 		{#if privacy.view?.show}
 			<span class="text-sm text-muted-foreground">Always shown here</span>

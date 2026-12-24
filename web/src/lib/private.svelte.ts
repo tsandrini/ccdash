@@ -1,5 +1,5 @@
 // What this device sees of private projects: its own setting (Settings ›
-// Devices), a reveal for a few minutes (Shift P, the palette, the bar's
+// Devices), a reveal for a few minutes (Shift p, the palette, the bar's
 // chip), and, while it shows them, which projects are private. The hub
 // leaves them out of everything it sends otherwise; a change reloads the
 // page, so every view is read again with what the device sees now.
@@ -9,7 +9,7 @@ import { del, getJson, postJson, putJson, Unauthorized } from './api/client';
 import type { PrivateView } from './api/types';
 import { live } from './live/store.svelte';
 
-/** How long Shift P and the chip's button show private projects. */
+/** How long Shift p and the chip's button show private projects. */
 export const REVEAL_MINUTES = 10;
 
 class Privacy {
@@ -75,14 +75,14 @@ class Privacy {
 		return this.change(() => del('private/reveal'));
 	}
 
-	/** Shift P: a reveal when hidden, its end when revealing. */
+	/** Shift p: a reveal when hidden, its end when revealing. */
 	toggle() {
 		if (this.view?.shared_token || this.view?.show) return;
 		return this.revealing ? this.hide() : this.reveal();
 	}
 
 	private async change(send: () => Promise<unknown>) {
-		// NOTE: Shift P and the palette come here too: said, and nothing asked of the hub
+		// NOTE: Shift p and the palette come here too: said, and nothing asked of the hub
 		const denied = access.why('private:view');
 		if (denied !== undefined) return void (this.error = denied);
 		this.busy = true;

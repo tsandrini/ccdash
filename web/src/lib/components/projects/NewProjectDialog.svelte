@@ -341,7 +341,7 @@
 						<span class="text-xs text-muted-foreground">
 							Marked private before it is a project: other projects' sessions never see it{privacy.shown
 								? '.'
-								: ', and this device shows it only after Shift P.'}
+								: ', and this device shows it only after Shift p.'}
 						</span>
 					</span>
 				</label>

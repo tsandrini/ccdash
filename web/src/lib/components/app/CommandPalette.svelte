@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Ctrl K from anywhere: the sessions and pages matching the text (and a
+	// Ctrl k from anywhere: the sessions and pages matching the text (and a
 	// search of the past sessions for it), and the
 	// note search the Projects page has (`NoteSearch`). The hub ranks the
 	// notes, so nothing here filters them again: a hit can match in its body
@@ -198,7 +198,7 @@
 					{privacy.revealing
 						? 'Hide private projects'
 						: `Show private projects for ${REVEAL_MINUTES} minutes`}
-					<span class="ml-auto text-xs text-muted-foreground">Shift P</span>
+					<span class="ml-auto text-xs text-muted-foreground">Shift p</span>
 				</Command.Item>
 			</Command.Group>
 		{/if}

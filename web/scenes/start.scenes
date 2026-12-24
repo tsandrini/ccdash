@@ -6,7 +6,7 @@ viewports phone,laptop
 # versions under it, and a model without effort levels
 scene models /
 	click data-testid=new
-	click data-testid=new-S
+	click data-testid=new-s
 	click role=dialog >> role=combobox[name="Host"]
 	click role=option[name=/^desk/]
 	click role=dialog >> role=combobox[name="Model"]
@@ -23,7 +23,7 @@ scene models /
 # The other machine's is older: its aliases stand for other versions
 scene older /
 	click data-testid=new
-	click data-testid=new-S
+	click data-testid=new-s
 	click role=dialog >> role=combobox[name="Host"]
 	click role=option[name=/^laptop/]
 	click role=dialog >> role=combobox[name="Model"]

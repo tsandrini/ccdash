@@ -29,7 +29,7 @@ button at the top left puts it away and brings it back.
 
 **+** makes something new, from anywhere: a session, a terminal, an issue,
 a document, a project, an instruction or a skill. On a project's or a
-session's page it is for that project. `C` opens it, and the letter beside
+session's page it is for that project. `c` opens it, and the letter beside
 a row picks it.
 
 | Screen                | What changes                                                                  |
@@ -155,7 +155,7 @@ interrupts the turn, so what you type next is what Claude reads
 ([sessions](sessions.md#4-interrupt)). The composer is an editor made for
 long prompts: Enter is always a new line and only `Ctrl Enter` sends, on
 every device; it wraps, highlights markdown lightly, keeps an undo history
-that survives what the toolbar inserts, and **Expand** (`Ctrl Shift F`)
+that survives what the toolbar inserts, and **Expand** (`Ctrl Shift f`)
 gives it most of the screen. Vim keys are off until Settings › Composer
 turns them on (On, or Auto: on with a mouse, off on touch), for every
 device at once ([settings](#7-settings)); it also holds
@@ -167,7 +167,7 @@ cursor's line with the current one absolute, as Neovim's `number` +
 highlighting and the wrapping are switches there too, kept per device.
 Two more go with vim keys, each a switch: the **system clipboard** is
 the unnamed register (yanks and deletes go to it; the browser's paste
-keys, `Ctrl Shift V` and `Shift Insert`, paste as `p` does with no
+keys, `Ctrl Shift v` and `Shift Insert`, paste as `p` does with no
 prompt anywhere, and a bare `p` reads the clipboard, which is a
 permission: Chromium asks once, Firefox puts a small Paste button under
 the cursor whenever the text came from another program, unless the
@@ -191,7 +191,7 @@ every screen, so the chat keeps the height:
   on the field does the same), a template (Settings › Composer holds
   them), a `[[note]]` link, a skill, the text opened in your editor on a
   machine (below), and the panel's keys.
-- The **microphone** dictates (`Ctrl Shift D`): it records, a machine
+- The **microphone** dictates (`Ctrl Shift d`): it records, a machine
   puts the recording into words, and they land at the cursor to read
   over ([dictation](attachments.md#7-dictation)). It shows when a
   connected machine offers it; on a phone it takes Expand's place in the
@@ -202,7 +202,7 @@ every screen, so the chat keeps the height:
   on the selection and takes its mark away again when it is there. The
   bar stays as you left it on each device; it is off at first, since with
   vim keys or on a phone it is rarely worth its row.
-- **Prompt history** (`Ctrl R`) is a dialog over every prompt of the
+- **Prompt history** (`Ctrl r`) is a dialog over every prompt of the
   workspace, each text once, newest first and 100 at a time (**Show
   older**); **This session** leaves its own alone. The search takes
   several words in any order and looks through all of them; matches are
@@ -210,7 +210,7 @@ every screen, so the chat keeps the height:
   wide screen shows the picked one in full beside the list, a phone opens
   it in place. `Enter` or a tap uses it instead of the text (undo brings
   the draft back), `Shift Enter` inserts it at the cursor.
-- **Expand** (`Ctrl Shift F`), then the session's own buttons: Stop while
+- **Expand** (`Ctrl Shift f`), then the session's own buttons: Stop while
   Claude works, Send, Next prompt.
 
 `?` anywhere outside a field, or the round **?** at the end of the rail
@@ -222,19 +222,19 @@ every screen, so the chat keeps the height:
 | `Ctrl Shift Enter` | Next prompt instead of a turn                 |
 | `Ctrl Shift 1–9`   | That quick reply                              |
 | `Ctrl .`           | Stop the turn                                 |
-| `Ctrl G`           | Edit in the editor on a machine (below)       |
-| `Ctrl Shift F`     | Expand the field, and back                    |
-| `Ctrl Shift D`     | Dictate; again to finish                      |
-| `Ctrl J`           | Go to the open question                       |
+| `Ctrl g`           | Edit in the editor on a machine (below)       |
+| `Ctrl Shift f`     | Expand the field, and back                    |
+| `Ctrl Shift d`     | Dictate; again to finish                      |
+| `Ctrl j`           | Go to the open question                       |
 | `Ctrl ↑` `Ctrl ↓`  | Walk the prompt history                       |
-| `Ctrl R`           | Search the prompt history                     |
-| `Ctrl B` `Ctrl I`  | Bold, italic (with vim keys: in insert mode)  |
-| `Ctrl E`           | Code block around the selection               |
-| `Ctrl P`           | Preview                                       |
+| `Ctrl r`           | Search the prompt history                     |
+| `Ctrl b` `Ctrl i`  | Bold, italic (with vim keys: in insert mode)  |
+| `Ctrl e`           | Code block around the selection               |
+| `Ctrl p`           | Preview                                       |
 | `Esc`, then `i`    | Leave the field (vim: normal mode), come back |
-| `C`                | **+**, outside a field                        |
+| `c`                | **+**, outside a field                        |
 | `?`                | Every key, outside a field                    |
-| `Ctrl K`           | Search everything                             |
+| `Ctrl k`           | Search everything                             |
 
 **The Firefox helper.** Firefox lets only extensions read the clipboard
 without its Paste button (the `clipboardRead` permission is checked on
@@ -257,8 +257,8 @@ the desktop, a reload or a closed tab loses nothing, and the start sheet
 opens with what you left in it. A draft is dropped when its prompt is
 sent, or after 90 days untouched.
 
-**Edit in the editor** (`Ctrl G`, the terminal button) opens the draft in
-an editor on a machine, as Claude Code's own `Ctrl G` opens the prompt in
+**Edit in the editor** (`Ctrl g`, the terminal button) opens the draft in
+an editor on a machine, as Claude Code's own `Ctrl g` opens the prompt in
 `$EDITOR`: the collector there writes the text to a file and runs its
 `edit.command` (off by default; the Home Manager module's `terminal` and
 `editor` set it, such as `ghostty -e nvim {file}`,
@@ -372,14 +372,14 @@ The old name's copy on the hub is forgotten once every machine has moved.
 Claude Code's own transcripts keep the old directory: `claude --resume`
 lists them from there.
 
-**Search** is one thing everywhere: the box on Projects and `Ctrl K`, from any
+**Search** is one thing everywhere: the box on Projects and `Ctrl k`, from any
 page. It looks through every note's title, summary and body by word prefix,
 ranked across workspaces (those in the scope), with the matching text shown.
 Every word has to match. Narrow it by kind (or `kind:issue` in the text),
 order it by best match, newest or most recalled, and leave out retired
 notes, which otherwise come after the live ones. Projects shows a page at a
 time and picks what an export takes: the notes of the page, or all that
-were found (500 at most). `Ctrl K` finds sessions and pages too (and offers to
+were found (500 at most). `Ctrl k` finds sessions and pages too (and offers to
 search the past sessions for the text), and a note opens beside the page you
 are on. Typing `[[` in the composer searches the same way and inserts the
 link.
@@ -802,7 +802,7 @@ The sections:
 
 **Find a setting**, beside the sections, searches all of them by name and
 by what a setting does, in any order of words; a result opens its section
-with the row marked. The palette (`Ctrl K`) finds settings the same way.
+with the row marked. The palette (`Ctrl k`) finds settings the same way.
 
 A setting marked **Per workspace or project** can be given its own value
 on a workspace's or a project's [Settings tab](#3-projects); the row here

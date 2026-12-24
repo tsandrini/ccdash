@@ -23,7 +23,7 @@ In a session's message field, and in the sheet that starts a session:
 
 - **+ › Photo or file** picks one or several (ten at most per prompt);
 - **+ › Take a photo** opens the camera, on a phone or a tablet;
-- **paste** a copied screenshot or file into the field (`Ctrl V`);
+- **paste** a copied screenshot or file into the field (`Ctrl v`);
 - **drop** files on the field.
 
 Each file shows above the buttons with its size while it uploads; the ✕
@@ -43,7 +43,7 @@ arrows (5 seconds), Page Up and Page Down (a tenth), Home and End once
 the bar has the focus; the time under the mouse shows above it, and a
 finger moving up or down over it scrolls the page. The speed is picked from a
 list, 0.5× to 2×. The speaker turns the sound off
-(`M`), and with a mouse a slider above it sets the volume, which the
+(`m`), and with a mouse a slider above it sets the volume, which the
 device keeps; on a phone its own buttons do. The speed and the sound are
 the page's, the same in every player. **Loop** starts over at the end,
 and its two green ends drag inwards to loop a part. Nothing plays by
@@ -57,7 +57,7 @@ The arrow beside its length downloads the file.
 
 **A video's** controls lie over the picture and fade while it plays; the
 mouse, a tap or a key brings them back. A click on the picture plays and
-pauses, a double click or `F` fills the screen (on an iPhone with Apple's
+pauses, a double click or `f` fills the screen (on an iPhone with Apple's
 own player: Safari allows no other there), and the ⋮ menu has the loop,
 picture in picture (where the browser can) and the download. Paused, the
 two buttons beside Play, or `,` and `.`, go one frame back and on.
@@ -210,7 +210,7 @@ A machine fetches only when its collector has a token for the hub
 
 ## 7. Dictation
 
-The microphone in a message field (`Ctrl Shift D`, or **+ › Dictate**)
+The microphone in a message field (`Ctrl Shift d`, or **+ › Dictate**)
 records; **Done** sends the recording to a machine that puts it into
 words, and the words land at the cursor for you to read over, correct and
 send. Nothing is sent by itself. **Cancel** throws the recording away. A

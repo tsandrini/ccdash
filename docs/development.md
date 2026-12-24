@@ -106,6 +106,9 @@ What is decided once and then the same everywhere:
 - **A thing the owner makes is a row of `+`** (`shell/NewMenu.svelte`), with
   its letter and its permission; what a page also offers to make stays on
   that page.
+- **A key is written as it is pressed**: letters small (`c`, `Ctrl k`),
+  since a capital reads as Shift; where Shift is needed it is named
+  (`Ctrl Shift f`).
 - **Purple is the help's** (`--help`); a session state never takes it.
 - **A list of things is a `DataTable`** (`web/src/lib/components/data-table/`,
   on `@tanstack/table-core`): a search whose words are marked in the rows
@@ -396,10 +399,12 @@ stream, the view links of reports and attachments.
   panel, Settings › Devices, where the row's Revoke is off for the same
   reason. Until the hub has said which row the key's is, it revokes none
   (502).
-- **From another device** (`just live up real -- --host` listens on
-  every address; reach it by the machine's IP address, the dev server's
-  port open in its firewall) nothing is added: that browser signs in with
-  a token of its own, as below.
+- **From another device** (`just live up demo real -- --host` listens on
+  every address; reach it by the machine's IP address, the dev servers'
+  ports, 5180 to 5279, open in its firewall to the networks the device is
+  on) nothing is added: that browser signs in with a token of its own.
+  `demo` takes `demo` (`http://<ip>:<port>/#token=demo`), `real` a key of
+  the hub, made as below; a read-only one is enough to look.
 - **Without a key** it is `CCDASH_HUB=… npm run dev`, in the foreground:
   the dev origin keeps a token of its own. Mint a link under Settings ›
   Devices in the real panel and paste it into the sign-in dialog (or open

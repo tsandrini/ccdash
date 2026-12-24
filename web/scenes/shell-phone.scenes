@@ -5,7 +5,7 @@ viewports phone-small,phone
 scene new /
 	click data-testid=new
 	see data-testid=new-sheet "Claude on one of your machines"
-	see data-testid=new-H
+	see data-testid=new-h
 	shot open
 
 # More has the other areas, the theme and the help; a view's title opens

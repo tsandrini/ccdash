@@ -60,7 +60,7 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		key: 'device.edit_host',
 		section: 'composer',
 		label: 'Edit in an editor opens on',
-		help: "Ctrl G opens the draft in an editor on a machine, through its collector. Auto is the machine this device sits at, else the session's own, else the first that can."
+		help: "Ctrl g opens the draft in an editor on a machine, through its collector. Auto is the machine this device sits at, else the session's own, else the first that can."
 	},
 	{
 		key: 'device.push',
@@ -96,7 +96,7 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		key: 'device.private',
 		section: 'devices',
 		label: 'Shows private projects',
-		help: 'Off: they are left out everywhere on this device, notifications too, until Shift P shows them for a few minutes.'
+		help: 'Off: they are left out everywhere on this device, notifications too, until Shift p shows them for a few minutes.'
 	}
 ];
 

@@ -443,7 +443,7 @@
 					type="button"
 					class={CONTROL}
 					aria-label={full ? 'Leave the whole screen' : 'Fill the screen'}
-					title="{full ? 'Leave the whole screen' : 'Fill the screen'} (F)"
+					title="{full ? 'Leave the whole screen' : 'Fill the screen'} (f)"
 					onclick={fill}
 					data-testid="video-full"
 				>
