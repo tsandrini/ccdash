@@ -1,10 +1,11 @@
 <script lang="ts">
 	// A picture or a video over the page, as large as fits the window and
-	// never cropped: a picture never larger than it is, a video as large as
-	// the window lets it be, playing, with the panel's player.
+	// never cropped: a picture never larger than it is until it is zoomed
+	// into (`ZoomPicture`), a video as large as the window lets it be,
+	// playing, with the panel's player.
 	// Previous and next go through `items` in their order and stop at the
-	// ends (the buttons, Left and Right, a swipe); Escape, the cross and a
-	// click beside the file close it.
+	// ends (the buttons, Left and Right, a swipe over a whole picture);
+	// Escape, the cross and a click beside the file close it.
 	//
 	// The open file is a history entry of the page (`page.state.lightbox`,
 	// shallow routing): Back closes it and stays on the page, and moving
@@ -20,6 +21,9 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import ImageOffIcon from '@lucide/svelte/icons/image-off';
 	import XIcon from '@lucide/svelte/icons/x';
+	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
+	import ZoomOutIcon from '@lucide/svelte/icons/zoom-out';
+	import ZoomPicture from '#lib/components/app/ZoomPicture.svelte';
 	import VideoPlayer from '#lib/components/player/VideoPlayer.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtBytes, fmtDate } from '#lib/format.js';
@@ -61,6 +65,11 @@
 	let touch: { x: number; y: number } | null = null;
 	/** The open video's, when it is one. */
 	let player = $state<VideoPlayer>();
+	/** Those of the pictures in the page, by file. */
+	const pictures = $state<Record<string, ZoomPicture | null>>({});
+	/** The open picture's, when it is one that loaded. */
+	const picture = $derived(current && pictures[current.id]);
+	const zoomed = $derived(picture?.zoomed() ?? false);
 
 	// NOTE: by the open file's id alone: a list fetched anew has new links for
 	// the same files, and a new link would load a picture again
@@ -115,6 +124,8 @@
 	function onkeydown(event: KeyboardEvent) {
 		// NOTE: what the player's own controls take (its seek bar the arrows) is not a move
 		if (event.defaultPrevented) return;
+		picture?.key(event);
+		if (event.defaultPrevented) return;
 		// NOTE: with Alt they are the browser's Back and Forward
 		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		if (event.key === 'ArrowLeft') move(-1);
@@ -125,7 +136,8 @@
 
 	function ontouchstart(event: TouchEvent) {
 		touch = null;
-		if (event.touches.length !== 1) return;
+		// NOTE: over a picture zoomed into, a finger moves the picture
+		if (event.touches.length !== 1 || zoomed) return;
 		const { clientX: x, clientY: y } = event.touches[0];
 		if (event.target instanceof Element && event.target.closest('[data-player-controls]')) return;
 		touch = { x, y };
@@ -179,6 +191,19 @@
 				<span class="mr-auto text-sm text-white/80 tabular-nums" data-testid="lightbox-count">
 					{at + 1} of {items.length}
 				</span>
+				{#if picture}
+					<button
+						type="button"
+						class={CONTROL}
+						aria-label="Zoom in"
+						aria-pressed={zoomed}
+						title={zoomed ? 'Whole picture (0)' : 'Zoom in (+)'}
+						data-testid="lightbox-zoom"
+						onclick={() => picture.toggle()}
+					>
+						{#if zoomed}<ZoomOutIcon />{:else}<ZoomInIcon />{/if}
+					</button>
+				{/if}
 				<a
 					class={CONTROL}
 					href={current.url}
@@ -234,11 +259,12 @@
 							</p>
 						{/if}
 					{:else if item.kind === 'image'}
-						<img
+						<ZoomPicture
+							bind:this={pictures[item.id]}
 							src={item.url}
-							alt={shown ? item.name : ''}
-							class="max-h-full max-w-full bg-white object-contain {shown ? '' : 'hidden'}"
-							data-testid={shown ? 'lightbox-image' : undefined}
+							name={item.name}
+							{shown}
+							onbeside={close}
 							onerror={() => broken.push(item.id)}
 						/>
 					{:else}

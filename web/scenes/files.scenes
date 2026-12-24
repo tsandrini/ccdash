@@ -174,6 +174,40 @@ scene lightbox-swipe /files
 	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
 	shot back
 
+# Zoom: two fingers go into a picture, one then moves it and does not go
+# on to the next file, two bring the whole picture back and a swipe goes on
+# again. A video has no zoom. The button and the keys zoom too, and a
+# picture come back to is whole again.
+scene lightbox-zoom /files
+	click [data-testid=file]:has-text("whiteboard.jpg") >> data-testid=file-open
+	see [data-testid=lightbox-zoom][aria-pressed=false]
+	pinch data-testid=lightbox-stage out
+	see [data-testid=lightbox-zoom][aria-pressed=true]
+	shot pinched
+	swipe data-testid=lightbox-stage left
+	see data-testid=lightbox-name "whiteboard.jpg"
+	shot moved
+	pinch data-testid=lightbox-stage in
+	see [data-testid=lightbox-zoom][aria-pressed=false]
+	swipe data-testid=lightbox-stage left
+	see data-testid=lightbox-name "cart-e2e.webm"
+	gone data-testid=lightbox-zoom
+	press ArrowRight
+	see data-testid=lightbox-name "checkout-summary.png"
+	click data-testid=lightbox-zoom
+	see [data-testid=lightbox-zoom][aria-pressed=true]
+	shot tall
+	press 0
+	see [data-testid=lightbox-zoom][aria-pressed=false]
+	press +
+	see [data-testid=lightbox-zoom][aria-pressed=true]
+	press ArrowLeft
+	see data-testid=lightbox-name "cart-e2e.webm"
+	press ArrowRight
+	see [data-testid=lightbox-zoom][aria-pressed=false]
+	press Escape
+	gone data-testid=lightbox
+
 # In the dark theme (the scene's own browser keeps the choice): a photo, a
 # wide video, a picture taller than the window.
 scene lightbox-dark /files

@@ -72,6 +72,12 @@ test('a step is its word and a selector as Playwright reads it', () => {
 		to: 'right',
 		line: 'swipe data-testid=stage right'
 	});
+	assert.deepEqual(parseLine('pinch data-testid=stage out'), {
+		kind: 'pinch',
+		target: 'data-testid=stage',
+		to: 'out',
+		line: 'pinch data-testid=stage out'
+	});
 });
 
 test('fill ends in its text, see may: in double quotes, as JSON writes them', () => {
@@ -122,6 +128,8 @@ test('a line that is no step says what it should have been', () => {
 	assert.match(refusal('swipe data-testid=stage'), /swipe takes a selector and where/);
 	assert.match(refusal('swipe left'), /swipe takes a selector and where/);
 	assert.match(refusal('swipe data-testid=stage up'), /swipe takes a selector and where/);
+	assert.match(refusal('pinch data-testid=stage'), /pinch takes a selector and where/);
+	assert.match(refusal('pinch data-testid=stage left'), /pinch takes a selector and where/);
 	assert.match(refusal('shot New Key'), /shot takes a name .* not 'New Key'/);
 	assert.match(refusal('shot ../../etc'), /shot takes a name/);
 	assert.match(refusal('fill data-testid=token-label'), /fill takes a selector and the text/);

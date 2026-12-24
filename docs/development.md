@@ -1213,6 +1213,7 @@ A step is a line: its word, then a selector as
 | `press KEY`        | presses a key where the focus is: `Escape`, `Enter`, `Control+K`            |
 | `hover SEL`        | moves the pointer over it (a tooltip)                                       |
 | `swipe SEL left`   | moves a finger across it, to the `left` or the `right`                      |
+| `pinch SEL out`    | moves two fingers over it, `out` (apart) or `in` (together)                 |
 | `back`             | the browser's Back button                                                   |
 | `wait SEL`         | waits for it, up to 15 s: for what a slow answer brings                     |
 | `pause`            | waits 1.5 s, longer than a draft is held back: what the page sends late     |

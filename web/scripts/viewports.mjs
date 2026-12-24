@@ -285,6 +285,8 @@ async function problems(page, chat, landscape) {
 				const more = el.scrollWidth - el.clientWidth;
 				// NOTE: a field scrolls its own text; one pixel wide is for screen readers only
 				if (more <= 1 || el.clientWidth <= 1 || el.matches('input, textarea, select')) continue;
+				// NOTE: a hand moves what is in it (a picture zoomed into)
+				if (el.matches('[data-pans]')) continue;
 				const style = getComputedStyle(el);
 				// NOTE: what overflows visibly shows up where it is clipped, or off the edge above
 				if (style.overflowX === 'visible' || style.textOverflow === 'ellipsis') continue;
@@ -612,34 +614,51 @@ const intoView = (found) =>
 	);
 
 /**
- * Moves a finger across the middle of what `at` shows, to the left or the
- * right: half its width, at most 200 CSS pixels, in a few moves as a hand
- * makes them.
+ * Moves fingers over what `at` shows, in a few moves as a hand makes them.
+ * `fingers` says where they are, from its box and how much of the way is
+ * done (0 to 1).
  */
-async function swipe(page, at, to, timeout) {
+async function touchOver(page, at, fingers, timeout) {
 	const box = await at.boundingBox({ timeout });
 	if (!box) throw new Error('it has no place on the page');
-	const reach = Math.min(box.width / 2, 200) * (to === 'left' ? -1 : 1);
-	const start = box.x + box.width / 2 - reach / 2;
-	const y = Math.round(box.y + box.height / 2);
-	const finger = (moved) => [{ x: Math.round(start + reach * moved), y }];
+	const points = (moved) =>
+		fingers(box, moved).map(({ x, y }, id) => ({ x: Math.round(x), y: Math.round(y), id }));
 	// NOTE: what has only just been drawn hears no touch before its second frame
 	await page.evaluate(
 		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
 	);
 	const touch = await page.context().newCDPSession(page);
 	try {
-		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: finger(0) });
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(0) });
 		for (const moved of [0.25, 0.5, 0.75, 1])
 			await touch.send('Input.dispatchTouchEvent', {
 				type: 'touchMove',
-				touchPoints: finger(moved)
+				touchPoints: points(moved)
 			});
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 	} finally {
 		await touch.detach();
 	}
 }
+
+/**
+ * A finger across the middle, to the left or the right: half the width,
+ * at most 200 CSS pixels.
+ */
+const swipe = (to) => (box, moved) => {
+	const reach = Math.min(box.width / 2, 200) * (to === 'left' ? -1 : 1);
+	return [{ x: box.x + box.width / 2 + reach * (moved - 0.5), y: box.y + box.height / 2 }];
+};
+
+/**
+ * Two fingers level with each other about the middle: from a tenth of the
+ * width between them to four tenths (`out`), or back (`in`).
+ */
+const pinch = (to) => (box, moved) => {
+	const apart = box.width * (0.1 + 0.3 * (to === 'out' ? moved : 1 - moved));
+	const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	return [-0.5, 0.5].map((side) => ({ x: middle.x + side * apart, y: middle.y }));
+};
 
 /** Does a step; why it could not be done, or nothing. */
 async function act(page, step) {
@@ -649,7 +668,8 @@ async function act(page, step) {
 	try {
 		if (step.kind === 'click') await at.click({ timeout });
 		else if (step.kind === 'hover') await at.hover({ timeout });
-		else if (step.kind === 'swipe') await swipe(page, at, step.to, timeout);
+		else if (step.kind === 'swipe') await touchOver(page, at, swipe(step.to), timeout);
+		else if (step.kind === 'pinch') await touchOver(page, at, pinch(step.to), timeout);
 		else if (step.kind === 'back') await page.goBack({ timeout });
 		else if (step.kind === 'fill') await at.fill(step.text, { timeout });
 		else if (step.kind === 'press') await page.keyboard.press(step.key);
