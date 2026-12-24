@@ -117,17 +117,14 @@
 		field?.focus();
 	}
 
-	/** The session's prompts, then the workspace's; with `q`, those that hold its words. */
-	async function prompts(q?: string) {
-		const limit = q ? 100 : 50;
-		const [own, ws] = await Promise.all([
-			fetchPrompts({ session: s.id, q, limit }),
-			s.workspace ? fetchPrompts({ workspace: s.workspace, q, limit }) : { prompts: [] }
+	/** The session's newest prompts, then the workspace's. */
+	async function prompts() {
+		const limit = 50;
+		const pages = await Promise.all([
+			fetchPrompts({ session: s.id, limit }),
+			...(s.workspace ? [fetchPrompts({ workspace: s.workspace, limit })] : [])
 		]);
-		if (!q) return [...own.prompts, ...ws.prompts];
-		const mine: Record<string, true> = {};
-		for (const p of own.prompts) mine[p.text] = true;
-		return [...own.prompts, ...ws.prompts.filter((p) => !mine[p.text])].sort((a, b) => b.at - a.at);
+		return pages.flatMap((page) => page.items);
 	}
 
 	async function submit(kind: 'reply' | 'message') {
@@ -202,7 +199,7 @@
 		bind:this={field}
 		bind:text
 		{prompts}
-		historyNote="This session's prompts, then the workspace's."
+		historyNote={s.workspace ? "The workspace's prompts." : "This session's prompts."}
 		session={s.id}
 		host={s.host}
 		workspace={s.workspace}

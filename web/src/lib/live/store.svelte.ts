@@ -7,7 +7,7 @@
 import { browser, dev } from '$app/env';
 import { SvelteMap } from 'svelte/reactivity';
 import { access } from '../access.svelte';
-import { Unauthorized, api, getJson, token } from '../api/client';
+import { Unauthorized, api, background, getJson, token } from '../api/client';
 import type {
 	Draft,
 	HostFeatures,
@@ -158,7 +158,9 @@ class Live {
 				// NOTE: a connect in flight is not a stale stream: the watchdog would abort it at its next tick
 				this.#last = Date.now();
 				// NOTE: the HTTP cache may hold a second GET of this URL until the first ends, and a stream never does
-				const res = await api('stream', { signal: this.#abort.signal, cache: 'no-store' });
+				const { signal } = this.#abort;
+				// NOTE: opened again and again while the hub is away: nobody waits for one
+				const res = await background(() => api('stream', { signal, cache: 'no-store' }));
 				this.setConn('live');
 				delay = 1000;
 				this.#last = Date.now();
@@ -205,7 +207,7 @@ class Live {
 
 	async refreshSnapshot() {
 		try {
-			this.applySnapshot(await getJson<Snapshot>('snapshot'));
+			this.applySnapshot(await background(() => getJson<Snapshot>('snapshot')));
 		} catch (e) {
 			if (e instanceof Unauthorized) this.needToken = true;
 		}

@@ -9,7 +9,7 @@
 	import { page } from '$app/state';
 	import ComputerIcon from '@lucide/svelte/icons/computer';
 	import RowsIcon from '@lucide/svelte/icons/rows-3';
-	import { PAGE_SIZES } from '#lib/components/data-table/DataTable.svelte';
+	import { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import WorktreeMachines from '#lib/components/worktrees/WorktreeMachines.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
 	import { plural } from '#lib/format.js';

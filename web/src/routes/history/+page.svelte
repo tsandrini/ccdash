@@ -2,6 +2,7 @@
 	// History: the sessions of the range in the topbar, reloaded as the
 	// scope or range changes and every minute while the range reaches now.
 	import { untrack } from 'svelte';
+	import { background } from '#lib/api/client.js';
 	import { fetchHistory } from '#lib/api/index.js';
 	import HistoryView from '#lib/components/history/HistoryView.svelte';
 	import { encodeRange, rangeParams, reachesNow, type Range } from '#lib/range.js';
@@ -25,7 +26,7 @@
 		const range = rangeState.current;
 		untrack(() => load(range, workspace, host));
 		if (!reachesNow(range, rangeState.now())) return;
-		const timer = setInterval(() => load(range, workspace, host, true), 60_000);
+		const timer = setInterval(() => background(() => load(range, workspace, host, true)), 60_000);
 		return () => clearInterval(timer);
 	});
 </script>

@@ -26,7 +26,10 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
-pub use query::{Conversation, Page, PastDetail, Query, Sort, conversation, detail, find, list};
+pub use query::{
+    CONVERSATION, ConversationItem, PAST, PastDetail, PastPage, Query, conversation, detail, find,
+    list,
+};
 
 /// Bump when what is extracted changes: the catalog is then rebuilt.
 pub const PARSER: i64 = 1;

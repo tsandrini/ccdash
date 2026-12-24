@@ -11,7 +11,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { offBecause } from '#lib/access.js';
 	import { access } from '#lib/access.svelte.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchWorkspaceCoverage,
 		previewWorkspaceConfig,
@@ -167,7 +167,7 @@
 		if (!live.ready) return;
 		loadCoverage();
 		loadPreview();
-		const timer = setInterval(loadCoverage, COVERAGE_EVERY_MS);
+		const timer = setInterval(() => background(loadCoverage), COVERAGE_EVERY_MS);
 		return () => clearInterval(timer);
 	});
 

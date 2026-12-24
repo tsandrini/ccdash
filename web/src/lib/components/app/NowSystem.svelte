@@ -4,7 +4,7 @@
 	// to its area. What cannot be read (a sync that is off) is left out; a
 	// line in the warning colour is one that wants the owner.
 	import { access } from '#lib/access.svelte.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchSync, fetchWorkspace, type SyncView, type WorkspaceView } from '#lib/api/index.js';
 	import { fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -42,7 +42,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		load();
-		const timer = setInterval(load, EVERY_MS);
+		const timer = setInterval(() => background(load), EVERY_MS);
 		return () => clearInterval(timer);
 	});
 

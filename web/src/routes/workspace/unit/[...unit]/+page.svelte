@@ -4,16 +4,16 @@
 	// unit's overrides (paused, limits, conflict shape, exclude it).
 	import { needs } from '#lib/access.svelte.js';
 	import { page } from '$app/state';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchUnitHistory,
 		fetchWorkspace,
 		workspaceResync,
 		workspaceUnitOp,
-		type HistoryEntry,
 		type UnitOverride,
 		type WorkspaceView
 	} from '#lib/api/index.js';
+	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -21,13 +21,16 @@
 	import WsConflicts from '#lib/components/workspace/WsConflicts.svelte';
 	import { fmtBytes, fmtStamp, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { Paged } from '#lib/paged.svelte.js';
 	import { short } from '#lib/workspace.js';
 
 	const POLL_MS = 3000;
+	const HISTORY_POLL_MS = 30_000;
+	/** Snapshots of a page. */
+	const SNAPSHOTS = 30;
 	const unit = $derived(page.params.unit!);
 
 	let view = $state<WorkspaceView | null>(null);
-	let history = $state<HistoryEntry[] | null>(null);
 	let error = $state('');
 	let busy = $state(false);
 	let notice = $state('');
@@ -59,20 +62,20 @@
 		}
 	}
 
-	async function loadHistory() {
-		try {
-			history = (await fetchUnitHistory(unit)).history;
-		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-		}
-	}
+	const history = new Paged({
+		read: () => ({ unit, limit: SNAPSHOTS }),
+		fetch: ({ unit, ...page }) => fetchUnitHistory(unit, page),
+		key: (h) => h.commit
+	});
 
 	$effect(() => {
 		if (!live.ready) return;
 		void unit;
 		load();
-		loadHistory();
-		const timers = [setInterval(load, POLL_MS), setInterval(loadHistory, 30_000)];
+		const timers = [
+			setInterval(() => background(load), POLL_MS),
+			setInterval(() => history.reload(true), HISTORY_POLL_MS)
+		];
 		return () => timers.forEach(clearInterval);
 	});
 
@@ -326,13 +329,16 @@
 
 		<section class="flex flex-col gap-2">
 			<h2 class="text-base font-semibold">Snapshots</h2>
-			{#if !history}
-				<p class="text-sm text-muted-foreground">Loading…</p>
-			{:else if !history.length}
+			{#if history.error}
+				<p class="text-sm text-critical" role="alert">{history.error}</p>
+			{/if}
+			{#if !history.answer}
+				{#if !history.error}<p class="text-sm text-muted-foreground">Loading…</p>{/if}
+			{:else if !history.total}
 				<p class="text-sm text-muted-foreground">No snapshot on the hub yet.</p>
 			{:else}
 				<ul class="flex flex-col divide-y rounded-md border text-sm">
-					{#each history as h (h.commit)}
+					{#each history.items as h (h.commit)}
 						<li class="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-2.5 py-1">
 							<span class="font-mono text-xs text-muted-foreground">{short(h.commit)}</span>
 							<span class="font-medium">{h.host || '?'}</span>
@@ -345,6 +351,12 @@
 						</li>
 					{/each}
 				</ul>
+				<ShowMore
+					left={history.left}
+					busy={history.adding}
+					label="Show older"
+					onclick={() => history.more()}
+				/>
 			{/if}
 		</section>
 	{:else if !error}

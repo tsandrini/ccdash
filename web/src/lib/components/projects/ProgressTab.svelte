@@ -1,5 +1,6 @@
 <script lang="ts">
-	// The progress feed as a timeline: days newest first, each entry on a
+	// The progress feed as a timeline, a page at a time from the hub, with a
+	// search over it and a range: days newest first, each entry on a
 	// rail with its time, title, the rest of its first lines (the whole
 	// entry unfolds in place), the issue it is on with that issue's state,
 	// the session that logged it and the project.
@@ -10,42 +11,81 @@
 	import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchNote } from '#lib/api/index.js';
+	import { fetchNote, fetchProgress } from '#lib/api/index.js';
 	import type { Entry } from '#lib/api/types.js';
+	import Highlight from '#lib/components/app/Highlight.svelte';
+	import SearchBox from '#lib/components/data-table/SearchBox.svelte';
+	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
 	import Prose from '#lib/components/session/Prose.svelte';
-	import { fmtDate, fmtDuration, fmtTime, plural } from '#lib/format.js';
+	import TimeRangePicker from '#lib/components/time-range/TimeRangePicker.svelte';
+	import { fmtDuration, fmtTime, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { searchWords } from '#lib/match.js';
 	import { dayKey, dayName, entryRest } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
+	import { Paged } from '#lib/paged.svelte.js';
+	import { rangeOf, rangeQuery } from '#lib/time-range.js';
 
-	let { ws, progress, showProject }: { ws: string; progress: Entry[]; showProject: boolean } =
-		$props();
+	let { ws, project }: { ws: string; project: string | null } = $props();
+
+	/** Entries of a page. */
+	const PAGE = 50;
+	let search = $state('');
+	let from = $state('');
+	let to = $state('');
+	const progress = new Paged({
+		read: () => ({
+			limit: PAGE,
+			q: search.trim() || undefined,
+			workspace: ws,
+			project: project === null ? undefined : `${ws}/${project}`,
+			...rangeQuery(rangeOf({ from, to }))
+		}),
+		fetch: fetchProgress,
+		key: (e) => e.slug,
+		needs: 'notes:read',
+		notes: true
+	});
+	const words = $derived(searchWords(search));
+	const filtered = $derived(Boolean(search.trim() || from));
 
 	const DAY_MS = 86_400_000;
 	const more = entryRest;
 
-	type Day = { key: string; day: string; items: Entry[]; issues: number; sessions: number };
+	/** A day of the feed; `whole` when no entry of it is still to be read. */
+	type Day = {
+		key: string;
+		day: string;
+		items: Entry[];
+		whole: boolean;
+		issues: number;
+		sessions: number;
+	};
 
 	const days = $derived.by(() => {
 		const out: Day[] = [];
-		for (const e of progress) {
+		for (const e of progress.items) {
 			const key = dayKey(e.logged_at);
 			const last = out.at(-1);
 			if (last && last.key === key) last.items.push(e);
 			else
-				out.push({ key, day: dayName(e.logged_at, live.now), items: [e], issues: 0, sessions: 0 });
+				out.push({
+					key,
+					day: dayName(e.logged_at, live.now),
+					items: [e],
+					whole: true,
+					issues: 0,
+					sessions: 0
+				});
 		}
+		const last = out.at(-1);
+		if (last) last.whole = !progress.left;
 		for (const d of out) {
 			d.issues = new Set(d.items.flatMap((e) => (e.issue ? [e.issue] : []))).size;
 			d.sessions = new Set(d.items.flatMap((e) => (e.by ? [e.by.session] : []))).size;
 		}
 		return out;
 	});
-	const issues = $derived(new Set(progress.flatMap((e) => (e.issue ? [e.issue] : []))).size);
-	const closedIssues = $derived(
-		new Set(progress.filter((e) => e.on?.status === 'archived').map((e) => e.issue)).size
-	);
-
 	// Whole entries, fetched when unfolded.
 	let open = $state<Record<string, boolean>>({});
 	let bodies = $state<Record<string, { html: string; heading: string | null }>>({});
@@ -81,16 +121,32 @@
 		live.now - ts < DAY_MS ? `${fmtDuration(live.now - ts).split(' ')[0]} ago` : null;
 </script>
 
-{#if !progress.length}
-	<p class="text-sm text-muted-foreground">No progress logged yet.</p>
-{:else}
-	<p class="mb-3 text-xs text-muted-foreground">
-		{plural(progress.length, 'entry', 'entries')} since {fmtDate(progress.at(-1)!.logged_at)}{issues
-			? ` · on ${plural(issues, 'issue')}, ${closedIssues} closed now`
-			: ''}
+<div class="mb-3 flex flex-wrap items-center gap-2">
+	<SearchBox bind:value={search} hint="Search the progress" />
+	<TimeRangePicker bind:from bind:to title="When the entries were logged" />
+	{#if progress.answer}
+		<span
+			class="ml-auto text-xs text-muted-foreground tabular-nums"
+			role="status"
+			data-testid="progress-count"
+			>{plural(progress.total, 'entry', 'entries')}{filtered ? ' found' : ''}</span
+		>
+	{/if}
+</div>
+{#if progress.error}
+	<p class="mb-3 text-sm text-critical" role="alert">{progress.error}</p>
+{:else if !progress.answer}
+	<p class="text-sm text-muted-foreground">Loading…</p>
+{:else if !progress.total}
+	<p class="text-sm text-muted-foreground">
+		{filtered ? 'No entry passes the filters.' : 'No progress logged yet.'}
 	</p>
 {/if}
-<div class="flex flex-col gap-5">
+<div
+	class="flex flex-col gap-5 transition-opacity"
+	class:opacity-60={progress.loading && progress.answer}
+	data-testid="progress-feed"
+>
 	{#each days as group (group.key)}
 		<section>
 			<h3
@@ -98,13 +154,15 @@
 			>
 				{group.day}
 				<span class="font-normal normal-case"
-					>{[
-						plural(group.items.length, 'entry', 'entries'),
-						group.issues ? plural(group.issues, 'issue') : null,
-						group.sessions ? plural(group.sessions, 'session') : null
-					]
-						.filter(Boolean)
-						.join(' · ')}</span
+					>{group.whole
+						? [
+								plural(group.items.length, 'entry', 'entries'),
+								group.issues ? plural(group.issues, 'issue') : null,
+								group.sessions ? plural(group.sessions, 'session') : null
+							]
+								.filter(Boolean)
+								.join(' · ')
+						: ''}</span
 				>
 			</h3>
 			<ol class="relative ml-2 border-l border-border">
@@ -132,7 +190,8 @@
 								type="button"
 								class="text-left font-medium break-words hover:underline"
 								onclick={() => notePanel.show(ws, e.slug)}
-								>{(open[e.slug] && bodies[e.slug]?.heading) || e.title}</button
+								>{#if open[e.slug] && bodies[e.slug]?.heading}{bodies[e.slug]
+										.heading}{:else}<Highlight text={e.title} {words} />{/if}</button
 							>
 							{#if open[e.slug]}
 								{#if bodies[e.slug]?.html.trim()}
@@ -147,7 +206,9 @@
 									<p class="text-xs text-muted-foreground">Loading…</p>
 								{/if}
 							{:else if rest}
-								<p class="line-clamp-2 text-xs text-muted-foreground">{rest}</p>
+								<p class="line-clamp-2 text-xs text-muted-foreground">
+									<Highlight text={rest} {words} />
+								</p>
 							{/if}
 							<span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
 								{#if e.on}
@@ -180,7 +241,7 @@
 											></i>{/if}
 									</a>
 								{/if}
-								{#if showProject && e.project}
+								{#if project === null && e.project}
 									<span class="inline-flex items-center gap-1 text-muted-foreground"
 										><FolderIcon class="size-3.5" />{e.project}</span
 									>
@@ -201,4 +262,10 @@
 			</ol>
 		</section>
 	{/each}
+	<ShowMore
+		left={progress.left}
+		busy={progress.adding}
+		label="Show older"
+		onclick={() => progress.more()}
+	/>
 </div>

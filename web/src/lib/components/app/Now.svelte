@@ -9,18 +9,19 @@
 	import { access } from '#lib/access.svelte.js';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import PlayIcon from '@lucide/svelte/icons/play';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchHistory,
 		fetchLimitTracks,
+		fetchProgress,
 		fetchProjects,
-		type Entry,
 		type Lane,
 		type LimitTrack,
 		type Projects
 	} from '#lib/api/index.js';
 	import { fmtDuration, plain, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { Paged } from '#lib/paged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { busy, group, label, shown } from '#lib/session.js';
 	import { starter } from '#lib/starter.svelte.js';
@@ -73,13 +74,13 @@
 	let tracks = $state<LimitTrack[]>([]);
 	let tracksTimer: ReturnType<typeof setTimeout> | null = null;
 
-	const entries = $derived(
-		(projects?.workspaces ?? [])
-			.flatMap((w) => w.projects)
-			.flatMap((p): Entry[] => p.progress)
-			.sort((a, b) => b.logged_at - a.logged_at)
-			.slice(0, PROGRESS)
-	);
+	const progress = new Paged({
+		read: () => ({ workspace: scope.params().workspace, limit: PROGRESS }),
+		fetch: fetchProgress,
+		key: (e) => `${e.workspace}/${e.slug}`,
+		needs: 'notes:read',
+		notes: true
+	});
 	const issues = $derived.by(() => {
 		if (!projects) return null;
 		const open = projects.workspaces.flatMap((w) => w.projects).flatMap((p) => p.issues);
@@ -127,13 +128,13 @@
 		void scope.current.ws;
 		if (!live.ready) return;
 		if (projectsTimer) clearTimeout(projectsTimer);
-		projectsTimer = setTimeout(loadProjects, 300);
+		projectsTimer = setTimeout(() => (projects ? background(loadProjects) : loadProjects()), 300);
 	});
 
 	$effect(() => {
 		if (!live.ready) return;
 		loadLanes();
-		const timer = setInterval(loadLanes, 60_000);
+		const timer = setInterval(() => background(loadLanes), 60_000);
 		return () => clearInterval(timer);
 	});
 
@@ -145,7 +146,7 @@
 		tracksTimer = setTimeout(
 			() => {
 				tracksTimer = null;
-				loadTracks();
+				background(loadTracks);
 			},
 			tracks.length ? LIMITS_EVERY_MS : 0
 		);
@@ -317,7 +318,7 @@
 			<NowSystem {hostCounts} {issues} />
 		</section>
 
-		{#if entries.length}
+		{#if progress.items.length}
 			<section class="flex flex-col gap-2">
 				<h2 class="flex items-baseline justify-between gap-2 text-base font-semibold">
 					Recent progress
@@ -325,7 +326,7 @@
 						>Projects</a
 					>
 				</h2>
-				<NowProgress {entries} />
+				<NowProgress entries={progress.items} />
 			</section>
 		{/if}
 	</aside>

@@ -1,5 +1,9 @@
 use super::*;
-use crate::workspace::Ignored;
+use crate::workspace::{
+    Ignored,
+    git::{Opts, Repo},
+    snapshot::Meta,
+};
 
 fn conn() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
@@ -1096,6 +1100,72 @@ fn coverage_and_preview_explain_every_directory() {
 }
 
 #[test]
+fn a_history_is_read_a_page_at_a_time() {
+    let (dir, git, repo) = crate::workspace::git::tests::fixture("history");
+    let repos = Repos::open(&dir.join("workspace"), Travels::BOTH).unwrap();
+    let store = repos.ensure("ts/u").unwrap();
+    let store = Repo {
+        git_dir: store.clone(),
+        work_tree: store,
+    };
+    // four snapshots, each with its number of files under work/
+    let mut parents: Vec<String> = Vec::new();
+    for (n, files) in [1, 2, 3, 3].into_iter().enumerate() {
+        for file in 0..files {
+            let path = repo.work_tree.join(format!("work/f {file}.txt"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("{n}")).unwrap();
+        }
+        git.ok(Some(&repo), &["add", "work"], &Opts::default())
+            .unwrap();
+        let tree = git.write_tree(&repo, &repo.git_dir.join("index")).unwrap();
+        let meta = Meta {
+            branch: (n > 0).then(|| "refs/heads/fix".to_owned()),
+            ..Meta::default()
+        };
+        let of: Vec<&str> = parents.iter().rev().take(1).map(String::as_str).collect();
+        let host = if n % 2 == 0 { "navi" } else { "flat" };
+        parents.push(
+            git.commit_tree(&repo, &tree, &of, &meta.message(host))
+                .unwrap(),
+        );
+    }
+    let last = parents.last().unwrap();
+    let to = store.git_dir.to_string_lossy();
+    let spec = format!("{last}:refs/sync/navi");
+    git.ok(Some(&repo), &["push", "-q", &to, &spec], &Opts::default())
+        .unwrap();
+
+    let page = |pairs: &[(&str, &str)]| {
+        let page = repos
+            .history("ts/u", &List::asked(&HISTORY, pairs))
+            .unwrap();
+        assert_eq!(page.total, 4);
+        page.items
+    };
+    let all = page(&[]);
+    // NOTE: made in the same second: which of them comes first is git's to say
+    let commits: BTreeSet<_> = all.iter().map(|e| e.commit.clone()).collect();
+    assert_eq!(commits, parents.iter().cloned().collect());
+    let of = |commit: &str| all.iter().find(|e| e.commit == commit).unwrap();
+    let first = of(&parents[0]);
+    assert_eq!((first.host.as_str(), first.files), ("navi", 0));
+    assert_eq!(first.branch, None, "a detached head");
+    let third = of(&parents[2]);
+    assert_eq!((third.host.as_str(), third.files), ("navi", 3));
+    assert_eq!(third.branch.as_deref(), Some("fix"));
+    assert!(!third.merge && third.at > 1_700_000_000_000);
+
+    let (one, two) = (page(&[("limit", "3")]), page(&[("offset", "3")]));
+    assert_eq!((one.len(), two.len()), (3, 1));
+    let paged: Vec<_> = one.iter().chain(&two).map(|e| &e.commit).collect();
+    assert_eq!(paged, all.iter().map(|e| &e.commit).collect::<Vec<_>>());
+    assert!(page(&[("offset", "4")]).is_empty());
+    assert!(page(&[("offset", "4294967296")]).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn repositories_are_created_bare_with_the_guard() {
     let dir = std::env::temp_dir().join(format!("ccdash-wsrepos-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -1117,7 +1187,13 @@ fn repositories_are_created_bare_with_the_guard() {
         dir.join("workspace").join(".hooks").to_string_lossy()
     );
     assert!(repos.sync_refs("ts/u").unwrap().is_empty());
-    assert!(repos.history("ts/u").unwrap().is_empty());
+    assert_eq!(
+        repos
+            .history("ts/u", &List::asked(&HISTORY, &[]))
+            .unwrap()
+            .total,
+        0
+    );
     assert!(repos.blob("ts/u", "zz").is_err());
     gc(&dir.join("workspace")).unwrap();
     fs::remove_dir_all(&dir).unwrap();

@@ -2,7 +2,7 @@
 	// Claude Code's state on the hub: each machine's copy (Resync), the
 	// conflicts with their resolutions, and where the space goes and what
 	// grows. The status is polled while shown, the sizes less often.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchSync, fetchSyncStats, type SyncStats, type SyncView } from '#lib/api/index.js';
 	import Conflicts from '#lib/components/state/Conflicts.svelte';
 	import Machines from '#lib/components/state/Machines.svelte';
@@ -42,7 +42,10 @@
 		if (!live.ready) return;
 		load();
 		loadStats();
-		const timers = [setInterval(load, POLL_MS), setInterval(loadStats, STATS_EVERY_MS)];
+		const timers = [
+			setInterval(() => background(load), POLL_MS),
+			setInterval(() => background(loadStats), STATS_EVERY_MS)
+		];
 		return () => timers.forEach(clearInterval);
 	});
 </script>

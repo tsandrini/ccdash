@@ -1,7 +1,4 @@
 <script lang="ts" module>
-	/** The page sizes on offer. */
-	export const PAGE_SIZES = [25, 50, 100, 250] as const;
-
 	type Order = { id: string; desc: boolean }[];
 	/** The sorting as a text for a link: `-changed,name`. */
 	export const encodeSort = (order: Order): string =>
@@ -16,8 +13,10 @@
 </script>
 
 <script lang="ts" generics="T">
-	// The panel's table: rows already in memory, searched, sorted and paged
-	// here. A toolbar (search, the page's filters, the column picker, the
+	// The panel's table. Without `total` its rows are all in memory, and are
+	// searched, sorted and paged here. With it they are one page of a list
+	// the hub searches, sorts and cuts (`paged.svelte.ts`): the table then
+	// only says what to ask for. A toolbar (search, the page's filters, the column picker, the
 	// page's actions), headers that sort (shift-click for a second key),
 	// rows that can be ticked for what the page offers to do with several,
 	// and a footer that says where in the list one is. Where its own width
@@ -37,10 +36,6 @@
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ArrowDownUpIcon from '@lucide/svelte/icons/arrow-down-up';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
-	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
-	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
-	import ChevronsLeftIcon from '@lucide/svelte/icons/chevrons-left';
-	import ChevronsRightIcon from '@lucide/svelte/icons/chevrons-right';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import ColumnsIcon from '@lucide/svelte/icons/columns-3';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -55,9 +50,9 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { plural } from '#lib/format.js';
 	import { folded, hasWords, searchWords } from '#lib/match.js';
 	import { cn } from '#lib/utils.js';
+	import Pager, { PAGE_SIZES } from './Pager.svelte';
 	import SearchBox from './SearchBox.svelte';
 
 	let {
@@ -72,7 +67,10 @@
 		hidden = $bindable([]),
 		selected = $bindable([]),
 		width = $bindable(0),
+		total,
+		offset,
 		loading = false,
+		busy = false,
 		selectable = false,
 		label,
 		noun = 'row',
@@ -87,9 +85,14 @@
 		cardBelow = 640
 	}: {
 		columns: ColumnDef<T>[];
-		/** The rows after the page's own filters. */
+		/** The rows after the page's own filters; with `total`, the page's alone. */
 		rows: T[];
 		rowId: (row: T) => string;
+		/** Rows of the whole list, when the hub pages it. Its search box is
+		 * always there, it sorts by one column, and ticks are the page's. */
+		total?: number;
+		/** Where `rows` start in that list: the last answer's, not the page asked for. */
+		offset?: number;
 		/** What search looks through for a row; no search box without it. */
 		text?: (row: T) => string;
 		search?: string;
@@ -107,6 +110,8 @@
 		width?: number;
 		/** The first load is still on its way. */
 		loading?: boolean;
+		/** Other rows are on their way (another page, another search): these are dimmed. */
+		busy?: boolean;
 		selectable?: boolean;
 		/** What the table lists, for assistive technology. */
 		label: string;
@@ -131,17 +136,20 @@
 		cardBelow?: number;
 	} = $props();
 
+	const remote = $derived(total !== undefined);
 	const words = $derived(searchWords(search));
-	const texts = $derived(text ? rows.map((row) => folded(text(row))) : []);
+	const texts = $derived(text && !remote ? rows.map((row) => folded(text(row))) : []);
 	const found = $derived(
-		text && words.length ? rows.filter((_, index) => hasWords(texts[index], words)) : rows
+		texts.length && words.length ? rows.filter((_, index) => hasWords(texts[index], words)) : rows
 	);
+	/** Rows that match, over every page. */
+	const count = $derived(total ?? found.length);
 	const sorting = $derived<SortingState>(decodeSort(sort));
 	const visibility = $derived<VisibilityState>(Object.fromEntries(hidden.map((id) => [id, false])));
 	const selection = $derived<RowSelectionState>(
 		Object.fromEntries(selected.map((id) => [id, true]))
 	);
-	const pages = $derived(Math.max(1, Math.ceil(found.length / size)));
+	const pages = $derived(Math.max(1, Math.ceil(count / size)));
 	const ticked = $derived(rows.filter((row) => selection[rowId(row)]));
 	const cards = $derived(Boolean(card) && width > 0 && width < cardBelow);
 
@@ -181,6 +189,18 @@
 		},
 		getRowId: (row) => rowId(row),
 		enableSortingRemoval: true,
+		get enableMultiSort() {
+			return !remote;
+		},
+		get manualSorting() {
+			return remote;
+		},
+		get manualPagination() {
+			return remote;
+		},
+		get rowCount() {
+			return total;
+		},
 		// NOTE: the page is the page's state: nothing here rewinds it behind its back
 		autoResetPageIndex: false,
 		onSortingChange: (updater) => {
@@ -209,7 +229,7 @@
 
 	// never a page past the last one, never a tick on a row that is gone
 	$effect(() => {
-		if (!loading && page > pages) page = pages;
+		if (!loading && !busy && page > pages) page = pages;
 	});
 	$effect(() => {
 		const ids = rows.map(rowId);
@@ -243,12 +263,13 @@
 	class="flex min-w-0 flex-col gap-2"
 	bind:clientWidth={width}
 	data-testid="data-table"
-	data-rows={found.length}
+	data-rows={count}
 	data-page={page}
 	data-layout={cards ? 'cards' : 'table'}
+	aria-busy={loading || busy}
 >
 	<div class="flex flex-wrap items-center gap-2">
-		{#if text}
+		{#if text || remote}
 			<SearchBox bind:value={search} hint={searchHint} onchange={() => (page = 1)} />
 		{/if}
 		{@render filters?.()}
@@ -347,7 +368,10 @@
 					Pick every {noun} found
 				</label>
 			{/if}
-			<ul class="flex flex-col gap-2" aria-label={label}>
+			<ul
+				class={cn('flex flex-col gap-2 transition-opacity', busy && 'opacity-60')}
+				aria-label={label}
+			>
 				{#each table.getRowModel().rows as row (row.id)}
 					<li
 						class={cn(
@@ -373,7 +397,7 @@
 			</ul>
 		{/if}
 	{:else}
-		<div class="overflow-x-auto rounded-md border">
+		<div class={cn('overflow-x-auto rounded-md border transition-opacity', busy && 'opacity-60')}>
 			<Table.Root aria-label={label}>
 				<Table.Header class="bg-muted/50">
 					{#each table.getHeaderGroups() as group (group.id)}
@@ -461,79 +485,17 @@
 		</div>
 	{/if}
 
-	{#if !loading && found.length}
-		<div
-			class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-muted-foreground"
-			data-testid="table-footer"
-		>
-			<span class="tabular-nums" data-testid="table-range">
-				{(page - 1) * size + 1}–{Math.min(page * size, found.length)} of {plural(
-					found.length,
-					noun,
-					nouns
-				)}{#if found.length !== rows.length}{` · ${rows.length - found.length} hidden by the search`}{/if}
-			</span>
-			{#if found.length > PAGE_SIZES[0]}
-				<div class="flex items-center gap-1.5">
-					<label class="hidden items-center gap-1.5 sm:flex">
-						Per page
-						<select
-							class="h-7 rounded-md border border-input bg-background px-1 text-xs"
-							value={size}
-							onchange={(event) => {
-								size = Number(event.currentTarget.value);
-								page = 1;
-							}}
-							data-testid="table-size"
-						>
-							{#each PAGE_SIZES as option (option)}
-								<option value={option}>{option}</option>
-							{/each}
-						</select>
-					</label>
-					<Button
-						variant="outline"
-						size="icon-xs"
-						class="hidden sm:inline-flex"
-						disabled={page <= 1}
-						aria-label="First page"
-						onclick={() => (page = 1)}
-					>
-						<ChevronsLeftIcon />
-					</Button>
-					<Button
-						variant="outline"
-						size="icon-xs"
-						disabled={page <= 1}
-						aria-label="Previous page"
-						onclick={() => (page -= 1)}
-						data-testid="table-previous"
-					>
-						<ChevronLeftIcon />
-					</Button>
-					<span class="tabular-nums" data-testid="table-page">Page {page} of {pages}</span>
-					<Button
-						variant="outline"
-						size="icon-xs"
-						disabled={page >= pages}
-						aria-label="Next page"
-						onclick={() => (page += 1)}
-						data-testid="table-next"
-					>
-						<ChevronRightIcon />
-					</Button>
-					<Button
-						variant="outline"
-						size="icon-xs"
-						class="hidden sm:inline-flex"
-						disabled={page >= pages}
-						aria-label="Last page"
-						onclick={() => (page = pages)}
-					>
-						<ChevronsRightIcon />
-					</Button>
-				</div>
-			{/if}
-		</div>
+	{#if !loading && count}
+		<Pager
+			bind:page
+			bind:size
+			total={count}
+			{offset}
+			{noun}
+			{nouns}
+			note={found.length !== rows.length
+				? `${rows.length - found.length} hidden by the search`
+				: undefined}
+		/>
 	{/if}
 </div>

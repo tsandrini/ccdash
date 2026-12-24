@@ -19,7 +19,8 @@
 	import {
 		fetchPastConversation,
 		fetchPastSession,
-		type PastConversation,
+		type Page,
+		type PastItem,
 		type PastDetail
 	} from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -65,7 +66,7 @@
 	let detail = $state<PastDetail | null>(null);
 	let error = $state('');
 	let tab = $state<'overview' | 'conversation'>('overview');
-	let conv = $state<PastConversation | null>(null);
+	let conv = $state<Page<PastItem> | null>(null);
 	let convError = $state('');
 	let copied = $state<string | null>(null);
 	let root = $state<HTMLElement | null>(null);
@@ -388,7 +389,11 @@
 			{#if detail.matches.length}
 				<section class="flex flex-col gap-1">
 					<h3 class="text-xs font-semibold text-muted-foreground uppercase">
-						Matches <span class="font-normal normal-case">· {detail.matches.length}</span>
+						Matches <span class="font-normal normal-case"
+							>· {detail.more_matches
+								? `the first ${detail.matches.length} of ${detail.matches.length + detail.more_matches}`
+								: detail.matches.length}</span
+						>
 					</h3>
 					<ul class="divide-y rounded-lg border">
 						{#each detail.matches as m (m.text)}

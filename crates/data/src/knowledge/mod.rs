@@ -5,6 +5,7 @@
 //! reader. `tools` turns tool calls into operations and results into text.
 
 pub mod export;
+pub mod lists;
 pub mod projects;
 
 pub use ccdash_core::knowledge::*;
@@ -83,7 +84,7 @@ const COLUMNS: &str =
     json(extra), body";
 
 /// `COLUMNS` qualified with a table alias, for joins.
-fn columns(alias: &str) -> String {
+pub(crate) fn columns(alias: &str) -> String {
     COLUMNS
         .split(',')
         .map(|c| match c.trim() {
@@ -208,7 +209,7 @@ fn check(up: &Upsert) -> Result<()> {
     Ok(())
 }
 
-fn row_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+pub(crate) fn row_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     let kind: String = r.get(2)?;
     let status: String = r.get(6)?;
     let extra: Option<String> = r.get(17)?;
@@ -832,16 +833,6 @@ pub struct Filter<'a> {
 
 /// The notes of `workspace` the filter covers as cards, newest first.
 pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<Vec<Card>> {
-    Ok(list_notes(conn, workspace, filter)?
-        .iter()
-        .map(Note::card)
-        .collect())
-}
-
-/// The notes of `workspace` the filter covers, newest first, with their
-/// `extra` and bodies: for a list that shows what a card leaves out. A
-/// `limit` of 0 is 10 000.
-pub fn list_notes(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<Vec<Note>> {
     let kinds = serde_json::to_string(&filter.kinds.iter().map(|k| k.name()).collect::<Vec<_>>())?;
     let statuses =
         serde_json::to_string(&filter.statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
@@ -854,7 +845,7 @@ pub fn list_notes(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Re
             AND {SQL_NOTE_SEEN}
             ORDER BY updated_at DESC LIMIT :limit"
     ))?;
-    let notes = stmt
+    let cards = stmt
         .query_map(
             rusqlite::named_params! {
                 ":ws": workspace,
@@ -862,12 +853,12 @@ pub fn list_notes(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Re
                 ":statuses": statuses,
                 ":project": filter.project,
                 ":sight": filter.sight.sql(),
-                ":limit": if filter.limit == 0 { 10_000 } else { filter.limit as i64 },
+                ":limit": filter.limit as i64,
             },
-            row_note,
+            |r| Ok(row_note(r)?.card()),
         )?
-        .collect::<rusqlite::Result<Vec<Note>>>()?;
-    Ok(notes)
+        .collect::<rusqlite::Result<Vec<Card>>>()?;
+    Ok(cards)
 }
 
 /// The live notes of a workspace, bodies included: what collectors cache.

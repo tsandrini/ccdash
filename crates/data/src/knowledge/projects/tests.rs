@@ -2,8 +2,13 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    knowledge::{NoteOp, Priority, Written},
+    knowledge::{
+        NoteOp, Priority, Written,
+        lists::{Covers, PROGRESS, progress},
+    },
+    list::List,
     model::Claim,
+    time_range::RangeParams,
 };
 
 // NOTE: the tests below see everything unless they say otherwise
@@ -121,9 +126,20 @@ fn progress_names_its_issue_and_the_session_that_logged_it() {
     )
     .unwrap();
 
+    let covers = Covers {
+        among: vec!["ws".into()],
+        ..Covers::default()
+    };
+    let list = List::asked(&PROGRESS, &[]);
+    let open = RangeParams::default().resolve(now).unwrap();
+    let everything = Sight::everything();
+    let page = progress(&conn, &covers, None, &open, &list, &[], &everything).unwrap();
+    let logged = &page.items;
+    // the board shows the last of them
     let view = build(&conn, "ws", &[], now).unwrap();
-    let progress = &view.projects.last().unwrap().progress;
-    let by: Vec<Option<(&str, Option<&str>, bool)>> = progress
+    let latest = view.projects.last().unwrap().latest.as_ref();
+    assert_eq!(latest, Some(&logged[0]));
+    let by: Vec<Option<(&str, Option<&str>, bool)>> = logged
         .iter()
         .map(|e| {
             e.by.as_ref()
@@ -139,13 +155,13 @@ fn progress_names_its_issue_and_the_session_that_logged_it() {
         ],
         "the owner signs nothing; unknown sessions show their id"
     );
-    let on = progress[2].on.as_ref().unwrap();
+    let on = logged[2].on.as_ref().unwrap();
     assert_eq!(
         (on.title.as_deref(), on.status),
         (Some("Ship it"), Some(Status::Archived)),
         "a closed issue keeps its title"
     );
-    assert!(progress[1].on.is_none());
+    assert!(logged[1].on.is_none());
 }
 
 #[test]
@@ -175,7 +191,7 @@ fn a_viewer_that_reads_no_sessions_is_told_which_wrote_and_no_more() {
         project.issues[0].working.as_ref().unwrap().label,
         "The checkout rewrite"
     );
-    let by = project.progress[0].by.as_ref().unwrap();
+    let by = project.latest.as_ref().unwrap().by.as_ref().unwrap();
     assert_eq!(
         (by.label.as_str(), by.host.as_deref(), by.live),
         ("The checkout rewrite", Some("navi"), true)
@@ -186,7 +202,7 @@ fn a_viewer_that_reads_no_sessions_is_told_which_wrote_and_no_more() {
     // the board still says the issue is being worked on, not by whom
     assert!(project.issues[0].in_progress);
     assert_eq!(project.issues[0].working, None);
-    let by = project.progress[0].by.as_ref().unwrap();
+    let by = project.latest.as_ref().unwrap().by.as_ref().unwrap();
     assert_eq!(
         (
             by.session.as_str(),
@@ -340,8 +356,7 @@ fn issues_derive_their_state_from_what_sessions_do() {
     assert_eq!(repo.closed[0].card.slug, done);
     assert_eq!(repo.closed[0].closed_at, Some(now - DAY_MS));
     assert!(!repo.closed[0].in_progress);
-    assert_eq!(repo.progress.len(), 2);
-    let entry = &repo.progress[0];
+    let entry = repo.latest.as_ref().unwrap();
     assert_eq!(
         entry.card.issue.as_deref(),
         Some(progressed.card.slug.as_str())

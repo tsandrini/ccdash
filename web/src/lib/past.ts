@@ -1,35 +1,31 @@
 // Past sessions (Sessions › Past): the filters as they live in the URL,
 // the choices the bar offers, and the small formatting the cards share.
 
-import type { PastSession, PastSort } from './api/types';
+import type { PastSession } from './api/types';
 import { fmtTime } from './format';
 
 /** The page's address. */
 export const PAST = '/sessions/past';
+
+/** An order of the hub's (`catalog::PAST`). */
+export type PastSort = 'relevance' | 'recent' | 'started' | 'prompts' | 'size' | 'cost';
 
 export type Filters = {
 	q: string;
 	hosts: string[];
 	/** A facet key (`ProjectCount.key`), or '' for every project. */
 	project: string;
-	/** A `WHEN` id, or '' for any time. */
-	when: string;
+	/** When they ran (`rangeText`); two empty texts are any time. */
+	from: string;
+	to: string;
 	/** '' is the default: best match with a search, else last active. */
 	sort: PastSort | '';
 };
 
 const DAY_MS = 86_400_000;
 
-export const WHEN: { id: string; label: string; ms: number }[] = [
-	{ id: '1d', label: 'Last 24 hours', ms: DAY_MS },
-	{ id: '7d', label: 'Last 7 days', ms: 7 * DAY_MS },
-	{ id: '30d', label: 'Last 30 days', ms: 30 * DAY_MS },
-	{ id: '90d', label: 'Last 90 days', ms: 90 * DAY_MS },
-	{ id: '365d', label: 'Last year', ms: 365 * DAY_MS }
-];
-
 export const SORTS: { id: PastSort; label: string; needsQuery?: boolean }[] = [
-	{ id: 'best', label: 'Best match', needsQuery: true },
+	{ id: 'relevance', label: 'Best match', needsQuery: true },
 	{ id: 'recent', label: 'Last active' },
 	{ id: 'started', label: 'Started' },
 	{ id: 'prompts', label: 'Most prompts' },
@@ -45,10 +41,14 @@ export function readFilters(params: Pick<URLSearchParams, 'get'>): Filters {
 		q: params.get('q') ?? '',
 		hosts: (params.get('host') ?? '').split(',').filter(Boolean),
 		project: params.get('project') ?? '',
-		when: WHEN.some((w) => w.id === params.get('when')) ? params.get('when')! : '',
+		from: params.get('from') ?? '',
+		to: params.get('to') ?? '',
 		sort: SORT_IDS.has(sort) ? (sort as PastSort) : ''
 	};
 }
+
+/** The list with nothing picked. */
+export const NO_FILTERS: Filters = { q: '', hosts: [], project: '', from: '', to: '', sort: '' };
 
 /** The page's URL for `filters` and the open session. */
 export function pastHref(filters: Filters, id: string | null = null): string {
@@ -56,7 +56,8 @@ export function pastHref(filters: Filters, id: string | null = null): string {
 	if (filters.q.trim()) p.set('q', filters.q.trim());
 	if (filters.hosts.length) p.set('host', filters.hosts.join(','));
 	if (filters.project) p.set('project', filters.project);
-	if (filters.when) p.set('when', filters.when);
+	if (filters.from) p.set('from', filters.from);
+	if (filters.to) p.set('to', filters.to);
 	if (filters.sort) p.set('sort', filters.sort);
 	if (id) p.set('id', id);
 	const s = p.toString();
@@ -64,12 +65,7 @@ export function pastHref(filters: Filters, id: string | null = null): string {
 }
 
 /** The order the list is in. */
-export const sortOf = (f: Filters): PastSort => f.sort || (f.q.trim() ? 'best' : 'recent');
-
-export const sinceOf = (when: string, now: number): number | undefined => {
-	const w = WHEN.find((x) => x.id === when);
-	return w ? Math.round(now - w.ms) : undefined;
-};
+export const sortOf = (f: Filters): PastSort => f.sort || (f.q.trim() ? 'relevance' : 'recent');
 
 /** A facet key in words: `ws › project`, `ws (the workspace itself)`. */
 export function projectLabel(key: string): string {

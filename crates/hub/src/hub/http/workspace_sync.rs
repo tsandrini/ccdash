@@ -18,10 +18,11 @@ use super::{ApiError, App, Caller, Seen};
 use crate::{
     TS,
     hub::core::Cmd,
+    list::{ListParams, Page},
     util::now_ms,
     workspace::{
-        self as ws, Coverage, HeldAction, HeldView, Preview, Side, UnitView, WorkspaceStats,
-        WorkspaceView,
+        self as ws, Coverage, HeldAction, HeldView, HistoryEntry, Preview, Side, UnitView,
+        WorkspaceStats, WorkspaceView,
         hub::{self as wshub, GitState, UnitOp},
     },
 };
@@ -363,12 +364,14 @@ pub(super) async fn workspace_unit(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The last snapshots of a unit across hosts.
+/// A unit's snapshots across hosts, newest first.
 pub(super) async fn workspace_history(
     State(app): State<App>,
     seen: Seen,
     Path(unit): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+    Query(params): Query<ListParams>,
+) -> Result<Json<Page<HistoryEntry>>, ApiError> {
+    let list = params.check(&wshub::HISTORY)?;
     let git = app.git()?.clone();
     if !ws::valid_unit(&unit) {
         return Err(ApiError(
@@ -377,10 +380,10 @@ pub(super) async fn workspace_history(
         ));
     }
     seen.check_unit(&app.workspaces, &unit)?;
-    let entries = tokio::task::spawn_blocking(move || git.repos.history(&unit))
+    let page = tokio::task::spawn_blocking(move || git.repos.history(&unit, &list))
         .await
         .context("history")??;
-    Ok(Json(json!({ "history": entries })))
+    Ok(Json(page))
 }
 
 #[derive(Deserialize, TS)]

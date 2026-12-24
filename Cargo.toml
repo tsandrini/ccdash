@@ -24,10 +24,12 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 futures-util = { version = "0.3.31", default-features = false, features = ["sink"] }
+# NOTE: the time zones come with the binary: the hub's machine need not have them
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
 pulldown-cmark = { version = "0.13.4", default-features = false, features = ["html"] }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 ring = { version = "0.17.14", features = ["std"] }
-rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
+rusqlite = { version = "0.40.2", features = ["bundled", "backup", "functions"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_ignored = "0.1.14"
 serde_json = { version = "1.0.152", features = ["raw_value"] }
@@ -35,6 +37,7 @@ tokio = { version = "1.53.2", features = ["rt", "macros", "net", "io-util", "io-
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }

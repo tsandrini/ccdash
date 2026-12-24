@@ -1015,6 +1015,67 @@ pub struct Note {
     pub op: &'static str,
 }
 
+/// The storefront's progress before the week: an entry for each piece of
+/// work on each page, more than one page of the feed holds.
+pub const PAGES: &[&str] = &[
+    "Home page",
+    "Category page",
+    "Product page",
+    "Cart",
+    "Checkout",
+    "Order history",
+    "Search results",
+    "Wishlist",
+    "Account settings",
+    "Gift cards",
+    "Returns form",
+    "Store finder",
+    "Newsletter form",
+];
+/// The pieces of work: a title after the page's name, and what came of it.
+pub const WORK: &[(&str, &str)] = &[
+    (
+        "strings moved to the message files",
+        "German and Czech are complete.",
+    ),
+    (
+        "reachable by keyboard alone",
+        "Focus order follows the reading order; axe finds nothing.",
+    ),
+    (
+        "images served as AVIF",
+        "With a JPEG fallback; 60 % fewer bytes on a cold load.",
+    ),
+    (
+        "tokens instead of hex colours",
+        "Dark mode follows by itself now.",
+    ),
+    (
+        "loads its data in one request",
+        "The three calls are one route; the skeleton stays under 200 ms.",
+    ),
+    (
+        "layout holds at 320 px",
+        "No sideways scroll on the smallest phone we test.",
+    ),
+    (
+        "empty state says what to do next",
+        "Wording agreed with support.",
+    ),
+    (
+        "errors say what failed",
+        "And offer Retry where the request can be sent again.",
+    ),
+    (
+        "covered by an end-to-end test",
+        "It runs in CI on every branch.",
+    ),
+    (
+        "moved to Svelte 5 runes",
+        "No behaviour changed; the bundle is 4 kB smaller.",
+    ),
+];
+
 pub const NOTES: &[Note] = &[
     Note {
         workspace: "acme",

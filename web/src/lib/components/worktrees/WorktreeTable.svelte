@@ -16,7 +16,8 @@
 	import { Unauthorized } from '#lib/api/client.js';
 	import { putBackWorktree, removeWorktree, tryWorktree, workspaceUnitOp } from '#lib/api/index.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
-	import DataTable, { PAGE_SIZES } from '#lib/components/data-table/DataTable.svelte';
+	import DataTable from '#lib/components/data-table/DataTable.svelte';
+	import { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';

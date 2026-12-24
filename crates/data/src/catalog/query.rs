@@ -5,9 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::{TS, markdown, util::truncate, visibility::Sight, workspace::Workspaces};
+use crate::{
+    TS,
+    list::{List, Order, Page, Spec, slice, words},
+    markdown,
+    util::truncate,
+    visibility::Sight,
+    workspace::Workspaces,
+};
 
 /// Bytes of the first prompt, the last prompt and the last reply on a card.
 const CARD_TEXT: usize = 400;
@@ -26,41 +33,44 @@ const SNIPPET_TOKENS: i64 = 18;
 /// Facet key of the sessions outside every workspace.
 pub const OUTSIDE: &str = "-";
 
-/// How the list is ordered.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = "types.ts", rename = "PastSort")]
-pub enum Sort {
-    /// The best match first (only with a search; else as `Recent`).
-    #[default]
-    Best,
-    /// Last active first.
-    Recent,
-    /// Started last first.
-    Started,
-    /// Most prompts first.
-    Prompts,
-    /// Largest transcript first.
-    Size,
-    /// Most expensive first.
-    Cost,
-}
+/// What `GET /past` can be asked: the best match first with a search, else
+/// the last active.
+pub static PAST: Spec = Spec {
+    orders: &[
+        Order::desc("recent", ""),
+        Order::desc("started", ""),
+        Order::desc("prompts", ""),
+        Order::desc("size", ""),
+        Order::desc("cost", ""),
+    ],
+    best: Some(&Order::desc("relevance", "")),
+    id: "",
+    search: true,
+    turns: true,
+};
 
-/// What the list shows.
+/// What `GET /past/{id}/conversation` can be asked.
+pub static CONVERSATION: Spec = Spec {
+    orders: &[Order::asc("at", "")],
+    best: None,
+    id: "",
+    search: false,
+    turns: false,
+};
+
+/// The filters of the list.
 #[derive(Debug, Default)]
 pub struct Query {
-    pub text: Option<String>,
     /// Sessions any of these machines wrote to; empty is every machine.
     pub hosts: Vec<String>,
     /// The scope's workspaces; empty is every session, outside ones too.
     pub workspaces: Vec<String>,
-    /// A [`ProjectCount::key`].
-    pub project: Option<String>,
-    /// Sessions active since then.
-    pub since: Option<i64>,
-    pub sort: Sort,
-    pub offset: usize,
-    pub limit: usize,
+    /// [`ProjectCount::key`]s; empty is every project.
+    pub projects: Vec<String>,
+    /// Sessions that ran at some time from then on (ms).
+    pub from: Option<i64>,
+    /// Sessions that ran at some time until then (ms).
+    pub to: Option<i64>,
 }
 
 /// A past session as the list shows it.
@@ -152,13 +162,12 @@ pub struct Facets {
     pub projects: Vec<ProjectCount>,
 }
 
-/// A page of the list.
+/// What `GET /past` answers.
 #[derive(Debug, Clone, Serialize, TS)]
-#[ts(export_to = "types.ts", rename = "PastPage")]
-pub struct Page {
-    pub sessions: Vec<PastSession>,
-    /// Sessions matching, over every page.
-    pub total: usize,
+#[ts(export_to = "types.ts")]
+pub struct PastPage {
+    #[serde(flatten)]
+    pub page: Page<PastSession>,
     /// `all` when every word matched, `any` when no session had all of
     /// them and some had some; none without a search.
     pub matched: Option<String>,
@@ -202,19 +211,11 @@ pub struct PastDetail {
     pub models: Vec<(String, i64)>,
     /// Where the search matched in this session.
     pub matches: Vec<Snippet>,
+    /// Matches left out of `matches`.
+    pub more_matches: i64,
 }
 
-/// A page of a session's conversation: prompts and Claude's text in order.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export_to = "types.ts", rename = "PastConversation")]
-pub struct Conversation {
-    pub items: Vec<ConversationItem>,
-    /// Texts in the whole conversation.
-    pub total: i64,
-    /// Position of `items[0]`.
-    pub offset: i64,
-}
-
+/// A prompt or a stretch of Claude's text in a session's conversation.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export_to = "types.ts", rename = "PastItem")]
 pub struct ConversationItem {
@@ -365,11 +366,6 @@ fn terms(text: &str) -> Vec<String> {
     out
 }
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-}
-
 /// A session's best match, its number of matches, whether the title matched.
 #[derive(Debug, Default, Clone, Copy)]
 struct Score {
@@ -423,16 +419,17 @@ fn rank(score: Score, last_at: i64, now: i64) -> f64 {
         + 1.5 * 0.5f64.powf(days / 14.0)
 }
 
-/// The list: filtered, counted per machine and project, searched, sorted
-/// and cut to a page. `open` holds the ids of the sessions running now.
+/// The page `list` asks for: filtered, counted per machine and project,
+/// searched and sorted. `open` holds the ids of the sessions running now.
 pub fn list(
     conn: &Connection,
     workspaces: &Workspaces,
     open: &HashSet<String>,
     q: &Query,
+    list: &List,
     sight: &Sight,
     now: i64,
-) -> Result<Page> {
+) -> Result<PastPage> {
     let mut all = lights(conn, workspaces)?;
     // NOTE: out of sight is out of every count and facet too
     all.retain(|l| {
@@ -440,11 +437,14 @@ pub fn list(
         sight.sees_placed(placed)
     });
     let indexed = all.len();
-    let terms = q.text.as_deref().map(terms).unwrap_or_default();
+    let terms = list.q.as_deref().map(terms).unwrap_or_default();
     let (scores, matched) = if terms.is_empty() {
         (None, None)
     } else {
-        let every = scores(conn, &terms.join(" AND "))?;
+        let mut every = scores(conn, &terms.join(" AND "))?;
+        // NOTE: a session out of sight must not decide between "all" and "any"
+        let seen: HashSet<i64> = all.iter().map(|l| l.n).collect();
+        every.retain(|n, _| seen.contains(n));
         if every.is_empty() && terms.len() > 1 {
             (Some(scores(conn, &terms.join(" OR "))?), Some("any"))
         } else {
@@ -456,11 +456,12 @@ pub fn list(
             || l.workspace
                 .as_ref()
                 .is_some_and(|w| q.workspaces.contains(w)))
-            && q.since.is_none_or(|since| l.last_at >= since)
+            && q.from.is_none_or(|from| l.last_at >= from)
+            && q.to.is_none_or(|to| l.first_at < to)
             && scores.as_ref().is_none_or(|s| s.contains_key(&l.n))
     };
     let host_ok = |l: &Light| q.hosts.is_empty() || l.hosts.iter().any(|h| q.hosts.contains(h));
-    let project_ok = |l: &Light| q.project.as_ref().is_none_or(|p| &l.key == p);
+    let project_ok = |l: &Light| q.projects.is_empty() || q.projects.contains(&l.key);
     let mut facets = Facets::default();
     let mut hosts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut projects: BTreeMap<&str, (&Light, usize)> = BTreeMap::new();
@@ -495,10 +496,6 @@ pub fn list(
             count,
         })
         .collect();
-    let sort = match (q.sort, &scores) {
-        (Sort::Best, None) => Sort::Recent,
-        (sort, _) => sort,
-    };
     let rank_of = |l: &Light| {
         scores
             .as_ref()
@@ -506,38 +503,42 @@ pub fn list(
             .map_or(0.0, |s| rank(*s, l.last_at, now))
     };
     shown.sort_by(|a, b| {
-        let by = match sort {
-            Sort::Best => rank_of(b).total_cmp(&rank_of(a)),
-            Sort::Recent => b.last_at.cmp(&a.last_at),
-            Sort::Started => b.first_at.cmp(&a.first_at),
-            Sort::Prompts => b.prompts.cmp(&a.prompts),
-            Sort::Size => b.size.cmp(&a.size),
-            Sort::Cost => b.cost.unwrap_or(0.0).total_cmp(&a.cost.unwrap_or(0.0)),
+        let by = match list.order.name {
+            "relevance" if scores.is_some() => rank_of(a).total_cmp(&rank_of(b)),
+            "started" => a.first_at.cmp(&b.first_at),
+            "prompts" => a.prompts.cmp(&b.prompts),
+            "size" => a.size.cmp(&b.size),
+            "cost" => a.cost.unwrap_or(0.0).total_cmp(&b.cost.unwrap_or(0.0)),
+            _ => a.last_at.cmp(&b.last_at),
         };
-        by.then_with(|| b.last_at.cmp(&a.last_at))
+        // NOTE: a session without a known cost is last in either direction
+        let unknown = |l: &Light| list.order.name == "cost" && l.cost.is_none();
+        unknown(a)
+            .cmp(&unknown(b))
+            .then_with(|| list.turn(by))
+            .then_with(|| b.last_at.cmp(&a.last_at))
             .then_with(|| a.id.cmp(&b.id))
     });
-    let total = shown.len();
-    let page: Vec<&Light> = shown
-        .into_iter()
-        .skip(q.offset)
-        .take(q.limit.clamp(1, 200))
-        .collect();
+    let page = slice(shown.into_iter(), list);
     let expr = matched.map(|m| terms.join(if m == "any" { " OR " } else { " AND " }));
     let mut snippets = match &expr {
-        Some(expr) => card_snippets(conn, expr, &page)?,
+        Some(expr) => card_snippets(conn, expr, &page.items)?,
         None => HashMap::new(),
     };
-    let mut sessions = Vec::with_capacity(page.len());
-    for l in page {
+    let mut items = Vec::with_capacity(page.items.len());
+    for l in page.items {
         if let Some(mut s) = session(conn, workspaces, open, l.n)? {
             s.snippets = snippets.remove(&l.n).unwrap_or_default();
-            sessions.push(s);
+            items.push(s);
         }
     }
-    Ok(Page {
-        sessions,
-        total,
+    Ok(PastPage {
+        page: Page {
+            items,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+        },
         matched: matched.map(str::to_owned),
         facets,
         indexed,
@@ -821,15 +822,15 @@ pub fn detail(
             *path = rest.to_owned();
         }
     }
-    let matches = match text.map(terms).filter(|t| !t.is_empty()) {
+    let (matches, more_matches) = match text.map(terms).filter(|t| !t.is_empty()) {
         Some(terms) => {
             let mut found = matches_in(conn, n, &terms.join(" AND "))?;
-            if found.is_empty() && terms.len() > 1 {
+            if found.0.is_empty() && terms.len() > 1 {
                 found = matches_in(conn, n, &terms.join(" OR "))?;
             }
             found
         }
-        None => Vec::new(),
+        None => (Vec::new(), 0),
     };
     Ok(Some(PastDetail {
         first_prompt,
@@ -841,12 +842,14 @@ pub fn detail(
         files,
         models: by_count(models),
         matches,
+        more_matches,
         session,
     }))
 }
 
-/// Matches of `expr` in session `n`, in the order they were said.
-fn matches_in(conn: &Connection, n: i64, expr: &str) -> Result<Vec<Snippet>> {
+/// The first matches of `expr` in session `n`, in the order they were said,
+/// and how many more there are.
+fn matches_in(conn: &Connection, n: i64, expr: &str) -> Result<(Vec<Snippet>, i64)> {
     let ids: Vec<i64> = conn
         .prepare_cached(
             "SELECT t.id FROM catalog_fts JOIN catalog_texts t ON t.id = catalog_fts.rowid
@@ -854,11 +857,23 @@ fn matches_in(conn: &Connection, n: i64, expr: &str) -> Result<Vec<Snippet>> {
         )?
         .query_map(params![expr, n, DETAIL_MATCHES as i64], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    let all: i64 = if ids.len() < DETAIL_MATCHES {
+        ids.len() as i64
+    } else {
+        conn.prepare_cached(
+            "SELECT COUNT(*) FROM catalog_fts JOIN catalog_texts t ON t.id = catalog_fts.rowid
+            WHERE catalog_fts MATCH ?1 AND t.session = ?2",
+        )?
+        .query_row(params![expr, n], |r| r.get(0))?
+    };
     let mut found = snippets_of(conn, expr, &ids)?;
-    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    let found = ids.iter().filter_map(|id| found.remove(id)).collect();
+    Ok((found, all - ids.len() as i64))
 }
 
-/// Texts of session `id` from `offset` (or a few before text `around`).
+/// A page of session `id`'s texts, from a few before the text `around`
+/// when one is named, else from the offset `list` asks for. None for a
+/// session the catalog does not have.
 ///
 /// # Errors
 ///
@@ -866,47 +881,43 @@ fn matches_in(conn: &Connection, n: i64, expr: &str) -> Result<Vec<Snippet>> {
 pub fn conversation(
     conn: &Connection,
     id: &str,
-    offset: Option<i64>,
     around: Option<i64>,
-    limit: i64,
-) -> Result<Option<Conversation>> {
+    list: &List,
+) -> Result<Option<Page<ConversationItem>>> {
     let Some(n) = n_of(conn, id)? else {
         return Ok(None);
     };
-    let total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM catalog_texts WHERE session = ?1",
-        [n],
-        |r| r.get(0),
-    )?;
-    let offset = match (around, offset) {
-        (Some(text), _) => {
-            let before: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM catalog_texts WHERE session = ?1 AND id < ?2",
-                params![n, text],
-                |r| r.get(0),
-            )?;
-            (before - 3).max(0)
-        }
-        (None, Some(offset)) => offset.max(0),
-        (None, None) => 0,
+    let count = |until: i64| -> Result<usize> {
+        let count: i64 = conn
+            .prepare_cached("SELECT COUNT(*) FROM catalog_texts WHERE session = ?1 AND id < ?2")?
+            .query_row(params![n, until], |r| r.get(0))?;
+        Ok(usize::try_from(count)?)
+    };
+    let offset = match around {
+        Some(text) => count(text)?.saturating_sub(3),
+        None => list.offset,
     };
     let items = conn
         .prepare_cached(
             "SELECT id, at, role, text FROM catalog_texts WHERE session = ?1
             ORDER BY id LIMIT ?2 OFFSET ?3",
         )?
-        .query_map(params![n, limit.clamp(1, 200), offset], |r| {
-            Ok(ConversationItem {
-                id: r.get(0)?,
-                at: r.get(1)?,
-                role: r.get(2)?,
-                html: markdown::render(&r.get::<_, String>(3)?),
-            })
-        })?
+        .query_map(
+            params![n, i64::try_from(list.limit)?, i64::try_from(offset)?],
+            |r| {
+                Ok(ConversationItem {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    role: r.get(2)?,
+                    html: markdown::render(&r.get::<_, String>(3)?),
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(Conversation {
+    Ok(Some(Page {
         items,
-        total,
+        total: count(i64::MAX)?,
+        limit: list.limit,
         offset,
     }))
 }

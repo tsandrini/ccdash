@@ -1,14 +1,15 @@
 <script lang="ts">
 	// The list's filters in one row: the machines (any number, all by
-	// default), the project, how recent, the order. Each menu counts what
+	// default), the project, when they ran, the order. Each menu counts what
 	// the other filters leave.
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import XIcon from '@lucide/svelte/icons/x';
 	import type { Facets } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import TimeRangePicker from '#lib/components/time-range/TimeRangePicker.svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { projectLabel, SORTS, sortOf, WHEN, type Filters } from '#lib/past.js';
+	import { NO_FILTERS, projectLabel, SORTS, sortOf, type Filters } from '#lib/past.js';
 	import { hostColor } from '#lib/workspace.js';
 
 	let {
@@ -63,11 +64,10 @@
 		return out.sort((a, b) => (a.ws === '' ? 1 : b.ws === '' ? -1 : a.ws.localeCompare(b.ws)));
 	});
 	const projectButton = $derived(filters.project ? projectLabel(filters.project) : 'All projects');
-	const whenLabel = $derived(WHEN.find((w) => w.id === filters.when)?.label ?? 'Any time');
 	const sort = $derived(sortOf(filters));
 	const sortLabel = $derived(SORTS.find((s) => s.id === sort)?.label ?? '');
 	const any = $derived(
-		Boolean(filters.hosts.length || filters.project || filters.when || filters.sort)
+		Boolean(filters.hosts.length || filters.project || filters.from || filters.sort)
 	);
 
 	function toggleHost(host: string, on: boolean) {
@@ -151,24 +151,7 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 
-	<DropdownMenu.Root>
-		<DropdownMenu.Trigger>
-			{#snippet child({ props })}
-				<Button variant={filters.when ? 'secondary' : 'outline'} size="sm" class="gap-1" {...props}>
-					{whenLabel}
-					<ChevronDownIcon class="size-3 opacity-60" />
-				</Button>
-			{/snippet}
-		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="start">
-			<DropdownMenu.RadioGroup value={filters.when} onValueChange={(when) => onchange({ when })}>
-				<DropdownMenu.RadioItem value="">Any time</DropdownMenu.RadioItem>
-				{#each WHEN as w (w.id)}
-					<DropdownMenu.RadioItem value={w.id}>{w.label}</DropdownMenu.RadioItem>
-				{/each}
-			</DropdownMenu.RadioGroup>
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
+	<TimeRangePicker from={filters.from} to={filters.to} title="When the sessions ran" {onchange} />
 
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
@@ -185,7 +168,10 @@
 				value={sort}
 				onValueChange={(value) =>
 					onchange({
-						sort: value === (filters.q.trim() ? 'best' : 'recent') ? '' : (value as Filters['sort'])
+						sort:
+							value === (filters.q.trim() ? 'relevance' : 'recent')
+								? ''
+								: (value as Filters['sort'])
 					})}
 			>
 				{#each SORTS as s (s.id)}
@@ -202,7 +188,7 @@
 			variant="ghost"
 			size="sm"
 			class="gap-1 text-muted-foreground"
-			onclick={() => onchange({ hosts: [], project: '', when: '', sort: '' })}
+			onclick={() => onchange({ ...NO_FILTERS, q: filters.q })}
 		>
 			<XIcon /> Clear filters
 		</Button>

@@ -30,6 +30,7 @@ use crate::{
     ask::Answer,
     conversation,
     hub::{core::Cmd, projects as registry},
+    list::{ListParams, Page},
     messages,
     model::{Activity, Session, Snapshot, Update},
     permissions::Permission,
@@ -470,19 +471,18 @@ pub(super) struct PromptsQuery {
     session: Option<String>,
     /// Comma-separated workspace names; every workspace when empty.
     workspace: Option<String>,
-    /// Words the prompt must all hold.
-    q: Option<String>,
-    limit: Option<usize>,
 }
 
-/// Recent prompts, newest first and de-duplicated, for the composer's
+/// The prompts, newest first and each text once, for the composer's
 /// history: `session=` narrows to one session, `workspace=` to workspaces,
 /// `q=` to the prompts holding every word.
 pub(super) async fn prompts(
     State(app): State<App>,
     seen: Seen,
     Query(query): Query<PromptsQuery>,
-) -> Result<Json<Value>, ApiError> {
+    Query(params): Query<ListParams>,
+) -> Result<Json<Page<conversation::Prompt>>, ApiError> {
+    let list = params.check(&conversation::PROMPTS)?;
     let names = query.workspace.as_deref().filter(|w| !w.is_empty());
     let (dirs, except) = scope_dirs(&app.workspaces, &seen, names)?;
     let dirs = dirs.map(|dirs| crate::workspace::dirs_param(&dirs, &except));
@@ -493,22 +493,19 @@ pub(super) async fn prompts(
             Some(live.map_or(key, |s| s.id))
         }
     };
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let store = app.store.clone();
-    let words = query.q.filter(|q| !q.trim().is_empty());
-    let prompts = tokio::task::spawn_blocking(move || {
+    let page = tokio::task::spawn_blocking(move || {
         conversation::prompts(
             &store.reader()?,
             session.as_deref(),
             dirs.as_deref(),
-            words.as_deref(),
+            &list,
             &seen.sight,
-            limit,
         )
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(Json(json!({ "prompts": prompts })))
+    Ok(Json(page))
 }
 
 /// What `/act` answers a button it does not take, whatever the reason: the

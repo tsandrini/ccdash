@@ -23,7 +23,7 @@
 	const high = $derived(p.issues.filter((i) => i.priority === 'high').length);
 	const low = $derived(p.issues.filter((i) => i.priority === 'low').length);
 	const hot = $derived(p.docs.filter((d) => d.hot).slice(0, 3));
-	const last = $derived(p.progress[0]);
+	const last = $derived(p.latest);
 	/** A project nothing was filed under yet: a row of the registry alone. */
 	const empty = $derived(
 		!p.issues.length &&
@@ -31,7 +31,7 @@
 			!p.memories.length &&
 			!p.docs.length &&
 			!p.reports.length &&
-			!p.progress.length
+			!p.latest
 	);
 	const facts = $derived(
 		[

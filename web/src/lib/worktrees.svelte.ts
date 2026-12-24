@@ -3,7 +3,7 @@
 // pane read the same list, loaded again when a machine reports a change.
 
 import { access } from './access.svelte';
-import { Unauthorized } from './api/client';
+import { background, Unauthorized } from './api/client';
 import { fetchWorkspace, fetchWorktrees, type WorkspaceView } from './api/index';
 import type { HostWorktrees } from './api/types';
 import { live } from './live/store.svelte';
@@ -26,7 +26,9 @@ class Worktrees {
 
 	async load() {
 		try {
-			this.hosts = (await fetchWorktrees()).hosts;
+			// NOTE: a machine's report asks again: only the first list is waited for
+			const answer = this.hosts ? background(fetchWorktrees) : fetchWorktrees();
+			this.hosts = (await answer).hosts;
 			this.failed = false;
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
@@ -88,7 +90,7 @@ export function useSyncView(): { readonly view: WorkspaceView | null } {
 	});
 	$effect(() => {
 		if (!on) return;
-		const timer = setInterval(load, SYNC_POLL_MS);
+		const timer = setInterval(() => background(load), SYNC_POLL_MS);
 		return () => clearInterval(timer);
 	});
 	return {

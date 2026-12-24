@@ -4,6 +4,7 @@
 	// "/" pressed anywhere outside a field goes into it.
 	import { untrack } from 'svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import { MAX_Q } from '#lib/list.js';
 	import { cn } from '#lib/utils.js';
 
 	const DEBOUNCE_MS = 200;
@@ -63,6 +64,7 @@
 		bind:this={field}
 		type="search"
 		class="h-8 w-full rounded-md border border-input bg-background pr-2 pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+		maxlength={MAX_Q}
 		placeholder={hint}
 		aria-label={hint}
 		value={typed}

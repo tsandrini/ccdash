@@ -9,7 +9,7 @@
 // (the hub has none of them for it: 404).
 
 import { access } from './access.svelte';
-import { Unauthorized } from './api/client';
+import { background, Unauthorized } from './api/client';
 import { putDraft, type Draft } from './api/index';
 import { live } from './live/store.svelte';
 import { prefs } from './prefs.svelte';
@@ -81,7 +81,7 @@ export async function flushDraft(key: string): Promise<void> {
 	delete pending[key];
 	if (live.drafts.get(key)?.editing || !onHub(key)) return;
 	try {
-		const { draft } = await putDraft(key, text);
+		const { draft } = await background(() => putDraft(key, text));
 		synced[key] = draft.text;
 		live.putDraft(draft);
 	} catch (e) {

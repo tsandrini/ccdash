@@ -1,42 +1,44 @@
 <script lang="ts">
-	// The prompt history as a dialog: a search over every prompt in scope
-	// (the hub looks, so it reaches past what is loaded), the matched words
-	// set apart, each prompt with its session, its time and its length. With
-	// a keyboard the arrows move and Enter uses the prompt; on a wide screen
-	// the picked one shows in full beside the list, on a phone a tap on the
-	// chevron opens it in place.
+	// The prompt history as a dialog: every prompt in scope, each text once,
+	// newest first and a page at a time from the hub, with a search over all
+	// of them, the matched words set apart, each prompt with its session,
+	// its time and its length. With a keyboard the arrows move and Enter
+	// uses the prompt; on a wide screen the picked one shows in full beside
+	// the list, on a phone a tap on the chevron opens it in place.
+	import { untrack } from 'svelte';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import { Unauthorized } from '#lib/api/client.js';
-	import type { Prompt } from '#lib/api/index.js';
+	import { fetchPrompts, type Prompt } from '#lib/api/index.js';
+	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtDate, fmtTime, plural } from '#lib/format.js';
+	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { Paged } from '#lib/paged.svelte.js';
 	import { label } from '#lib/session.js';
 
 	const SEARCH_DELAY_MS = 250;
+	/** Prompts of a page. */
+	const PAGE = 100;
 	/** Characters shown before a match in a row's excerpt. */
 	const LEAD = 60;
 	const DAY_MS = 86_400_000;
 
 	let {
 		open = $bindable(false),
-		recent,
-		search,
 		session,
+		workspace = null,
 		note,
 		onuse,
 		oninsert
 	}: {
 		open?: boolean;
-		/** The loaded history, newest first. */
-		recent: Prompt[];
-		/** Asks the hub for the prompts that hold every word. */
-		search: (query: string) => Promise<Prompt[]>;
 		/** The session the field writes to: its prompts can be shown alone. */
 		session?: string;
+		/** The workspace whose prompts are listed; without one the session's are. */
+		workspace?: string | null;
 		/** What the history covers, one line. */
 		note: string;
 		/** The prompt replaces the field's text. */
@@ -47,58 +49,53 @@
 
 	let query = $state('');
 	let own = $state(false);
-	let found = $state<Prompt[] | null>(null);
-	let searching = $state(false);
-	/** The hub did not answer the search: only what is loaded was looked through. */
-	let partial = $state(false);
-	let pick = $state(0);
+	/** The picked prompt's `key`; '' for the first. */
+	let picked = $state('');
+	/** Enter came before the answer to what was typed: what to do with its first prompt. */
+	let taking = $state<'use' | 'insert' | null>(null);
 	let opened = $state<string | null>(null);
 	let copied = $state(false);
 	let list = $state<HTMLElement | null>(null);
 
 	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
-	const holds = (p: Prompt) => {
-		const text = p.text.toLowerCase();
-		return words.every((w) => text.includes(w));
-	};
-	/** NOTE: the field keeps its own session first, for Ctrl ↑; here time orders. */
-	const byTime = $derived([...recent].sort((a, b) => b.at - a.at));
-	/** What is loaded answers at once; the hub's answer replaces it. */
-	const rows = $derived(
-		(words.length ? (found ?? recent.filter(holds)) : byTime).filter(
-			(p) => !own || p.session === session
+	const key = (p: Prompt) => `${p.at} ${p.session}`;
+	const prompts = new Paged({
+		read: () => {
+			if (!open || (!workspace && !session)) return null;
+			const scope = workspace && !own ? { workspace } : { session };
+			return { ...scope, q: query.trim() || undefined, limit: PAGE };
+		},
+		fetch: fetchPrompts,
+		key,
+		wait: SEARCH_DELAY_MS
+	});
+	const rows = $derived(prompts.items);
+	/** Its row: the same prompt when newer ones came in above it. */
+	const pick = $derived(
+		Math.max(
+			0,
+			rows.findIndex((p) => key(p) === picked)
 		)
 	);
-	const current = $derived<Prompt | undefined>(rows[Math.min(pick, rows.length - 1)]);
-	const key = (p: Prompt) => `${p.at} ${p.session}`;
-
+	const current = $derived<Prompt | undefined>(rows[pick]);
 	$effect(() => {
-		const q = query.trim();
-		found = null;
-		partial = false;
-		pick = 0;
-		if (!q) {
-			searching = false;
-			return;
-		}
-		searching = true;
-		let stale = false;
-		const timer = setTimeout(async () => {
-			try {
-				const prompts = await search(q);
-				if (!stale) found = prompts;
-			} catch (e) {
-				if (e instanceof Unauthorized) live.needToken = true;
-				else if (!stale) partial = true;
-			} finally {
-				if (!stale) searching = false;
-			}
-		}, SEARCH_DELAY_MS);
-		return () => {
-			stale = true;
-			clearTimeout(timer);
-		};
+		void [query, own, open];
+		picked = '';
+		taking = null;
 	});
+	$effect(() => {
+		if (!taking || prompts.loading) return;
+		untrack(() => {
+			if (!prompts.error) take(taking!);
+			taking = null;
+		});
+	});
+
+	function take(how: 'use' | 'insert') {
+		if (!current) return;
+		if (how === 'insert') oninsert(current);
+		else onuse(current);
+	}
 
 	$effect(() => {
 		if (open) return;
@@ -152,7 +149,8 @@
 
 	function move(step: number) {
 		if (!rows.length) return;
-		pick = Math.min(rows.length - 1, Math.max(0, pick + step));
+		if (pick + step >= rows.length) void prompts.more();
+		picked = key(rows[Math.min(rows.length - 1, Math.max(0, pick + step))]);
 		requestAnimationFrame(() =>
 			list?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
 		);
@@ -163,9 +161,11 @@
 		else if (event.key === 'ArrowUp') move(-1);
 		else if (event.key === 'PageDown') move(8);
 		else if (event.key === 'PageUp') move(-8);
-		else if (event.key === 'Enter' && current) {
-			if (event.shiftKey) oninsert(current);
-			else onuse(current);
+		else if (event.key === 'Enter' && (current || prompts.loading)) {
+			const how = event.shiftKey ? 'insert' : 'use';
+			// NOTE: until the answer is here the rows are the last question's
+			if (prompts.loading) taking = how;
+			else take(how);
 		} else return;
 		event.preventDefault();
 	}
@@ -201,6 +201,7 @@
 				<input
 					bind:value={query}
 					type="search"
+					maxlength={MAX_Q}
 					autofocus
 					placeholder="Search every prompt: all the words, any order"
 					aria-label="Search prompts"
@@ -209,7 +210,7 @@
 					class="h-8 w-full rounded-lg border border-input bg-transparent pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
 				/>
 			</label>
-			{#if session}
+			{#if session && workspace}
 				<div class="flex gap-1" role="group" aria-label="Which prompts">
 					<Button
 						variant={own ? 'ghost' : 'secondary'}
@@ -226,12 +227,10 @@
 				</div>
 			{/if}
 			<span class="text-xs text-muted-foreground tabular-nums" role="status">
-				{searching ? 'Searching…' : plural(rows.length, 'prompt')}
+				{prompts.loading ? 'Searching…' : plural(prompts.total, 'prompt')}
 			</span>
-			{#if partial}
-				<p class="w-full text-xs text-warning" role="alert">
-					The hub did not answer: only the prompts already loaded were searched.
-				</p>
+			{#if prompts.error}
+				<p class="w-full text-xs text-critical" role="alert">{prompts.error}</p>
 			{/if}
 		</div>
 		<div class="flex min-h-0 flex-1">
@@ -239,7 +238,8 @@
 				bind:this={list}
 				role="listbox"
 				aria-label="Prompts"
-				class="min-h-0 w-full overflow-y-auto md:w-[26rem] md:shrink-0 md:border-r"
+				aria-busy={prompts.loading}
+				class="min-h-0 w-full overflow-y-auto transition-opacity aria-busy:opacity-60 md:w-[26rem] md:shrink-0 md:border-r"
 			>
 				{#each rows as p, i (key(p))}
 					{@const head = !words.length && (i === 0 || day(rows[i - 1].at) !== day(p.at))}
@@ -261,7 +261,7 @@
 							type="button"
 							tabindex="-1"
 							class="flex min-w-0 flex-1 flex-col gap-1 py-2 pr-1 pl-4 text-left md:pr-4"
-							onpointermove={() => (pick = i)}
+							onpointermove={() => (picked = key(p))}
 							onclick={() => onuse(p)}
 						>
 							<span class="flex w-full items-baseline gap-2 text-xs text-muted-foreground">
@@ -293,8 +293,10 @@
 					</li>
 				{:else}
 					<li class="px-4 py-6 text-center text-sm text-muted-foreground">
-						{#if searching}
+						{#if prompts.loading}
 							Searching…
+						{:else if prompts.error}
+							The hub did not list the prompts.
 						{:else if words.length}
 							No prompt holds {words.length > 1 ? 'all of these words' : 'this word'}.
 						{:else}
@@ -302,6 +304,16 @@
 						{/if}
 					</li>
 				{/each}
+				{#if prompts.left}
+					<li role="presentation" class="flex justify-center p-2">
+						<ShowMore
+							left={prompts.left}
+							busy={prompts.adding}
+							label="Show older"
+							onclick={() => prompts.more()}
+						/>
+					</li>
+				{/if}
 			</ul>
 			<div class="hidden min-w-0 flex-1 flex-col md:flex">
 				{#if current}

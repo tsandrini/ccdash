@@ -750,6 +750,8 @@ pub(crate) struct ListQuery {
 
 /// `GET /attachments[?session=][&source=]`: the rows, how many are left out
 /// by their source, the bytes kept and the bounds.
+// TODO: the whole list, unlike every other: it is paged with the Files area's redesign,
+// ccdash--files-a-dedicated-redesign-the-list-paged-on-the-hub-like-every-othe
 pub(crate) async fn list(
     State(app): State<App>,
     seen: Seen,

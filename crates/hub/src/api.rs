@@ -65,7 +65,8 @@ mod tests {
         crate::hub::http::Renew::export_all(&cfg).unwrap();
         crate::hub::http::LaunchBody::export_all(&cfg).unwrap();
         crate::hub::http::ExportBody::export_all(&cfg).unwrap();
-        crate::hub::http::ReportList::export_all(&cfg).unwrap();
+        crate::list::Page::<crate::knowledge::Hit>::export_all(&cfg).unwrap();
+        crate::hub::reports::ReportList::export_all(&cfg).unwrap();
         crate::hub::http::PrivateView::export_all(&cfg).unwrap();
         crate::hub::manage::NewProject::export_all(&cfg).unwrap();
         crate::hub::manage::RemovalView::export_all(&cfg).unwrap();
@@ -95,10 +96,9 @@ mod tests {
         crate::workspace::Preview::export_all(&cfg).unwrap();
         crate::hub::http::PushPrefs::export_all(&cfg).unwrap();
         crate::notify::Category::export_all(&cfg).unwrap();
-        crate::catalog::Page::export_all(&cfg).unwrap();
+        crate::catalog::PastPage::export_all(&cfg).unwrap();
         crate::catalog::PastDetail::export_all(&cfg).unwrap();
-        crate::catalog::Conversation::export_all(&cfg).unwrap();
-        crate::catalog::Sort::export_all(&cfg).unwrap();
+        crate::catalog::ConversationItem::export_all(&cfg).unwrap();
         crate::settings::Definition::export_all(&cfg).unwrap();
         crate::settings::Settings::export_all(&cfg).unwrap();
         crate::hub::http::SettingBody::export_all(&cfg).unwrap();

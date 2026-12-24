@@ -23,7 +23,7 @@
 	import VideoIcon from '@lucide/svelte/icons/video';
 	import XIcon from '@lucide/svelte/icons/x';
 	import type { Graph, GraphNode, LinkKind, NoteKind } from '#lib/api/types.js';
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchGraph } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -69,6 +69,7 @@
 		paintBackdrop,
 		paintCaption
 	} from '#lib/graph-paint.js';
+	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { KIND_COLOR, KIND_LABEL, KINDS } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
@@ -79,7 +80,8 @@
 	import NoteGraph from './NoteGraph.svelte';
 	import NoteGraph3D from './NoteGraph3D.svelte';
 
-	const MATCHES = 200;
+	/** Matches marked: as many as the hub gives at once. */
+	const MATCHES = 1000;
 	const DEPTHS = [1, 2, 3, 4];
 	const LINK_KINDS: [LinkKind, string][] = [
 		['mentions', 'Mentions'],
@@ -161,7 +163,7 @@
 	let view3d = $state<NoteGraph3D | null>(null);
 	let searchBox = $state<HTMLInputElement | null>(null);
 
-	const search = new NoteSearch(() => ({ text: query, workspace: ws, limit: MATCHES }));
+	const search = new NoteSearch(() => ({ text: query, workspace: ws }), MATCHES);
 	$effect(() => {
 		search.retired = retired;
 	});
@@ -211,6 +213,7 @@
 		untrack(() => {
 			// NOTE: a new graph lays itself out anew, which a film would show
 			if (filming) stale = true;
+			else if (graph) void background(load);
 			else void load();
 		});
 	});
@@ -902,6 +905,7 @@
 			bind:value={query}
 			placeholder="Search notes… ( / )"
 			aria-label="Search the graph"
+			maxlength={MAX_Q}
 			class="h-8 w-52 text-xs"
 		/>
 		{#if matches}

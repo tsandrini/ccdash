@@ -46,6 +46,10 @@ use axum::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::broadcast};
+use tower_http::{
+    CompressionLevel,
+    compression::{CompressionLayer, Predicate, predicate::SizeAbove},
+};
 use tracing::{info, warn};
 
 use super::{
@@ -61,6 +65,7 @@ use crate::{
     catalog::Catalog,
     config::HubConfig,
     fsx::ModeExt,
+    list::Refused,
     paths,
     permissions::{Denied, Grant, Permission},
     push::Push,
@@ -313,13 +318,15 @@ pub async fn serve(
     terminals: Arc<crate::terminal::hub::Terminals>,
 ) {
     let (api, _) = routes().finish();
-    let api = api.layer(middleware::from_fn_with_state(
-        Guard {
-            bootstrap: token,
-            store: store.clone(),
-        },
-        auth,
-    ));
+    let api = api
+        .layer(middleware::from_fn_with_state(
+            Guard {
+                bootstrap: token,
+                store: store.clone(),
+            },
+            auth,
+        ))
+        .layer(compressed());
     let mut app = Router::new()
         .route("/act/{key}/{action}", post(button))
         .route("/reports/-/view/{key}", get(reports::view))
@@ -367,6 +374,22 @@ pub async fn serve(
     {
         warn!("http: {e}");
     }
+}
+
+/// Compresses the API's JSON for a client that takes gzip: a page of a
+/// list is a tenth of its size on a phone's link. Nothing else: the
+/// stream must not wait for a block to fill, and files and archives are
+/// compressed already.
+fn compressed() -> CompressionLayer<impl Predicate> {
+    let json = |_, _, headers: &HeaderMap, _: &_| {
+        headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"))
+    };
+    CompressionLayer::new()
+        // NOTE: the hub may be a Pi: the first level is most of the gain at a third of the time
+        .quality(CompressionLevel::Fastest)
+        .compress_when(SizeAbove::new(1024).and(json))
 }
 
 /// Every route under `/api/v1` with the permission it needs: the one
@@ -431,6 +454,7 @@ pub(crate) fn routes() -> Routes {
         .get("/store", P::AnalyticsRead, kept)
         .get("/limits", P::AnalyticsRead, limits)
         .get("/projects", P::NotesRead, projects_view)
+        .get("/progress", P::NotesRead, progress)
         .get("/graph", P::NotesRead, graph)
         .get("/notes", P::NotesRead, notes)
         // NOTE: a POST for its body: it reads the picked notes into an archive
@@ -741,6 +765,12 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
+impl From<Refused> for ApiError {
+    fn from(e: Refused) -> Self {
+        Self(StatusCode::BAD_REQUEST, e.0)
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         if self.0.is_server_error() {
@@ -758,6 +788,9 @@ mod permission_tests;
 
 #[cfg(test)]
 mod leak_tests;
+
+#[cfg(test)]
+mod list_tests;
 
 #[cfg(test)]
 mod media_tests;

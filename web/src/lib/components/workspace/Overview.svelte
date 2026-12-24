@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Workspace › Overview: the tiles, what needs you, the machines in a
 	// line each, the last day's traffic and the units that changed last.
-	import { Unauthorized } from '#lib/api/client.js';
+	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchWorkspaceStats, type WorkspaceStats, type WorkspaceView } from '#lib/api/index.js';
 	import Figure from '#lib/components/charts/Figure.svelte';
 	import StatTile from '#lib/components/charts/StatTile.svelte';
@@ -41,7 +41,7 @@
 	$effect(() => {
 		if (!live.ready) return;
 		loadStats();
-		const timer = setInterval(loadStats, STATS_EVERY_MS);
+		const timer = setInterval(() => background(loadStats), STATS_EVERY_MS);
 		return () => clearInterval(timer);
 	});
 

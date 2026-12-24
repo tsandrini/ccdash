@@ -12,7 +12,9 @@ use serde::Deserialize;
 use super::{ApiError, App, Seen, unknown_workspace};
 use crate::{
     catalog,
+    list::{ListParams, Page, values},
     model::{Activity, Session},
+    time_range::RangeParams,
     util::now_ms,
 };
 
@@ -53,37 +55,27 @@ async fn open_ids(app: &App) -> Result<std::collections::HashSet<String>, ApiErr
 
 #[derive(Deserialize)]
 pub(super) struct PastQuery {
-    /// Words to find in prompts, replies and titles.
-    q: Option<String>,
     /// Machines, comma-separated: sessions any of them wrote to.
     host: Option<String>,
     /// The scope's workspaces, comma-separated.
     workspace: Option<String>,
-    /// A facet key: `workspace/project`, `workspace/`, `-` (outside).
+    /// Facet keys, comma-separated: `workspace/project`, `workspace/`, `-`
+    /// (outside).
     project: Option<String>,
-    /// Sessions active since then (ms).
-    since: Option<i64>,
-    sort: Option<catalog::Sort>,
-    offset: Option<usize>,
-    limit: Option<usize>,
 }
 
-fn list_param(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Every past session, filtered, counted, searched and sorted (`PastPage`).
+/// The past sessions, filtered, counted, searched (`q`: words in prompts,
+/// replies and titles) and sorted; the range keeps those that ran in it.
 pub(super) async fn past(
     State(app): State<App>,
     seen: Seen,
     Query(query): Query<PastQuery>,
-) -> Result<Json<catalog::Page>, ApiError> {
-    let workspaces = list_param(query.workspace.as_deref());
+    Query(params): Query<ListParams>,
+    Query(range): Query<RangeParams>,
+) -> Result<Json<catalog::PastPage>, ApiError> {
+    let list = params.check(&catalog::PAST)?;
+    let range = range.resolve(now_ms())?;
+    let workspaces = values(query.workspace.as_deref());
     if let Some(unknown) = workspaces
         .iter()
         .find(|w| app.workspaces.dir(w).is_none() || !seen.sight.sees_workspace(w))
@@ -91,14 +83,11 @@ pub(super) async fn past(
         return Err(unknown_workspace(unknown));
     }
     let q = catalog::Query {
-        text: query.q.filter(|q| !q.trim().is_empty()),
-        hosts: list_param(query.host.as_deref()),
+        hosts: values(query.host.as_deref()),
         workspaces,
-        project: query.project.filter(|p| !p.is_empty()),
-        since: query.since,
-        sort: query.sort.unwrap_or_default(),
-        offset: query.offset.unwrap_or(0),
-        limit: query.limit.unwrap_or(50),
+        projects: values(query.project.as_deref()),
+        from: range.from,
+        to: range.to,
     };
     let open = open_ids(&app).await?;
     let (catalog, workspaces) = (app.catalog.clone(), app.workspaces.clone());
@@ -108,6 +97,7 @@ pub(super) async fn past(
             &workspaces,
             &open,
             &q,
+            &list,
             &seen.sight,
             now_ms(),
         )
@@ -152,29 +142,24 @@ pub(super) async fn past_session(
 
 #[derive(Deserialize)]
 pub(super) struct PastConversationQuery {
-    offset: Option<i64>,
-    /// A text's id: the page starts a few texts before it.
+    /// A text's id: the page starts a few texts before it, whatever the
+    /// `offset`.
     around: Option<i64>,
-    limit: Option<i64>,
 }
 
-/// A page of a past session's prompts and Claude's text (`PastConversation`).
+/// A page of a past session's prompts and Claude's text, in order.
 pub(super) async fn past_conversation(
     State(app): State<App>,
     seen: Seen,
     Path(id): Path<String>,
     Query(query): Query<PastConversationQuery>,
-) -> Result<Json<catalog::Conversation>, ApiError> {
+    Query(params): Query<ListParams>,
+) -> Result<Json<Page<catalog::ConversationItem>>, ApiError> {
+    let list = params.check(&catalog::CONVERSATION)?;
     seen.past(&app, &id).await?;
     let catalog = app.catalog.clone();
     tokio::task::spawn_blocking(move || -> Result<_> {
-        catalog::conversation(
-            &catalog.reader()?,
-            &id,
-            query.offset,
-            query.around,
-            query.limit.unwrap_or(60),
-        )
+        catalog::conversation(&catalog.reader()?, &id, query.around, &list)
     })
     .await
     .map_err(anyhow::Error::from)??

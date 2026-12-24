@@ -112,9 +112,10 @@ newest first and grouped by day.
   with some (the line above the list says so). Each card shows where it
   matched, who said it and when.
 - **Machines** (any number; all by default, the bar's host when one is
-  picked): sessions any of them wrote to. **Project**, **When** (24 hours
-  to a year) and **Sort** (best match, last active, started, most prompts,
-  largest, most expensive) sit beside it, each with its counts. Filters and
+  picked): sessions any of them wrote to. **Project**, when they ran (a
+  quick range such as **Last 7 days**, or two moments) and **Sort** (best
+  match, last active, started, most prompts, largest, most expensive) sit
+  beside it, machines and projects with their counts. Filters and
   the open session are in the address, so back and links work.
 - A **card** has the machine it last ran on (and how many others), the
   workspace and project, the branch, when it was last active, the title,

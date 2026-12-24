@@ -122,9 +122,9 @@
 		actions
 	}: {
 		text?: string;
-		/** The history, loaded on first use (duplicates are dropped); with a
-		 * query, the prompts that hold every word of it. None for a `plain` text. */
-		prompts?: (query?: string) => Promise<Prompt[]>;
+		/** The newest prompts for Ctrl+↑ and ↓, loaded on first use (duplicates
+		 * are dropped); the dialog lists them all. None for a `plain` text. */
+		prompts?: () => Promise<Prompt[]>;
 		historyNote?: string;
 		/** The session the field writes to: other sessions' prompts are marked. */
 		session?: string;
@@ -558,7 +558,6 @@
 
 	function openHistory() {
 		historyOpen = true;
-		loadHistory();
 	}
 
 	/** NOTE: a tap on a formatting button must not take the focus (and the
@@ -1127,9 +1126,8 @@
 {#if prompts}
 	<PromptHistory
 		bind:open={historyOpen}
-		recent={history}
-		search={prompts}
 		{session}
+		{workspace}
 		note={historyNote ?? ''}
 		onuse={(p) => takeHistory(p, 'use')}
 		oninsert={(p) => takeHistory(p, 'insert')}

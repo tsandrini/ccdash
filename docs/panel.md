@@ -40,9 +40,10 @@ links can be shared and the back button works.
   machine.
 - **Sessions › Past** is every earlier conversation the hub holds, from
   every machine: a search over what was said, filters for the machines
-  (any number), project and time, cards with what you asked and where it
-  ended, an overview and the conversation beside the list, and **Resume…**
-  on the machine you pick ([sessions](sessions.md#2-resume)). **Resume…** on
+  (any number), the project and when they ran, cards with what you asked
+  and where it ended, an overview and the conversation beside the list,
+  and **Resume…** on the machine you pick
+  ([sessions](sessions.md#2-resume)). **Resume…** on
   Now opens it.
 - A session left on your turn for an hour is **parked**: most likely done,
   it no longer counts as needing you.
@@ -172,8 +173,9 @@ every screen, so the chat keeps the height:
   bar stays as you left it on each device; it is off at first, since with
   vim keys or on a phone it is rarely worth its row.
 - **Prompt history** (`Ctrl R`) is a dialog over every prompt of the
-  session and its workspace. The search takes several words in any order
-  and asks the hub, so it reaches past the recent prompts; matches are
+  workspace, each text once, newest first and 100 at a time (**Show
+  older**); **This session** leaves its own alone. The search takes
+  several words in any order and looks through all of them; matches are
   set apart. Each prompt shows its session, its time and its length, a
   wide screen shows the picked one in full beside the list, a phone opens
   it in place. `Enter` or a tap uses it instead of the text (undo brings
@@ -342,9 +344,11 @@ lists them from there.
 **Search** is one thing everywhere: the box on Projects and `Ctrl K`, from any
 page. It looks through every note's title, summary and body by word prefix,
 ranked across workspaces (those in the scope), with the matching text shown.
-Narrow it by kind (or `kind:issue` in the text), order it by best match,
-newest or most recalled, and leave out retired notes, which otherwise come
-after the live ones. `Ctrl K` finds sessions and pages too (and offers to
+Every word has to match. Narrow it by kind (or `kind:issue` in the text),
+order it by best match, newest or most recalled, and leave out retired
+notes, which otherwise come after the live ones. Projects shows a page at a
+time and picks what an export takes: the notes of the page, or all that
+were found (500 at most). `Ctrl K` finds sessions and pages too (and offers to
 search the past sessions for the text), and a note opens beside the page you
 are on. Typing `[[` in the composer searches the same way and inserts the
 link.
@@ -390,7 +394,8 @@ under [Settings](#7-settings) name the workspaces and projects that have
 their own value, each a link to this tab.
 
 **Progress** is a timeline, newest day first (with its entries, issues and
-sessions counted): each entry with its time, title and first lines, the
+sessions counted), 50 entries at a time (**Show older**), with a search
+over all of them and a range: each entry with its time, title and first lines, the
 issue it is on and whether that is open or closed now, the session that
 logged it (a link, with its host) and the project. **All of it** unfolds
 the whole entry in place.

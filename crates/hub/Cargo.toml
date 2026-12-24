@@ -24,6 +24,7 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 toml.workspace = true
+tower-http.workspace = true
 tracing.workspace = true
 # NOTE: used with `ts` only, see `ccdash-core`'s
 ts-rs.workspace = true
