@@ -802,9 +802,10 @@ in
           X-Restart-Triggers = [ "${configFile}" ];
         };
         Service = {
-          # NOTE: the workspace sync spawns git; measured 2026-10-30 under these
-          # limits at < 1 % of a core during real work, a seed at ~40 %
-          ExecStart = if repositories then "${collector}" else "${exe} collector";
+          # NOTE: with git on its PATH, the syncs on or not: a project's directory is made
+          # with `git init` and looked at with git. The workspace sync spawns git; measured
+          # 2026-10-30 under these limits at < 1 % of a core during real work, a seed at ~40 %
+          ExecStart = "${collector}";
           Restart = "on-failure";
           RestartSec = 2;
         }

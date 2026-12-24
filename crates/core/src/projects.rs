@@ -149,7 +149,10 @@ pub fn create(root: &Path, name: &str) -> Result<String, String> {
     })?;
     if git(&dir, &["init", "--quiet"]).is_none() {
         let _ = fs::remove_dir(&dir);
-        return Err(format!("git init failed in {}", dir.display()));
+        return Err(format!(
+            "git init failed in {} (git has to be on the collector's PATH)",
+            dir.display()
+        ));
     }
     Ok(format!(
         "{} made, with an empty git repository",
