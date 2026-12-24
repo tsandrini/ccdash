@@ -16,7 +16,7 @@ sessions that need you, and the session page pins **Open on** and
 
 ## 1. Start
 
-**Start a session** on Now (or **Start** on a project page) asks for a
+**+**, then **Session** (or **Start** on a project page) asks for a
 connected host, a workspace and one of its projects, the model, the
 effort (the default, or low to max), the permission mode (the host's
 default, plan, accept edits) and the prompt. The lists narrow as you type:

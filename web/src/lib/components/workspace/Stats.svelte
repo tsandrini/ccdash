@@ -189,7 +189,7 @@
 	);
 </script>
 
-<div class="flex flex-col gap-5">
+<div class="@container flex flex-col gap-5">
 	<p class="text-sm text-muted-foreground">
 		What the sync moved and cost, per machine, and what the hub holds, over the range in the bar ({rangeLabel(
 			rangeState.current
@@ -230,7 +230,7 @@
 				<SortableTable columns={hostColumns} rows={hostRows} sortKey="cpu_s" />
 			</Figure>
 
-			<div class="grid gap-3 lg:grid-cols-2">
+			<div class="grid gap-3 @4xl:grid-cols-2">
 				<Figure
 					title="Traffic"
 					sub="Bytes per {daily ? 'day' : 'hour'}, stacked by machine"

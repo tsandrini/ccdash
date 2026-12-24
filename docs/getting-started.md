@@ -112,8 +112,8 @@ markdown ([knowledge](knowledge.md#6-import-and-export)).
 Pair it ([installation](installation.md#6-your-phone)) and leave **Now**
 open: prompts are answered inline or from the notification's buttons, a
 quick reply or a note for the next prompt goes to a session on your turn,
-and **Start a session** launches one in the background on a machine you
-pick. A notification waits 15 s, so a prompt answered at the desk never
+and **+**, then **Session**, launches one in the background on a machine
+you pick. A notification waits 15 s, so a prompt answered at the desk never
 sends one ([prompts and notifications](prompts-and-notifications.md)).
 
 ## 6. Settings worth a look

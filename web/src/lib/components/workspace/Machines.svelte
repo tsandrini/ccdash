@@ -122,14 +122,14 @@
 	];
 </script>
 
-<div class="flex flex-col gap-5">
+<div class="@container flex flex-col gap-5">
 	<p class="text-sm text-muted-foreground">
 		Each machine's collector, its link to the hub and what the sync moves and costs there. The rate
 		of the large transfers tells whether an uplink limits a machine; the cost figures are the sync's
 		own threads plus the git processes it ran.
 	</p>
 	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
-	<div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+	<div class="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
 		{#each view.hosts as h (h.host)}
 			{@const t = dayTraffic[h.host]}
 			{@const w = weekTraffic[h.host]}

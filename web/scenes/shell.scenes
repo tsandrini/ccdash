@@ -1,0 +1,36 @@
+# The shell on a wide screen: + and its letters, the views and the help, the search of the settings
+viewports laptop
+
+# The + menu knows the project of the page it is opened on; a letter picks
+scene new /projects/acme/billing
+	click data-testid=new
+	see data-testid=new-menu "New in billing"
+	see data-testid=new-S
+	see data-testid=new-H
+	shot open
+	press P
+	see data-testid=new-project
+	shot project
+
+# The C key opens it, but not from a field
+scene new-key /settings/composer
+	press c
+	see data-testid=new-menu
+	press Escape
+	gone data-testid=new-menu
+
+# The rail leads into a view, whose pages the pane lists; the round
+# question mark opens the keys
+scene views /
+	click role=navigation[name="Areas"] >> role=link[name="Settings"]
+	click role=button[name="Keys and help"]
+	see role=dialog "Keys"
+	shot help
+
+# What is typed into the settings' search is gone once another page was open
+scene search /settings/composer
+	fill data-testid=shell-pane >> role=searchbox "vim"
+	see data-testid=settings-found
+	click role=navigation[name="Areas"] >> role=link[name="Projects"]
+	click role=navigation[name="Areas"] >> role=link[name="Settings"]
+	gone data-testid=settings-found

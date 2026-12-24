@@ -94,6 +94,19 @@ npm run build                 # → web/build, what a hub started in the checkou
 
 What is decided once and then the same everywhere:
 
+- **The shell is a rail and a pane** (`web/src/lib/components/shell/`,
+  `lib/nav-views.ts`), one idea in four sizes that `lib/shell.svelte.ts`
+  decides: from 1024 px the pane stands beside the rail, below that it
+  slides over the page, under 768 px the rail is a tab bar and the pane a
+  sheet. A session's side pane goes beside the chat, under it on a
+  vertical monitor, or over it (`lib/shell-aside.ts`).
+- **What a page has decides its columns, not the window**: the pane takes
+  240 px of it, so a grid goes by the page's own width (`@container` on
+  the page's root and `@xl:`, `@5xl:` …), never by `sm:` or `lg:`.
+- **A thing the owner makes is a row of `+`** (`shell/NewMenu.svelte`), with
+  its letter and its permission; what a page also offers to make stays on
+  that page.
+- **Purple is the help's** (`--help`); a session state never takes it.
 - **A list of things is a `DataTable`** (`web/src/lib/components/data-table/`,
   on `@tanstack/table-core`): a search whose words are marked in the rows
   (`Highlight`, `lib/match.ts`: any order, any case, accents or not),

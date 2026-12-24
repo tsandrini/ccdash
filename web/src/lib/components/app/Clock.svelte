@@ -10,6 +10,6 @@
 	}: { since: number; prefix?: string; class?: string } = $props();
 </script>
 
-<span class="text-muted-foreground tabular-nums {className}"
+<span class="whitespace-nowrap text-muted-foreground tabular-nums {className}"
 	>{prefix}{fmtDuration(live.now - since)}</span
 >

@@ -17,8 +17,11 @@
 	import Where from '#lib/components/settings/kit/Where.svelte';
 	import { searchWords } from '#lib/match.js';
 	import { findSettings, sectionLabel, type Found } from '#lib/settings-index.js';
-	import { SECTIONS, sectionOf } from '#lib/settings.js';
+	import { sectionOf } from '#lib/settings.js';
 	import { definitionOf, shared } from '#lib/settings.svelte.js';
+	import { itemOf, viewOf } from '#lib/nav-views.js';
+	import { settingsSearch } from '#lib/settings-search.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { access } from '#lib/access.svelte.js';
 
 	const views = {
@@ -32,39 +35,29 @@
 	const section = $derived(sectionOf(page.params.section));
 	const View = $derived(views[section]);
 
-	let query = $state('');
-	const words = $derived(searchWords(query));
-	const found = $derived(findSettings(query));
-
+	const words = $derived(searchWords(settingsSearch.query));
+	const found = $derived(findSettings(settingsSearch.query));
+	const about = $derived(itemOf(viewOf('/settings/' + section), '/settings/' + section)?.about);
 	/** The settings this device had of its own that differ from the shared ones, by their names. */
 	const differing = $derived(Object.keys(shared.differing).map((key) => definitionOf(key).label));
 
 	function open(setting: Found) {
-		query = '';
+		settingsSearch.query = '';
 		goto(setting.href);
 	}
 </script>
 
 <div class="mx-auto flex max-w-3xl flex-col gap-6 p-3 sm:p-4">
-	<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-		<nav class="-mx-3 min-w-0 overflow-x-auto px-3 sm:mx-0 sm:px-0" aria-label="Settings section">
-			<div class="inline-flex w-fit gap-0.5 rounded-lg bg-muted p-[3px] text-sm whitespace-nowrap">
-				{#each SECTIONS as [id, label] (id)}
-					<a
-						href="/settings/{id}"
-						aria-current={id === section && !words.length ? 'page' : undefined}
-						class="flex items-center gap-1.5 rounded-md px-2.5 py-1 {id === section && !words.length
-							? 'bg-background font-medium text-foreground shadow-sm'
-							: 'text-foreground/60 hover:text-foreground'}"
-						onclick={() => (query = '')}
-					>
-						{label}
-					</a>
-				{/each}
-			</div>
-		</nav>
-		<SearchBox bind:value={query} hint="Find a setting" class="ml-auto w-full sm:w-56" />
-	</div>
+	{#if !shell.docked}
+		<SearchBox bind:value={settingsSearch.query} hint="Find a setting" class="w-full" />
+	{/if}
+
+	{#if !words.length}
+		<header class="flex flex-col gap-0.5">
+			{#if shell.docked}<h1 class="text-xl font-semibold">{sectionLabel(section)}</h1>{/if}
+			{#if about}<p class="text-sm text-muted-foreground">{about}</p>{/if}
+		</header>
+	{/if}
 
 	{#if access.me && !access.can('settings:read')}
 		<p class="text-sm text-muted-foreground" role="status" data-testid="settings-unread">

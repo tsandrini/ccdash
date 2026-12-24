@@ -1,5 +1,5 @@
 // The panel's help: one dialog with every key, opened with `?` anywhere
-// outside a field, from the sidebar, or from the composer's menu.
+// outside a field, from the rail, or from the composer's menu.
 
 /** A group of keys: where they work, then `[keys, what they do]` rows. */
 export type KeyGroup = { title: string; note?: string; keys: [string, string][] };
@@ -9,6 +9,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 		title: 'Everywhere',
 		keys: [
 			['Ctrl K', 'Search everything: sessions, notes, pages'],
+			['C', 'Make something: a session, a project, a note; then the letter beside it'],
 			['?', 'This help'],
 			['Shift P', 'Show private projects for a few minutes, or hide them again'],
 			['Esc', 'Close a dialog, a menu or a sheet']

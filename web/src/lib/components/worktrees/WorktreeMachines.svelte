@@ -168,7 +168,7 @@
 	const narrowed = $derived(words.length > 0 || repos.length > 0 || states.length > 0);
 </script>
 
-<div class="flex min-w-0 flex-col gap-4" data-testid="worktree-machines">
+<div class="@container flex min-w-0 flex-col gap-4" data-testid="worktree-machines">
 	<div class="flex flex-wrap items-center gap-2">
 		<SearchBox bind:value={search} hint="Search names, branches, repositories" />
 		<WorktreeFilters {facts} bind:repos bind:states />
@@ -180,7 +180,7 @@
 	{:else if !machines.length}
 		<p class="text-sm text-muted-foreground">No machine has reported its worktrees.</p>
 	{:else}
-		<div class="grid grid-cols-1 items-start gap-3 xl:grid-cols-2">
+		<div class="grid grid-cols-1 items-start gap-3 @5xl:grid-cols-2">
 			{#each machines as m (m.host)}
 				{@const open = !closed[m.host]}
 				{@const listed = whole[m.host] ? m.copies : m.copies.slice(0, FIRST)}

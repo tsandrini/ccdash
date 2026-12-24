@@ -25,6 +25,7 @@
 	import { MAX_Q } from '#lib/list.js';
 	import { Paged } from '#lib/paged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { starter } from '#lib/starter.svelte.js';
 	import { rangeOf, rangeQuery } from '#lib/time-range.js';
 
@@ -51,7 +52,7 @@
 		needs: 'sessions:read'
 	});
 	const result = $derived(list.answer);
-	let wide = $state(true);
+	const wide = $derived(shell.split);
 	let searchEl = $state<HTMLInputElement | null>(null);
 	let detail = $state<PastDetail | null>(null);
 	/** The phone's list scroll, kept while a session is open over it. */
@@ -88,15 +89,10 @@
 	);
 
 	onMount(() => {
-		const mq = matchMedia('(min-width: 1024px)');
-		wide = mq.matches;
-		const onchange = () => (wide = mq.matches);
-		mq.addEventListener('change', onchange);
 		// NOTE: the bar's host, when one is picked, is where to look first
 		if (!page.url.searchParams.has('host') && scope.current.host)
 			set({ hosts: [scope.current.host] });
 		if (wide && !selected) searchEl?.focus();
-		return () => mq.removeEventListener('change', onchange);
 	});
 
 	function set(changes: Partial<Filters>) {
@@ -208,11 +204,13 @@
 
 <svelte:window {onkeydown} />
 
-<div class="lg:grid lg:h-full lg:grid-cols-[minmax(0,1fr)_minmax(26rem,42%)]">
+<div class={wide ? 'grid h-full grid-cols-[minmax(0,1fr)_minmax(26rem,42%)]' : ''}>
 	<section
-		class="flex min-w-0 flex-col gap-3 p-3 sm:p-4 lg:overflow-y-auto {selected && !wide
-			? 'hidden'
-			: ''}"
+		class="flex min-w-0 flex-col gap-3 p-3 sm:p-4 {wide
+			? 'overflow-y-auto'
+			: selected
+				? 'hidden'
+				: ''}"
 		aria-label="Past sessions"
 	>
 		<SessionsTabs />
@@ -339,7 +337,7 @@
 	</section>
 
 	<aside
-		class="min-w-0 lg:overflow-y-auto lg:border-l {selected || wide ? '' : 'hidden'}"
+		class="min-w-0 {wide ? 'overflow-y-auto border-l' : selected ? '' : 'hidden'}"
 		aria-label="The session"
 	>
 		{#if selected}

@@ -5,7 +5,8 @@ viewports phone,laptop
 # The machine with the newer Claude Code: what each alias is now, the
 # versions under it, and a model without effort levels
 scene models /
-	click role=button[name="Start a session"]
+	click data-testid=new
+	click data-testid=new-S
 	click role=dialog >> role=combobox[name="Host"]
 	click role=option[name=/^desk/]
 	click role=dialog >> role=combobox[name="Model"]
@@ -21,7 +22,8 @@ scene models /
 
 # The other machine's is older: its aliases stand for other versions
 scene older /
-	click role=button[name="Start a session"]
+	click data-testid=new
+	click data-testid=new-S
 	click role=dialog >> role=combobox[name="Host"]
 	click role=option[name=/^laptop/]
 	click role=dialog >> role=combobox[name="Model"]

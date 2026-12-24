@@ -11,7 +11,6 @@
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { MediaQuery } from 'svelte/reactivity';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
@@ -40,6 +39,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
 	import { providePromptFiles } from '#lib/prompt-files.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { provideRunner } from '#lib/run.svelte.js';
 	import { claimPaths, isAgent, label, linkName, signature, shown } from '#lib/session.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
@@ -171,8 +171,6 @@
 
 	const store = useWorktrees();
 	const worktrees = $derived(session ? sessionWorktrees(session, store.copies) : []);
-	/** Room for the pane as a column next to the chat. */
-	const wide = new MediaQuery('(min-width: 1024px)');
 	const side = $derived(session ? pane.of(session.id) : null);
 </script>
 
@@ -194,8 +192,8 @@
 	</div>
 {:else}
 	{@const s = session}
-	<div class="flex h-full min-w-0">
-		<div class="flex h-full min-w-0 flex-1 flex-col">
+	<div class="flex h-full min-w-0 {shell.aside === 'under' ? 'flex-col' : ''}">
+		<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 			<header class="flex flex-col gap-1.5 border-b px-3 py-2 sm:px-4">
 				<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 					<StateBadge activity={shown(s)} />
@@ -437,11 +435,16 @@
 				</footer>
 			{/if}
 		</div>
-		{#if side?.open && wide.current}
-			<SidePane session={s} class="w-[46%] max-w-3xl shrink-0 border-l" />
+		{#if side?.open && shell.aside !== 'over'}
+			<SidePane
+				session={s}
+				class={shell.aside === 'under'
+					? 'h-[42%] shrink-0 border-t'
+					: 'w-[46%] max-w-3xl shrink-0 border-l'}
+			/>
 		{/if}
 	</div>
-	{#if !wide.current}
+	{#if shell.aside === 'over'}
 		<Sheet.Root
 			open={side?.open ?? false}
 			onOpenChange={(open) => {

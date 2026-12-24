@@ -1,0 +1,40 @@
+# The shell on a phone: the tab bar and its sheets
+viewports phone-small,phone
+
+# + is a sheet of large rows
+scene new /
+	click data-testid=new
+	see data-testid=new-sheet "Claude on one of your machines"
+	see data-testid=new-H
+	shot open
+
+# More has the other areas, the theme and the help; a view's title opens
+# the list of its pages
+scene more /
+	click data-testid=tab-bar >> text=More
+	see data-testid=more-sheet >> role=button[name="Keys and help"]
+	shot open
+	click data-testid=more-sheet >> role=link[name="Settings"]
+	click data-testid=view-title
+	see data-testid=shell-pane "The hub"
+	shot pages
+	click data-testid=shell-pane >> role=link[name="Devices"]
+	gone data-testid=shell-pane
+	see data-testid=view-title "Devices"
+
+# A session's page has no tab bar: the arrow leads back
+scene chat /sessions
+	click main a[href="/sessions/7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e"] >> nth=0
+	see role=link[name="Back to Sessions"]
+	gone data-testid=tab-bar
+	shot chat
+	click role=link[name="Back to Sessions"]
+	see data-testid=tab-bar
+
+# The scope is a sheet; narrowed, its button says so
+scene scope /
+	click role=button[name="Scope: everything"]
+	click data-testid=scope-sheet >> role=button[name="acme"]
+	shot narrowed
+	press Escape
+	see role=button[name="Scope: narrowed"]

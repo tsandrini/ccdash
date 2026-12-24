@@ -31,6 +31,11 @@ export const rangeState = {
 		// NOTE: a link made on a page with longer spans (a year of Analytics) may be followed here
 		return clampRange(range, setup?.maxMinutes ?? MAX_RANGE_MINUTES);
 	},
+	/** An area's address, with the range picked here kept. */
+	carry(href: string): string {
+		const range = page.url.searchParams.get('range');
+		return range ? `${href}?range=${encodeURIComponent(range)}` : href;
+	},
 	get quick(): Range[] {
 		return rangeSetup(page.url.pathname)?.quick ?? [];
 	},

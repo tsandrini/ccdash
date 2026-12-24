@@ -19,6 +19,10 @@ export const SECTIONS = [
 ] as const;
 export type Section = (typeof SECTIONS)[number][0];
 
+/** The section an address names; the overview for a name that is none. */
+export const sectionOf = (name: string | undefined): Section =>
+	SECTIONS.find(([id]) => id === name)?.[0] ?? 'overview';
+
 const DAY = 86_400_000;
 
 export const hourly = (data: Analytics) => data.bucket_ms < DAY;

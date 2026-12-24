@@ -188,7 +188,7 @@ For each worktree the panel shows:
 
 ## 5. Where it shows
 
-**Worktrees**, in the sidebar, is the one page for all of them. The bar's
+**Worktrees**, in the rail, is the one page for all of them. The bar's
 workspaces and machine narrow it. How they add up over time (made, landed,
 dropped, how long one lives, per repository) is a section of
 [Analytics](panel.md#4-history-and-analytics).

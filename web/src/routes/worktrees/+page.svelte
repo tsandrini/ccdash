@@ -4,7 +4,7 @@
 	// or by machine (what each holds, how its worktree units stand in the
 	// sync). The bar's workspaces and machine narrow both; the view, the
 	// search, the filters, the sorting and the page are kept in the address
-	// and, for a return through the sidebar, per tab of the browser.
+	// and, for a return through the rail, per tab of the browser.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ComputerIcon from '@lucide/svelte/icons/computer';

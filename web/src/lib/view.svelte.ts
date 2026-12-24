@@ -1,5 +1,5 @@
 // A page's view (its search, filters, sorting, page) kept where a reload,
-// a link and a return through the sidebar all find it again: in the URL's
+// a link and a return through the rail all find it again: in the URL's
 // query, and per page in sessionStorage for an arrival without a query.
 // Made in a component's script; `value` is state, so binding to its fields
 // is all a page does.

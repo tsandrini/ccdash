@@ -176,10 +176,11 @@ scene lightbox-swipe /files
 
 # In the dark theme (the scene's own browser keeps the choice): a photo, a
 # wide video, a picture taller than the window.
-scene lightbox-dark /files
-	click role=button[name="Theme"]
-	click role=menuitemradio[name="Dark"]
-	press Escape
+scene lightbox-dark /settings/appearance
+	click role=button[name="Dark"]
+	press Control+K
+	fill role=dialog >> role=combobox "Files"
+	click role=dialog >> role=option[name="Files"]
 	click [data-testid=file]:has-text("whiteboard.jpg") >> data-testid=file-open
 	see data-testid=lightbox-name "whiteboard.jpg"
 	see data-testid=lightbox-image

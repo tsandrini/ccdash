@@ -1,0 +1,22 @@
+# The shell on a tablet held upright: the pane slides over the page
+viewports tablet
+
+# The button opens it and it takes the focus; Escape closes it, and so does
+# going somewhere
+scene pane /
+	click data-testid=pane-button
+	see data-testid=shell-pane "Needs you"
+	shot open
+	press Escape
+	gone data-testid=shell-pane
+	click data-testid=pane-button
+	click data-testid=shell-pane >> role=link >> nth=0
+	gone data-testid=shell-pane
+
+# In a view the title opens its pages
+scene pages /settings/composer
+	click data-testid=view-title
+	click data-testid=shell-pane >> role=link[name="Devices"]
+	gone data-testid=shell-pane
+	see data-testid=view-title "Devices"
+	shot picked

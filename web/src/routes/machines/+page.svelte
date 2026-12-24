@@ -70,7 +70,7 @@
 		sessionsOn(host).filter((s) => s.activity === 'permission' || shown(s) === 'your_turn').length;
 </script>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
+<div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<p class="text-sm text-muted-foreground">
 		The hub, and every node: a machine whose collector reports to it, with how it is doing, its
 		link, the sessions on it, its copy of Claude's state and its share of the workspace sync. A
@@ -82,7 +82,7 @@
 		{#if live.hub}
 			{@const m = live.hub.machine}
 			{@const unknownKeys = unknownKeysLine(live.hub.unknown_keys, 'hub')}
-			<div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+			<div class="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
 				<div class="flex flex-col gap-1.5 rounded-lg border bg-card p-3 text-sm">
 					<span class="flex items-center gap-2">
 						<i class="inline-block size-2.5 rounded-full bg-your-turn" aria-hidden="true"></i>
@@ -127,7 +127,7 @@
 		{#if !names.length}
 			<p class="text-sm text-muted-foreground">No node has connected yet.</p>
 		{:else}
-			<div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+			<div class="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
 				{#each names as name (name)}
 					{@const h = live.hosts.find((x) => x.name === name)}
 					{@const sh = sync?.hosts.find((x) => x.host === name)}

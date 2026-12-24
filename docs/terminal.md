@@ -34,8 +34,8 @@ enable = true
 ```
 
 Once a machine reports shells, the panel shows **Terminals** in the
-sidebar, the **Terminal** tab in a session's side pane and **Run** on the
-code blocks of its sessions. The hub needs no setting.
+rail and in **+**, the **Terminal** tab in a session's side pane and
+**Run** on the code blocks of its sessions. The hub needs no setting.
 
 ## 2. Next to a session
 

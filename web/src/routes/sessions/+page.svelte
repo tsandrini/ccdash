@@ -67,7 +67,7 @@
 	]);
 </script>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
+<div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<SessionsTabs>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
@@ -106,7 +106,7 @@
 					<span class="text-sm font-normal text-muted-foreground">{sessions.length}</span>
 				</summary>
 				{#if note}<p class="mt-1 text-xs text-muted-foreground">{note}</p>{/if}
-				<div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+				<div class="mt-2 grid grid-cols-1 gap-2 @xl:grid-cols-2 @5xl:grid-cols-3">
 					{#each sessions as s (s.id)}
 						<SessionCard session={s} lane={lanes.get(s.id)} />
 					{/each}

@@ -150,7 +150,7 @@
 <NewProjectDialog bind:open={creating} workspace={createIn} />
 <RestoreProjectDialog bind:open={restoring} ws={restoreIn} stone={restored} />
 
-<div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
+<div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<div class="flex flex-col gap-2">
 		<div class="flex items-center gap-2">
 			<Input
@@ -263,7 +263,7 @@
 						>{plural(requests.length, 'session asks', 'sessions ask')} for a project</span
 					>
 				</div>
-				<div class="grid grid-cols-1 gap-2 lg:grid-cols-2">
+				<div class="grid grid-cols-1 gap-2 @4xl:grid-cols-2">
 					{#each requests as r (r.id)}
 						{@const s = sessionOf(r.session)}
 						<div class="flex flex-col gap-1">
@@ -341,7 +341,7 @@
 						</ul>
 					</details>
 				{/if}
-				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+				<div class="grid grid-cols-1 gap-2 @xl:grid-cols-2 @5xl:grid-cols-3">
 					{#each w.projects as p (p.project ?? '')}
 						<ProjectCard ws={w.name} project={p} />
 					{/each}

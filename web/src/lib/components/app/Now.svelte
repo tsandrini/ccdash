@@ -4,11 +4,9 @@
 	// Kill pinned), then what is working, each session told well enough not
 	// to open it, then the rest that is open. On the right the limits over
 	// their windows, the system and the last progress; a phone stacks them.
-	// "Start a session" opens the start sheet in the scope's workspace;
 	// "Resume…" goes to the past sessions.
 	import { access } from '#lib/access.svelte.js';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
-	import PlayIcon from '@lucide/svelte/icons/play';
 	import { background, Unauthorized } from '#lib/api/client.js';
 	import {
 		fetchHistory,
@@ -24,7 +22,7 @@
 	import { Paged } from '#lib/paged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { busy, group, label, shown } from '#lib/session.js';
-	import { starter } from '#lib/starter.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import AskCard from './AskCard.svelte';
 	import Clock from './Clock.svelte';
@@ -65,7 +63,11 @@
 			if (s.activity !== 'gone') counts[s.host] = (counts[s.host] ?? 0) + 1;
 		return counts;
 	});
-	const others = $derived([...groups.agents, ...groups.parked, ...groups.idle]);
+	/** The open sessions without a card here. Beside the page the pane lists
+	 * them already, all but those Claude started. */
+	const others = $derived(
+		shell.docked ? groups.agents : [...groups.agents, ...groups.parked, ...groups.idle]
+	);
 	const cols = 'grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]';
 
 	let projects = $state<Projects | null>(null);
@@ -159,7 +161,7 @@
 </script>
 
 <div
-	class="mx-auto grid max-w-[120rem] grid-cols-1 items-start gap-5 p-3 sm:p-4 xl:grid-cols-[minmax(0,1fr)_26rem]"
+	class="mx-auto grid max-w-[120rem] grid-cols-1 items-start gap-5 p-3 sm:p-4 @min-[60rem]:grid-cols-[minmax(0,1fr)_22rem] @min-[68rem]:grid-cols-[minmax(0,1fr)_26rem]"
 >
 	<div class="flex min-w-0 flex-col gap-5">
 		<section class="flex flex-col gap-3">
@@ -180,15 +182,6 @@
 					title="Find an earlier session and resume it"
 				>
 					<ArchiveRestoreIcon /> Resume…
-				</Button>
-				<Button
-					size="sm"
-					disabled={!live.hosts.some((h) => h.connected)}
-					title={live.hosts.some((h) => h.connected) ? undefined : 'No host is connected'}
-					needs="sessions:launch"
-					onclick={() => starter.show({ ws: scope.current.ws[0] ?? null })}
-				>
-					<PlayIcon /> Start a session
 				</Button>
 			</div>
 			{#if groups.needs.length}
@@ -258,7 +251,8 @@
 		{#if others.length}
 			<section class="flex flex-col gap-2">
 				<h2 class="flex items-baseline gap-2 text-base font-semibold">
-					Also open <span class="text-sm font-normal text-muted-foreground">{others.length}</span>
+					{shell.docked ? 'Started by Claude' : 'Also open'}
+					<span class="text-sm font-normal text-muted-foreground">{others.length}</span>
 				</h2>
 				<ul class="divide-y rounded-lg border bg-card text-sm">
 					{#each others.slice(0, OTHERS) as s (s.id)}

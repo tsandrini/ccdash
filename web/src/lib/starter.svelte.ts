@@ -1,5 +1,5 @@
-// The start sheet's state: opened from Now (the scope's workspace), a
-// project page (its project), an ended session's page (continuing it), a
+// The start sheet's state: opened from + (what the page is about, else
+// the scope's workspace), a project page (its project), an ended session's page (continuing it), a
 // running one's (switching its model and effort) or an open issue (a
 // session to work on it).
 

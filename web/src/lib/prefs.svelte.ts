@@ -1,5 +1,5 @@
 // Preferences. Those that stay on the device: theme, colour scheme and the
-// machine whose wallpaper it follows, the text size, the sidebar, the board
+// machine whose wallpaper it follows, the text size, the shell's pane, the board
 // grid, composer drafts, the last host, model and permission mode a session
 // was started with. Those every device shares (the composer's keys and
 // look, the vimrc, quick replies, templates, the photo size) are read from
@@ -199,8 +199,8 @@ class Prefs {
 	dictationHost = $state<string>(browser ? (localStorage.getItem(DICTATION_HOST_KEY) ?? '') : '');
 	/** The composer's formatting bar (the Aa button). */
 	formatBar = $state<boolean>(browser && localStorage.getItem(FORMAT_BAR_KEY) === 'on');
-	/** The full sidebar on wide screens; off, a rail of icons (a narrow
-	 * vertical monitor). */
+	/** The shell's pane stands beside the rail from 1024 px on; below that
+	 * it opens over the page whatever this says. */
 	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
 	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');

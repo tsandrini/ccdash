@@ -124,7 +124,7 @@ they are, and a GIF keeps its frames.
 
 ## 4. Files: what is kept, and for how long
 
-**Files** in the sidebar lists everything attached, and what Claude
+**Files** in the rail lists everything attached, and what Claude
 [showed](#9-what-claude-looks-at-and-shows), while it is on the hub:
 the picture or the kind, the session it came from, the size, whether a
 machine ever fetched it, and when the hub drops it. The row above the

@@ -1,0 +1,9 @@
+# A key held to one workspace: the scope names that one and no other
+as owner@acme
+viewports laptop
+
+scene menu /
+	click role=button[name="All workspaces"]
+	see role=menuitemcheckbox[name="acme"]
+	gone role=menuitemcheckbox[name="personal"]
+	shot open

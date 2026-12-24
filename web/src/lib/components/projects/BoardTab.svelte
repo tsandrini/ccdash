@@ -126,12 +126,14 @@
 {/snippet}
 
 {#if error}<p class="mb-2 text-xs text-critical" role="alert">{error}</p>{/if}
-<div class="grid gap-4 md:grid-cols-3">
-	{@render column('Open', open, 'No open issues.')}
-	{@render column(
-		'In progress',
-		inProgress,
-		'An issue is in progress while a live session claims it, or it got progress or a comment in the last day.'
-	)}
-	{@render column('Done', done, 'Nothing closed in the last 7 days.', closed.length)}
+<div class="@container">
+	<div class="grid gap-4 @2xl:grid-cols-3">
+		{@render column('Open', open, 'No open issues.')}
+		{@render column(
+			'In progress',
+			inProgress,
+			'An issue is in progress while a live session claims it, or it got progress or a comment in the last day.'
+		)}
+		{@render column('Done', done, 'Nothing closed in the last 7 days.', closed.length)}
+	</div>
 </div>

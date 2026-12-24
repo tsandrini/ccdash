@@ -6,6 +6,8 @@ is kept per device (browser storage), across pages and reloads, until you
 change it. The time range and the analytics section live in the URL, so
 links can be shared and the back button works.
 
+Start with [finding your way](#finding-your-way); then the areas:
+
 1. [Now and Sessions](#1-now-and-sessions)
 2. [A session's page](#2-a-sessions-page)
 3. [Projects](#3-projects)
@@ -13,6 +15,34 @@ links can be shared and the back button works.
 5. [Machines, Claude state and Workspace](#5-machines-claude-state-and-workspace)
 6. [Themes](#6-themes)
 7. [Settings](#7-settings)
+
+## Finding your way
+
+The **rail** on the left holds the areas and never changes: the daily ones
+on top, then **Insights** (History and Analytics), **System** (Machines,
+Workspace, Claude state, Harness) and **Settings**, and at the end the
+round **?** with every key. An orange number is what waits for you there.
+
+The **pane** beside it lists the open sessions, those that need you first.
+In Insights, System and Settings it lists that view's pages instead. The
+button at the top left puts it away and brings it back.
+
+**+** makes something new, from anywhere: a session, a terminal, an issue,
+a document, a project, an instruction or a skill. On a project's or a
+session's page it is for that project. `C` opens it, and the letter beside
+a row picks it.
+
+| Screen                | What changes                                                                  |
+| --------------------- | ----------------------------------------------------------------------------- |
+| a desktop             | nothing: rail, pane, page; a session's side pane is beside the chat           |
+| a vertical monitor    | the session's side pane is under the chat                                     |
+| a tablet held upright | the pane slides over the page when you open it                                |
+| a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
+
+On a phone the title of a page in Settings, Insights or System opens the
+list of the others, the filter button at the top picks the workspaces and
+the machine, and a session's page has an arrow back in place of the tab
+bar.
 
 ## 1. Now and Sessions
 
@@ -27,11 +57,11 @@ links can be shared and the back button works.
   subagents, the files of the turn and its numbers. A working session that
   has sent no hook for 10 minutes (30 while a tool runs) says "quiet" with how
   long: most likely a hung command or a dead process. The other open sessions
-  follow in a line each. On wide screens a column beside them holds the
+  follow in a line each, unless the pane beside the page lists them
+  already. On wide screens a column beside them holds the
   [limits](#limits-on-now), the system (machines and their link, open issues,
   the workspace sync, Claude's state) and the last progress across projects
   by day, with the issue and the session of each entry; a phone stacks them.
-  **Start a session** is here ([sessions](sessions.md)).
 - **Sessions** groups every session: those that need you, then working,
   parked and idle, then the ones Claude started (which show the session that
   started them and "Finished" instead of "Your turn"). Within a group the
@@ -183,8 +213,8 @@ every screen, so the chat keeps the height:
 - **Expand** (`Ctrl Shift F`), then the session's own buttons: Stop while
   Claude works, Send, Next prompt.
 
-`?` anywhere outside a field, or **Keys and help** at the end of the
-sidebar, lists every key:
+`?` anywhere outside a field, or the round **?** at the end of the rail
+(on a phone in **More**), lists every key:
 
 | Keys               | Does                                          |
 | ------------------ | --------------------------------------------- |
@@ -202,6 +232,7 @@ sidebar, lists every key:
 | `Ctrl E`           | Code block around the selection               |
 | `Ctrl P`           | Preview                                       |
 | `Esc`, then `i`    | Leave the field (vim: normal mode), come back |
+| `C`                | **+**, outside a field                        |
 | `?`                | Every key, outside a field                    |
 | `Ctrl K`           | Search everything                             |
 
@@ -250,7 +281,7 @@ place; **Open on** and **Resolved** sit beside it, the other actions in its
 
 ## 3. Projects
 
-![Projects: two workspaces, each project with its open issues, the sessions working on it, its last progress and its documents](images/projects.png)
+![Projects: two requests from Claude for a project, then a workspace's projects with their open issues, the sessions working on it, the last progress and the documents](images/projects.png)
 
 Each workspace's projects with their board (open issues), live sessions,
 progress, documents, memories and the note graph, and a reader and editor
@@ -474,13 +505,10 @@ redacted, as Claude Code sends it by default.
 
 ## 5. Machines, Claude state and Workspace
 
-The sidebar has three groups, a line between them: the work (Now,
-Sessions, Projects, Reports), what is kept and measured around it (Files,
-History, Analytics, Machines, Harness, Claude state, Workspace) and the
-panel's own (Settings, Keys and help). **Files** lists what was attached to
-prompts and is still on the hub, with Keep and Delete; a picture or a
-video opens over the page, with the previous and the next one a key or a
-swipe away
+**System** in the rail holds this section's pages. **Files**, also in the
+rail, lists what was attached to prompts and is still on the hub, with
+Keep and Delete; a picture or a video opens over the page, with the
+previous and the next one a key or a swipe away
 ([attachments](attachments.md#4-files-what-is-kept-and-for-how-long)).
 
 ![Machines: the hub's own machine and two nodes with uptime, CPU, temperature, memory, battery, the screen's lock state, their sessions and a Lock button](images/machines.png)
@@ -659,7 +687,7 @@ removing need `harness:publish` ([who may do what](security.md)).
 sync](state-sync.md)): machines with Resync, conflicts with their
 resolutions, sizes and growth.
 
-Claude state and Workspace are in the sidebar only while their sync is on
+Claude state and Workspace are in **System** only while their sync is on
 (a collector with `sync.enable`, a hub with `workspace.enable`); so are
 their lines on the Now and Machines pages. Each collector tells the hub
 what it does, so Open, Edit, Start and Resolved show only on machines that

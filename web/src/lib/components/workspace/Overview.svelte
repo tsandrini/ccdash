@@ -81,7 +81,7 @@
 	});
 </script>
 
-<div class="flex flex-col gap-5">
+<div class="@container flex flex-col gap-5">
 	<Tiles>
 		<StatTile name="Units" value={view.units.length} sub="{inStep} in step on every machine" />
 		<StatTile
@@ -129,7 +129,7 @@
 
 	<HostsStrip hosts={view.hosts} {onchange} />
 
-	<div class="grid gap-3 lg:grid-cols-[3fr_2fr]">
+	<div class="grid gap-3 @4xl:grid-cols-[3fr_2fr]">
 		<Figure
 			title="Traffic, last 24 hours"
 			sub="Bytes between each machine and the hub, per hour"

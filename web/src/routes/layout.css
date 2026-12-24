@@ -66,6 +66,8 @@
 	--kind-doc: #1baf7a;
 	--kind-report: #8250df;
 	--kind-progress: #8a8984;
+	/* the help: a hue no session state has */
+	--help: #7c3aed;
 	/* chart series beyond the states (slots 4-6 of the validated palette:
 	tools and input, cache writes, output) and the one-hue ramp of the heatmap */
 	--series-4: #eda100;
@@ -129,6 +131,7 @@
 	--kind-doc: #199e70;
 	--kind-report: #a98bf0;
 	--kind-progress: #8f8e88;
+	--help: #b79cf7;
 	--series-4: #c98500;
 	--series-5: #d55181;
 	--series-6: #008300;
@@ -256,6 +259,7 @@ colours stay the validated ones. */
 	--color-kind-issue: var(--kind-issue);
 	--color-kind-doc: var(--kind-doc);
 	--color-kind-report: var(--kind-report);
+	--color-help: var(--help);
 	--color-kind-progress: var(--kind-progress);
 	--font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace;
 }

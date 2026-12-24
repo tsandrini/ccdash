@@ -106,7 +106,8 @@
 				error = `${handoff.host} is offline or keeps no shells: the commands were not placed.`;
 				return;
 			}
-			queue.load(handoff.commands);
+			// NOTE: none from the New menu: a shell alone
+			if (handoff.commands.length) queue.load(handoff.commands);
 			queue.pressed = false;
 			startOn(handoff.host, handoff.cwd, handoff.title);
 		});

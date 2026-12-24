@@ -126,7 +126,7 @@
 			{#if s.tasks.length && !compact}
 				<span class="flex items-center gap-2 text-xs">
 					<Meter pct={(100 * tasksDone) / s.tasks.length} level="neutral" label="tasks" />
-					<span class="tabular-nums">{tasksDone}/{s.tasks.length}</span>
+					<span class="whitespace-nowrap tabular-nums">{tasksDone}/{s.tasks.length}</span>
 					{#if activeTask}<span class="truncate text-muted-foreground"
 							>{activeTask.active_form || activeTask.subject}</span
 						>{/if}

@@ -1,16 +1,16 @@
 <script lang="ts">
-	// The shell: sidebar (a drawer on the phone; on wide screens the full
-	// list or, collapsed, a rail of icons), topbar with the scope,
-	// the range where it applies, the connection state, the palette and the
-	// theme; the live store and
-	// the worker start here. `#token=`, `#session=` and `#pair` links from
-	// pairing and old notifications are honoured.
+	// The shell: the rail of areas with its pane, on a phone a tab bar and
+	// sheets (`lib/shell.svelte.ts`); the topbar with the scope, the range
+	// where it applies, the connection state, the palette and the theme;
+	// the live store and the worker start here. `#token=`, `#session=` and
+	// `#pair` links from pairing and old notifications are honoured.
 	import './layout.css';
 	import { onMount, untrack } from 'svelte';
 	import { browser, dev } from '$app/env';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import MenuIcon from '@lucide/svelte/icons/menu';
+	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -21,14 +21,22 @@
 	import ConnState from '#lib/components/app/ConnState.svelte';
 	import HelpDialog from '#lib/components/app/HelpDialog.svelte';
 	import LoginDialog from '#lib/components/app/LoginDialog.svelte';
-	import Nav from '#lib/components/app/Nav.svelte';
 	import NotePanel from '#lib/components/notes/NotePanel.svelte';
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
-	import { setToken, token } from '#lib/api/client.js';
+	import Pane from '#lib/components/shell/Pane.svelte';
+	import Rail from '#lib/components/shell/Rail.svelte';
+	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
+	import TabBar from '#lib/components/shell/TabBar.svelte';
+	import { attention } from '#lib/attention.svelte.js';
+	import { itemOf, viewOf } from '#lib/nav-views.js';
+	import { rangeState } from '#lib/range.svelte.js';
+	import { settingsSearch } from '#lib/settings-search.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
+	import { background, setToken, token } from '#lib/api/client.js';
 	import { access } from '#lib/access.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { shared } from '#lib/settings.svelte.js';
@@ -40,12 +48,44 @@
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
-	let drawer = $state(false);
 	let mainEl = $state<HTMLElement | null>(null);
 
 	// NOTE: SvelteKit resets the window's scroll; the page scrolls inside `main`
 	afterNavigate(({ type, from, to }) => {
-		if (type !== 'popstate' && from?.url?.pathname !== to?.url?.pathname) mainEl?.scrollTo(0, 0);
+		shell.peek = false;
+		const left = from?.url;
+		if (!left || left.pathname === to?.url?.pathname) return;
+		settingsSearch.query = '';
+		// NOTE: what was settled there no longer wants anyone
+		if (viewOf(left.pathname)?.id === 'system') background(() => attention.load());
+		if (type === 'popstate') return;
+		mainEl?.scrollTo(0, 0);
+		// NOTE: not on the way back to a session (popstate): the arrow would lead in a circle
+		if (to?.route.id === '/sessions/[id]' && from?.route.id !== '/sessions/[id]')
+			back = {
+				href: left.pathname + left.search,
+				label: areas.find((a) => a.match(left.pathname))?.label ?? 'the last page'
+			};
+	});
+	$effect(() => {
+		void shell.size;
+		untrack(() => (shell.peek = false));
+	});
+
+	const view = $derived(viewOf(page.url.pathname));
+	const item = $derived(itemOf(view, page.url.pathname));
+	const paneOpen = $derived(shell.docked || shell.peek);
+	/** A session's page; not the list, and not the past ones. */
+	const inSession = $derived(page.route.id === '/sessions/[id]');
+	/** Where a phone's arrow leads from a session: the page before it. */
+	let back = $state({ href: '/sessions', label: 'Sessions' });
+
+	$effect(() => {
+		// NOTE: `me` may come after the snapshot, and says what may be read
+		if (!live.ready || !access.me) return;
+		untrack(() => void attention.load());
+		const timer = setInterval(() => background(() => attention.load()), 60_000);
+		return () => clearInterval(timer);
 	});
 
 	const area = $derived(areas.find((a) => a.match(page.url.pathname)));
@@ -123,69 +163,58 @@
 
 <TooltipProvider delayDuration={300}>
 	<div class="flex h-full">
-		<aside
-			class="hidden h-full shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex {prefs.sidebar
-				? 'w-52'
-				: 'w-14'}"
-		>
-			<a
-				href="/"
-				class="flex items-center gap-2 py-3 font-semibold {prefs.sidebar
-					? 'px-4'
-					: 'justify-center px-2'}"
-				title={prefs.sidebar ? undefined : 'ccdash'}
-			>
-				<img src="/icon.svg" alt="" width="20" height="20" />
-				{#if prefs.sidebar}
-					ccdash
-					<span class="truncate text-xs font-normal text-muted-foreground">{live.host}</span>
-				{:else}
-					<span class="sr-only">ccdash</span>
-				{/if}
-			</a>
-			<Nav compact={!prefs.sidebar} />
-		</aside>
-		<div class="flex h-full min-w-0 flex-1 flex-col">
+		{#if !shell.phone}<Rail />{/if}
+		<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek && !shell.phone}>
 			<header
-				class="z-20 flex items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
+				class="z-10 flex items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
 			>
-				<Sheet.Root bind:open={drawer}>
-					<Sheet.Trigger>
-						{#snippet child({ props })}
-							<Button variant="ghost" size="icon" class="md:hidden" aria-label="Menu" {...props}>
-								<MenuIcon />
-							</Button>
-						{/snippet}
-					</Sheet.Trigger>
-					<Sheet.Content side="left" class="w-64 gap-0 p-0">
-						<Sheet.Header class="px-4 py-3">
-							<Sheet.Title class="flex items-center gap-2">
-								<img src="/icon.svg" alt="" width="20" height="20" /> ccdash
-							</Sheet.Title>
-							<Sheet.Description class="sr-only">Areas</Sheet.Description>
-						</Sheet.Header>
-						<Nav onnavigate={() => (drawer = false)} />
-					</Sheet.Content>
-				</Sheet.Root>
-				<Button
-					variant="ghost"
-					size="icon"
-					class="hidden md:inline-flex"
-					aria-label={prefs.sidebar ? 'Narrow the sidebar to icons' : 'Widen the sidebar'}
-					aria-pressed={!prefs.sidebar}
-					title="Sidebar"
-					onclick={() => prefs.setSidebar(!prefs.sidebar)}
-				>
-					<PanelLeftIcon />
-				</Button>
-				<h1 class="truncate text-sm font-semibold {prefs.sidebar ? 'md:hidden' : ''}">{title}</h1>
-				<div class="hidden items-center gap-1.5 sm:flex">
-					<ScopeChips />
-					<RangePicker />
-				</div>
+				{#if shell.phone && inSession}
+					<Button variant="ghost" size="icon" href={back.href} aria-label="Back to {back.label}">
+						<ArrowLeftIcon />
+					</Button>
+				{:else if !shell.phone}
+					<Button
+						variant="ghost"
+						size="icon"
+						aria-label={paneOpen ? 'Hide the pane' : 'Show the pane'}
+						aria-pressed={paneOpen}
+						title={view ? `${view.label}: its pages` : 'Sessions'}
+						data-testid="pane-button"
+						onclick={() => shell.togglePane()}
+					>
+						<PanelLeftIcon />
+					</Button>
+				{/if}
+				{#if view && !shell.docked}
+					<!-- NOTE: with the pane away, the title is the way to the view's other pages -->
+					<h1 class="min-w-0 text-sm font-semibold">
+						<button
+							type="button"
+							class="flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
+							aria-haspopup="dialog"
+							data-testid="view-title"
+							onclick={() => shell.togglePane()}
+						>
+							<span class="font-normal text-muted-foreground">{view.label}</span>
+							<span class="truncate">{item?.label ?? title}</span>
+							<ChevronDownIcon class="size-3.5 shrink-0 opacity-60" />
+						</button>
+					</h1>
+				{:else}
+					<h1 class="truncate px-1 text-sm font-semibold {shell.docked ? 'hidden' : ''}">
+						{title}
+					</h1>
+				{/if}
+				{#if !shell.phone}
+					<div class="flex items-center gap-1.5">
+						<ScopeChips />
+						<RangePicker />
+					</div>
+				{/if}
 				<div class="ml-auto flex items-center gap-1">
 					<PrivateChip />
-					<ConnState />
+					{#if !shell.phone || live.conn.kind !== 'live'}<ConnState />{/if}
+					{#if shell.phone && !inSession}<ScopeSheet />{/if}
 					<Button
 						variant="ghost"
 						size="icon"
@@ -195,14 +224,13 @@
 					>
 						<SearchIcon />
 					</Button>
-					<ThemeToggle />
+					{#if !shell.phone}<ThemeToggle />{/if}
 				</div>
 			</header>
-			<div class="flex flex-wrap items-center gap-1.5 border-b px-2 py-1.5 sm:hidden">
-				<ScopeChips />
-				<RangePicker />
-			</div>
-			<!-- NOTE: the page scrolls here, not the window: the sidebar and the bar stay put -->
+			{#if shell.phone && rangeState.applies}
+				<div class="flex items-center border-b px-2 py-1.5"><RangePicker /></div>
+			{/if}
+			<!-- NOTE: the page scrolls here, not the window: the rail and the bar stay put -->
 			<main class="min-h-0 flex-1 overflow-y-auto" bind:this={mainEl}>
 				{#if Object.keys(shared.differing).length && !page.url.pathname.startsWith('/settings')}
 					<p
@@ -222,9 +250,26 @@
 					{@render children()}
 				{/if}
 			</main>
+			{#if shell.phone && !inSession}<TabBar />{/if}
 		</div>
 	</div>
 </TooltipProvider>
+
+{#if shell.phone}
+	<Sheet.Root bind:open={shell.peek}>
+		<Sheet.Content
+			side="bottom"
+			class="max-h-[80dvh] gap-0 rounded-t-2xl p-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+			showCloseButton={false}
+			data-testid="shell-pane"
+		>
+			<i class="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-foreground/15" aria-hidden="true"></i>
+			<Sheet.Title class="sr-only">{view?.label ?? 'Sessions'}</Sheet.Title>
+			<Sheet.Description class="sr-only">The pages here</Sheet.Description>
+			<Pane />
+		</Sheet.Content>
+	</Sheet.Root>
+{/if}
 
 <ActivityBar />
 <LoginDialog />

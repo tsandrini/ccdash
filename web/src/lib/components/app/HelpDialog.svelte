@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The panel's help: every key in one place, by where it works. `?`
-	// outside a field opens it; so do the sidebar and the composer's menu.
+	// outside a field opens it; so do the rail and the composer's menu.
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { help, KEY_GROUPS } from '#lib/help.svelte.js';
 

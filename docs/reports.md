@@ -107,7 +107,7 @@ afterwards in the panel when the abstract should say more.
 
 ![A report in the panel: its title, workspace, date, size and machine above, Download, open in a tab and archive, and the report itself with its contents, search and text size](images/report.png)
 
-**Reports** in the sidebar is a table of every report in the scope
+**Reports** in the rail is a table of every report in the scope
 (`GET /api/v1/reports`: a page at a time, searched, filtered and sorted
 on the hub, [as every list](development.md#lists); read again shortly
 after notes of a workspace in view change). A row reads as the report's

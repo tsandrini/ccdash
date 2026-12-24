@@ -153,7 +153,7 @@
 	const ms = (b: Bucket, st: Activity) => (b as unknown as Record<string, number>)[`${st}_ms`] ?? 0;
 </script>
 
-<div class="mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
+<div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 		<a href="/machines" class="text-sm text-muted-foreground hover:underline">Machines</a>
 		<h1 class="flex items-center gap-2 text-lg font-semibold">
@@ -223,7 +223,7 @@
 		{#if !sessions.length}
 			<p class="text-sm text-muted-foreground">No session on this machine.</p>
 		{:else}
-			<div class="grid gap-2 md:grid-cols-2">
+			<div class="grid gap-2 @2xl:grid-cols-2">
 				{#each sessions as s (s.id)}
 					<SessionCard session={s} compact />
 				{/each}
