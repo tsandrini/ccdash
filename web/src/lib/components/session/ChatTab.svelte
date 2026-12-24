@@ -24,6 +24,7 @@
 	import ConvItem from './ConvItem.svelte';
 	import LiveBlock from './LiveBlock.svelte';
 	import MessageItem from './MessageItem.svelte';
+	import PlainText from './PlainText.svelte';
 	import SeenPictures from './SeenPictures.svelte';
 	import Steps from './Steps.svelte';
 	import TaskNote from './TaskNote.svelte';
@@ -185,7 +186,7 @@
 							<div
 								class="max-w-[90%] rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
 							>
-								{said.text}
+								<PlainText text={said.text} />
 							</div>
 						{/if}
 						{#if said.ids.length}

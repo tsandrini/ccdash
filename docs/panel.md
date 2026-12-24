@@ -137,6 +137,12 @@ commands in a session has **Run**, which puts its commands at the prompt of
 a shell on the session's machine, one at a time and unsent
 ([terminal](terminal.md#3-run-on-the-commands-claude-suggests)).
 
+**Links**: a web address is a link that opens in a new tab wherever a text
+is shown whole: Claude's text and replies, your prompts, messages between
+sessions, notes. A code span that holds nothing but an address is one too;
+a code block is not, and in your prompts only the address itself, since they
+are shown as you typed them.
+
 **Task notifications** are what Claude Code tells a session when a
 background task reports: a subagent finished, a background command exited,
 a monitor saw an event, an MCP task completed. **Subagent messages** are a

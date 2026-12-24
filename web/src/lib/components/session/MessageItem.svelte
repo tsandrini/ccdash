@@ -6,6 +6,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
 	import Attachments from './Attachments.svelte';
+	import PlainText from './PlainText.svelte';
 
 	let {
 		message: m,
@@ -53,7 +54,7 @@
 		<div
 			class="max-w-[90%] rounded-lg border border-dashed bg-muted px-3 py-2 text-sm whitespace-pre-wrap"
 		>
-			{said.text}
+			<PlainText text={said.text} />
 		</div>
 	{/if}
 	{#if said.ids.length}

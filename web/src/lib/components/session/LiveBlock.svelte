@@ -12,6 +12,7 @@
 	import Meter from '#lib/components/app/Meter.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
 	import Attachments from './Attachments.svelte';
+	import PlainText from './PlainText.svelte';
 	import SubagentList from './SubagentList.svelte';
 	import TaskList from './TaskList.svelte';
 
@@ -49,7 +50,7 @@
 				<div
 					class="max-w-[90%] rounded-lg bg-primary/80 px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
 				>
-					{sent.text}
+					<PlainText text={sent.text} />
 				</div>
 			{/if}
 			{#if sent.ids.length}<Attachments ids={sent.ids} align="end" />{/if}
@@ -100,7 +101,7 @@
 		{#if said}
 			<p class="text-sm whitespace-pre-wrap">
 				<span class="font-medium text-muted-foreground">Claude</span>
-				{said}
+				<PlainText text={said} />
 			</p>
 		{/if}
 		{#if facts.length}<p class="text-xs text-muted-foreground">{facts.join(' · ')}</p>{/if}

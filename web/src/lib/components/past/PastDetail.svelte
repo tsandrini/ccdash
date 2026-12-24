@@ -24,6 +24,7 @@
 		type PastDetail
 	} from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import PlainText from '#lib/components/session/PlainText.svelte';
 	import Prose from '#lib/components/session/Prose.svelte';
 	import { fmtBytes, fmtDuration, fmtUsd, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -356,7 +357,7 @@
 						>
 					</h3>
 					<p class="text-sm whitespace-pre-wrap {fullAsk ? '' : 'line-clamp-[10]'}">
-						{detail.first_prompt.text}
+						<PlainText text={detail.first_prompt.text} />
 					</p>
 					{#if !fullAsk && detail.first_prompt.text.split('\n').length > 10}
 						<Button variant="ghost" size="xs" class="self-start" onclick={() => (fullAsk = true)}
@@ -377,7 +378,7 @@
 					{#if detail.last_prompt}
 						<p class="line-clamp-6 rounded-lg bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap">
 							<span class="font-medium text-muted-foreground">You:</span>
-							{detail.last_prompt.text}
+							<PlainText text={detail.last_prompt.text} />
 						</p>
 					{/if}
 					{#if detail.last_reply_html}
