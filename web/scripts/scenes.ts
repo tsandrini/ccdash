@@ -33,6 +33,8 @@ export type Step =
 	| { kind: 'press'; key: string; line: string }
 	/** Moves a finger across it, `to` the left or the right. */
 	| { kind: 'swipe'; target: string; to: 'left' | 'right'; line: string }
+	/** Moves two fingers over it, `to` further apart (out) or closer together (in). */
+	| { kind: 'pinch'; target: string; to: 'out' | 'in'; line: string }
 	/** Goes one step back in the browser's history, as its Back button does. */
 	| { kind: 'back'; line: string }
 	/** Waits out what the page sends a moment after a change (a draft):
@@ -92,6 +94,7 @@ const STEPS = [
 	'press',
 	'hover',
 	'swipe',
+	'pinch',
 	'back',
 	'wait',
 	'pause',
@@ -200,6 +203,11 @@ function step(kind: string, rest: string, line: string): Step {
 				throw new Refused('swipe takes a selector and where the finger goes: left, right');
 			return { kind, target: parts[1], to: parts[2] as 'left' | 'right', line };
 		}
+		case 'pinch': {
+			const parts = /^(.*\S)\s+(out|in)$/.exec(rest);
+			if (!parts) throw new Refused('pinch takes a selector and where the two fingers go: out, in');
+			return { kind, target: parts[1], to: parts[2] as 'out' | 'in', line };
+		}
 		case 'shot':
 			if (!NAME.test(rest))
 				throw new Refused(
@@ -238,7 +246,8 @@ function step(kind: string, rest: string, line: string): Step {
  * quotes as JSON writes them, after a space; so a selector that itself
  * ends in such a text is written the other way (`text="Done"`, not
  * `>> "Done"`). `press` takes a key, `shot` the picture's name, `swipe`
- * ends in `left` or `right`, `pause` and `back` take nothing.
+ * ends in `left` or `right`, `pinch` in `out` or `in`, `pause` and
+ * `back` take nothing.
  *
  * A row is `key LABEL PRESET|CODES[@WORKSPACES] [<N>d | ended <N>d]` or
  * `link LABEL PRESET|CODES[@WORKSPACES]`, the label one word or in double
