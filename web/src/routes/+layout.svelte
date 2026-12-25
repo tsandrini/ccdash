@@ -10,10 +10,9 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { TooltipProvider } from '#lib/components/ui/tooltip/index.js';
 	import ActivityBar from '#lib/components/app/ActivityBar.svelte';
@@ -27,7 +26,6 @@
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
-	import Pane from '#lib/components/shell/Pane.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
 	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
 	import TabBar from '#lib/components/shell/TabBar.svelte';
@@ -71,6 +69,10 @@
 		void shell.size;
 		untrack(() => (shell.peek = false));
 	});
+	// NOTE: only a phone has that sheet: turned on its side, it may be none
+	$effect(() => {
+		if (page.state.more && !shell.phone) history.back();
+	});
 
 	const view = $derived(viewOf(page.url.pathname));
 	const item = $derived(itemOf(view, page.url.pathname));
@@ -109,16 +111,23 @@
 		};
 	}
 
-	/** Honours the link's hash and drops it from the address. */
-	function takeHash() {
+	/** Honours the link's hash and drops it from the address and the history. */
+	async function takeHash() {
 		const link = parseHash(location.hash);
 		if (!link) return;
-		history.replaceState(null, '', location.pathname + location.search);
+		const bare = location.pathname + location.search;
+		// NOTE: at once, for the token; with the router's own state, without
+		// which Back to this entry does nothing
+		history.replaceState(history.state, '', bare);
 		if (link.token) {
 			setToken(link.token);
 			live.run();
 			pwa.syncSubscription();
 		}
+		// NOTE: the router has the address with the hash still and would write it
+		// into later entries; and a link pasted over the open page is an entry it
+		// does not know
+		await goto(bare, { replace: true, reset: false }).catch(() => {});
 		if (link.session) goto(`/sessions/${link.session}`);
 		else if (link.pair) goto('/settings/devices');
 	}
@@ -164,7 +173,7 @@
 <TooltipProvider delayDuration={300}>
 	<div class="flex h-full">
 		{#if !shell.phone}<Rail />{/if}
-		<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek && !shell.phone}>
+		<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek}>
 			<header
 				class="z-10 flex items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
 			>
@@ -185,24 +194,24 @@
 						<PanelLeftIcon />
 					</Button>
 				{/if}
-				{#if view && !shell.docked}
-					<!-- NOTE: with the pane away, the title is the way to the view's other pages -->
+				{#if view && !shell.docked && !shell.phone}
+					<!-- NOTE: with the pane away, the title is the way to the view's other pages; on a phone the last tab is -->
 					<h1 class="min-w-0 text-sm font-semibold">
 						<button
 							type="button"
-							class="flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
+							class="flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1.5 pr-2 pl-2.5 shadow-xs hover:bg-muted"
 							aria-haspopup="dialog"
 							data-testid="view-title"
 							onclick={() => shell.togglePane()}
 						>
 							<span class="font-normal text-muted-foreground">{view.label}</span>
 							<span class="truncate">{item?.label ?? title}</span>
-							<ChevronDownIcon class="size-3.5 shrink-0 opacity-60" />
+							<ChevronsUpDownIcon class="size-3.5 shrink-0 opacity-80" />
 						</button>
 					</h1>
 				{:else}
 					<h1 class="truncate px-1 text-sm font-semibold {shell.docked ? 'hidden' : ''}">
-						{title}
+						{item?.label ?? title}
 					</h1>
 				{/if}
 				{#if !shell.phone}
@@ -254,22 +263,6 @@
 		</div>
 	</div>
 </TooltipProvider>
-
-{#if shell.phone}
-	<Sheet.Root bind:open={shell.peek}>
-		<Sheet.Content
-			side="bottom"
-			class="max-h-[80dvh] gap-0 rounded-t-2xl p-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-			showCloseButton={false}
-			data-testid="shell-pane"
-		>
-			<i class="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-foreground/15" aria-hidden="true"></i>
-			<Sheet.Title class="sr-only">{view?.label ?? 'Sessions'}</Sheet.Title>
-			<Sheet.Description class="sr-only">The pages here</Sheet.Description>
-			<Pane />
-		</Sheet.Content>
-	</Sheet.Root>
-{/if}
 
 <ActivityBar />
 <LoginDialog />

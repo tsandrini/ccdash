@@ -1,7 +1,7 @@
 // The shell's shape on this screen. The rail and its pane are one idea in
 // four sizes: from 1024 px the pane stands beside the rail, on a tablet
 // held upright it slides over the page, and on a phone the rail lies at the
-// bottom as a tab bar and the pane is a sheet.
+// bottom as a tab bar, whose sheet has the views' pages.
 
 import { tick } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
@@ -14,7 +14,7 @@ class Shell {
 	#wide = new MediaQuery('min-width: 1280px', true);
 	#portrait = new MediaQuery('orientation: portrait', false);
 	#opener: Element | null = null;
-	/** The pane is over the page (a tablet) or in a sheet (a phone). */
+	/** The pane is over the page (a tablet). */
 	peek = $state(false);
 
 	get phone(): boolean {

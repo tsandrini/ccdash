@@ -39,10 +39,13 @@ a row picks it.
 | a tablet held upright | the pane slides over the page when you open it                                |
 | a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
 
-On a phone the title of a page in Settings, Insights or System opens the
-list of the others, the filter button at the top picks the workspaces and
-the machine, and a session's page has an arrow back in place of the tab
-bar.
+On a phone, Settings, Insights and System open one level further in the
+sheet of **More**, as the list of their pages. While you are on one of
+them the last tab carries its name instead of More: tap it for the other
+pages, and the arrow in the sheet leads to the other areas. The phone's
+own back closes the sheet. The filter button at the top picks the
+workspaces and the machine, and a session's page has an arrow back in
+place of the tab bar.
 
 ## 1. Now and Sessions
 

@@ -13,6 +13,8 @@ declare global {
 		interface PageState {
 			/** The file open in the lightbox (`components/app/Lightbox.svelte`). */
 			lightbox?: string;
+			/** The phone's sheet of areas is open (`components/shell/MoreSheet.svelte`). */
+			more?: boolean;
 		}
 		// interface Platform {}
 	}
