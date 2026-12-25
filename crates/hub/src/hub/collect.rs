@@ -319,6 +319,11 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
             session,
             error,
         },
+        ToHub::Settled { launch, behind } => Cmd::Settled {
+            host,
+            launch,
+            behind,
+        },
         ToHub::Stopped { session, error } => Cmd::Stopped {
             host,
             session,

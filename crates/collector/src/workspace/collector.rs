@@ -90,6 +90,11 @@ const LEAVE_BEHIND: Duration = Duration::from_millis(500);
 /// Every directory at unit depth is measured again this often (what
 /// travels, what the never-travelling directories keep home).
 const MEASURE_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// What is on its way is looked at only this long after it was asked: a
+/// write just before has reached the watcher by then, a push of another
+/// machine this one.
+const SETTLE_MIN: Duration = Duration::from_secs(1);
+const SETTLE_LOOK: Duration = Duration::from_millis(100);
 
 /// What the collector, the hub and the watcher ask of the scheduler.
 pub enum Cmd {
@@ -130,6 +135,12 @@ pub enum Cmd {
     Look,
     /// The state of every unit, for the CLI.
     Status(oneshot::Sender<Value>),
+    /// Answer once what is on its way now is through, or at `until` with
+    /// the units that still wait.
+    Settle {
+        until: Instant,
+        reply: oneshot::Sender<Vec<String>>,
+    },
     /// The hub link came up or went down.
     Connected(bool),
 }
@@ -201,6 +212,43 @@ impl Handle {
         let (tx, rx) = oneshot::channel();
         self.send(Cmd::Status(tx));
         rx.await.context("the workspace thread stopped")
+    }
+
+    /// Waits until each unit with something on its way has been in step
+    /// once, for `limit` at most: the units that were not by then. A unit
+    /// that cannot be (held, in conflict, failing) is not waited for, nor
+    /// is what other sessions write meanwhile.
+    pub async fn settle(&self, limit: Duration) -> Vec<String> {
+        let (tx, rx) = oneshot::channel();
+        self.send(Cmd::Settle {
+            until: Instant::now() + limit,
+            reply: tx,
+        });
+        rx.await.unwrap_or_default()
+    }
+}
+
+/// Who waits for the units to be in step ([`Handle::settle`]).
+struct Settling {
+    since: Instant,
+    until: Instant,
+    /// The units not in step since it was asked; none before the first look.
+    waits: Option<BTreeSet<String>>,
+    reply: oneshot::Sender<Vec<String>>,
+}
+
+impl Settling {
+    /// Takes note of the units `under_way` at `now`; true once it is to be
+    /// answered, with what `waits` holds.
+    fn look(&mut self, now: Instant, under_way: &BTreeSet<String>) -> bool {
+        match &mut self.waits {
+            Some(waits) => waits.retain(|unit| under_way.contains(unit)),
+            None if now.duration_since(self.since) >= SETTLE_MIN => {
+                self.waits = Some(under_way.clone());
+            }
+            None => {}
+        }
+        now >= self.until || self.waits.as_ref().is_some_and(BTreeSet::is_empty)
     }
 }
 
@@ -340,6 +388,7 @@ pub fn spawn(settings: Settings, hub: UnboundedSender<ToHub>) -> Result<Handle> 
         passes: 0,
         snapshots: 0,
         failures: 0,
+        settling: Vec::new(),
     };
     thread::Builder::new()
         .name("workspace".into())
@@ -776,6 +825,33 @@ impl Entry {
         }
         (self.due_fetch || self.due_apply, None)
     }
+
+    /// Whether something of the unit is still on its way, up or down.
+    fn under_way(&self) -> bool {
+        if !self.included || self.blocked.is_some() {
+            return false;
+        }
+        match self.state {
+            UnitState::InStep => {
+                self.running || self.burst.is_some() || self.due_fetch || self.due_apply
+            }
+            UnitState::Ahead
+            | UnitState::Behind
+            | UnitState::Merging
+            | UnitState::Skipped
+            | UnitState::Seeding
+            | UnitState::Creating => true,
+            UnitState::Conflict
+            | UnitState::Held
+            | UnitState::Paused
+            | UnitState::Waiting
+            | UnitState::Failed
+            | UnitState::Unadopted
+            | UnitState::Missing
+            | UnitState::Removed
+            | UnitState::Kept => self.running,
+        }
+    }
 }
 
 struct Scheduler {
@@ -826,6 +902,7 @@ struct Scheduler {
     passes: u64,
     snapshots: u64,
     failures: u64,
+    settling: Vec<Settling>,
 }
 
 /// A directory at unit depth as this host sees it.
@@ -873,6 +950,9 @@ impl Scheduler {
         }
         if let Some(until) = self.setup_wait {
             wait = wait.min(until.saturating_duration_since(now));
+        }
+        if !self.settling.is_empty() {
+            wait = wait.min(SETTLE_LOOK);
         }
         if !self.changed.is_empty() {
             wait = wait.min(REPORT_EVERY.saturating_sub(now.duration_since(self.last_report)));
@@ -945,6 +1025,7 @@ impl Scheduler {
         }
         self.dispatch();
         self.dispatch_removals();
+        self.answer_settling(now);
         if !self.changed.is_empty() && now.duration_since(self.last_report) >= REPORT_EVERY {
             self.report(false);
         }
@@ -956,6 +1037,28 @@ impl Scheduler {
         if self.seen_dirty && self.pending_sizes == 0 && configured {
             self.seen_dirty = false;
             self.report_seen();
+        }
+    }
+
+    /// Answers who waits for the units to be in step, when they are or the
+    /// wait is over.
+    fn answer_settling(&mut self, now: Instant) {
+        if self.settling.is_empty() {
+            return;
+        }
+        let under_way: BTreeSet<String> = self
+            .units
+            .iter()
+            .filter(|(_, e)| e.under_way())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for mut s in std::mem::take(&mut self.settling) {
+            if s.look(now, &under_way) {
+                let behind = s.waits.unwrap_or(under_way.clone());
+                let _ = s.reply.send(behind.into_iter().collect());
+            } else {
+                self.settling.push(s);
+            }
         }
     }
 
@@ -1203,6 +1306,12 @@ impl Scheduler {
                 self.discover_due = true;
             }
             Cmd::Look => self.discover_due = true,
+            Cmd::Settle { until, reply } => self.settling.push(Settling {
+                since: Instant::now(),
+                until,
+                waits: None,
+                reply,
+            }),
             Cmd::Status(reply) => {
                 let _ = reply.send(self.status_json());
             }
@@ -3901,6 +4010,57 @@ mod tests {
         leave.copy = false;
         assert_eq!(leave.status(unit).unwrap().state, UnitState::Removed);
         assert_eq!(leave.left_out(), None);
+    }
+
+    #[test]
+    fn a_move_waits_for_what_was_on_its_way_and_no_longer() {
+        let units = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+        let now = Instant::now();
+        let settling = || Settling {
+            since: now,
+            until: now + Duration::from_secs(20),
+            waits: None,
+            reply: oneshot::channel().0,
+        };
+        let mut s = settling();
+        assert!(!s.look(now, &units(&[])), "a write may not have shown yet");
+        let first = now + SETTLE_MIN;
+        assert!(!s.look(first, &units(&["w/p", "w/q"])));
+        assert!(!s.look(first, &units(&["w/q", "w/other"])));
+        // `w/p` was in step once: what is written to it since is not waited for
+        assert!(s.look(first, &units(&["w/p", "w/other"])));
+        assert!(settling().look(first, &units(&[])), "nothing to wait for");
+        let mut late = settling();
+        late.look(first, &units(&["w/q"]));
+        assert!(late.look(late.until, &units(&["w/q"])));
+        assert_eq!(late.waits.unwrap(), units(&["w/q"]));
+    }
+
+    #[test]
+    fn a_unit_is_under_way_until_it_is_in_step_or_cannot_be() {
+        let mut e = Entry::new(UnitKind::Git, WorkspaceConfig::default().rules("a"), None);
+        e.included = true;
+        e.due_fetch = false;
+        e.due_apply = false;
+        e.state = UnitState::InStep;
+        assert!(!e.under_way());
+        e.burst = Some((Instant::now(), Instant::now()));
+        assert!(e.under_way(), "written to");
+        e.burst = None;
+        for (state, waits) in [
+            (UnitState::Ahead, true),
+            (UnitState::Behind, true),
+            (UnitState::Creating, true),
+            (UnitState::Conflict, false),
+            (UnitState::Held, false),
+            (UnitState::Failed, false),
+        ] {
+            e.state = state;
+            assert_eq!(e.under_way(), waits, "{state:?}");
+        }
+        e.state = UnitState::Ahead;
+        e.included = false;
+        assert!(!e.under_way(), "not synced here");
     }
 
     #[test]

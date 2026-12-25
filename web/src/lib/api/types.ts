@@ -1624,7 +1624,15 @@ known: boolean,
  * What the earlier session ran on and what the copy started on,
  * as far as the hub knew then.
  */
-from_model: string | null, from_effort: string | null, model: string | null, effort: string | null, } | { "kind": "interrupted", id: number, at: number, } | { "kind": "report", id: number, at: number, workspace: string, slug: string, title: string, 
+from_model: string | null, from_effort: string | null, model: string | null, effort: string | null, } | { "kind": "moved", id: number, at: number, from: string, to: string, from_model: string | null, from_effort: string | null, 
+/**
+ * What was picked for it, when it was not what it ran on.
+ */
+model: string | null, effort: string | null, 
+/**
+ * Directories the workspace sync had not brought over by then.
+ */
+behind?: Array<string>, } | { "kind": "interrupted", id: number, at: number, } | { "kind": "report", id: number, at: number, workspace: string, slug: string, title: string, 
 /**
  * An earlier report under the slug was replaced.
  */
@@ -1706,9 +1714,14 @@ host: string, workspace: string,
  * is placed under; none leaves it workspace-wide. The directory is the
  * workspace's either way.
  */
-project?: string, prompt: string, 
+project?: string, 
 /**
- * A model alias or name; the host's default when absent.
+ * Empty only with `resume`: the session then waits for one.
+ */
+prompt?: string, 
+/**
+ * A model alias or name; the host's default when absent, or what the
+ * resumed session ran on. So are `permission_mode` and `effort`.
  */
 model?: string, 
 /**
@@ -1721,12 +1734,14 @@ permission_mode?: string,
  */
 effort?: string, 
 /**
- * An ended session to continue (on its host, in its directory).
+ * An ended session to continue, on its host or, with the state sync,
+ * on another.
  */
 resume?: string, 
 /**
- * `resume` may still be running: a background session is stopped
- * first, then continued (as a copy, when anything about it changes).
+ * `resume` may still be open: it is stopped first, then continued
+ * under its id with what is given here, on `host`, which may be
+ * another machine than its own.
  */
 restart?: boolean, 
 /**
@@ -2007,6 +2022,21 @@ export type ModelUse = { model: string, requests: number, tokens_input: number, 
  * Time to the first token, median.
  */
 ttft_p50_ms: number | null, };
+
+/**
+ * How far a session on its way is.
+ */
+export type MoveStep = "stopping" | "syncing" | "starting";
+
+/**
+ * Where a session on its way goes on ([`Session::moving`]).
+ */
+export type Moving = { 
+/**
+ * The machine it goes on on; its own when only its model, effort or
+ * permission mode changes.
+ */
+to: string, step: MoveStep, since: number, };
 
 /**
  * A directory at unit depth the hub has not included.
@@ -2943,6 +2973,11 @@ continues: string | null,
  */
 continued_as: string | null, pid: number | null, cwd: string, 
 /**
+ * The directory its job or process was started in, as `claude agents`
+ * lists it: `cwd` follows Claude's `cd`. A restart starts there.
+ */
+started_in: string | null, 
+/**
  * Configured workspace holding the directory it started in.
  */
 workspace: string | null, 
@@ -2977,6 +3012,11 @@ private_chat: boolean,
  */
 asleep: boolean, 
 /**
+ * It is being stopped to go on with something changed: on another
+ * machine, on another model. It stays open meanwhile.
+ */
+moving: Moving | null, 
+/**
  * Name from `claude agents`.
  */
 name: string | null, 
@@ -2995,7 +3035,11 @@ reply: Stamped | null,
 /**
  * End of what Claude is saying in the current turn, as it streams.
  */
-message: Stamped | null, model: string | null, effort: string | null, permission_mode: string | null, context_pct: number | null, cost_usd: number | null, lines_added: number | null, lines_removed: number | null, remote_url: string | null, window: WindowRef | null, 
+message: Stamped | null, model: string | null, 
+/**
+ * What `claude --model` takes for it; `model` is Claude Code's name.
+ */
+model_id: string | null, effort: string | null, permission_mode: string | null, context_pct: number | null, cost_usd: number | null, lines_added: number | null, lines_removed: number | null, remote_url: string | null, window: WindowRef | null, 
 /**
  * Hooks or the statusline have reported; false for sessions started
  * before ccdash was installed, which only the agents poll sees.

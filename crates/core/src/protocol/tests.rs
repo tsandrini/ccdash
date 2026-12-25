@@ -153,6 +153,8 @@ fn messages_round_trip_through_json() {
         effort: None,
         resume: None,
         private: false,
+        name: None,
+        was: Was::default(),
     };
     let text = serde_json::to_string(&launch).unwrap();
     assert!(text.starts_with(r#"{"type":"launch""#), "{text}");

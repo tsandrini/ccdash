@@ -71,11 +71,14 @@ the machines' paths may differ. An ended session's page has **Resume…** at
 its foot (and in its Actions menu); every other one is found under
 **Sessions › Past**.
 
-Resumed as it was, a background session of the same machine goes on under
-its own id. Pick another model, effort or permission mode and Claude Code
-continues it as a copy under a new id, on those; the old one stays. A
-session whose transcript two directories hold (a copy made by hand) is
-found by neither: it is continued from the newer one, as a copy.
+It goes on under its own id, on any machine and with whatever model,
+effort or permission mode you pick; what you leave alone stays. Two cases
+make a copy under a new id instead, and leave the old session as it is:
+
+- Claude Code made a worktree for the session's job (`claude --worktree`
+  and the like). Going on under the id would take that worktree away.
+- Two directories hold its transcript (a copy made by hand). It is
+  continued from the newer one.
 
 A copy is the same conversation under another id, and the panel shows it
 as one. The copy takes the title over, and its chat starts with the
@@ -88,16 +91,43 @@ and Past marks it **continued**. Cost, context, the process and Kill stay
 each session's own, and a session that was copied while it ran goes on by
 itself: the copy's chat shows it up to the moment of the copy.
 
-A running session takes no other model or effort from outside, only
-`/model` and `/effort` typed into it. For a background session the panel
-does the next best thing in one step: **Switch model & effort…** in its
-Actions menu asks for the two and the next prompt, says what it is about
-to do, and on **Stop and switch** the hub stops the session
-(`claude stop`) and continues its conversation as a copy on what you
-picked. A turn in progress is cut off. If the stop fails nothing changes;
-if the copy fails to start, the session stays stopped and the same sheet
-(or **Resume…** on its page) starts it. A session in a terminal is not
-offered this: change it there.
+### Move it, or switch what it runs on
+
+**Move or switch…** in an open session's Actions menu stops it and starts
+it again: on another machine, on another model, effort or permission mode,
+or both at once. It stays the same session, with its id, title, project
+and chat. A prompt is optional; without one it waits for you.
+
+```text
+desk                       hub                    laptop
+  stops the session  ──►
+  sends what is left ──►   conversation, files ──►  fetches it
+                                                    starts the session
+```
+
+- **How long:** usually a few seconds. The files that were on their way
+  are waited for, up to 20 seconds on each machine; if some are still
+  missing then, the session starts all the same and the chat's line says
+  so.
+- **What it shows:** the page and the card say how far it is, and a line
+  in the chat marks where it went on (`Moved from desk to laptop`, with
+  the model or effort when they changed).
+- **A turn in progress is cut off.** The sheet warns you first.
+- **A session in a terminal** can move, not switch in place: Claude in
+  that terminal is closed, and the session goes on in the background on
+  the other machine, where **Open** brings it into a terminal.
+- **An asleep session** can also leave a machine that is offline, with
+  what the hub has of it.
+
+| What fails                          | What you have then                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------ |
+| the other machine cannot take it    | nothing changed: it is refused before anything stops                                 |
+| the session does not stop           | nothing changed                                                                      |
+| it does not start where it is to go | asleep on the machine it was on, saying why: a message there, or the sheet, wakes it |
+
+Moving by hand works too: end the session (or let it go to sleep), then
+`claude --resume` on the other machine. The panel follows it there and
+marks the chat the same way.
 
 ### Finding it: Sessions › Past
 
@@ -146,16 +176,18 @@ there: its page (from Sessions) still resumes it on its own machine.
 with the session's workspace; the one it last ran on is marked, an offline
 one shows why it cannot be picked), the model, the mode and the prompt.
 
-| Where, how                                                           | What runs                               | Session                    |
-| -------------------------------------------------------------------- | --------------------------------------- | -------------------------- |
-| its job is on that machine, nothing changed                          | `claude --bg --resume <id> -- <prompt>` | the same one, same options |
-| another machine, another model or mode, or its settings file is gone | the command of [Start](#1-start)        | a copy under a new id      |
+| Where, how                                                           | What runs                                                                | Session                       |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------- |
+| its job is on that machine, nothing changed                          | `claude --bg --resume <id> -- <prompt>`                                  | the same one, same options    |
+| another machine, another model or mode, or its settings file is gone | `claude rm <id>` where the job is, then the command of [Start](#1-start) | the same one, on the new ones |
 
 Claude Code keeps a job's options itself: with any flag it starts a copy
-instead, so a job of that machine runs with none, `launch.command`'s
-included. Those options name the launch's settings file, and without it the
-job fails to restart, so ccdash notes which job a file belongs to and takes
-the copy when it cannot tell. The page follows a copy. A session that ran
+while the job is listed, so a job of that machine runs with none,
+`launch.command`'s included, or is taken off the list first. That keeps
+the conversation; a job that has a worktree of Claude Code's own stays,
+and the session goes on as a copy, which the page follows. The options
+name the launch's settings file, and without it the job fails to restart,
+so ccdash notes which job a file belongs to. A session that ran
 outside every workspace, or runs now, cannot be resumed from the panel: the
 first resumes in a terminal (the copied command), the second is open
 already.

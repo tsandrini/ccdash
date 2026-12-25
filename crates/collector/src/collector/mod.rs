@@ -46,7 +46,9 @@ use crate::{
     },
     models, niri, otlp, palette, paths, procs,
     projects::{self, ProjectOp},
-    protocol::{Call, Injection, Reply, TelemetryRecord, ToCollector, ToHub, Who, WorkspaceDir},
+    protocol::{
+        Call, Injection, Reply, TelemetryRecord, ToCollector, ToHub, Was, Who, WorkspaceDir,
+    },
     state::{AgentEntry, NiriEvent, ProcPoll, StoreMsg, Window},
     sync::collector::{self as sync, Cmd as SyncCmd, Handle as SyncHandle},
     usage,
@@ -216,6 +218,9 @@ pub const NOT_CONNECTED: &str = "the hub is not connected";
 const STOP_FLUSH_WAIT: Duration = Duration::from_secs(12);
 /// How long a launch that continues a session waits for its transcript.
 const LAUNCH_FLUSH_WAIT: Duration = Duration::from_secs(60);
+/// A session that moves waits this long for the workspace sync, on each
+/// of the two machines.
+const SETTLE_WAIT: Duration = Duration::from_secs(20);
 const DIRS_EVERY_MS: i64 = 60_000;
 /// How often the skills on this machine are re-read.
 const SKILLS_EVERY_MS: i64 = 300_000;
@@ -1709,6 +1714,38 @@ impl Actor {
         });
     }
 
+    /// Tells the hub once both syncs are in step here, or what was not
+    /// when the wait was over.
+    fn settle(&self, launch: String) {
+        let (hub, sync, workspace) = (self.hub.clone(), self.sync.clone(), self.workspace.clone());
+        tokio::spawn(async move {
+            if let Some(sync) = sync
+                && !sync.flush(STOP_FLUSH_WAIT).await
+            {
+                warn!("launch {launch}: the sync pass did not finish in time");
+            }
+            let behind = match workspace {
+                Some(ws) => ws.settle(SETTLE_WAIT).await,
+                None => Vec::new(),
+            };
+            if !behind.is_empty() {
+                warn!("launch {launch}: not in step yet: {}", behind.join(", "));
+            }
+            let _ = hub.send(ToHub::Settled { launch, behind });
+        });
+    }
+
+    /// The session goes on on another machine: its job here goes.
+    fn left(&self, id: String) {
+        let remove = self.launch.remove.clone();
+        tokio::spawn(async move {
+            let claude_dir = crate::sync::collector::default_root();
+            if actions::drop_job(&remove, &claude_dir, &id).await {
+                info!("{id} went on on another machine: its job here is gone");
+            }
+        });
+    }
+
     fn stop(&self, id: String) {
         let hub = self.hub.clone();
         let Some(session) = self.sessions.get(&id).cloned() else {
@@ -2185,8 +2222,13 @@ impl Actor {
                 effort,
                 resume,
                 private,
+                name,
+                was,
             } => {
+                // NOTE: a session that starts idle or under a given title is a restart: never on old options
                 let saved = !private
+                    && name.is_none()
+                    && !prompt.trim().is_empty()
                     && model.is_none()
                     && permission_mode.is_none()
                     && effort.is_none()
@@ -2201,15 +2243,26 @@ impl Actor {
                         .elsewhere(&cwd)
                         .into_iter()
                         .find(|dir| Path::new(dir).is_dir())
+                        // NOTE: a session goes on without the directory it was in (a worktree not here)
+                        .or_else(|| {
+                            let (name, _) = self.workspaces.locate(&cwd)?;
+                            self.workspaces.dir(&name).filter(|_| resume.is_some())
+                        })
                         .unwrap_or(cwd)
+                };
+                let was = if saved || resume.is_none() {
+                    Was::default()
+                } else {
+                    was
                 };
                 let spec = LaunchSpec {
                     cwd,
                     prompt,
-                    model,
+                    model: model.or(was.model),
                     permission_mode,
-                    effort,
+                    effort: effort.or(was.effort),
                     resume,
+                    name,
                     nonce: launch.clone(),
                     private,
                     saved,
@@ -2217,6 +2270,8 @@ impl Actor {
                 self.launch(launch, spec);
             }
             ToCollector::Stop { session, .. } => self.stop(session),
+            ToCollector::Settle { launch } => self.settle(launch),
+            ToCollector::Left { session } => self.left(session),
             ToCollector::Interrupt { session, at } => {
                 let call = self.sessions.get(&session).and_then(|s| {
                     let tool = s.tool.as_ref().filter(|t| t.name == "Bash")?;

@@ -5,6 +5,7 @@ import type { Activity, Exchange, Session } from './api/types';
 import { basePath } from './format';
 import { older, orders, type SessionSort } from './session-order';
 
+export { movingNote } from './moving';
 export { SESSION_SORTS, type SessionSort } from './session-order';
 
 export type Shown = Activity | 'finished';
@@ -214,7 +215,9 @@ export const signature = (s: Session) =>
 		s.claim?.since,
 		s.outbox?.length,
 		s.interrupting,
-		s.continues
+		s.continues,
+		s.host,
+		Boolean(s.moving)
 	].join('|');
 
 /** The session's workspace name and project directory, for headers. */

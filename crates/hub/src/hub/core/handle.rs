@@ -178,6 +178,7 @@ impl Hub {
             cmds: tx.clone(),
             launches: HashMap::new(),
             stops: HashMap::new(),
+            on: HashMap::new(),
             refused_projects: HashMap::new(),
             dirs: HashMap::new(),
             requests: HashMap::new(),

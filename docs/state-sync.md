@@ -69,13 +69,17 @@ backfill takes about 15 s, a second machine compares everything in under
 A resumed session goes on in the same transcript, so two machines with it
 open would split it. The hub knows where each session is open:
 
-- In a session another machine opened first and still has open, prompts
-  are refused: the hook blocks them and says where, with a link. A resume
-  shows a warning first.
+- In a session another machine opened first and still runs, prompts are
+  refused: the hook blocks them and says where, with a link. A resume
+  shows a warning first. A refused prompt leaves the chat as it was.
+- An [asleep](sessions.md#7-background-sessions) session holds nothing:
+  with no process there, the machine that resumes it has it.
 - The hub refuses that machine's writes to the session's files (a blocked
   prompt still writes bookkeeping lines).
-- End the session there (its **Kill**, or **Forget** when that
-  machine is offline), then send the prompt again. If the other machine
+- **Move or switch…** brings a session over in one step
+  ([sessions](sessions.md#move-it-or-switch-what-it-runs-on)). By hand:
+  end it there (its **Kill**, or **Forget** when that machine is
+  offline), then send the prompt again. If the other machine
   added to the session after it was opened here, the hook asks you to quit
   and resume it, to load the whole conversation.
 

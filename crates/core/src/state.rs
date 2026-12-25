@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    actions::valid_model,
     agent_message,
     ask::Answer,
     attachments,
     model::{
-        Activity, Ask, AskKind, Claim, HostStatus, Kind, Limit, Message, PARKED_AFTER_MS, ProcInfo,
-        RateLimits, Resolved, Resources, ScopedLimit, Session, Stamped, Step, Subagent, Task,
-        TaskStatus, ToolRun, Turn, WindowRef,
+        Activity, Ask, AskKind, Claim, HostStatus, Kind, Limit, Message, MoveStep, Moving,
+        PARKED_AFTER_MS, ProcInfo, RateLimits, Resolved, Resources, ScopedLimit, Session, Stamped,
+        Step, Subagent, Task, TaskStatus, ToolRun, Turn, WindowRef,
     },
     task_notification,
     util::{tail, truncate},
@@ -103,7 +104,7 @@ pub struct AgentEntry {
 
 impl AgentEntry {
     /// A background job waiting for its next prompt with no process left.
-    fn asleep(&self) -> bool {
+    pub fn asleep(&self) -> bool {
         self.kind.as_deref() == Some("background")
             && self.pid.is_none()
             && matches!(self.state.as_deref(), Some("done" | "blocked"))
@@ -166,6 +167,7 @@ pub enum StoreMsg {
         continues: Option<String>,
         /// What it runs on (None leaves a stored one alone).
         model: Option<String>,
+        model_id: Option<String>,
         effort: Option<String>,
     },
     /// The owner moved the session: `project` is the explicit one, None
@@ -223,6 +225,8 @@ pub struct Effects {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RanOn {
     pub model: Option<String>,
+    /// What `claude --model` takes for it.
+    pub model_id: Option<String>,
     pub effort: Option<String>,
 }
 
@@ -230,7 +234,29 @@ impl From<&Session> for RanOn {
     fn from(s: &Session) -> Self {
         Self {
             model: s.model.clone(),
+            model_id: s.model_id.clone(),
             effort: s.effort.clone(),
+        }
+    }
+}
+
+/// The copy of a session on the machine it left, as the one it goes on on
+/// takes it over ([`State::arrived`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Departed {
+    pub host: String,
+    pub ran_on: RanOn,
+    /// `YourTurn` or `Parked`, and since when, when it was left so.
+    pub waiting: Option<(Activity, i64)>,
+}
+
+impl From<&Session> for Departed {
+    fn from(s: &Session) -> Self {
+        Self {
+            host: s.host.clone(),
+            ran_on: RanOn::from(s),
+            waiting: matches!(s.activity, Activity::YourTurn | Activity::Parked)
+                .then_some((s.activity, s.activity_since)),
         }
     }
 }
@@ -238,6 +264,8 @@ impl From<&Session> for RanOn {
 /// Persisted fields used to refill a session first seen after a daemon restart.
 #[derive(Debug, Default)]
 pub struct Restored {
+    /// The machine the store has it on; none for a session it never had.
+    pub host: Option<String>,
     pub prompt: Option<Stamped>,
     pub reply: Option<Stamped>,
     pub title: Option<String>,
@@ -465,6 +493,7 @@ impl State {
             s.continues = s.continues.take().or(saved.continues);
             s.continued_as = s.continued_as.take().or(saved.continued_as);
             s.model = s.model.take().or(saved.ran_on.model);
+            s.model_id = s.model_id.take().or(saved.ran_on.model_id);
             s.effort = s.effort.take().or(saved.ran_on.effort);
             let placed = saved.place.is_some() || saved.project.is_some();
             if let Some((workspace, project)) = saved.place {
@@ -630,6 +659,177 @@ impl State {
         true
     }
 
+    /// Marks the session as on its way to go on as `to` says, or no longer
+    /// with None; false when it is not open here.
+    pub fn set_moving(&mut self, id: &str, to: Option<Moving>, fx: &mut Effects) -> bool {
+        let Some(s) = self
+            .sessions
+            .get_mut(id)
+            .filter(|s| s.activity != Activity::Gone)
+        else {
+            return false;
+        };
+        if s.moving != to {
+            s.moving = to;
+            fx.touched.insert(id.to_owned());
+        }
+        true
+    }
+
+    /// Its host stopped it for a restart: a turn it was in is over, and it
+    /// sleeps until it goes on.
+    pub fn rest(&mut self, id: &str, now: i64, fx: &mut Effects) {
+        let busy = match self.sessions.get(id).map(|s| s.activity) {
+            None | Some(Activity::Gone) => return,
+            Some(activity) => matches!(activity, Activity::Working | Activity::Permission),
+        };
+        if busy {
+            self.interrupted(id, now, fx);
+        }
+        self.fall_asleep(id, fx);
+    }
+
+    /// The restart failed: the session is where it was, on your turn, with
+    /// why. Where Claude Code no longer lists its job, the poll ends it.
+    pub fn move_failed(&mut self, id: &str, error: &str, now: i64, fx: &mut Effects) {
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        s.moving = None;
+        if s.activity == Activity::Gone {
+            return;
+        }
+        s.waiting_for = Some(format!("error: {error}"));
+        set_activity(s, Activity::YourTurn, now, &mut fx.store);
+        fx.touched.insert(id.to_owned());
+    }
+
+    /// Another machine has the session now: this copy is over, the session
+    /// is not, so its chat gets no end and its row stays open.
+    pub fn left(&mut self, id: &str, ts: i64, fx: &mut Effects) {
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        s.moving = None;
+        if s.activity == Activity::Gone {
+            return;
+        }
+        s.tool = None;
+        s.waiting_for = None;
+        s.subagents.clear();
+        s.resolved = None;
+        s.claim = None;
+        s.asleep = false;
+        s.pid = None;
+        sync_channel(s, &self.channel_pids);
+        set_activity(s, Activity::Gone, ts, &mut fx.store);
+        fx.touched.insert(id.to_owned());
+    }
+
+    /// Forgets this host's copy of a session that went on elsewhere since,
+    /// so that its next report makes it anew, from what the store has of it
+    /// by then ([`Self::restore`]), and not from where this copy stopped.
+    pub fn drop_copy(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.aux.remove(id);
+    }
+
+    /// What the machine a session left still knew of it goes on here: the
+    /// store may be a moment behind it.
+    pub fn take_over(&mut self, id: &str, from: &Session, fx: &mut Effects) {
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let newer = |here: &mut Option<Stamped>, there: &Option<Stamped>| {
+            if there.as_ref().map(|t| t.at) > here.as_ref().map(|h| h.at) {
+                here.clone_from(there);
+            }
+        };
+        newer(&mut s.prompt, &from.prompt);
+        newer(&mut s.reply, &from.reply);
+        if from.title.is_some() {
+            s.title.clone_from(&from.title);
+        }
+        if from.turn.as_ref().map(|t| t.started_at) >= s.turn.as_ref().map(|t| t.started_at) {
+            s.turn.clone_from(&from.turn);
+            s.tasks.clone_from(&from.tasks);
+        }
+        s.project_pinned = from.project_pinned;
+        s.project.clone_from(&from.project);
+        s.workspace.clone_from(&from.workspace);
+        s.started_at = s.started_at.min(from.started_at);
+        s.launched |= from.launched;
+        s.claim = s.claim.take().or_else(|| from.claim.clone());
+        fx.touched.insert(id.to_owned());
+    }
+
+    /// The session came here from another machine (or went on here with
+    /// something changed): writes the seam into its chat, and leaves it
+    /// waiting on you if it was.
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - Its copy where it was.
+    /// * `to` - What it was asked to go on on, as far as that is known.
+    /// * `ts` - When this host opened it, on its own clock.
+    pub fn arrived(
+        &mut self,
+        id: &str,
+        from: &Departed,
+        to: &RanOn,
+        behind: &[String],
+        ts: i64,
+        fx: &mut Effects,
+    ) {
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        s.moving = None;
+        let ran_on = &from.ran_on;
+        // NOTE: by id where both have one: Claude Code names a model in more than one way
+        let other_model = match (&ran_on.model_id, &to.model_id) {
+            (Some(was), Some(is)) => was != is,
+            _ => ran_on.model != to.model,
+        };
+        let model = to.model.clone().filter(|_| other_model);
+        let effort = to.effort.clone().filter(|_| ran_on.effort != to.effort);
+        if model.is_some() {
+            s.model.clone_from(&model);
+            s.model_id.clone_from(&to.model_id);
+        } else if ran_on.model.is_some() && s.model_id == ran_on.model_id {
+            // NOTE: the start's hook only has the id
+            s.model.clone_from(&ran_on.model);
+        }
+        if effort.is_some() {
+            s.effort.clone_from(&effort);
+        }
+        record(
+            &mut fx.store,
+            ts,
+            id,
+            "moved",
+            json!({
+                "from": from.host,
+                "to": s.host,
+                "from_model": ran_on.model,
+                "from_effort": ran_on.effort,
+                "model": model,
+                "effort": effort,
+                "behind": behind,
+            }),
+        );
+        if let Some((activity, since)) = from.waiting
+            && matches!(s.activity, Activity::Idle | Activity::Parked)
+        {
+            set_activity(s, activity, ts, &mut fx.store);
+            // NOTE: what waits on you has waited since it was handed over
+            s.activity_since = since;
+        }
+        // NOTE: a row that says it is here and open, whatever the other machine wrote last
+        fx.store.push(session_row(s, None));
+        fx.touched.insert(id.to_owned());
+    }
+
     /// The owner's reply is on its way to a sleeping session as the prompt
     /// that restarts it.
     pub fn waking(&mut self, id: &str, text: &str, now: i64, fx: &mut Effects) {
@@ -726,7 +926,7 @@ impl State {
         s.hooked = true;
         s.last_event_at = ts;
         if let Some(pid) = env.pid {
-            if s.pid.is_some_and(|old| old != pid) {
+            if s.asleep || s.pid.is_some_and(|old| old != pid) {
                 s.opened_at = ts;
             }
             s.pid = Some(pid);
@@ -786,6 +986,9 @@ impl State {
                 let source = str_of(p, "source").unwrap_or("startup");
                 if s.model.is_none() {
                     s.model = str_of(p, "model").map(str::to_owned);
+                }
+                if let Some(model) = str_of(p, "model").filter(|m| valid_model(m)) {
+                    s.model_id = Some(model.to_owned());
                 }
                 if source == "clear" {
                     s.turn = None;
@@ -1229,7 +1432,7 @@ impl State {
         let aux = self.aux.entry(id.to_owned()).or_default();
         s.hooked = true;
         if let Some(pid) = env.pid {
-            if s.pid.is_some_and(|old| old != pid) {
+            if s.asleep || s.pid.is_some_and(|old| old != pid) {
                 s.opened_at = ts;
             }
             s.pid = Some(pid);
@@ -1265,6 +1468,11 @@ impl State {
         let ran_on = RanOn::from(&*s);
         if let Some(model) = p.pointer("/model/display_name").and_then(Value::as_str) {
             s.model = Some(model.to_owned());
+        }
+        if let Some(id) = p.pointer("/model/id").and_then(Value::as_str)
+            && valid_model(id)
+        {
+            s.model_id = Some(id.to_owned());
         }
         if let Some(effort) = p.get("effort").and_then(effort_of) {
             s.effort = Some(effort);
@@ -1629,6 +1837,16 @@ impl State {
         let mut seen = HashSet::new();
         for e in list {
             let id = e.session_id.as_str();
+            // NOTE: being stopped is part of a restart: what the job is in between says nothing
+            let on_its_way = self
+                .sessions
+                .get(id)
+                .and_then(|s| s.moving.as_ref())
+                .is_some_and(|m| m.step != MoveStep::Starting || e.pid.is_none());
+            if on_its_way {
+                seen.insert(id);
+                continue;
+            }
             if let Some(state) = e.state.as_deref().filter(|s| ENDED_JOBS.contains(s)) {
                 self.mark_gone(id, now, state, fx);
                 continue;
@@ -1669,6 +1887,9 @@ impl State {
                 s.parent = None;
             }
             s.short_id = e.id.clone();
+            if e.cwd.is_some() {
+                s.started_in = e.cwd.clone();
+            }
             if e.name.is_some() {
                 s.name = e.name.clone();
             }
@@ -1695,7 +1916,7 @@ impl State {
 
         let mut vanished = Vec::new();
         for (id, s) in &self.sessions {
-            if s.activity == Activity::Gone || seen.contains(id.as_str()) {
+            if s.activity == Activity::Gone || s.moving.is_some() || seen.contains(id.as_str()) {
                 continue;
             }
             let aux = self.aux.entry(id.clone()).or_default();
@@ -1821,7 +2042,7 @@ impl State {
             .sessions
             .values()
             .filter(|s| s.activity != Activity::Gone && s.pid.is_some() && !self.alive(s.pid))
-            .filter(|s| !sleeps(s))
+            .filter(|s| !sleeps(s) && s.moving.is_none())
             .map(|s| s.id.clone())
             .collect();
         for id in dead {
@@ -1877,6 +2098,7 @@ impl State {
             continued_as: None,
             pid: None,
             cwd: cwd.unwrap_or_default().to_owned(),
+            started_in: None,
             workspace: cwd.and_then(|cwd| self.workspaces.of(cwd)),
             project: cwd
                 .and_then(|cwd| self.workspaces.locate(cwd))
@@ -1886,6 +2108,7 @@ impl State {
             launched: false,
             private_chat: false,
             asleep: false,
+            moving: None,
             name: None,
             title: None,
             activity: Activity::Idle,
@@ -1896,6 +2119,7 @@ impl State {
             reply: None,
             message: None,
             model: None,
+            model_id: None,
             effort: None,
             permission_mode: None,
             context_pct: None,
@@ -1939,7 +2163,7 @@ impl State {
     fn sleeps_on_exit(&self, id: &str) -> bool {
         self.sessions
             .get(id)
-            .is_some_and(|s| s.activity != Activity::Gone && sleeps(s))
+            .is_some_and(|s| s.activity != Activity::Gone && (sleeps(s) || s.moving.is_some()))
     }
 
     /// Its process ended and its job may stay. A poll that no longer
@@ -1968,6 +2192,7 @@ impl State {
         s.subagents.clear();
         s.resolved = None;
         s.asleep = false;
+        s.moving = None;
         set_activity(s, Activity::Gone, ts, &mut fx.store);
         record(&mut fx.store, ts, id, "end", json!({ "reason": reason }));
         fx.store.push(session_row(s, Some(ts)));
@@ -2376,6 +2601,7 @@ fn session_row(s: &Session, ended_at: Option<i64>) -> StoreMsg {
         place: s.project.clone(),
         continues: s.continues.clone(),
         model: s.model.clone(),
+        model_id: s.model_id.clone(),
         effort: s.effort.clone(),
     }
 }

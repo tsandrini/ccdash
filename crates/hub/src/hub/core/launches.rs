@@ -4,7 +4,9 @@
 use anyhow::Result;
 use tracing::{info, warn};
 
-use super::{Core, LAUNCH_KEEP_MS, LAUNCH_WAIT_MS, LaunchReq, MAX_CLAIM_TITLE, MAX_TITLE, Slot};
+use super::{
+    Core, LAUNCH_KEEP_MS, LaunchReq, MAX_CLAIM_TITLE, MAX_TITLE, Slot, restarts::on_its_way,
+};
 use crate::{
     ask::Answer,
     claims,
@@ -22,6 +24,8 @@ impl Core {
         if !self.links.contains_key(&req.host) {
             return Err(format!("{} is not connected", req.host));
         }
+        let open_on = self.restartable(&req)?;
+        let goes_on = self.goes_on(&req);
         let id = util::random_hex(16).map_err(|e| format!("{e:#}"))?;
         let launch = Launch {
             id: id.clone(),
@@ -41,29 +45,34 @@ impl Core {
                 .map(|r| format!(", continuing {r}"))
                 .unwrap_or_default()
         );
-        self.tell(
-            &req.host,
-            ToCollector::Launch {
-                launch: id.clone(),
-                cwd: req.cwd.clone(),
-                prompt: req.prompt,
-                model: req.model,
-                permission_mode: req.permission_mode,
-                effort: req.effort,
-                resume: req.resume,
-                private: req.private,
-            },
-        );
+        let start = ToCollector::Launch {
+            launch: id.clone(),
+            cwd: req.cwd.clone(),
+            prompt: req.prompt,
+            model: req.model,
+            permission_mode: goes_on.permission_mode,
+            effort: req.effort,
+            resume: req.resume,
+            private: req.private,
+            name: goes_on.name,
+            was: goes_on.was,
+        };
         self.launches.insert(
-            id,
+            id.clone(),
             Slot {
                 launch: launch.clone(),
                 cwd: req.cwd,
                 issue: req.issue,
                 short: None,
                 wakes: None,
+                restart: None,
+                seam: goes_on.seam,
             },
         );
+        match open_on {
+            Some(from) => self.restart(&id, from, start, now_ms()),
+            None => self.tell(&req.host, start),
+        }
         let _ = self.updates.send(Update::Launch {
             launch: launch.clone(),
         });
@@ -139,6 +148,7 @@ impl Core {
             if let Some(old) = copied {
                 self.continued(host, session, &old);
             }
+            self.restarted(launch, session, now_ms());
             self.settle(
                 launch,
                 LaunchState::Started {
@@ -219,6 +229,7 @@ impl Core {
                 // NOTE: a continued session may come back as a copy under a new id
                 let session = state.sessions().find(|s| {
                     s.activity != Activity::Gone
+                        && !self.awaits_process(id, s)
                         && (s.short_id.as_deref() == Some(short) || s.id.starts_with(short))
                 })?;
                 Some((id.clone(), session.id.clone()))
@@ -229,7 +240,10 @@ impl Core {
         }
     }
 
-    fn settle(&mut self, launch: &str, state: LaunchState) {
+    pub(super) fn settle(&mut self, launch: &str, state: LaunchState) {
+        if let LaunchState::Failed { error } = &state {
+            self.restart_failed(launch, error, now_ms());
+        }
         let Some(slot) = self.launches.get_mut(launch) else {
             return;
         };
@@ -283,12 +297,18 @@ impl Core {
             workspace,
             // NOTE: it may come back as a copy, which belongs where this one does
             project: session.project.clone(),
-            cwd: session.cwd.clone(),
+            // NOTE: `cwd` followed Claude's `cd`
+            cwd: session
+                .started_in
+                .clone()
+                .unwrap_or_else(|| session.cwd.clone()),
             prompt: text.to_owned(),
             model: None,
             permission_mode: None,
             effort: None,
             resume: Some(id.clone()),
+            resumed: Some(Box::new(session.clone())),
+            restart: false,
             issue: None,
             private: false,
         })?;
@@ -305,20 +325,16 @@ impl Core {
 
     /// Fails launches the session never reported for; forgets old ones.
     pub(super) fn expire_launches(&mut self, now: i64) {
-        let late: Vec<(String, Option<String>)> = self
+        let pending: Vec<String> = self
             .launches
             .iter()
-            .filter(|(_, s)| {
-                s.launch.state == LaunchState::Pending && now - s.launch.at > LAUNCH_WAIT_MS
-            })
-            .map(|(id, s)| (id.clone(), s.short.clone()))
+            .filter(|(_, s)| s.launch.state == LaunchState::Pending)
+            .map(|(id, _)| id.clone())
             .collect();
-        for (id, short) in late {
-            let error = match short {
-                Some(short) => format!("started as {short}, but the session never reported"),
-                None => "the host did not answer".into(),
-            };
-            self.settle(&id, LaunchState::Failed { error });
+        for id in pending {
+            if let Some(error) = self.too_late(&id, now) {
+                self.settle(&id, LaunchState::Failed { error });
+            }
         }
         self.launches
             .retain(|_, s| now - s.launch.at <= LAUNCH_KEEP_MS);
@@ -331,6 +347,9 @@ impl Core {
             .ok_or_else(|| format!("no session matches {key:?}"))?;
         if s.activity == Activity::Gone {
             return Err("the session has ended".into());
+        }
+        if let Some(moving) = &s.moving {
+            return Err(on_its_way(moving));
         }
         if !self.links.contains_key(host) {
             return Err(format!("{host} is not connected"));
@@ -415,7 +434,9 @@ impl Core {
     }
 
     pub(super) fn stopped(&mut self, host: &str, session: &str, error: Option<String>) {
-        if let Some(e) = &error {
+        if let Some(launch) = self.stopping(host, session) {
+            self.stopped_to_restart(&launch, error.as_deref(), now_ms());
+        } else if let Some(e) = &error {
             self.close_failed(host, session, e);
         } else {
             let mut fx = Effects::default();

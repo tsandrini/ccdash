@@ -301,6 +301,13 @@ pub enum Cmd {
         session: Option<String>,
         error: Option<String>,
     },
+    /// The files of the session that moves as `launch` are in step on
+    /// `host`, but for `behind`.
+    Settled {
+        host: String,
+        launch: String,
+        behind: Vec<String>,
+    },
     /// Stops the session `key` names; replies once its host has.
     Stop {
         key: String,
@@ -656,6 +663,7 @@ pub const UNAWAITED: &[&str] = &[
     "harness_wanted",
     "harness_files",
     "purge",
+    "left",
     "say",
     "decision",
     "ask_release",
@@ -736,6 +744,11 @@ pub fn unsupported_answer(
             launch,
             session: None,
             error,
+        }),
+        "settle" => text("launch").map(|launch| Cmd::Settled {
+            host,
+            launch,
+            behind: Vec::new(),
         }),
         "stop" => text("session").map(|session| Cmd::Stopped {
             host,

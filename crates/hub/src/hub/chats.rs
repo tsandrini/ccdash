@@ -105,6 +105,7 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             workspace,
             place,
             model,
+            model_id,
             effort,
             ..
         } => Some(StoreMsg::Session {
@@ -122,6 +123,7 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             place: place.clone(),
             continues: None,
             model: model.clone(),
+            model_id: model_id.clone(),
             effort: effort.clone(),
         }),
         _ => None,
@@ -175,6 +177,7 @@ mod tests {
             place: Some("secret".into()),
             continues: None,
             model: Some("Opus".into()),
+            model_id: None,
             effort: None,
         }
     }

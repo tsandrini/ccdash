@@ -302,7 +302,8 @@ and the text saved later still lands when its collector comes back.
 The title
 renames in
 place; **Open on** and **Resolved** sit beside it, the other actions in its
-**Actions** menu, **Resume** at the foot once it ended
+**Actions** menu (**Move or switch…** takes it to another machine or
+another model), **Resume** at the foot once it ended
 ([sessions](sessions.md)).
 
 ## 3. Projects

@@ -143,7 +143,7 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     let done: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(done, 6);
+    assert_eq!(done, 7);
     // the numbers followed every rewrite, and hold no text
     let facts: Vec<(String, String)> = conn
         .prepare("SELECT kind, data FROM event_facts ORDER BY event")
@@ -405,6 +405,7 @@ fn writes_and_restores() {
             place: Some("q".into()),
             continues: Some("s0".into()),
             model: Some("Opus 5.5".into()),
+            model_id: Some("claude-opus-5-5".into()),
             effort: None,
         },
     );
@@ -425,6 +426,7 @@ fn writes_and_restores() {
             place: Some("q".into()),
             continues: None,
             model: None,
+            model_id: None,
             effort: Some("xhigh".into()),
         },
     );
@@ -535,6 +537,7 @@ fn writes_and_restores() {
         saved.ran_on,
         RanOn {
             model: Some("Opus 5.5".into()),
+            model_id: Some("claude-opus-5-5".into()),
             effort: Some("xhigh".into()),
         },
         "each as last known"
@@ -698,4 +701,67 @@ fn the_sizes_give_the_harness_s_tables_as_a_part_of_their_own() {
     assert_eq!(part("notes"), Some("knowledge"));
     assert_eq!(part("sync_files"), Some("sync"));
     assert_eq!(part("ui_tokens"), Some("other"));
+}
+
+#[test]
+fn a_session_is_on_the_machine_it_was_opened_on_last() {
+    let dir = std::env::temp_dir().join(format!("ccdash-store-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("t.db");
+    let store = Store::open(&path, Default::default()).unwrap();
+    let row = |ended_at: Option<i64>, model_id: Option<&str>| StoreMsg::Session {
+        id: "s1".into(),
+        cwd: "/w".into(),
+        name: None,
+        title: Some("Parser".into()),
+        kind: Kind::Background,
+        started_at: 1,
+        ended_at,
+        branch: None,
+        launched: true,
+        project: None,
+        workspace: Some("w".into()),
+        place: None,
+        continues: None,
+        model: None,
+        model_id: model_id.map(str::to_owned),
+        effort: None,
+    };
+    let on = || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT host, ended_at, model_id FROM sessions", [], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .unwrap()
+    };
+    let opus = Some("claude-opus-5-6".to_owned());
+    store.send("navi", row(None, Some("claude-opus-5-6")));
+    store.send("flat", row(None, None));
+    assert_eq!(on(), ("flat".into(), None, opus.clone()));
+    // the copy navi was left with ends there: the session does not
+    store.send("navi", row(Some(7), None));
+    assert_eq!(on(), ("flat".into(), None, opus.clone()));
+    store.send("flat", row(Some(9), None));
+    assert_eq!(on(), ("flat".into(), Some(9), opus));
+
+    // rows from before followed no session: each is put where it was last heard
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "UPDATE sessions SET host = 'navi';
+        INSERT INTO events (ts, host, session, kind, data) VALUES
+            (1, 'navi', 's1', 'prompt', '{}'), (5, 'flat', 's1', 'prompt', '{}'),
+            (8, 'navi', 's1', 'end', '{}');
+        PRAGMA user_version = 6;",
+    )
+    .unwrap();
+    drop((conn, store));
+    let _again = Store::open(&path, Default::default()).unwrap();
+    assert_eq!(on().0, "flat");
+    let _ = std::fs::remove_dir_all(&dir);
 }

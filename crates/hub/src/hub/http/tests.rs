@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     hub::core::Dirs,
     model::{HostModel, LaunchTarget, TargetWorkspace},
+    sync::SyncHost,
 };
 
 /// `GET /who` on a router behind `auth`: the status and who it saw.
@@ -167,4 +168,27 @@ async fn bearers_are_the_bootstrap_token_or_a_live_device() {
     assert_eq!(who(addr, Some(secret)).await.0, 401);
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_open_session_moves_before_the_hub_has_its_transcript() {
+    let host = |host: &str, connected, syncs: bool| SyncHost {
+        host: host.into(),
+        connected,
+        status: syncs.then(Default::default),
+    };
+    let hosts = [
+        host("navi", true, true),
+        host("krupik", true, true),
+        host("flat", false, true),
+        host("pi", true, false),
+    ];
+    assert_eq!(fetches(&hosts, "krupik", Some("navi")), Some(true));
+    // no one sends it: what the hub holds decides
+    assert_eq!(fetches(&hosts, "krupik", None), None);
+    assert_eq!(fetches(&hosts, "krupik", Some("flat")), None);
+    assert_eq!(fetches(&hosts, "krupik", Some("pi")), None);
+    // a machine that cannot fetch
+    assert_eq!(fetches(&hosts, "flat", Some("navi")), Some(false));
+    assert_eq!(fetches(&hosts, "pi", Some("navi")), Some(false));
 }

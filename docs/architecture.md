@@ -167,6 +167,28 @@ directory, never a file, and says where links led it, which the hub
 checks again. It answers with at most 200 names, the best for what was
 typed first (`crates/core/src/completion.rs`).
 
+**A restart is a sequence the hub walks a session through** (protocol 37,
+`crates/hub/src/hub/core/restarts.rs`): moving it to another machine and
+switching its model in place are the same thing with another target.
+
+| Step     | Asked of             | Goes on                                                            |
+| -------- | -------------------- | ------------------------------------------------------------------ |
+| stopping | the source, `stop`   | once the session's process is gone; a stop that fails ends it here |
+| sending  | the source, `settle` | when its syncs are in step, or it said what is not (`settled`)     |
+| fetching | the target, `settle` | the same                                                           |
+| starting | the target, `launch` | with the session's first word from there                           |
+
+In place, the two in the middle are left out. While it goes on, the
+session has `moving` (where to, which step), no poll or hook of the source
+changes it, and every step has a limit of a minute, after which the next
+one starts or the restart has failed. It ends as a `moved` event in the
+session's history, and the source is told to drop the job (`left`), so
+that its list does not bring the session back. A hub that restarts in
+between forgets the sequence: the session is then what its machines
+report, asleep where it was or running where it had arrived. The same
+event is written when a session was moved by hand: the hub sees it
+reported by another machine than before.
+
 **What the hub publishes of the harness is written by the collectors**
 (protocol 35). After every welcome and every decision a machine is told
 what it is to have (`harness_wanted`): the published instructions and

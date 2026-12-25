@@ -207,18 +207,20 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("ui_tokens", "permissions", "TEXT"),
     ("ui_tokens", "workspaces", "TEXT"),
     ("push_subscriptions", "desk", "INTEGER"),
+    ("sessions", "model_id", "TEXT"),
 ];
 
 const UPSERT_SESSION: &str = "
 INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at, branch, launched,
-    project, continues, model, effort, cwd_key, workspace, place)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+    project, continues, model, effort, cwd_key, workspace, place, model_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
 ON CONFLICT (id) DO UPDATE SET
     cwd = excluded.cwd,
     cwd_key = excluded.cwd_key,
     name = COALESCE(excluded.name, name),
     title = COALESCE(excluded.title, title),
     kind = excluded.kind,
+    host = excluded.host,
     ended_at = excluded.ended_at,
     branch = COALESCE(excluded.branch, branch),
     launched = MAX(COALESCE(launched, 0), excluded.launched),
@@ -226,9 +228,12 @@ ON CONFLICT (id) DO UPDATE SET
     continues = COALESCE(excluded.continues, continues),
     model = COALESCE(excluded.model, model),
     effort = COALESCE(excluded.effort, effort),
+    model_id = COALESCE(excluded.model_id, model_id),
     workspace = COALESCE(NULLIF(workspace, ''), excluded.workspace, workspace),
     place = CASE WHEN excluded.project IS NULL AND NULLIF(workspace, '') IS NOT NULL
         THEN place ELSE excluded.place END
+-- NOTE: a session is where it was opened last: the end of a copy it left behind is not its own
+WHERE excluded.ended_at IS NULL OR host = excluded.host
 ";
 
 const UPSERT_HOST: &str = "
@@ -624,6 +629,7 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                 place,
                 continues,
                 model,
+                model_id,
                 effort,
             } => {
                 tx.execute(
@@ -645,7 +651,8 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                         effort,
                         crate::workspace::path_key(cwd),
                         workspace,
-                        place
+                        place,
+                        model_id
                     ],
                 )?;
             }
@@ -891,6 +898,22 @@ fn rewrite(conn: &Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
+    if done < 7 {
+        let tx = conn.unchecked_transaction()?;
+        // A session kept the machine it started on, wherever it went since.
+        let moved = tx.execute(
+            "UPDATE sessions SET host = last.host FROM (
+                SELECT session, host, max(ts) FROM event_facts
+                    WHERE kind NOT IN ('activity', 'end') GROUP BY session) AS last
+                WHERE last.session = sessions.id AND last.host <> sessions.host",
+            [],
+        )?;
+        if moved > 0 {
+            info!("store: {moved} sessions put on the machine they went on on");
+        }
+        tx.pragma_update(None, "user_version", 7)?;
+        tx.commit()?;
+    }
     // NOTE: at every open (an import or an older hub writes none), in one transaction
     let tx = conn.unchecked_transaction()?;
     fill_cwd_keys(&tx)?;
@@ -1039,10 +1062,10 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
             })
         }))
     };
-    let (title, started_at, branch, launched, project, place, continues, ran_on) = conn
+    let (title, started_at, branch, launched, project, place, continues, ran_on, on) = conn
         .query_row(
             "SELECT title, started_at, branch, COALESCE(launched, 0), project, continues,
-                    model, effort, NULLIF(workspace, ''), place
+                    model, effort, NULLIF(workspace, ''), place, model_id, host
                 FROM sessions WHERE id = ?1",
             [session],
             |r| {
@@ -1058,8 +1081,10 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
                     r.get::<_, Option<String>>(5)?,
                     RanOn {
                         model: r.get(6)?,
+                        model_id: r.get(10)?,
                         effort: r.get(7)?,
                     },
+                    r.get::<_, Option<String>>(11)?,
                 ))
             },
         )
@@ -1083,6 +1108,7 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
     }
     let now = now_ms();
     let restored = Restored {
+        host: on,
         prompt: last_text("prompt")?,
         reply: last_text("reply")?,
         title,
@@ -1110,7 +1136,8 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
 /// The kinds of event the hub writes by itself or for the owner (a state
 /// it derived, an end it found, a mark or an answer from the panel): not
 /// the session's own doing, so never when it "last did something".
-const HUB_KINDS: &str = "'activity', 'end', 'resolved', 'answered', 'interrupted', 'continues'";
+const HUB_KINDS: &str =
+    "'activity', 'end', 'resolved', 'answered', 'interrupted', 'continues', 'moved'";
 
 /// When the session itself last did something on `host` that the store
 /// kept: its newest event written by one of its own hooks, none without
@@ -1162,13 +1189,15 @@ fn waiting_since(conn: &Connection, host: &str, session: &str) -> Result<Option<
 pub fn brief(conn: &Connection, session: &str) -> Result<Option<(Option<String>, RanOn)>> {
     Ok(conn
         .prepare_cached(
-            "SELECT COALESCE(NULLIF(title, ''), name), model, effort FROM sessions WHERE id = ?1",
+            "SELECT COALESCE(NULLIF(title, ''), name), model, effort, model_id
+                FROM sessions WHERE id = ?1",
         )?
         .query_row([session], |r| {
             Ok((
                 r.get(0)?,
                 RanOn {
                     model: r.get(1)?,
+                    model_id: r.get(3)?,
                     effort: r.get(2)?,
                 },
             ))
@@ -1342,6 +1371,7 @@ pub fn ended_session(
     session.continues = saved.continues;
     session.continued_as = saved.continued_as;
     session.model = saved.ran_on.model;
+    session.model_id = saved.ran_on.model_id;
     session.effort = saved.ran_on.effort;
     session.started_at = started_at;
     session.last_event_at = saved.last_event_at.unwrap_or(last);

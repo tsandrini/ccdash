@@ -14,6 +14,7 @@
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { resolvedNote } from '#lib/actions.js';
@@ -41,7 +42,15 @@
 	import { providePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { provideRunner } from '#lib/run.svelte.js';
-	import { claimPaths, isAgent, label, linkName, signature, shown } from '#lib/session.js';
+	import {
+		claimPaths,
+		isAgent,
+		label,
+		linkName,
+		movingNote,
+		signature,
+		shown
+	} from '#lib/session.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { sessionWorktrees, standing } from '#lib/worktrees.js';
@@ -154,6 +163,7 @@
 		}
 	}
 
+	const moving = $derived(session ? movingNote(session) : null);
 	const parent = $derived(session?.parent ? live.sessions.get(session.parent) : undefined);
 
 	// Run on a shell code block of this page: its commands wait in the
@@ -322,7 +332,16 @@
 						>, a copy: the conversation goes on there.
 					</p>
 				{/if}
-				{#if s.asleep}
+				{#if moving}
+					<p
+						class="flex items-center gap-1.5 text-xs font-medium text-working"
+						role="status"
+						data-testid="moving"
+					>
+						<LoaderCircleIcon class="size-3.5 animate-spin" aria-hidden="true" />
+						{moving}
+					</p>
+				{:else if s.asleep}
 					<p class="text-xs text-muted-foreground">
 						Asleep: Claude Code stopped its idle process. A message restarts it from its saved
 						conversation.

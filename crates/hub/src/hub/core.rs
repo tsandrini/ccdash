@@ -14,6 +14,7 @@ mod machine_asks;
 mod machines;
 mod project_requests;
 mod replies;
+mod restarts;
 mod run;
 mod workspace_sync;
 
@@ -180,6 +181,11 @@ pub struct LaunchReq {
     pub permission_mode: Option<String>,
     pub effort: Option<String>,
     pub resume: Option<String>,
+    /// The session `resume` names, as it is now: a new start with
+    /// something changed keeps the rest of it.
+    pub resumed: Option<Box<Session>>,
+    /// It may still be open: stopped first, then started again.
+    pub restart: bool,
     pub issue: Option<LaunchIssue>,
     /// A private chat (`CCDASH_PRIVATE` in its environment).
     pub private: bool,
@@ -205,6 +211,10 @@ struct Slot {
     short: Option<String>,
     /// The sleeping session this launch wakes: a failure lands on it.
     wakes: Option<String>,
+    /// The session it continues is stopped first.
+    restart: Option<restarts::Restart>,
+    /// What the chat of the session it continues is told, until it is.
+    seam: Option<restarts::Seam>,
 }
 
 /// What answering an open ask needs and the session doesn't show.
@@ -293,6 +303,10 @@ struct Core {
     cmds: mpsc::Sender<Cmd>,
     /// Sessions the panel asked to start, by launch id.
     launches: HashMap<String, Slot>,
+    /// The machine each session was last opened on, as the store or the
+    /// machines' reports say; a few dozen bytes for each one seen since
+    /// the hub started.
+    on: HashMap<String, String>,
     /// Who waits for a session's host to report its stop.
     stops: HashMap<String, Vec<oneshot::Sender<Result<Session, String>>>>,
     /// Why the project a session asked for at its start was refused, until
@@ -491,17 +505,20 @@ impl Core {
     }
 
     /// The copy of session `id` that stands for it when several hosts
-    /// know it (one ran it, then another resumed it): a live one, the
-    /// earliest opened when two are live, else the one that ended last.
+    /// know it (one ran it, then another resumed it): the one that runs
+    /// it, the earliest opened when two do; else an open one, asleep; else
+    /// the one that ended last.
     fn preferred(&self, id: &str) -> Option<(&str, &Session)> {
         self.states
             .iter()
             .filter_map(|(host, st)| Some((host.as_str(), st.session(id)?)))
             .max_by_key(|(_, s)| {
                 if s.activity == Activity::Gone {
-                    (false, s.activity_since)
+                    (0, s.activity_since)
+                } else if s.holds() {
+                    (2, -s.opened_at)
                 } else {
-                    (true, -s.opened_at)
+                    (1, s.opened_at)
                 }
             })
     }
@@ -529,19 +546,20 @@ impl Core {
     }
 
     /// The host (and its copy) that holds session `id` against `host`: it
-    /// has the session open and opened it no later than `host` did.
+    /// runs the session ([`Session::holds`]: one asleep lets go of it) and
+    /// opened it no later than `host` did.
     fn holder(&self, host: &str, id: &str) -> Option<(&str, &Session)> {
         let opened = self
             .states
             .get(host)
             .and_then(|st| st.session(id))
-            .filter(|s| s.activity != Activity::Gone)
+            .filter(|s| s.holds())
             .map(|s| s.opened_at);
         self.states
             .iter()
             .filter(|(h, _)| h.as_str() != host)
             .filter_map(|(h, st)| Some((h.as_str(), st.session(id)?)))
-            .filter(|(_, s)| s.activity != Activity::Gone)
+            .filter(|(_, s)| s.holds())
             .filter(|(_, s)| opened.is_none_or(|o| s.opened_at <= o))
             .min_by_key(|(_, s)| s.opened_at)
     }
@@ -809,3 +827,6 @@ mod place_tests;
 
 #[cfg(test)]
 mod completion_tests;
+
+#[cfg(test)]
+mod restart_tests;

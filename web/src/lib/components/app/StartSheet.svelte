@@ -3,8 +3,8 @@
 	// the workspace's root, under a project with notes and a directory on
 	// that host) or continues an ended one, on the host it ran on or
 	// another that syncs it: host, workspace and project, the model, the
-	// permission mode, the prompt. For a running session it switches the
-	// model and effort: the hub stops it and continues it as a copy, which
+	// permission mode, the prompt. An open session goes on elsewhere or on
+	// something else: the hub stops it and starts it again as picked, which
 	// the sheet says before its button does it. A dialog over most of the page, the
 	// prompt's editor filling it: the longest prompts are written here. For
 	// an issue the prompt is written already, to edit. The draft lives on
@@ -49,7 +49,7 @@
 	import { issuePrompt } from '#lib/notes.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
-	import { busy as sessionBusy } from '#lib/session.js';
+	import { busy as sessionBusy, isBackground, movingNote } from '#lib/session.js';
 	import { starter } from '#lib/starter.svelte.js';
 
 	const MODES: Choice[] = [
@@ -101,11 +101,18 @@
 	/** The picked machine's directory of the workspace, when the hub can tell. */
 	const wsDir = $derived(workspacesHere.find((w) => w.name === ws)?.dir ?? null);
 	const launch = $derived<Launch | undefined>(pending ? live.launches.get(pending) : undefined);
-	/** The running session whose model and effort are switched. */
+	/** The open session that is to go on with something changed. */
 	const switching = $derived(starter.preset.switching ? resume : undefined);
 	const target = $derived(switching ? live.sessions.get(switching.id) : undefined);
-	/** Stopped already (an earlier try's resume failed): only the copy is left to start. */
-	const stopped = $derived(Boolean(switching) && (!target || target.activity === 'gone'));
+	/** Nothing runs it (asleep, or ended meanwhile): there is nothing to stop. */
+	const stopped = $derived(
+		Boolean(switching) && (!target || target.activity === 'gone' || target.asleep)
+	);
+	/** A terminal's session leaves for another machine; on its own nothing
+	 * can start it in that terminal again. */
+	const inTerminal = $derived(Boolean(target) && !stopped && !isBackground(target!));
+	const moves = $derived(Boolean(switching) && host !== switching!.host);
+	const progress = $derived(target ? movingNote(target) : null);
 	/** The files the first prompt carries. */
 	const tray = new Tray();
 	/** The hub keeps attachments and the picked machine fetches them. NOTE:
@@ -133,8 +140,9 @@
 			host &&
 			ws &&
 			(resume || project) &&
-			(!switching || ((model || effort) && host === switching.host)) &&
-			(text.trim() || (canAttach && tray.ids.length)) &&
+			(switching
+				? moves || ((model || effort || mode) && !inTerminal)
+				: text.trim() || (canAttach && tray.ids.length)) &&
 			!tray.busy &&
 			!busy &&
 			!pending &&
@@ -156,7 +164,9 @@
 	const effortRows = $derived(
 		kept(effortChoices(models, model || (resume?.model ?? '')), resume?.effort)
 	);
-	const modeChoices = $derived(kept(MODES));
+	const modeChoices = $derived(
+		kept(MODES, MODES.find((m) => m.value === resume?.mode)?.label.toString())
+	);
 
 	/** "3 sessions", or nothing for none: a row's figure. */
 	const open = (n: number) => (n ? plural(n, 'session') : undefined);
@@ -233,8 +243,14 @@
 		const last = prefs.start.host;
 		const has = (h: string | undefined) =>
 			hosts.some((t) => t.host === h && (!r || t.workspaces.some((w) => w.name === r.workspace)));
+		// NOTE: a terminal's session only moves: another machine is what is picked for it
+		const s = preset.switching && r ? live.sessions.get(r.id) : undefined;
+		const others = hosts.map((t) => t.host).filter((h) => h !== r?.host && has(h));
+		const away = s && !isBackground(s) && !s.asleep ? others[0] : undefined;
 		host =
-			(r && has(r.host) ? r.host : has(last) ? last : hosts.find((t) => has(t.host))?.host) ?? '';
+			away ??
+			(r && has(r.host) ? r.host : has(last) ? last : hosts.find((t) => has(t.host))?.host) ??
+			'';
 		const here = hosts.find((t) => t.host === host)?.workspaces ?? [];
 		const want = r?.workspace ?? preset.ws ?? scope.current.ws[0] ?? '';
 		ws = r?.workspace ?? (here.some((w) => w.name === want) ? want : (here[0]?.name ?? ''));
@@ -388,7 +404,7 @@
 		<Dialog.Header class="gap-1 pr-8">
 			<Dialog.Title
 				>{switching
-					? 'Switch model & effort'
+					? 'Move or switch the session'
 					: resume
 						? 'Resume the session'
 						: issue
@@ -400,8 +416,8 @@
 					Starts a session on “{issue.title}”. It claims the issue when it reports, so the board
 					shows it in progress.
 				{:else if switching}
-					A running session takes no other model or effort from outside, so “{switching.title}” is
-					stopped and its conversation continues on {switching.host} as a copy, on what you pick.
+					“{switching.title}” is stopped and goes on where and as you pick: the same session, its
+					conversation and its title. What you do not pick stays.
 				{:else if resume}
 					Resumes “{resume.title}” in the background on {host || resume.host}, in
 					{place(resume.cwd)}: its conversation goes on from where it stopped.
@@ -447,8 +463,8 @@
 							searchPlaceholder="Filter projects"
 						/>
 					</div>
-				{:else if !switching}
-					<div class="{choiceClass} flex-1" role="group" aria-label="Machine">
+				{:else}
+					<div class="{choiceClass} w-full sm:w-auto sm:flex-1" role="group" aria-label="Machine">
 						Machine
 						<div class="flex flex-wrap gap-1.5">
 							{#each resumeHosts as h (h)}
@@ -456,8 +472,13 @@
 									variant={host === h ? 'default' : 'outline'}
 									size="sm"
 									aria-pressed={host === h}
+									disabled={inTerminal && h === resume.host}
+									title={inTerminal && h === resume.host
+										? 'It runs in a terminal there: change its model in that terminal'
+										: undefined}
 									onclick={() => (host = h)}
-									>{h}{#if h === resume.host}<span class="opacity-70">· last ran here</span
+									>{h}{#if h === resume.host}<span class="opacity-70"
+											>· {switching && !stopped ? 'runs here' : 'last ran here'}</span
 										>{/if}</Button
 								>
 							{/each}
@@ -483,12 +504,10 @@
 					Effort
 					<SmartSelect label="Effort" bind:value={effort} options={effortRows} />
 				</div>
-				{#if !switching}
-					<div class="{choiceClass} w-36">
-						Permission mode
-						<SmartSelect label="Permission mode" bind:value={mode} options={modeChoices} />
-					</div>
-				{/if}
+				<div class="{choiceClass} w-36">
+					Permission mode
+					<SmartSelect label="Permission mode" bind:value={mode} options={modeChoices} />
+				</div>
 			</div>
 			{#if !switching && !resume && !issue}
 				<label class="flex items-start gap-2 text-sm" data-testid="private-chat">
@@ -509,29 +528,51 @@
 				</label>
 			{/if}
 			{#if switching}
-				{#if host !== switching.host}
+				{#if pending}
+					<p class="rounded-lg border bg-muted/40 px-3 py-2 text-xs" role="status">
+						{progress ?? `Starting on ${host}`}; the session's page opens when it reports.
+					</p>
+				{:else if inTerminal && resumeHosts.every((h) => h === switching.host)}
 					<p class="text-xs text-critical">
-						{switching.host} is not connected or starts no sessions, so it cannot be restarted there.
+						No other connected machine has the workspace {switching.workspace}, and a terminal's
+						session changes its model in that terminal.
 					</p>
 				{:else if stopped}
 					<p class="text-xs text-muted-foreground" data-slot="switch-warning">
-						The session is stopped. Its conversation continues in the background as a copy under a
-						new id, starting with the prompt below.
+						No process runs it now.
+						{#if moves}
+							{host} gets its conversation and its files from the hub{connected.includes(
+								switching.host
+							)
+								? ''
+								: `; what ${switching.host} had not sent before it went offline stays there`}.
+						{/if}
+						Without a prompt it waits for one.
 					</p>
 				{:else}
 					<p
-						class="rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-xs"
+						class="rounded-lg border px-3 py-2 text-xs {target && sessionBusy(target)
+							? 'border-warning/50 bg-warning/10'
+							: 'bg-muted/40'}"
 						data-slot="switch-warning"
 					>
-						<strong class="font-medium">This stops the session and starts it again.</strong>
-						<code class="font-mono">claude stop</code> ends it on {switching.host}, then its
-						conversation continues in the background as a copy under a new id, starting with the
-						prompt below; the stopped one stays in the list as it was.
 						{#if target && sessionBusy(target)}
 							<strong class="font-medium"
 								>It is working now: the turn in progress is cut off.</strong
 							>
 						{/if}
+						{#if inTerminal}
+							Claude in the terminal on {switching.host} is closed, and the session goes on in the background
+							on {host}, where <em>Open</em> brings it into a terminal.
+						{:else}
+							Its process on {switching.host} is stopped and started again{moves
+								? ` on ${host}`
+								: ''}, in the background.
+						{/if}
+						{#if moves}
+							The conversation and the changed files travel first, which can take some seconds.
+						{/if}
+						Without a prompt it waits for one.
 					</p>
 				{/if}
 			{:else if resume}
@@ -541,13 +582,8 @@
 					</p>
 				{:else if host && host !== resume.host}
 					<p class="text-xs text-muted-foreground">
-						It last ran on {resume.host}; {host} fetches its transcript from the hub first, then resumes
-						it as a copy under a new id (the old one stays as it was).
-					</p>
-				{:else if model || effort || mode}
-					<p class="text-xs text-muted-foreground">
-						With another model, effort or permission mode Claude Code continues it as a copy under a
-						new id; the old one stays as it was.
+						It last ran on {resume.host}; {host} fetches its transcript from the hub first, then goes
+						on with it.
 					</p>
 				{/if}
 			{/if}
@@ -565,7 +601,7 @@
 					workspace={ws || null}
 					continues={resume?.id}
 					placeholder={switching
-						? 'What should it do next, on the new model or effort?'
+						? 'What should it do next? (optional)'
 						: resume
 							? 'What next?'
 							: 'What should Claude do?'}
@@ -587,24 +623,18 @@
 						<Button
 							type="submit"
 							size="sm"
-							variant={switching && !stopped ? 'destructive' : 'default'}
+							variant={target && !stopped && sessionBusy(target) ? 'destructive' : 'default'}
 							disabled={!ready}
 							needs="sessions:launch"
 							title="Ctrl Enter"
 						>
 							{#if busy || pending}<LoaderCircleIcon class="animate-spin" />{/if}
-							{switching
-								? stopped
-									? 'Continue as a copy'
-									: 'Stop and switch'
-								: resume
-									? 'Resume'
-									: 'Start'}
+							{switching ? (moves ? `Move to ${host}` : 'Switch') : resume ? 'Resume' : 'Start'}
 						</Button>
 					{/snippet}
 				</PromptField>
 			</div>
-			{#if pending}
+			{#if pending && !switching}
 				<p class="text-xs text-muted-foreground" role="status">
 					Starting on {host}; the session's page opens when it reports.
 				</p>

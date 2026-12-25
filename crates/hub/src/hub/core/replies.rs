@@ -5,7 +5,7 @@
 use anyhow::Result;
 use tracing::{info, warn};
 
-use super::{Core, GONE, MAX_REPLY, MAX_TITLE, Pending};
+use super::{Core, GONE, MAX_REPLY, MAX_TITLE, Pending, restarts::on_its_way};
 use crate::{
     ask::{self, Answer},
     drafts,
@@ -412,6 +412,9 @@ impl Core {
             .ok_or_else(|| format!("no session matches {key:?}"))?;
         if s.activity == Activity::Gone {
             return Err("the session has ended".into());
+        }
+        if let Some(moving) = &s.moving {
+            return Err(on_its_way(moving));
         }
         if resolve && s.resolved.is_some() {
             return Err("the session is resolved already: it closes after its wrap-up".into());

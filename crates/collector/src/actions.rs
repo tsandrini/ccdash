@@ -210,6 +210,7 @@ pub async fn open_session(session: &Session, attach_command: &[String]) -> Resul
 #[derive(Debug, Clone)]
 pub struct LaunchSpec {
     pub cwd: String,
+    /// Empty only with `resume`: the session then starts idle.
     pub prompt: String,
     /// A model alias or name; the configured default when None.
     pub model: Option<String>,
@@ -219,6 +220,8 @@ pub struct LaunchSpec {
     pub effort: Option<String>,
     /// The session to continue.
     pub resume: Option<String>,
+    /// The title it goes on under.
+    pub name: Option<String>,
     /// Handed to the session's hooks as `CCDASH_LAUNCH`.
     pub nonce: String,
     /// A private chat: its hooks get `CCDASH_PRIVATE=1`.
@@ -231,7 +234,7 @@ pub struct LaunchSpec {
 impl LaunchSpec {
     /// Refuses anything the panel never sends, before a process runs.
     pub fn check(&self) -> Result<(), String> {
-        if self.prompt.trim().is_empty() {
+        if self.prompt.trim().is_empty() && self.resume.is_none() {
             return Err("the prompt is empty".into());
         }
         if self.prompt.chars().count() > MAX_PROMPT {
@@ -287,15 +290,17 @@ impl LaunchSpec {
         if let Some(effort) = &self.effort {
             args.extend(["--effort".into(), effort.clone()]);
         }
+        if let Some(name) = &self.name {
+            // NOTE: one word, so a title that starts with `-` is no flag
+            args.push(format!("--name={name}"));
+        }
         if channel {
             args.extend(["--channels".into(), "plugin:ccdash@inline".into()]);
         }
-        args.extend([
-            "--settings".into(),
-            settings.to_string_lossy().into_owned(),
-            "--".into(),
-            self.prompt.clone(),
-        ]);
+        args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
+        if !self.prompt.trim().is_empty() {
+            args.extend(["--".into(), self.prompt.clone()]);
+        }
         args
     }
 
@@ -479,6 +484,56 @@ fn resume_target(claude_dir: &Path, id: &str) -> String {
     )
 }
 
+/// Whether a live process on this machine runs session `id`, as Claude
+/// Code's own registry has it.
+fn runs_here(claude_dir: &Path, id: &str) -> bool {
+    std::fs::read_dir(claude_dir.join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| serde_json::from_slice::<Value>(&std::fs::read(file.path()).ok()?).ok())
+        .filter(|entry| entry["sessionId"] == id)
+        .any(|entry| util::pid_alive(entry["pid"].as_u64().and_then(|p| u32::try_from(p).ok())))
+}
+
+/// Why job `id` must stay in Claude Code's list; none when it can go. Its
+/// conversation is kept either way, but a worktree Claude Code made for a
+/// job goes with it (2.1.354).
+fn job_stays(claude_dir: &Path, id: &str) -> Option<&'static str> {
+    if runs_here(claude_dir, id) {
+        return Some("a process still runs it");
+    }
+    let short: String = id.chars().take(8).collect();
+    let state = std::fs::read(claude_dir.join("jobs").join(short).join("state.json"));
+    match state.map(|bytes| serde_json::from_slice::<Value>(&bytes)) {
+        Ok(Ok(state)) if state["worktreePath"].is_null() => None,
+        Ok(Ok(_)) => Some("Claude Code made a worktree for it, which would go too"),
+        Ok(Err(_)) | Err(_) => Some("what Claude Code keeps of it cannot be read"),
+    }
+}
+
+/// Takes job `id` off Claude Code's list on this machine (`claude rm`), so
+/// that a resume with other options goes on under the session's id: with
+/// the job there, Claude Code makes a copy of it. False when it stays
+/// ([`job_stays`], or `claude rm` failed).
+pub async fn drop_job(remove_command: &[String], claude_dir: &Path, id: &str) -> bool {
+    if remove_command.is_empty() || !paths::plain_session_id(id) {
+        return false;
+    }
+    if let Some(why) = job_stays(claude_dir, id) {
+        info!("the job of {id} stays on this machine: {why}");
+        return false;
+    }
+    let short: String = id.chars().take(8).collect();
+    match run_with(remove_command, &short).await {
+        Ok(()) => true,
+        Err(e) => {
+            warn!("taking the job of {id} away: {e}");
+            false
+        }
+    }
+}
+
 /// Starts the session with `cfg.command` (the Claude Code executable and
 /// its leading arguments) in its directory, with the directory's direnv
 /// variables when configured; the short id `claude --bg` printed, or why
@@ -518,10 +573,14 @@ pub async fn launch(
         );
     }
     let settings = write_settings(&spec.nonce, &spec.settings(&env, allow), jobs)?;
+    let claude_dir = crate::sync::collector::default_root();
+    if let Some(id) = spec.resume.as_deref().filter(|id| jobs.contains(*id)) {
+        drop_job(&cfg.remove, &claude_dir, id).await;
+    }
     let resume = spec
         .resume
         .as_deref()
-        .map(|id| resume_target(&crate::sync::collector::default_root(), id));
+        .map(|id| resume_target(&claude_dir, id));
     if resume.as_deref() != spec.resume.as_deref() {
         info!(
             "launch {}: more than one directory holds the session, resuming {}",
@@ -897,6 +956,65 @@ mod tests {
         s
     }
 
+    #[test]
+    fn a_session_goes_on_idle_under_its_title() {
+        let restart = LaunchSpec {
+            resume: Some("9c4719e5-9508-461b-b1f4-e7b5a4c26f9d".into()),
+            name: Some("- the parser".into()),
+            prompt: "  ".into(),
+            ..spec()
+        };
+        assert!(restart.check().is_ok());
+        let args = restart.args(Path::new("/s.json"), false);
+        assert!(args.contains(&"--name=- the parser".to_owned()), "{args:?}");
+        assert_eq!(args.last().unwrap(), "/s.json", "no prompt, no `--`");
+        let afresh = LaunchSpec {
+            resume: None,
+            ..restart
+        };
+        assert!(afresh.check().unwrap_err().contains("prompt is empty"));
+    }
+
+    /// Unix: `touch` and `false` as Claude Code's `rm`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_old_job_goes_only_when_nothing_is_lost_with_it() {
+        let dir = std::env::temp_dir().join(format!("ccdash-dropjob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = "9c4719e5-9508-461b-b1f4-e7b5a4c26f9d";
+        let job = dir.join("jobs/9c4719e5");
+        std::fs::create_dir_all(&job).unwrap();
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        let removed = dir.join("removed-9c4719e5");
+        let command = [
+            "touch".to_owned(),
+            format!("{}/removed-{{id}}", dir.display()),
+        ];
+        let state = |text: &str| std::fs::write(job.join("state.json"), text).unwrap();
+
+        assert!(
+            !drop_job(&command, &dir, id).await,
+            "nothing is known of it"
+        );
+        state(r#"{"state":"done","worktreePath":"/w/p/.claude/worktrees/x"}"#);
+        assert!(!drop_job(&command, &dir, id).await, "its worktree would go");
+        state(r#"{"state":"done"}"#);
+        let pid = dir.join("sessions/1.json");
+        std::fs::write(
+            &pid,
+            json!({"pid": std::process::id(), "sessionId": id}).to_string(),
+        )
+        .unwrap();
+        assert!(!drop_job(&command, &dir, id).await, "it runs");
+        std::fs::remove_file(&pid).unwrap();
+        assert!(!drop_job(&[], &dir, id).await, "no command");
+        assert!(!drop_job(&["false".into()], &dir, id).await, "rm refused");
+        assert!(!removed.exists());
+        assert!(drop_job(&command, &dir, id).await);
+        assert!(removed.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// `ETXTBSY` on Linux.
     #[cfg(unix)]
     const fn libc_etxtbsy() -> i32 {
@@ -1038,6 +1156,7 @@ mod tests {
             permission_mode: Some("plan".into()),
             effort: Some("xhigh".into()),
             resume: None,
+            name: None,
             nonce: "0123abcd".into(),
             private: false,
             saved: false,

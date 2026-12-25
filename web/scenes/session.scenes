@@ -40,3 +40,15 @@ scene shown /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
 	click role=button[name="Show all of it"]
 	see data-testid=shown-text "23:30"
 	shot whole
+
+# One sheet moves a session and switches what it runs on. A terminal's
+# session only moves: its own machine cannot be picked, and the note says
+# that Claude in the terminal is closed.
+scene move /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	click [aria-label="Session actions"]
+	click role=menuitem[name=/^Move or switch/]
+	see role=dialog >> role=button[name=/^laptop/][disabled] "runs here"
+	see role=dialog >> role=button[name="desk"][pressed]
+	see [data-slot=switch-warning] "goes on in the background on desk"
+	see role=dialog >> role=button[name="Move to desk"]
+	shot sheet

@@ -12,13 +12,13 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ApiError, App, STOP_WAIT, Seen, continues_elsewhere, ended, past_stub};
+use super::{ApiError, App, Seen, continues_elsewhere, ended, past_stub};
 use crate::{
     TS,
     actions::{self, EFFORTS, MAX_PROMPT, PERMISSION_MODES},
-    hub::core::{Cmd, Dirs, LaunchIssue, LaunchReq},
+    hub::core::{Dirs, LaunchIssue, LaunchReq},
     knowledge::{self, NoteKind, Status, projects},
-    model::{Activity, HostModel, Kind, LaunchTarget, TargetWorkspace},
+    model::{Activity, HostModel, LaunchTarget, TargetWorkspace},
     visibility::Sight,
     workspace::Workspaces,
 };
@@ -36,8 +36,12 @@ pub(crate) struct LaunchBody {
     #[serde(default)]
     #[ts(optional)]
     project: Option<String>,
+    /// Empty only with `resume`: the session then waits for one.
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
     prompt: String,
-    /// A model alias or name; the host's default when absent.
+    /// A model alias or name; the host's default when absent, or what the
+    /// resumed session ran on. So are `permission_mode` and `effort`.
     #[serde(default)]
     #[ts(optional)]
     model: Option<String>,
@@ -50,12 +54,14 @@ pub(crate) struct LaunchBody {
     #[serde(default)]
     #[ts(optional)]
     effort: Option<String>,
-    /// An ended session to continue (on its host, in its directory).
+    /// An ended session to continue, on its host or, with the state sync,
+    /// on another.
     #[serde(default)]
     #[ts(optional)]
     resume: Option<String>,
-    /// `resume` may still be running: a background session is stopped
-    /// first, then continued (as a copy, when anything about it changes).
+    /// `resume` may still be open: it is stopped first, then continued
+    /// under its id with what is given here, on `host`, which may be
+    /// another machine than its own.
     #[serde(default)]
     #[ts(optional)]
     restart: Option<bool>,
@@ -72,9 +78,9 @@ pub(crate) struct LaunchBody {
 }
 
 /// Starts a background session at the workspace's directory under a known
-/// project, or continues an ended one (with `restart`, a running background
-/// one, stopped first); `202 { launch }`, followed by
-/// `launch` updates on the stream. The directory is the workspace's (the
+/// project, or continues an ended one (with `restart`, one still open,
+/// stopped first: `moving` on the session says how far it is);
+/// `202 { launch }`, followed by `launch` updates on the stream. The directory is the workspace's (the
 /// harness and direnv live there), never the client's; the project is the
 /// session's label.
 pub(super) async fn launch(
@@ -91,7 +97,7 @@ pub(super) async fn launch(
         )));
     }
     let prompt = body.prompt.trim().to_owned();
-    if prompt.is_empty() {
+    if prompt.is_empty() && body.resume.is_none() {
         return Err(refuse("the prompt is empty".into()));
     }
     if prompt.chars().count() > MAX_PROMPT {
@@ -133,33 +139,17 @@ pub(super) async fn launch(
                 body.host, body.workspace
             ))
         })?;
-    // The running session to stop before it is continued.
-    let mut restart = None;
-    let (cwd, resume) = match &body.resume {
+    let (cwd, resumed) = match &body.resume {
         Some(key) => {
             // NOTE: before anything is said of it: a session out of sight is none
             seen.check(&app, key).await?;
             let live = app.hub.resolve(key).await?;
-            if let Some(s) = live.as_ref().filter(|s| s.activity != Activity::Gone) {
-                if body.restart != Some(true) {
-                    return Err(ApiError(
-                        StatusCode::CONFLICT,
-                        "the session is still running".into(),
-                    ));
-                }
-                if s.kind != Kind::Background {
-                    return Err(refuse(
-                        "only a background session restarts from here: change it in its terminal"
-                            .into(),
-                    ));
-                }
-                if s.host != body.host {
-                    return Err(refuse(format!(
-                        "the session runs on {}: it restarts there",
-                        s.host
-                    )));
-                }
-                restart = Some(s.id.clone());
+            let open = live.as_ref().is_some_and(|s| s.activity != Activity::Gone);
+            if open && body.restart != Some(true) {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "the session is still running".into(),
+                ));
             }
             let s = match live {
                 Some(s) => s,
@@ -176,7 +166,9 @@ pub(super) async fn launch(
                     s.cwd
                 )));
             }
-            if s.host != body.host && !continues_elsewhere(&app, &s.id, &body.host).await? {
+            let open_on = open.then_some(s.host.as_str());
+            if s.host != body.host && !continues_elsewhere(&app, &s.id, &body.host, open_on).await?
+            {
                 if !app
                     .hub
                     .sync_hosts()
@@ -198,8 +190,22 @@ pub(super) async fn launch(
                 return Err(refuse("the session ran in another project".into()));
             }
             // NOTE: where the session ran, as the machine it continues on has it
-            let cwd = app.workspaces.on(&body.host, &s.cwd).unwrap_or(s.cwd);
-            (cwd, Some(s.id))
+            let ran_in = s.started_in.as_deref().unwrap_or(&s.cwd);
+            let cwd = app
+                .workspaces
+                .on(&body.host, ran_in)
+                .unwrap_or_else(|| ran_in.to_owned());
+            if s.host != body.host {
+                let here = targets_of(&app, &seen.sight)
+                    .await?
+                    .into_iter()
+                    .find(|t| t.host == body.host)
+                    .is_some_and(|t| t.workspaces.iter().any(|w| w.name == body.workspace));
+                if !here {
+                    return Err(refuse(format!("{} has no directory {ws_dir}", body.host)));
+                }
+            }
+            (cwd, Some(Box::new(s)))
         }
         None => {
             let targets = targets_of(&app, &seen.sight).await?;
@@ -234,30 +240,10 @@ pub(super) async fn launch(
         None => None,
     };
     let private = body.private == Some(true);
-    if private && (resume.is_some() || issue.is_some()) {
+    if private && (resumed.is_some() || issue.is_some()) {
         return Err(refuse(
             "a private chat starts afresh: it continues no session and works on no issue".into(),
         ));
-    }
-    // NOTE: last, so a refused request leaves the session running
-    if let Some(id) = restart {
-        tokio::time::timeout(
-            STOP_WAIT,
-            app.hub.session_cmd(|reply| Cmd::Stop { key: id, reply }),
-        )
-        .await
-        .map_err(|_| {
-            ApiError(
-                StatusCode::GATEWAY_TIMEOUT,
-                "the host did not answer the stop: the session was not restarted".into(),
-            )
-        })??
-        .map_err(|e| {
-            ApiError(
-                StatusCode::CONFLICT,
-                format!("the session was not stopped, so nothing changed: {e}"),
-            )
-        })?;
     }
     let launch = app
         .hub
@@ -270,7 +256,9 @@ pub(super) async fn launch(
             model,
             permission_mode,
             effort,
-            resume,
+            resume: resumed.as_ref().map(|s| s.id.clone()),
+            restart: resumed.is_some() && body.restart == Some(true),
+            resumed,
             issue,
             private,
         })

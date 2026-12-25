@@ -1729,6 +1729,7 @@ fn what_a_session_runs_on_is_stored_when_it_changes() {
         Restored {
             ran_on: RanOn {
                 model: Some("Haiku 5.5".into()),
+                model_id: None,
                 effort: Some("max".into()),
             },
             ..Restored::default()
@@ -1874,6 +1875,7 @@ fn a_copy_is_linked_to_the_session_it_continues() {
     );
     let ran_on = RanOn {
         model: Some("Opus 5.5".into()),
+        model_id: Some("claude-opus-5-5".into()),
         effort: Some("high".into()),
     };
     let mut fx = Effects::default();

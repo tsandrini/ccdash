@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 #[cfg(test)]
 use crate::state::Window;
 use crate::{
+    actions,
     ask::Answer,
     completion::Listed,
     harness::{Body, FoundPart, Gone, On, Proposal, Wanted},
@@ -119,7 +120,38 @@ use crate::{
 ///
 /// 36: a directory of a machine read for a path being typed in the panel
 /// (`PathAsk` down, `PathAnswer` up).
-pub const VERSION: u32 = 36;
+///
+/// 37: a session restarted with something changed, on its machine or on
+/// another ([`RESTARTS`]): `Launch` without a prompt and with a `name`;
+/// `Settle` and `Left` down, `Settled` up.
+pub const VERSION: u32 = 37;
+
+/// What a session ran on, as `claude` takes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Was {
+    #[serde(default)]
+    pub model: Option<String>,
+    /// One of `actions::EFFORTS`.
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+impl From<&Session> for Was {
+    fn from(s: &Session) -> Self {
+        Self {
+            model: s.model_id.clone().filter(|m| actions::valid_model(m)),
+            effort: s
+                .effort
+                .clone()
+                .filter(|e| actions::EFFORTS.contains(&e.as_str())),
+        }
+    }
+}
+
+/// Collectors from this number on restart a session: they start one
+/// without a prompt, keep its title and take their own older job of it
+/// away, so it goes on under its id.
+pub const RESTARTS: u32 = 37;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -323,6 +355,13 @@ pub enum ToHub {
         session: Option<String>,
         #[serde(default)]
         error: Option<String>,
+    },
+    /// Answers `Settle` `launch`: the units of the workspace sync that
+    /// were still not in step here when the wait was over.
+    Settled {
+        launch: String,
+        #[serde(default)]
+        behind: Vec<String>,
     },
     /// The editor opened by `Edit` `id` closed: with the file's text, or
     /// with why there is none (cancelled, failed). Durable: the text must
@@ -813,7 +852,8 @@ pub enum ToCollector {
     },
     /// Starts a background session in `cwd` with `prompt` (`claude --bg`),
     /// or continues session `resume`; answered by `Launched`. The hooks of
-    /// the new session carry `launch` in their envelopes.
+    /// the new session carry `launch` in their envelopes. Without a prompt
+    /// (only with `resume`) it starts idle.
     Launch {
         launch: String,
         cwd: String,
@@ -830,6 +870,25 @@ pub enum ToCollector {
         /// A private chat: its hooks are told (`CCDASH_PRIVATE`).
         #[serde(default)]
         private: bool,
+        /// The title the session goes on under; Claude Code would name it
+        /// anew.
+        #[serde(default)]
+        name: Option<String>,
+        /// What `resume` ran on: for what was not picked, where it cannot
+        /// go on on the options its job here has saved.
+        #[serde(default)]
+        was: Was,
+    },
+    /// A session moves between machines as `launch`: wait until the syncs
+    /// of this one (it left here, or is about to start here) are in step,
+    /// for a bounded time; answered by `Settled`.
+    Settle {
+        launch: String,
+    },
+    /// The session goes on on another machine: this one's job of it goes
+    /// from Claude Code's list. Its conversation stays.
+    Left {
+        session: String,
     },
     /// Stops a running session: `claude stop` for a background one,
     /// SIGTERM to `pid` for an interactive one; answered by `Stopped`.

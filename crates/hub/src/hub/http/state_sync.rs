@@ -15,21 +15,37 @@ use serde_json::{Value, json};
 use super::{ApiError, App, Seen};
 use crate::{
     TS,
-    sync::{self, SyncView},
+    sync::{self, SyncHost, SyncView},
     util::now_ms,
 };
 
-/// Whether `host` can continue `session` that ran elsewhere: it syncs
-/// and the hub holds the transcript (the collector pulls it first).
-pub(super) async fn continues_elsewhere(app: &App, session: &str, host: &str) -> Result<bool> {
-    let syncs = app
-        .hub
-        .sync_hosts()
-        .await?
-        .iter()
-        .any(|h| h.host == host && h.connected && h.status.is_some());
-    if !syncs {
-        return Ok(false);
+/// Whether the machines' syncs alone say that `host` can continue a
+/// session `open_on` has open: never without a sync of its own, and always
+/// when `open_on` syncs too, which sends the transcript as it stops the
+/// session. None: it depends on what the hub holds.
+pub(super) fn fetches(hosts: &[SyncHost], host: &str, open_on: Option<&str>) -> Option<bool> {
+    let syncs = |host: &str| {
+        hosts
+            .iter()
+            .any(|h| h.host == host && h.connected && h.status.is_some())
+    };
+    if !syncs(host) {
+        return Some(false);
+    }
+    open_on.is_some_and(syncs).then_some(true)
+}
+
+/// Whether `host` can continue `session` that ran elsewhere: it syncs,
+/// and the hub holds the transcript (the collector pulls it first) or gets
+/// it from `open_on`, the machine that has the session open.
+pub(super) async fn continues_elsewhere(
+    app: &App,
+    session: &str,
+    host: &str,
+    open_on: Option<&str>,
+) -> Result<bool> {
+    if let Some(known) = fetches(&app.hub.sync_hosts().await?, host, open_on) {
+        return Ok(known);
     }
     let (store, session) = (app.store.clone(), session.to_owned());
     tokio::task::spawn_blocking(move || sync::hub::holds_transcript(&store.reader()?, &session))

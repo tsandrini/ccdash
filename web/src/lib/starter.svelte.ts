@@ -1,6 +1,6 @@
 // The start sheet's state: opened from + (what the page is about, else
 // the scope's workspace), a project page (its project), an ended session's page (continuing it), a
-// running one's (switching its model and effort) or an open issue (a
+// open one's (moving it, switching what it runs on) or an open issue (a
 // session to work on it).
 
 import type { PastSession, Session } from './api/types';
@@ -17,6 +17,7 @@ export type Resumable = {
 	/** What it runs on, as the session reports it. */
 	model?: string | null;
 	effort?: string | null;
+	mode?: string | null;
 };
 
 export const resumableSession = (s: Session): Resumable => ({
@@ -27,7 +28,8 @@ export const resumableSession = (s: Session): Resumable => ({
 	project: s.project ?? null,
 	title: label(s),
 	model: s.model,
-	effort: s.effort
+	effort: s.effort,
+	mode: s.permission_mode
 });
 
 export const resumablePast = (s: PastSession): Resumable => ({
@@ -45,8 +47,8 @@ export type StartPreset = {
 	project?: string | null;
 	/** The ended session to continue: its host, workspace and project. */
 	resume?: Resumable;
-	/** `resume` is running: stop it and continue it on another model or
-	 * effort, which makes it a copy under a new id. */
+	/** `resume` is open: it is stopped and goes on with something changed,
+	 * its machine, model, effort or permission mode. */
 	switching?: boolean;
 	/** The open issue the session is for: it claims it when it reports. */
 	issue?: { slug: string; title: string };

@@ -11,7 +11,7 @@ import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 import MonitorUpIcon from '@lucide/svelte/icons/monitor-up';
 import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 import PlayIcon from '@lucide/svelte/icons/play';
-import RepeatIcon from '@lucide/svelte/icons/repeat';
+import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
 import {
 	forgetSession,
 	interruptSession,
@@ -24,7 +24,7 @@ import {
 import { access } from './access.svelte';
 import type { Permission } from './api/types';
 import { live } from './live/store.svelte';
-import { busy, isBackground, label } from './session';
+import { busy, isBackground, label, movingNote } from './session';
 import { resumableSession, starter } from './starter.svelte';
 
 export type ActionId =
@@ -52,6 +52,9 @@ export type SessionAction = {
 
 const running = (s: Session) => s.activity !== 'gone';
 const online = (s: Session) => live.connected(s.host);
+/** Whether another connected machine starts sessions. */
+const movable = (s: Session) =>
+	live.hosts.some((h) => h.name !== s.host && h.connected && h.features.launch);
 const shortId = (s: Session) => s.short_id ?? s.id.slice(0, 8);
 
 async function put(call: Promise<{ session: Session }>) {
@@ -133,15 +136,15 @@ export const ACTIONS: SessionAction[] = [
 	{
 		id: 'switch',
 		needs: 'sessions:launch',
-		label: () => 'Switch model & effort…',
-		icon: RepeatIcon,
-		// NOTE: a running session takes neither from outside: its sheet stops it and continues a copy
+		label: () => 'Move or switch…',
+		icon: ArrowRightLeftIcon,
+		// NOTE: one asleep has nothing to stop: it leaves a machine that is away, too
 		offered: (s) =>
 			running(s) &&
-			online(s) &&
-			isBackground(s) &&
 			Boolean(s.workspace) &&
-			live.features(s.host).launch,
+			!s.private_chat &&
+			(online(s) ? isBackground(s) || movable(s) : s.asleep && movable(s)),
+		blocked: movingNote,
 		run: async (s) => starter.show({ resume: resumableSession(s), switching: true })
 	},
 	{

@@ -666,3 +666,34 @@ fn a_calls_pictures_and_a_shown_file_are_in_the_exchange() {
         }
     );
 }
+
+#[test]
+fn a_move_is_a_seam_in_the_chat_and_no_new_start() {
+    use serde_json::json;
+    let conn = db();
+    event(&conn, 1, "prompt", json!({"text": "fix it"}));
+    event(&conn, 2, "reply", json!({"text": "fixed"}));
+    event(
+        &conn,
+        9,
+        "moved",
+        json!({"from": "navi", "to": "flat", "from_model": "Opus 5.6", "from_effort": "high",
+            "model": null, "effort": "low", "behind": ["w/p"]}),
+    );
+    event(&conn, 10, "start", json!({"source": "resume"}));
+    let c = conversation(&conn, "s", None, 10).unwrap();
+    assert_eq!(
+        c.exchanges[0].items.last().unwrap(),
+        &Item::Moved {
+            id: 3,
+            at: 9,
+            from: "navi".into(),
+            to: "flat".into(),
+            from_model: Some("Opus 5.6".into()),
+            from_effort: Some("high".into()),
+            model: None,
+            effort: Some("low".into()),
+            behind: vec!["w/p".into()],
+        }
+    );
+}

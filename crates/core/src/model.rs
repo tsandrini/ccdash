@@ -361,6 +361,10 @@ pub struct Session {
     pub continued_as: Option<String>,
     pub pid: Option<u32>,
     pub cwd: String,
+    /// The directory its job or process was started in, as `claude agents`
+    /// lists it: `cwd` follows Claude's `cd`. A restart starts there.
+    #[serde(default)]
+    pub started_in: Option<String>,
     /// Configured workspace holding the directory it started in.
     pub workspace: Option<String>,
     /// The project inside the workspace: set by the launch, a `claim` or
@@ -387,6 +391,10 @@ pub struct Session {
     /// it, and a reply restarts it from its saved conversation.
     #[serde(default)]
     pub asleep: bool,
+    /// It is being stopped to go on with something changed: on another
+    /// machine, on another model. It stays open meanwhile.
+    #[serde(default)]
+    pub moving: Option<Moving>,
     /// Name from `claude agents`.
     pub name: Option<String>,
     /// Conversation title from the statusline (also the window title).
@@ -402,6 +410,9 @@ pub struct Session {
     /// End of what Claude is saying in the current turn, as it streams.
     pub message: Option<Stamped>,
     pub model: Option<String>,
+    /// What `claude --model` takes for it; `model` is Claude Code's name.
+    #[serde(default)]
+    pub model_id: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: Option<String>,
     pub context_pct: Option<f64>,
@@ -454,6 +465,13 @@ impl Session {
         self.kind == Kind::Background && self.parent.is_some() && !self.launched
     }
 
+    /// Whether this copy of the session keeps other machines from opening
+    /// it: it is open and a process runs it, or is on its way back. An
+    /// ended one does not, nor one asleep: nothing here writes to it.
+    pub fn holds(&self) -> bool {
+        self.activity != Activity::Gone && (!self.asleep || self.activity == Activity::Working)
+    }
+
     /// An idle interactive session with nothing reported yet.
     pub fn stub(host: &str, id: &str, cwd: &str) -> Self {
         Self {
@@ -466,6 +484,7 @@ impl Session {
             continued_as: None,
             pid: None,
             cwd: cwd.into(),
+            started_in: None,
             workspace: None,
             project: None,
             project_pinned: false,
@@ -473,6 +492,7 @@ impl Session {
             launched: false,
             private_chat: false,
             asleep: false,
+            moving: None,
             name: None,
             title: None,
             activity: Activity::Idle,
@@ -483,6 +503,7 @@ impl Session {
             reply: None,
             message: None,
             model: None,
+            model_id: None,
             effort: None,
             permission_mode: None,
             context_pct: None,
@@ -893,6 +914,30 @@ pub enum SkillScope {
     Plugin,
     /// `<workspace>/.claude/skills`, `<workspace>/.claude/commands`.
     Workspace,
+}
+
+/// Where a session on its way goes on ([`Session::moving`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct Moving {
+    /// The machine it goes on on; its own when only its model, effort or
+    /// permission mode changes.
+    pub to: String,
+    pub step: MoveStep,
+    pub since: i64,
+}
+
+/// How far a session on its way is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum MoveStep {
+    /// Its process is being stopped.
+    Stopping,
+    /// Its files and its conversation go to the other machine.
+    Syncing,
+    /// Claude Code is started with it again.
+    Starting,
 }
 
 /// A session the panel asked a host to start (or continue).

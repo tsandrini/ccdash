@@ -8,7 +8,16 @@
 	import type { Lane, Session } from '#lib/api/types.js';
 	import { fmtBytes, fmtDuration, fmtUsd, known, plain, plural, toolTitle } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { children, claimPaths, isAgent, label, linkName, quietFor, shown } from '#lib/session.js';
+	import {
+		children,
+		claimPaths,
+		isAgent,
+		label,
+		linkName,
+		movingNote,
+		quietFor,
+		shown
+	} from '#lib/session.js';
 	import Clock from './Clock.svelte';
 	import Meter from './Meter.svelte';
 	import SessionActions from './SessionActions.svelte';
@@ -57,6 +66,7 @@
 		return [s.claim.what, paths.length ? paths.join(', ') : null].filter(Boolean).join(' · ');
 	});
 	const resolved = $derived(resolvedNote(s));
+	const moving = $derived(movingNote(s));
 	const inbox = $derived(
 		s.activity !== 'gone' && s.inbox?.length ? s.inbox[s.inbox.length - 1] : null
 	);
@@ -103,7 +113,9 @@
 				>Continued as {linkName(s, live.sessions.get(s.continued_as), s.continued_as)}</span
 			>
 		{/if}
-		{#if s.asleep}
+		{#if moving}
+			<span class="text-xs font-medium text-working" data-testid="moving">{moving}</span>
+		{:else if s.asleep}
 			<span class="text-xs text-muted-foreground">Asleep: a message wakes it</span>
 		{/if}
 		{#if s.hooked || s.activity === 'gone'}

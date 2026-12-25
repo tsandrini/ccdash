@@ -37,7 +37,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
-	import { busy as working } from '#lib/session.js';
+	import { busy as working, movingNote } from '#lib/session.js';
 	import PromptField from './PromptField.svelte';
 
 	let { session: s, onsent }: { session: Session; onsent?: (kind: 'reply' | 'message') => void } =
@@ -59,7 +59,8 @@
 	let busy = $state(false);
 	let error = $state('');
 
-	const canReply = $derived((s.channel || s.asleep) && s.activity !== 'gone');
+	const moving = $derived(movingNote(s));
+	const canReply = $derived((s.channel || s.asleep) && s.activity !== 'gone' && !moving);
 	const mayReply = $derived(access.can('sessions:reply'));
 	const canStop = $derived(working(s) && s.hooked && live.connected(s.host));
 	const draft = $derived(live.drafts.get(key));
@@ -204,11 +205,13 @@
 		host={s.host}
 		workspace={s.workspace}
 		placeholder={access.why('sessions:reply') ??
-			(s.asleep
-				? 'Message Claude… (wakes the session)'
-				: canReply
-					? 'Message Claude…'
-					: 'Note for the next prompt…')}
+			(moving
+				? 'On its way: a reply can go once it is there'
+				: s.asleep
+					? 'Message Claude… (wakes the session)'
+					: canReply
+						? 'Message Claude…'
+						: 'Note for the next prompt…')}
 		label="Message to Claude"
 		disabled={busy}
 		editing={draft?.editing ?? null}
@@ -260,7 +263,7 @@
 		{/snippet}
 	</PromptField>
 	{#if error}<p class="text-xs text-critical" role="alert">{error}</p>{/if}
-	{#if !s.channel && !s.asleep && s.activity !== 'gone'}
+	{#if !s.channel && !s.asleep && !moving && s.activity !== 'gone'}
 		<p class="text-xs text-muted-foreground">
 			{#if live.features(s.host).channel}
 				To start a turn from here, the session needs the ccdash channel: exit it and run

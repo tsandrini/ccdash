@@ -23,8 +23,11 @@ use crate::{
 pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
     while let Some(cmd) = rx.recv().await {
         match cmd {
-            Cmd::Input(host, input) => {
+            Cmd::Input(host, mut input) => {
                 let mut fx = Effects::default();
+                let Some(opened) = core.before(&host, &mut input) else {
+                    continue;
+                };
                 let Some(state) = core.states.get_mut(&host) else {
                     continue;
                 };
@@ -59,6 +62,9 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                     }
                 }
                 core.flush(&host, fx);
+                for (id, ts) in opened {
+                    core.arrive(&host, &id, ts);
+                }
                 if let Some((launch, session)) = nonce {
                     core.link(&host, &launch, &session);
                 }
@@ -299,6 +305,11 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 session,
                 error,
             } => core.launched(&host, &launch, session, error),
+            Cmd::Settled {
+                host,
+                launch,
+                behind,
+            } => core.files_settled(&host, &launch, behind, now_ms()),
             Cmd::Stop { key, reply } => match core.stop(&key) {
                 Ok(id) => core.stops.entry(id).or_default().push(reply),
                 Err(e) => {

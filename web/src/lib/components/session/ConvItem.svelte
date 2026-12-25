@@ -1,8 +1,9 @@
 <script lang="ts">
 	// One item of an exchange that is not a step: Claude's text, a reply,
 	// an error, a subagent, a file Claude showed, a published report, a
-	// compaction, a start or end divider, the seam
-	// where the conversation went on as a copy of an earlier session.
+	// compaction, a start or end divider, the seam where the conversation
+	// went on elsewhere, on something else, or as a copy of an earlier
+	// session.
 	import FileChartColumnIcon from '@lucide/svelte/icons/file-chart-column';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import type { Item } from '#lib/api/types.js';
@@ -33,8 +34,8 @@
 	const step = (from: string | null, to: string | null, same = from === to) =>
 		from && to && !same ? `${from} → ${to}` : (to ?? from);
 
-	/** What a copy changed: the model and the effort, each as "old → new" when it differs. */
-	function ranOn(item: Extract<Item, { kind: 'continued' }>): string {
+	/** The model and effort from here on, each as "old → new" when it differs. */
+	function ranOn(item: Extract<Item, { kind: 'continued' | 'moved' }>): string {
 		const [from, to] = [modelName(item.from_model), modelName(item.model)];
 		const model = step(from, to, Boolean(from && to && family(from) === family(to)));
 		const effort = step(item.from_effort, item.effort);
@@ -108,6 +109,33 @@
 				· {fmtStamp(item.at)}
 			</span>
 			{#if ran}<span class="font-medium text-foreground">{ran}</span>{/if}
+		</span>
+		<span class="h-px flex-1 bg-border"></span>
+	</div>
+{:else if item.kind === 'moved'}
+	{@const away = item.from !== item.to}
+	{@const changed = item.model || item.effort ? ranOn(item) : ''}
+	<div
+		class="flex items-center gap-3 py-1 text-xs text-muted-foreground"
+		role="separator"
+		data-testid="moved"
+	>
+		<span class="h-px flex-1 bg-border"></span>
+		<span class="flex max-w-[80%] flex-col items-center gap-0.5 text-center">
+			<span>
+				{away ? `Moved from ${item.from} to` : 'Restarted on'}
+				<span class="font-medium text-foreground">{item.to}</span>
+				· {fmtStamp(item.at)}
+			</span>
+			{#if changed}<span class="font-medium text-foreground">{changed}</span>{/if}
+			{#if item.behind?.length}
+				<span class="text-warning"
+					>Not in step yet when it started: {item.behind.slice(0, 3).join(', ')}{item.behind
+						.length > 3
+						? ` and ${item.behind.length - 3} more`
+						: ''}</span
+				>
+			{/if}
 		</span>
 		<span class="h-px flex-1 bg-border"></span>
 	</div>

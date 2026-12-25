@@ -96,7 +96,7 @@ pub(super) async fn next(
 }
 
 /// The guard's answer for `session` on `host`.
-async fn guard(
+pub(super) async fn guard(
     hub: &Hub,
     rx: &mut mpsc::Receiver<ToCollector>,
     host: &str,
@@ -1163,6 +1163,8 @@ async fn a_launch_for_an_issue_claims_it_when_the_session_reports() {
             permission_mode: None,
             effort: None,
             resume: None,
+            resumed: None,
+            restart: false,
             issue: Some(LaunchIssue {
                 slug: "w--fix-it".into(),
                 title: "Fix it".into(),
@@ -1394,6 +1396,8 @@ async fn launches_link_their_session_and_stops_answer() {
         permission_mode: Some("plan".into()),
         effort: None,
         resume: resume.map(str::to_owned),
+        resumed: None,
+        restart: false,
         issue: None,
         private: false,
     };

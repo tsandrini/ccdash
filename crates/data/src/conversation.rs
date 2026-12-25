@@ -105,10 +105,17 @@ impl Exchange {
                 }
             }
             // NOTE: the seam is the copy's start; "Session resumed" beside it says it twice
-            "continues" if matches!(self.items.last(), Some(Item::Start { .. })) => {
+            "continues" | "moved" if matches!(self.items.last(), Some(Item::Start { .. })) => {
                 self.items.pop();
             }
-            "start" if matches!(self.items.last(), Some(Item::Continued { .. })) => return,
+            "start"
+                if matches!(
+                    self.items.last(),
+                    Some(Item::Continued { .. } | Item::Moved { .. })
+                ) =>
+            {
+                return;
+            }
             _ => {}
         }
         self.items.push(item);
@@ -233,6 +240,23 @@ pub enum Item {
         from_effort: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+    },
+    /// The session went on on another machine, or on its own with another
+    /// model or effort: from here it ran as said.
+    Moved {
+        id: i64,
+        at: i64,
+        from: String,
+        to: String,
+        from_model: Option<String>,
+        from_effort: Option<String>,
+        /// What was picked for it, when it was not what it ran on.
+        model: Option<String>,
+        effort: Option<String>,
+        /// Directories the workspace sync had not brought over by then.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        behind: Vec<String>,
     },
     /// The owner interrupted the turn from the panel.
     Interrupted {
@@ -570,6 +594,22 @@ fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
             from_effort: data["from_effort"].as_str().map(str::to_owned),
             model: data["model"].as_str().map(str::to_owned),
             effort: data["effort"].as_str().map(str::to_owned),
+        },
+        "moved" => Item::Moved {
+            id,
+            at,
+            from: text(data, "from"),
+            to: text(data, "to"),
+            from_model: data["from_model"].as_str().map(str::to_owned),
+            from_effort: data["from_effort"].as_str().map(str::to_owned),
+            model: data["model"].as_str().map(str::to_owned),
+            effort: data["effort"].as_str().map(str::to_owned),
+            behind: data["behind"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|unit| unit.as_str().map(str::to_owned))
+                .collect(),
         },
         "interrupted" => Item::Interrupted { id, at },
         _ => return None,

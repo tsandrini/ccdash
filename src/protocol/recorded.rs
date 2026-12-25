@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::{
     Call, ECHO_MAX, Frame, MIN_COLLECTOR, MIN_HUB, Reply, ToCollector, ToHub, Unknown, VERSION,
-    Who, Wire, collector_refused, decode, echo_in, first_time, hub_refused, not_supported,
+    Was, Who, Wire, collector_refused, decode, echo_in, first_time, hub_refused, not_supported,
 };
 use crate::{
     completion::{Listed, PathEntry},
@@ -125,6 +125,10 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 project: "storefront".into(),
                 why: Some("the notes on its checkout belong under it".into()),
             },
+        },
+        ToHub::Settled {
+            launch: "l-3".into(),
+            behind: vec!["acme/storefront".into()],
         },
         ToHub::PathAnswer {
             id: "path-3".into(),
@@ -295,6 +299,28 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             dir: "/home/demo/code/acme/storefront".into(),
             name: "s".into(),
         },
+        ToCollector::Launch {
+            launch: "l-3".into(),
+            cwd: "/home/demo/code/acme".into(),
+            prompt: String::new(),
+            model: Some("haiku".into()),
+            permission_mode: None,
+            effort: None,
+            resume: Some("2a5eb028-386b-4530-b2f1-48a9ae208f0c".into()),
+            private: false,
+            name: Some("Retry the checkout".into()),
+            was: Was {
+                model: Some("claude-opus-5-6".into()),
+                effort: Some("high".into()),
+            },
+        },
+        ToCollector::Settle {
+            launch: "l-3".into(),
+        },
+        ToCollector::Left {
+            session: "2a5eb028-386b-4530-b2f1-48a9ae208f0c".into(),
+        },
+        session_on_its_way(),
         ToCollector::HarnessWanted {
             entries: vec![Wanted {
                 id: 1,
@@ -327,15 +353,30 @@ fn fresh_to_collector() -> Vec<ToCollector> {
     ]
 }
 
-/// A session with the hub's prompt to make a project on it (34). Made of
-/// a session recorded at 33: a `Session` has no short literal.
-fn session_asked_to_make() -> ToCollector {
+/// A session being moved to another machine, with what is new on one (37).
+fn session_on_its_way() -> ToCollector {
+    let mut msg = a_recorded_session();
+    let session = &mut msg["update"]["session"];
+    session["moving"] = json!({ "to": "rig-2", "step": "syncing", "since": 1_797_428_016_260_i64 });
+    session["started_in"] = json!("/home/demo/code/acme");
+    session["model_id"] = json!("claude-opus-5-6");
+    serde_json::from_value(msg).unwrap()
+}
+
+/// A session's update as the recording of 33 has it.
+fn a_recorded_session() -> Value {
     let session = r#"{"type":"update","update":{"type":"session""#;
     let line = lines(33, "to_collector")
         .into_iter()
         .find(|line| line.starts_with(session))
         .expect("a session in the recording of 33");
-    let mut msg: Value = serde_json::from_str(&line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// A session with the hub's prompt to make a project on it (34). Made of
+/// a session recorded at 33: a `Session` has no short literal.
+fn session_asked_to_make() -> ToCollector {
+    let mut msg = a_recorded_session();
     msg["update"]["session"]["asks"] = json!([{
         "id": "hub-5d0c2a9e41b7f603",
         "agent_id": null,
