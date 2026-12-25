@@ -1059,6 +1059,7 @@ just rig emit                    # the scenarios there are
 just rig emit start              # play one: a session starts and works
 just rig shot /sessions          # screenshots at the standard viewports → target/rig/shots
 just rig shot --scene devices    # the same of what opens on a click: an area's kept scenes
+just rig up --pair               # two machines that start sessions, instead of the demo
 just rig restart                 # after a change to the Rust code
 just rig prefs                   # the looks and the editor set on another hub (CCDASH_HUB, CCDASH_KEY)
 just rig down                    # with the dev server on it (`just live`), if one runs
@@ -1086,6 +1087,20 @@ is. The settings that were set on the rig come along onto the new data
   of its three ports and keep it for the checkout, which changes slot
   only while nothing of it runs; `CCDASH_RIG_SLOT=3 just rig up` names
   one, and fails when it is taken. `CCDASH_RIG_DIR` moves the files.
+- **Two machines.** `just rig up --pair` starts the hub on an empty
+  database with two collectors, `rig` and `rig-2`, which start sessions,
+  sync Claude Code's state and sync the workspace `acme`: for what goes on
+  between machines (a move, a conflict, one session on one machine).
+  Neither runs Claude Code: `scripts/rig-claude.mjs` stands in for it, with
+  no model and no cost, and answers each prompt with the machine, the model
+  and the prompts before. `target/rig/pair/<machine>/claude.sh` is that
+  machine's `claude`, for what is done by hand in a terminal (`stop <id>`,
+  `--bg --resume <id> -- <prompt>`, run in its `code/acme`). `work 30` in a
+  prompt keeps it at work for 30 s; `export RIG_FAIL=start` in
+  `pair/<machine>/env` makes it start nothing. It behaves as Claude Code
+  2.1.354 did when tried; what a newer one does differently it does not
+  know. `just rig restart --pair` starts it afresh; without the word the
+  rig is the demo again.
 - **Settings.** A rig's hub starts with every setting at its default:
   no Vim keys in a field, for one. What is set on it since (in the
   panel's Settings, or by `just rig prefs`) for the whole hub is the

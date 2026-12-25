@@ -3,6 +3,8 @@
 # for trying a change end to end (docs/development.md §5).
 #
 #   rig.sh up [--from BACKUP.db] [--push]   start it (the demo's made-up data, or a copy of a backup; --push: Web Push on)
+#   rig.sh up --pair                   two machines, `rig` and `rig-2`, that start sessions and share their files,
+#                                      with a stand-in for Claude Code on both (scripts/rig-claude.mjs)
 #   rig.sh down | restart | status     down also stops the `demo` dev server on it (`just live`), restart leaves it
 #                                      and keeps the settings that were set (the data is new)
 #   rig.sh prefs                       brings the looks and the editor set on the hub CCDASH_HUB (key: CCDASH_KEY)
@@ -126,6 +128,112 @@ write_collector() {
 	EOF
 }
 
+# --- the pair: two machines that start sessions ---
+
+# Writes machine $1 of the pair, whose hooks go to the runtime directory
+# $2: a directory of workspaces, a Claude directory and state of its own,
+# and `claude`, the stand-in as this machine runs it.
+write_machine() {
+	local name=$1 rundir=$2 at=$dir/pair/$1
+	mkdir -p "$at/code/acme" "$at/claude" "$at/state" "$rundir"
+	chmod 700 "$rundir"
+	printf '%s' "$name" >"$at/token"
+	cat >"$at/claude.sh" <<-EOF
+		#!/bin/sh
+		# What $name runs as \`claude\`; variables of its own go into ./env.
+		unset CLAUDE_CODE_BRIDGE_SESSION_ID CLAUDE_CODE_SESSION_ID CCDASH_LAUNCH CCDASH_PROJECT CCDASH_PRIVATE
+		export CLAUDE_CONFIG_DIR="$at/claude" CCDASH_RUNTIME_DIR="$rundir" XDG_STATE_HOME="$at/state"
+		export RIG_HOST="$name" RIG_CCDASH="$bin"
+		if [ -f "$at/env" ]; then . "$at/env"; fi
+		exec "$(command -v node)" "$root/scripts/rig-claude.mjs" "\$@"
+	EOF
+	chmod +x "$at/claude.sh"
+	cat >"$at/collector.toml" <<-EOF
+		host = "$name"
+		[hub]
+		url = "ws://127.0.0.1:$port/collect"
+		token_file = "$at/token"
+		[agents]
+		command = ["$at/claude.sh", "agents", "--json", "--all"]
+		interval_secs = 2
+		[niri]
+		enable = false
+		[procs]
+		enable = false
+		[usage]
+		command = []
+		[launch]
+		command = ["$at/claude.sh"]
+		channel = false
+		stop = ["$at/claude.sh", "stop", "{id}"]
+		remove = ["$at/claude.sh", "rm", "{id}"]
+		direnv = []
+		[sync]
+		enable = true
+		[workspace]
+		enable = true
+		root = "$at/code"
+	EOF
+}
+
+# The hub of the pair, on an empty database, and both machines; the first
+# one has a project, which reaches the other through the hub.
+write_pair() {
+	mkdir -p "$dir/hub"
+	write_machine rig "$run"
+	write_machine rig-2 "$run/2"
+	mkdir -p "$dir/pair/rig/code/acme/storefront"
+	printf '# Storefront\n' >"$dir/pair/rig/code/acme/storefront/README.md"
+	printf 'rig' >"$dir/token"
+	cat >"$dir/hub/hub.toml" <<-EOF
+		host = "rig-hub"
+		[http]
+		listen = ["127.0.0.1:$port"]
+		token_file = "$dir/token"
+		public_url = "$url"
+		[collect.tokens]
+		rig = "$dir/pair/rig/token"
+		rig-2 = "$dir/pair/rig-2/token"
+		[store]
+		path = "$dir/hub/ccdash.db"
+		[push]
+		enabled = $push
+		key_file = "$dir/hub/vapid.p8"
+		[workspace]
+		enable = true
+		[workspaces]
+		dirs = ["acme"]
+	EOF
+}
+
+# Starts the collector of machine $1 of the pair as the process $2.
+start_machine() {
+	local at=$dir/pair/$1 rundir=$run
+	[ "$1" = rig ] || rundir=$run/2
+	CLAUDE_CONFIG_DIR=$at/claude CCDASH_RUNTIME_DIR=$rundir XDG_STATE_HOME=$at/state \
+		setsid "$bin" collector --config "$at/collector.toml" >"$dir/$2.log" 2>&1 &
+	echo $! >"$dir/$2.pid"
+	within 15 grep -q "collector $1 connected" "$dir/hub.log" || {
+		tail_of "$dir/$2.log"
+		halt
+		die "the collector of $1 did not link to the hub"
+	}
+}
+
+# Ends the sessions of the pair's machines and forgets their files.
+end_pair() {
+	local file pid
+	for file in "$dir"/pair/*/claude/sessions/*.json; do
+		[ -f "$file" ] || continue
+		pid=$(basename "$file" .json)
+		# NOTE: only what is still the stand-in; a pid may have been given out again
+		if tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep -q 'rig-claude.mjs run '; then
+			kill "$pid" 2>/dev/null || true
+		fi
+	done
+	rm -rf "$dir/pair"
+}
+
 # A hub on a copy of the backup $1, in place of the demo.
 write_hub() {
 	local dirs='' d
@@ -151,11 +259,12 @@ write_hub() {
 	EOF
 }
 
-# Sets `from` and `push` out of what `up` was given: the backup to copy
-# or nothing, and whether Web Push is on.
+# Sets `from`, `push` and `pair` out of what `up` was given: the backup to
+# copy or nothing, whether Web Push is on, whether there are two machines.
 up_args() {
 	from=
 	push=false
+	pair=false
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--push)
@@ -168,13 +277,18 @@ up_args() {
 			from=$(realpath "$2")
 			shift 2
 			;;
-		*) die "up takes --from BACKUP.db and --push, not '$1'" ;;
+		--pair)
+			pair=true
+			shift
+			;;
+		*) die "up takes --from BACKUP.db, --pair and --push, not '$1'" ;;
 		esac
 	done
+	[ -z "$from" ] || [ "$pair" = false ] || die "--pair has data of its own: not with --from"
 }
 
 up() {
-	local from push demo_push=()
+	local from push pair demo_push=()
 	up_args "$@"
 	[ "$push" = false ] || demo_push=(--push)
 	mkdir -p "$dir"
@@ -199,11 +313,16 @@ up() {
 	printf '%s' "$dir" >"$run/owner"
 	printf '%s' "$slot" >"$dir/slot"
 	end_sessions
+	end_pair
 	write_collector
 
 	rm -rf "$dir/token" "$dir/hub"
 	export CCDASH_WEB_DIR=$root/web/build XDG_STATE_HOME=$dir/state CCDASH_RUNTIME_DIR=$run
-	if [ -n "$from" ]; then
+	if [ "$pair" = true ]; then
+		write_pair
+		setsid "$bin" hub --config "$dir/hub/hub.toml" >"$dir/hub.log" 2>&1 &
+		printf 'two machines, rig and rig-2, and the workspace acme' >"$dir/data"
+	elif [ -n "$from" ]; then
 		write_hub "$from"
 		printf 'rig' >"$dir/token"
 		setsid "$bin" hub --config "$dir/hub/hub.toml" >"$dir/hub.log" 2>&1 &
@@ -226,16 +345,21 @@ up() {
 		die "port $port answers, but the rig's hub is gone: something else listens there"
 	}
 
-	# NOTE: the developer's own ~/.claude is not the rig's: what the collector finds there goes to the hub
-	mkdir -p "$dir/claude"
-	CLAUDE_CONFIG_DIR="$dir/claude" setsid "$bin" collector --config "$dir/collector.toml" \
-		>"$dir/collector.log" 2>&1 &
-	echo $! >"$dir/collector.pid"
-	within 15 grep -q "collector $host connected" "$dir/hub.log" || {
-		tail_of "$dir/collector.log"
-		halt
-		die "the collector did not link to the hub"
-	}
+	if [ "$pair" = true ]; then
+		start_machine rig collector
+		start_machine rig-2 collector-2
+	else
+		# NOTE: the developer's own ~/.claude is not the rig's: what the collector finds there goes to the hub
+		mkdir -p "$dir/claude"
+		CLAUDE_CONFIG_DIR="$dir/claude" setsid "$bin" collector --config "$dir/collector.toml" \
+			>"$dir/collector.log" 2>&1 &
+		echo $! >"$dir/collector.pid"
+		within 15 grep -q "collector $host connected" "$dir/hub.log" || {
+			tail_of "$dir/collector.log"
+			halt
+			die "the collector did not link to the hub"
+		}
+	fi
 	# NOTE: what the data sets by itself is not the writer's: `restart` keeps what was set since
 	if (umask 077 && settings kept >"$dir/settings.fresh.new" 2>/dev/null); then
 		mv "$dir/settings.fresh.new" "$dir/settings.fresh"
@@ -257,9 +381,11 @@ up() {
 halt() {
 	slot_of
 	stop collector
+	stop collector-2
 	stop hub
 	end_sessions
-	rm -f "$dir/hub.pid" "$dir/collector.pid"
+	end_pair
+	rm -f "$dir/hub.pid" "$dir/collector.pid" "$dir/collector-2.pid"
 	if [ "$(cat "$run/owner" 2>/dev/null)" = "$dir" ]; then
 		rm -rf "$run"
 	fi
@@ -284,6 +410,11 @@ status() {
 		hub "$(alive hub && printf 'pid %s, ' "$(pid_of hub)")log $dir/hub.log" \
 		collector "machine \"$host\", $(alive collector && printf 'pid %s, ' "$(pid_of collector)")log $dir/collector.log" \
 		hooks "CCDASH_RUNTIME_DIR=$run XDG_STATE_HOME=$dir/state $bin emit"
+	if alive collector-2; then
+		printf '  %-10s %s\n' \
+			"" "machine \"rig-2\", pid $(pid_of collector-2), log $dir/collector-2.log" \
+			claude "$dir/pair/<machine>/claude.sh, its workspaces in $dir/pair/<machine>/code"
+	fi
 	[ $state = up ]
 }
 
@@ -503,5 +634,5 @@ where) where ;;
 emit) emit "$@" ;;
 shot) shot "$@" ;;
 scenes) node "$root/web/scripts/viewports.mjs" --scenes ;;
-*) die "up [--from BACKUP.db], down, restart, status, where, prefs, emit [SCENARIO [SESSION]], shot [ROUTE…] [--do STEP]… [--scene FILE[/SCENE]]… or scenes" ;;
+*) die "up [--from BACKUP.db | --pair], down, restart, status, where, prefs, emit [SCENARIO [SESSION]], shot [ROUTE…] [--do STEP]… [--scene FILE[/SCENE]]… or scenes" ;;
 esac
