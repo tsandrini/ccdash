@@ -317,6 +317,7 @@
 	{:else}
 		{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 		<DataTable
+			name="terminals"
 			{columns}
 			{rows}
 			rowId={(s) => `${s.host}/${s.id}`}

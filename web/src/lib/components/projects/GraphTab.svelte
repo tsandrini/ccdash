@@ -25,10 +25,12 @@
 	import type { Graph, GraphNode, LinkKind, NoteKind } from '#lib/api/types.js';
 	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchGraph } from '#lib/api/index.js';
+	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Toggle } from '#lib/components/ui/toggle/index.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { fmtBytes, fmtDate, plural } from '#lib/format.js';
 	import {
 		clusterColour,
@@ -1092,7 +1094,7 @@
 		<p class="text-sm text-muted-foreground">Loading…</p>
 	{:else}
 		<div
-			class="grid min-h-0 flex-1 gap-2 {inspector ? 'lg:grid-cols-[minmax(0,1fr)_19rem]' : ''} {full
+			class="grid min-h-0 flex-1 gap-2 {inspector ? 'lg:grid-cols-[minmax(0,1fr)_auto]' : ''} {full
 				? 'grid-rows-[minmax(0,1fr)]'
 				: ''}"
 		>
@@ -1247,22 +1249,34 @@
 				{/if}
 			</div>
 			{#if inspector}
-				<GraphInspector
-					{ws}
-					nodes={shown.nodes}
-					{byId}
-					adj={shown.adj}
-					{parts}
-					orphans={orphanCount}
-					{selected}
-					{path}
-					pathFrom={pathFrom !== null ? (byId.get(pathFrom) ?? null) : null}
-					onselect={walkTo}
-					onopen={openNote}
-					onfocus={focusOn}
-					onpath={startPath}
-					class={full ? 'max-h-full' : 'max-h-[68vh]'}
-				/>
+				<div class="relative grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] lg:w-76">
+					{#if shell.size === 'roomy'}
+						<ResizeHandle
+							name="graph-side"
+							label="The side panel"
+							edge="left"
+							min={14}
+							max={30}
+							class="-left-2.25"
+						/>
+					{/if}
+					<GraphInspector
+						{ws}
+						nodes={shown.nodes}
+						{byId}
+						adj={shown.adj}
+						{parts}
+						orphans={orphanCount}
+						{selected}
+						{path}
+						pathFrom={pathFrom !== null ? (byId.get(pathFrom) ?? null) : null}
+						onselect={walkTo}
+						onopen={openNote}
+						onfocus={focusOn}
+						onpath={startPath}
+						class={full ? 'max-h-full' : 'max-h-[68vh]'}
+					/>
+				</div>
 			{/if}
 		</div>
 		{#if span[1] > span[0]}

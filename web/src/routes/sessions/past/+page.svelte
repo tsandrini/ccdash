@@ -12,6 +12,7 @@
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { fetchPast } from '#lib/api/index.js';
+	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PastCard from '#lib/components/past/PastCard.svelte';
@@ -204,10 +205,10 @@
 
 <svelte:window {onkeydown} />
 
-<div class={wide ? 'grid h-full grid-cols-[minmax(0,1fr)_minmax(26rem,42%)]' : ''}>
+<div class={wide ? 'flex h-full' : ''}>
 	<section
 		class="flex min-w-0 flex-col gap-3 p-3 sm:p-4 {wide
-			? 'overflow-y-auto'
+			? 'flex-1 overflow-y-auto'
 			: selected
 				? 'hidden'
 				: ''}"
@@ -337,30 +338,46 @@
 	</section>
 
 	<aside
-		class="min-w-0 {wide ? 'overflow-y-auto border-l' : selected ? '' : 'hidden'}"
+		class={wide
+			? 'relative w-[42%] min-w-[26rem] shrink-0 border-l'
+			: selected
+				? 'min-w-0'
+				: 'hidden'}
 		aria-label="The session"
 	>
-		{#if selected}
-			{#key selected}
-				<PastDetail bind:this={detail} id={selected} q={filters.q} {hosts} {wide} onclose={close} />
-			{/key}
-		{:else}
-			<div
-				class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground"
-			>
-				<p class="max-w-xs">
-					Pick a session to see what it was about, where it ran, and resume it on the machine you
-					choose.
-				</p>
-				<p class="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
-					<span><kbd class="rounded border px-1">/</kbd> search</span>
-					<span
-						><kbd class="rounded border px-1">↑</kbd> <kbd class="rounded border px-1">↓</kbd> move</span
-					>
-					<span><kbd class="rounded border px-1">Enter</kbd> resume</span>
-					<span><kbd class="rounded border px-1">Esc</kbd> close</span>
-				</p>
-			</div>
+		{#if wide}
+			<ResizeHandle name="past-detail" label="The session" edge="left" min={26} keep={20} />
 		{/if}
+		<div class={wide ? 'h-full overflow-y-auto' : ''}>
+			{#if selected}
+				{#key selected}
+					<PastDetail
+						bind:this={detail}
+						id={selected}
+						q={filters.q}
+						{hosts}
+						{wide}
+						onclose={close}
+					/>
+				{/key}
+			{:else}
+				<div
+					class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground"
+				>
+					<p class="max-w-xs">
+						Pick a session to see what it was about, where it ran, and resume it on the machine you
+						choose.
+					</p>
+					<p class="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
+						<span><kbd class="rounded border px-1">/</kbd> search</span>
+						<span
+							><kbd class="rounded border px-1">↑</kbd> <kbd class="rounded border px-1">↓</kbd> move</span
+						>
+						<span><kbd class="rounded border px-1">Enter</kbd> resume</span>
+						<span><kbd class="rounded border px-1">Esc</kbd> close</span>
+					</p>
+				</div>
+			{/if}
+		</div>
 	</aside>
 </div>

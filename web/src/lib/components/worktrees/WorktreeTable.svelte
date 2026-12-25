@@ -666,6 +666,7 @@
 	{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 	{#if note}<p class="text-sm text-muted-foreground" role="status">{note}</p>{/if}
 	<DataTable
+		name="worktrees"
 		{columns}
 		{rows}
 		rowId={(r) => r.key}

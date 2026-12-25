@@ -317,6 +317,7 @@
 		</p>
 	{/if}
 	<DataTable
+		name="reports"
 		columns={project ? columns.filter((column) => column.id !== 'project') : columns}
 		rows={list.items}
 		total={list.total}

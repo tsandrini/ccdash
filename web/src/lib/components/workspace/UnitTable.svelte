@@ -255,6 +255,7 @@
 <section class="flex min-w-0 flex-col gap-2" data-testid="unit-table">
 	<h2 class="text-base font-semibold">Units</h2>
 	<DataTable
+		name="units"
 		{columns}
 		{rows}
 		rowId={(r) => r.u.unit}

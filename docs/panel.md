@@ -39,6 +39,14 @@ a row picks it.
 | a tablet held upright | the pane slides over the page when you open it                                |
 | a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
 
+Where two columns stand side by side (the pane, a session's side pane, a
+past session, the graph's side panel) and between the columns of a table,
+drag the edge to resize them. A double click on the edge brings the usual
+size back; for a whole table that is **Usual widths** under **Columns**.
+The edge of a pane can be focused too: the arrow keys move it, with Shift
+further, and `Enter` is the double click. `Esc` in the middle of a drag
+undoes it. Each browser keeps its own sizes.
+
 On a phone, Settings, Insights and System open one level further in the
 sheet of **More**, as the list of their pages. While you are on one of
 them the last tab carries its name instead of More: tap it for the other

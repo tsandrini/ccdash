@@ -12,7 +12,8 @@ export const KEY_GROUPS: KeyGroup[] = [
 			['c', 'Make something: a session, a project, a note; then the letter beside it'],
 			['?', 'This help'],
 			['Shift p', 'Show private projects for a few minutes, or hide them again'],
-			['Esc', 'Close a dialog, a menu or a sheet']
+			['Esc', 'Close a dialog, a menu or a sheet'],
+			['Double click', 'On the edge of a column you resized: its usual size']
 		]
 	},
 	{

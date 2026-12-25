@@ -196,6 +196,7 @@
 {/snippet}
 
 <DataTable
+	name="harness-versions"
 	{columns}
 	rows={versions}
 	rowId={(v) => String(v.version)}

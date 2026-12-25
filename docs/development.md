@@ -105,6 +105,14 @@ What is decided once and then the same everywhere:
 - **What a page has decides its columns, not the window**: the pane takes
   240 px of it, so a grid goes by the page's own width (`@container` on
   the page's root and `@xl:`, `@5xl:` …), never by `sm:` or `lg:`.
+- **Columns side by side are resizable** (`app/ResizeHandle.svelte`). A
+  column takes the handle as its child and says how little it may have and
+  how much the rest of the row keeps, in rem; its usual size stays in its
+  CSS. The handle has the rest: the drag, the double click and Enter back
+  to the usual size, the arrows, the touch grip, the glide. The size is
+  kept in the browser under the column's name (`lib/sizes.svelte.ts`),
+  not on the hub, since what fits depends on the screen. The column is
+  `relative` and no scroller itself: what scrolls goes into a box in it.
 - **A thing the owner makes is a row of `+`** (`shell/NewMenu.svelte`), with
   its letter and its permission; what a page also offers to make stays on
   that page.
@@ -117,7 +125,8 @@ What is decided once and then the same everywhere:
   (`Highlight`, `lib/match.ts`: any order, any case, accents or not),
   filters as `FacetFilter` (several choices, each with its count), headers
   that sort, pages, a column picker, ticks with what can be done to
-  several. With a `card` snippet the rows become cards on a narrow width.
+  several. Its columns are resizable, their widths kept under the table's
+  `name`. With a `card` snippet the rows become cards on a narrow width.
   A list that grows is paged on the hub: the table gets `total` and only
   says what to ask for ([Lists](#lists); Reports is the pattern). One that
   is bounded by what a person set up (Worktrees, Workspace › Units) hands

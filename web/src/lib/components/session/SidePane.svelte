@@ -4,18 +4,28 @@
 	// next to the chat, or in a sheet over it on a narrow screen.
 	import XIcon from '@lucide/svelte/icons/x';
 	import type { Session } from '#lib/api/types.js';
+	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PANE_TABS, pane } from '#lib/pane.svelte.js';
 	import { cn } from '#lib/utils.js';
 
-	let { session: s, class: className = '' }: { session: Session; class?: string } = $props();
+	let {
+		session: s,
+		aside,
+		class: className = ''
+	}: {
+		session: Session;
+		/** Where it is, when it shares the page with the chat; else it is a sheet. */
+		aside?: 'beside' | 'under';
+		class?: string;
+	} = $props();
 
 	const state = $derived(pane.of(s.id));
 	const tab = $derived(PANE_TABS.find((t) => t.id === state.tab) ?? PANE_TABS[0]);
 </script>
 
 <aside
-	class={cn('flex h-full min-w-0 flex-col bg-background', className)}
+	class={cn('relative flex h-full min-w-0 flex-col bg-background', className)}
 	aria-label="Side pane"
 	data-testid="side-pane"
 >
@@ -56,4 +66,9 @@
 			ontarget={(target) => pane.show(s.id, tab.id, target)}
 		/>
 	</div>
+	{#if aside === 'beside'}
+		<ResizeHandle name="session-side" label="The side pane" edge="left" min={20} keep={24} />
+	{:else if aside === 'under'}
+		<ResizeHandle name="session-under" label="The side pane" edge="top" min={10} keep={20} />
+	{/if}
 </aside>

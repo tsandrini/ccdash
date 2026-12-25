@@ -39,7 +39,8 @@
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import ColumnsIcon from '@lucide/svelte/icons/columns-3';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { untrack, type Snippet } from 'svelte';
+	import { flushSync, untrack, type Snippet } from 'svelte';
+	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import {
@@ -51,11 +52,13 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { folded, hasWords, searchWords } from '#lib/match.js';
+	import { sizes } from '#lib/sizes.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import Pager, { PAGE_SIZES } from './Pager.svelte';
 	import SearchBox from './SearchBox.svelte';
 
 	let {
+		name,
 		columns,
 		rows,
 		rowId,
@@ -84,6 +87,8 @@
 		card,
 		cardBelow = 640
 	}: {
+		/** What its columns' widths are kept under in this browser: one per table of the panel. */
+		name: string;
 		columns: ColumnDef<T>[];
 		/** The rows after the page's own filters; with `total`, the page's alone. */
 		rows: T[];
@@ -224,6 +229,83 @@
 		getPaginationRowModel: getPaginationRowModel()
 	});
 
+	// The widths. A table's columns share its room by what is in them, so one
+	// dragged alone would push the others about: the first drag holds them all
+	// where they are, and the last takes what is over. With each at its usual
+	// width again the table goes back to sharing.
+	let head = $state<HTMLElement | null>(null);
+	const sizeName = (id: string) => `table.${name}.${id}`;
+	const shownIds = $derived(table.getVisibleLeafColumns().map((column) => column.id));
+	/** The columns that are held: all but the last. */
+	const heldIds = $derived(shownIds.slice(0, -1));
+	const resized = $derived(
+		table.getAllLeafColumns().some((column) => sizes.of(sizeName(column.id)) !== undefined)
+	);
+
+	const held = $derived(heldIds.some((id) => sizes.of(sizeName(id)) !== undefined));
+
+	function widthOf(id: string): string | undefined {
+		// NOTE: over a fixed width the last may have: with none left that takes
+		// what is over, the browser hands it to every column
+		if (held && id === shownIds.at(-1)) return 'width:auto;min-width:2.25rem';
+		const size = heldIds.includes(id) ? sizes.of(sizeName(id)) : undefined;
+		return size === undefined
+			? undefined
+			: `width:${size}rem;min-width:${size}rem;max-width:${size}rem;overflow:hidden;text-overflow:ellipsis`;
+	}
+
+	const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+	/** The columns' widths in the page, in pixels. */
+	const measured = (): Record<string, number> =>
+		Object.fromEntries(
+			[...(head?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])].map((cell) => [
+				cell.dataset.columnId ?? '',
+				cell.getBoundingClientRect().width
+			])
+		);
+
+	/** Holds every column where it is, and returns what lets go of them again. */
+	function hold(): () => void {
+		const [widths, unit] = [measured(), rem()];
+		const loose = heldIds.filter((id) => sizes.of(sizeName(id)) === undefined);
+		const names = loose.map(sizeName);
+		loose.forEach((id) => sizes.show(sizeName(id), widths[id] / unit));
+		sizes.keep(...names);
+		return () => {
+			names.forEach((key) => sizes.show(key, undefined));
+			sizes.keep(...names);
+		};
+	}
+
+	/** The widths with nothing held. */
+	function usual(): Record<string, number> {
+		const kept = heldIds.map((id) => [sizeName(id), sizes.of(sizeName(id))] as const);
+		// NOTE: a table that fits for a moment loses how far it was scrolled
+		const box = head?.closest('[data-slot=table-container]');
+		const left = box?.scrollLeft ?? 0;
+		flushSync(() => kept.forEach(([key]) => sizes.show(key, undefined)));
+		const widths = measured();
+		flushSync(() => kept.forEach(([key, size]) => sizes.show(key, size)));
+		if (box) box.scrollLeft = left;
+		return widths;
+	}
+
+	function share() {
+		const keys = table.getAllLeafColumns().map((column) => sizeName(column.id));
+		keys.forEach((key) => sizes.show(key, undefined));
+		sizes.keep(...keys);
+	}
+
+	/** Shares again once every column is at its usual width. */
+	function settle() {
+		const [widths, unit] = [usual(), rem()];
+		const off = (id: string) => {
+			const size = sizes.of(sizeName(id));
+			return size === undefined ? 0 : Math.abs(size * unit - widths[id]);
+		};
+		if (heldIds.every((id) => off(id) < 1)) share();
+	}
+
 	const sortable = $derived(table.getAllLeafColumns().filter((column) => column.getCanSort()));
 	const nameOf = (column: (typeof sortable)[number]) => column.columnDef.meta?.label ?? column.id;
 
@@ -330,6 +412,12 @@
 								{column.columnDef.meta?.label ?? column.id}
 							</DropdownMenu.CheckboxItem>
 						{/each}
+						{#if resized}
+							<DropdownMenu.Separator />
+							<DropdownMenu.Item onSelect={share} data-testid="table-widths">
+								Usual widths
+							</DropdownMenu.Item>
+						{/if}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			{/if}
@@ -399,17 +487,21 @@
 	{:else}
 		<div class={cn('overflow-x-auto rounded-md border transition-opacity', busy && 'opacity-60')}>
 			<Table.Root aria-label={label}>
-				<Table.Header class="bg-muted/50">
+				<Table.Header class="bg-muted/50" bind:ref={head}>
 					{#each table.getHeaderGroups() as group (group.id)}
 						<Table.Row class="hover:bg-transparent">
 							{#each group.headers as header (header.id)}
 								{@const column = header.column}
 								{@const order = column.getIsSorted()}
+								{@const edge = heldIds.includes(column.id) && column.id !== tick.id}
 								<Table.Head
 									class={cn(
-										'h-8 text-xs whitespace-nowrap text-muted-foreground',
+										'relative h-8 text-xs whitespace-nowrap text-muted-foreground',
+										edge && 'pr-3 pointer-coarse:pr-4',
 										column.columnDef.meta?.headClass
 									)}
+									style={widthOf(column.id)}
+									data-column-id={column.id}
 									aria-sort={order === 'asc'
 										? 'ascending'
 										: order === 'desc'
@@ -441,6 +533,19 @@
 									{:else}
 										<FlexRender content={column.columnDef.header} context={header.getContext()} />
 									{/if}
+									{#if edge}
+										<ResizeHandle
+											cell
+											name={sizeName(column.id)}
+											label={column.columnDef.meta?.label ?? column.id}
+											edge="right"
+											min={3}
+											max={60}
+											usual={() => usual()[column.id]}
+											ongrab={hold}
+											onreset={settle}
+										/>
+									{/if}
 								</Table.Head>
 							{/each}
 						</Table.Row>
@@ -463,7 +568,10 @@
 								data-row={row.id}
 							>
 								{#each row.getVisibleCells() as cell (cell.id)}
-									<Table.Cell class={cn('py-1.5', cell.column.columnDef.meta?.cellClass)}>
+									<Table.Cell
+										class={cn('py-1.5', cell.column.columnDef.meta?.cellClass)}
+										style={widthOf(cell.column.id)}
+									>
 										<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />
 									</Table.Cell>
 								{/each}

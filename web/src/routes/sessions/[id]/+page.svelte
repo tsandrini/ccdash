@@ -457,6 +457,7 @@
 		{#if side?.open && shell.aside !== 'over'}
 			<SidePane
 				session={s}
+				aside={shell.aside}
 				class={shell.aside === 'under'
 					? 'h-[42%] shrink-0 border-t'
 					: 'w-[46%] max-w-3xl shrink-0 border-l'}

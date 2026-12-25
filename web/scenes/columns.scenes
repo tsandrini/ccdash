@@ -1,0 +1,30 @@
+# Columns that are resized at their edge: the pane, a session's side pane, a table
+viewports laptop
+
+# The arrows move the edge and the size is there after the page is left;
+# Enter, as a double click, brings the usual one back
+scene pane /
+	see [data-column=pane][aria-valuenow="240"]
+	click [data-column=pane]
+	press ArrowRight
+	press Shift+ArrowRight
+	see [data-column=pane][aria-valuenow="320"]
+	shot wider
+	press Home
+	see [data-column=pane][aria-valuenow="176"]
+	click nav[aria-label=Areas] >> role=link[name="Projects"]
+	see [data-column=pane][aria-valuenow="176"]
+	click [data-column=pane]
+	press Enter
+	see [data-column=pane][aria-valuenow="240"]
+
+# A table: the others stay as wide as they were, and the column picker has
+# the way back for all of them
+scene table /harness
+	click [data-column="table.harness.name"]
+	press Shift+ArrowLeft
+	see [data-column-id=kind][style*=width]
+	shot narrower
+	click data-testid=table-columns
+	click data-testid=table-widths
+	gone [data-column-id=kind][style*=width]

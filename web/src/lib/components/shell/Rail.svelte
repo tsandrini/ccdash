@@ -8,6 +8,7 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fade, fly } from 'svelte/transition';
 	import { page } from '$app/state';
+	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { live } from '#lib/live/store.svelte.js';
 	import { daily, isOffered, viewOf, views, wantsOf } from '#lib/nav-views.js';
 	import { rangeState } from '#lib/range.svelte.js';
@@ -87,10 +88,11 @@
 
 {#if shell.docked}
 	<div
-		class="flex h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar/60 text-sidebar-foreground"
+		class="relative flex h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar/60 text-sidebar-foreground"
 		data-testid="shell-pane"
 	>
 		<Pane />
+		<ResizeHandle name="pane" label="The pane" edge="right" min={11} max={28} keep={38} />
 	</div>
 {:else if shell.peek}
 	<button

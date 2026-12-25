@@ -411,6 +411,7 @@
 {/snippet}
 
 <DataTable
+	name="harness-found"
 	{columns}
 	{rows}
 	{rowId}
