@@ -25,7 +25,11 @@
 	// (`onedit`), Ctrl+Shift+F expands the field to most of the screen. A
 	// message that starts with `/` offers the skills of the field's host and
 	// workspace, as the terminal does; arrows, Enter, Tab or a tap complete
-	// one. Every key is in the panel's help (`help.svelte.ts`). With a
+	// one. A path that starts with `/`, `./`, `../` or `~/` offers what is
+	// there on the field's machine, at the cursor (`paths.svelte.ts`,
+	// `composer.paths`), with the keys of Neovim's completion: nothing is
+	// picked until Tab or an arrow picks it. Every key is in the panel's
+	// help (`help.svelte.ts`). With a
 	// `tray`, files are attached from the menu, by pasting or by dropping
 	// them on the field; they wait above the buttons until the prompt goes.
 	// The microphone dictates: it records, a machine puts the recording into
@@ -70,7 +74,7 @@
 	import { access, needs } from '#lib/access.svelte.js';
 	import { offBecause } from '#lib/access.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchSkills, type Editing, type Prompt } from '#lib/api/index.js';
+	import { fetchSkills, type Editing, type PathEntry, type Prompt } from '#lib/api/index.js';
 	import AudioButton from '#lib/components/player/AudioButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -82,9 +86,12 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { fence, link, prefixLines, wrap, type Edit } from '#lib/mdformat.js';
 	import { palette } from '#lib/palette.svelte.js';
+	import { PathComplete } from '#lib/paths.svelte.js';
+	import { written } from '#lib/paths.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { modeLabel } from '#lib/vim.js';
 	import Editor from './Editor.svelte';
+	import PathMenu from './PathMenu.svelte';
 	import PromptHistory from './PromptHistory.svelte';
 
 	let {
@@ -92,6 +99,7 @@
 		prompts,
 		historyNote,
 		session,
+		continues,
 		host,
 		workspace = null,
 		placeholder,
@@ -128,7 +136,11 @@
 		historyNote?: string;
 		/** The session the field writes to: other sessions' prompts are marked. */
 		session?: string;
-		/** Whose skills `/` offers: the machine the session runs on, its workspace. */
+		/** An ended session the text goes on with: relative paths start in its
+		 * directory, as they do in `session`'s. */
+		continues?: string;
+		/** Whose skills `/` offers, and whose files a path: the machine the
+		 * session runs on, its workspace. */
 		host?: string;
 		workspace?: string | null;
 		placeholder: string;
@@ -239,6 +251,15 @@
 	let dismissed = $state(false);
 	let pick = $state(0);
 
+	/** The element the editor shows at the cursor. */
+	let pathPopup = $state<HTMLDivElement | null>(null);
+	const paths = new PathComplete(() =>
+		prefs.editor.paths && host && !locked && access.can('sessions:reply')
+			? { session: session ?? continues, host, workspace }
+			: null
+	);
+	onDestroy(() => paths.close());
+
 	const vimOn = $derived(prefs.vimOn);
 	const locked = $derived(disabled || Boolean(editing));
 	const chars = $derived(text.length);
@@ -253,6 +274,8 @@
 		);
 		return [...starts, ...within].slice(0, SLASH_ROWS);
 	});
+	/** NOTE: a leading `/` starts a skill as long as one goes by what follows it. */
+	const pathsOpen = $derived(paths.open && !choices.length && focused);
 	$effect(() => {
 		if (slash !== null && host) loadSkills();
 	});
@@ -330,6 +353,47 @@
 	function useSkill(s: Skill) {
 		dismissed = true;
 		editor?.replaceRange(0, text.length, `/${s.command} `);
+	}
+
+	function ontyped(caret: number) {
+		if (slash === '' || (vimOn && mode !== 'insert')) paths.close();
+		else paths.typed(text, caret);
+	}
+
+	/** Puts a name in the place of what was typed of it; after a directory
+	 * the names in it are next. */
+	function takePath(entry: PathEntry) {
+		if (!editor || paths.from === null) return;
+		const { from } = paths;
+		const name = written(entry);
+		editor.replaceRange(from, editor.selection().to, name);
+		if (entry.dir) paths.typed(text, from + name.length);
+	}
+
+	/** The keys of the open path menu, as in Neovim's completion. */
+	function pathKey(event: KeyboardEvent): boolean {
+		const { key, ctrlKey, shiftKey, metaKey, altKey } = event;
+		if (metaKey || altKey) return false;
+		if (key === 'Escape') {
+			paths.close();
+			// NOTE: with vim keys the same Esc also leaves insert mode
+			if (vimOn) return false;
+			// NOTE: a dialog around the field closes on a document-level Escape
+			event.stopPropagation();
+			return true;
+		}
+		if (!paths.entries.length) return false;
+		const next = ctrlKey ? key === 'j' : key === 'ArrowDown' || (key === 'Tab' && !shiftKey);
+		const back = ctrlKey ? key === 'k' : key === 'ArrowUp' || (key === 'Tab' && shiftKey);
+		if (next || back) {
+			// NOTE: Ctrl k opens the panel's search
+			event.stopPropagation();
+			paths.move(next ? 1 : -1);
+			return true;
+		}
+		if (key !== 'Enter' || ctrlKey || shiftKey || paths.pick === -1) return false;
+		takePath(paths.entries[paths.pick]);
+		return true;
 	}
 
 	function insert(snippet: string) {
@@ -486,6 +550,10 @@
 	/** The editor's keys, before vim and the default bindings. */
 	function onkey(event: KeyboardEvent): boolean {
 		if (event.isComposing) return false;
+		if (pathsOpen && pathKey(event)) {
+			event.preventDefault();
+			return true;
+		}
 		if ((event.ctrlKey || event.metaKey) && !event.altKey && shortcut(event)) {
 			event.preventDefault();
 			return true;
@@ -507,6 +575,7 @@
 				event.preventDefault();
 				event.stopPropagation();
 				dismissed = true;
+				paths.close();
 				return true;
 			}
 		}
@@ -1015,13 +1084,26 @@
 				fill={fill || expanded}
 				{rows}
 				{maxHeight}
+				popup={pathPopup}
+				popupAt={pathsOpen ? paths.from : null}
 				{onkey}
-				onfocus={(f) => (focused = f)}
+				{ontyped}
+				onmoved={() => paths.close()}
+				onfocus={(f) => {
+					focused = f;
+					if (!f) paths.close();
+				}}
 				onmode={(m, sub) => (mode = m ? modeLabel(m, sub).toLowerCase() : '')}
 				onwrite={onsave}
 				onquit={quit}
 				onvimrc={(errors) => (vimrcErrors = errors)}
 			/>
+		</div>
+		<!-- NOTE: the editor takes the inner element out of here to where the cursor is -->
+		<div hidden>
+			<div bind:this={pathPopup}>
+				{#if pathsOpen}<PathMenu {paths} ontake={takePath} />{/if}
+			</div>
 		</div>
 		{#if choices.length && !expanded}
 			<ul

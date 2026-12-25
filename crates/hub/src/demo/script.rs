@@ -5,6 +5,8 @@
 
 /// Where the fictional workspaces live on both machines.
 pub const ROOT: &str = "/home/demo/code";
+/// The home of the made-up machines' user.
+pub const HOME: &str = "/home/demo";
 pub const WORKSPACES: &[&str] = &["acme", "personal"];
 /// Project directories under each workspace, as the collectors report them.
 pub const PROJECTS: &[(&str, &[&str])] = &[
@@ -17,6 +19,27 @@ pub const PROJECTS: &[(&str, &[&str])] = &[
 pub const DIRECTORIES: &[(&str, &[&str])] = &[
     ("acme", &["design-system", "playground"]),
     ("personal", &["recipes"]),
+];
+/// The files in every directory of [`PROJECTS`] and [`DIRECTORIES`], for a
+/// path typed in a prompt: names only, there is nothing in them.
+pub const TREE: &[&str] = &[
+    ".envrc",
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "README.md",
+    "docs/architecture.md",
+    "docs/on call.md",
+    "docs/release.md",
+    "flake.nix",
+    "package.json",
+    "src/api/client.ts",
+    "src/api/errors.ts",
+    "src/api/retry.ts",
+    "src/app.ts",
+    "src/checkout/cart.ts",
+    "src/checkout/coupon.ts",
+    "tests/cart.test.ts",
+    "tests/client.test.ts",
 ];
 /// A project the owner removed (workspace, name, days ago), its directory
 /// still on the machines, with the titles of the notes archived with it.

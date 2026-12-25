@@ -36,6 +36,7 @@ mod tests {
         crate::knowledge::Written::export_all(&cfg).unwrap();
         crate::knowledge::NoteOp::export_all(&cfg).unwrap();
         crate::model::Skill::export_all(&cfg).unwrap();
+        crate::hub::http::PathListing::export_all(&cfg).unwrap();
         crate::worktrees::HostWorktrees::export_all(&cfg).unwrap();
         crate::worktrees::changes::Changes::export_all(&cfg).unwrap();
         crate::terminal::hub::HostShells::export_all(&cfg).unwrap();

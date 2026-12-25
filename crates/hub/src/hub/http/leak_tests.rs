@@ -33,6 +33,7 @@ use super::{
     *,
 };
 use crate::{
+    completion::{Listed, PathEntry},
     fsx::Scratch,
     harness,
     hub::{
@@ -273,6 +274,8 @@ impl World {
             "/graph" => Ask::named("/graph?workspace={ws}").refused(400),
             // NOTE: a workspace's skills are listed for the workspace asked for
             "/skills" => Ask::named("/skills?host=desk&workspace={ws}"),
+            // NOTE: the stand-in machine has every directory: only the hub can refuse one
+            "/paths" => Ask::named("/paths?host=desk&workspace={ws}").refused(404),
             "/notes/{workspace}/{slug}" => {
                 let (mine, theirs) = id("note");
                 let mut ask = Ask::named("/notes/{ws}/{slug}");
@@ -508,6 +511,16 @@ fn transcript(ws: &str, cwd: &str) -> Vec<u8> {
     data
 }
 
+/// What the machine has in `dir`: the workspaces in the root, in each its
+/// project and its private one, and in any other a name that says where.
+fn path_names(dir: &str) -> Vec<String> {
+    match dir.strip_prefix(ROOT).map(|rest| rest.trim_matches('/')) {
+        Some("") => vec![MINE.into(), THEIRS.into()],
+        Some(ws) if !ws.contains('/') => vec![app(ws), format!("{ws}-secret")],
+        _ => vec![format!("in-{}", dir.replace('/', "-"))],
+    }
+}
+
 /// What a machine's collector is asked while the test runs: answered
 /// with an error at once, so no request waits for its timeout.
 fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
@@ -529,6 +542,23 @@ fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
                     done: None,
                     error,
                 },
+                ToCollector::PathAsk { id, dir, .. } => {
+                    let names = path_names(&dir);
+                    Cmd::PathAnswer {
+                        host: HOST.into(),
+                        id,
+                        listed: Some(Listed {
+                            // NOTE: a link out of the first workspace into the second
+                            real: dir.replace(&format!("{}/aside", cwd(MINE)), &cwd(THEIRS)),
+                            entries: names
+                                .into_iter()
+                                .map(|name| PathEntry { name, dir: true })
+                                .collect(),
+                            more: false,
+                        }),
+                        error: None,
+                    }
+                }
                 ToCollector::Terminal { ask, .. } => Cmd::TerminalAnswer {
                     host: HOST.into(),
                     ask,
@@ -3423,4 +3453,75 @@ async fn what_is_found_in_a_private_project_is_seen_with_the_project_alone() {
     assert_eq!(status, 200);
     let (status, copy) = world.get(&plain, &path).await;
     assert!(status == 200 && copy.contains(&secret), "{status} {copy}");
+}
+
+#[tokio::test]
+async fn a_path_is_completed_only_within_sight() {
+    let world = world("paths").await;
+    let from = format!("/paths?session={MINE_LIVE}");
+    let ask = async |key: &str, dir: &str| -> (bool, Vec<String>) {
+        let (status, body) = world.get(key, &format!("{from}&dir={dir}")).await;
+        assert_eq!(status, 200, "{dir}: {body}");
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        let names = listed["entries"].as_array().unwrap();
+        (
+            listed["found"].as_bool().unwrap(),
+            names
+                .iter()
+                .map(|e| e["name"].as_str().unwrap().to_owned())
+                .collect(),
+        )
+    };
+    let nothing = (false, Vec::new());
+    // from where the session works, up and across: the limit goes by where a path ends up
+    let (owner, limited) = (world.owner.clone(), world.limited.clone());
+    let mine = (true, vec![format!("in-{}", cwd(MINE).replace('/', "-"))]);
+    assert_eq!(ask(&owner, "").await, mine);
+    assert_eq!(ask(&limited, "").await, mine);
+    assert_eq!(
+        ask(&owner, "../../").await,
+        (true, vec![MINE.into(), THEIRS.into()])
+    );
+    for out in [
+        "../../".to_owned(),
+        format!("../../{THEIRS}/"),
+        format!("{ROOT}/{THEIRS}/"),
+        format!("../../{MINE}/../{THEIRS}/"),
+        // a link out of its own workspace: the machine says where it leads
+        "aside/".to_owned(),
+        "/etc/".to_owned(),
+        "~/".to_owned(),
+    ] {
+        assert!(ask(&owner, &out).await.0, "{out}");
+        assert_eq!(ask(&limited, &out).await, nothing, "{out}");
+    }
+    // a private project is no name to a device that does not show it
+    let minted = world
+        .owner_puts(
+            Method::POST,
+            "/tokens",
+            json!({ "label": "plain", "kind": "key", "preset": "owner" }),
+        )
+        .await;
+    let plain = minted["secret"].as_str().unwrap();
+    let secret = format!("{MINE}-secret");
+    assert_eq!(
+        ask(&owner, "../").await,
+        (true, vec![app(MINE), secret.clone()])
+    );
+    assert_eq!(ask(plain, "../").await, (true, vec![app(MINE)]));
+    assert!(ask(&owner, &format!("../{secret}/")).await.0);
+    assert_eq!(ask(plain, &format!("../{secret}/")).await, nothing);
+    // a session out of sight, or none, starts no path; nor does a place half named
+    for (key, path, refused) in [
+        (&limited, format!("/paths?session={THEIRS_LIVE}"), 404),
+        (&owner, format!("/paths?session={GHOST_SESSION}"), 404),
+        (&owner, "/paths?host=desk".to_owned(), 400),
+        (&owner, format!("/paths?host=nohost&workspace={MINE}"), 404),
+        (&owner, format!("{from}&host=nohost"), 409),
+        (&owner, format!("{from}&dir={}", "a".repeat(5000)), 400),
+    ] {
+        let (status, body) = world.get(key, &path).await;
+        assert_eq!(status, refused, "{path}: {body}");
+    }
 }

@@ -393,6 +393,27 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 what,
                 reply,
             } => core.worktree_ask(&host, path, what, reply),
+            Cmd::PathAsk {
+                host,
+                dir,
+                name,
+                reply,
+            } => core.path_ask(&host, dir, name, reply),
+            Cmd::PathAnswer {
+                host,
+                id,
+                listed,
+                error,
+            } => {
+                // NOTE: an answer from another machine than the one asked is not one
+                if let Some((asked, reply)) = core.path_waits.remove(&id) {
+                    if asked == host {
+                        let _ = reply.send(error.map_or(Ok(listed), Err));
+                    } else {
+                        core.path_waits.insert(id, (asked, reply));
+                    }
+                }
+            }
             Cmd::ProjectAsk {
                 host,
                 workspace,

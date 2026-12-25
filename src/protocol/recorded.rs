@@ -30,6 +30,7 @@ use super::{
     Who, Wire, collector_refused, decode, echo_in, first_time, hub_refused, not_supported,
 };
 use crate::{
+    completion::{Listed, PathEntry},
     harness::{
         Body, Edit, Encoding, Found, FoundFile, FoundKind, FoundPart, Gone, Kind, On, OnState,
         Place, Proposal, Scope, Wanted, WantedFile, digest,
@@ -124,6 +125,18 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 project: "storefront".into(),
                 why: Some("the notes on its checkout belong under it".into()),
             },
+        },
+        ToHub::PathAnswer {
+            id: "path-3".into(),
+            listed: Some(Listed {
+                real: "/home/demo/code/acme/storefront".into(),
+                entries: vec![PathEntry {
+                    name: "src".into(),
+                    dir: true,
+                }],
+                more: false,
+            }),
+            error: None,
         },
         ToHub::HarnessNeed { id: 1, version: 1 },
         ToHub::HarnessOn {
@@ -276,6 +289,11 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             result: Ok(Reply::Said(
                 "storefront is a project in ccdash now: the owner added it.".into(),
             )),
+        },
+        ToCollector::PathAsk {
+            id: "path-3".into(),
+            dir: "/home/demo/code/acme/storefront".into(),
+            name: "s".into(),
         },
         ToCollector::HarnessWanted {
             entries: vec![Wanted {

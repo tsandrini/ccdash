@@ -12,7 +12,8 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{info, warn};
 
 use super::{
-    Cmd, Core, Dirs, LaunchReq, Located, Notes, ProjectPlaces, WorkspaceCore, WorkspaceState, run,
+    Cmd, Core, Dirs, LaunchReq, Located, Notes, PathAnswer, ProjectPlaces, WorkspaceCore,
+    WorkspaceState, run,
 };
 use crate::{
     ask::Answer,
@@ -187,6 +188,8 @@ impl Hub {
             project_waits: HashMap::new(),
             adopt_wanted: HashSet::new(),
             next_project_ask: 0,
+            path_waits: HashMap::new(),
+            next_path_ask: 0,
             terminals: HashMap::new(),
             terminal_waits: HashMap::new(),
             next_terminal_ask: 0,
@@ -452,6 +455,21 @@ impl Hub {
             workspace: workspace.to_owned(),
             name: name.to_owned(),
             op,
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Reads the directory `dir` of `host` for the names that hold `name`:
+    /// none when there is no such directory. The inner error is the
+    /// machine's refusal, or why it could not be asked.
+    pub async fn path_ask(&self, host: &str, dir: &str, name: &str) -> Result<PathAnswer> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::PathAsk {
+            host: host.to_owned(),
+            dir: dir.to_owned(),
+            name: name.to_owned(),
             reply,
         })
         .await?;

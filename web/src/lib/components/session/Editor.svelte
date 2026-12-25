@@ -12,14 +12,24 @@
 	import { markdown, markdownKeymap } from '@codemirror/lang-markdown';
 	import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 	import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-	import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+	import {
+		Compartment,
+		EditorState,
+		Prec,
+		StateEffect,
+		StateField,
+		type Extension
+	} from '@codemirror/state';
 	import {
 		EditorView,
 		GutterMarker,
 		drawSelection,
 		gutter,
 		keymap,
-		placeholder as placeholderExt
+		placeholder as placeholderExt,
+		showTooltip,
+		tooltips,
+		type Tooltip
 	} from '@codemirror/view';
 	import { tags } from '@lezer/highlight';
 	import { getCM } from '@replit/codemirror-vim';
@@ -51,7 +61,11 @@
 		fill = false,
 		rows = 1,
 		maxHeight = 220,
+		popup = null,
+		popupAt = null,
 		onkey,
+		ontyped,
+		onmoved,
 		onfocus,
 		onmode,
 		onwrite,
@@ -83,8 +97,16 @@
 		/** Lines the empty editor shows. */
 		rows?: number;
 		maxHeight?: number;
+		/** An element shown at the character `popupAt` of the text, over
+		 * the page; hidden while that is null. */
+		popup?: HTMLElement | null;
+		popupAt?: number | null;
 		/** A key before vim and the bindings; true takes it. */
 		onkey?: (event: KeyboardEvent) => boolean;
+		/** The writer typed or deleted a character; the cursor is at `caret`. */
+		ontyped?: (caret: number) => void;
+		/** The cursor moved, or the text changed, in any other way. */
+		onmoved?: () => void;
 		onfocus?: (focused: boolean) => void;
 		/** The vim mode changed (`normal`, `insert`, `visual` + sub-mode, `replace`). */
 		onmode?: (mode: string, subMode?: string) => void;
@@ -106,6 +128,30 @@
 	const numbersComp = new Compartment();
 	const highlightComp = new Compartment();
 	const wrapComp = new Compartment();
+	const setPopup = StateEffect.define<Tooltip | null>();
+	const popupField = StateField.define<Tooltip | null>({
+		create: () => null,
+		update(shown, tr) {
+			for (const effect of tr.effects) if (effect.is(setPopup)) return effect.value;
+			return shown && tr.docChanged ? { ...shown, pos: tr.changes.mapPos(shown.pos, -1) } : shown;
+		},
+		provide: (field) => showTooltip.from(field)
+	});
+	/** NOTE: one function for good: another one has CodeMirror build the popup anew. */
+	const popupView = () => ({ dom: popup! });
+	/** The popup at `pos`, on the side with more room: one that fits on both
+	 * would cover the buttons under a field at the page's end. */
+	function popupTip(view: EditorView, pos: number): Tooltip {
+		const caret = view.coordsAtPos(pos);
+		const { top, bottom } = popupSpace();
+		const above = caret !== null && caret.top - top > bottom - caret.bottom;
+		return { pos, above, create: popupView };
+	}
+	/** The part of the page above a phone's keyboard. */
+	function popupSpace() {
+		const { offsetTop: top, offsetLeft: left, width, height } = window.visualViewport!;
+		return { top, left, bottom: top + height, right: left + width };
+	}
 
 	const theme = EditorView.theme({
 		'&': { fontSize: '0.875rem', backgroundColor: 'transparent', color: 'var(--foreground)' },
@@ -152,7 +198,8 @@
 			color: 'var(--muted-foreground)',
 			padding: '0 0.75rem'
 		},
-		'.cm-vim-panel input': { color: 'var(--foreground)' }
+		'.cm-vim-panel input': { color: 'var(--foreground)' },
+		'.cm-tooltip': { border: 'none', backgroundColor: 'transparent' }
 	});
 	// markdown as it reads, not a code theme: the marks step back
 	const style = HighlightStyle.define([
@@ -227,6 +274,8 @@
 				hint.of(placeholderExt(placeholder)),
 				numbersComp.of(numbersExt(numbers)),
 				hopExtension(),
+				popupField,
+				tooltips({ tooltipSpace: popupSpace }),
 				history(),
 				drawSelection(),
 				wrapComp.of(wrapExt(wrap)),
@@ -240,6 +289,14 @@
 					if (u.docChanged) {
 						const text = u.state.doc.toString();
 						if (text !== value) value = text;
+					}
+					if (u.docChanged || u.selectionSet) {
+						const { empty, head } = u.state.selection.main;
+						const byHand = u.transactions.some(
+							(tr) => tr.docChanged && (tr.isUserEvent('input.type') || tr.isUserEvent('delete'))
+						);
+						if (byHand && empty) ontyped?.(head);
+						else onmoved?.();
 					}
 					if (u.focusChanged) {
 						if (!u.view.hasFocus) cancelHop(u.view);
@@ -374,6 +431,14 @@
 		const on = wrap;
 		if (!view) return;
 		view.dispatch({ effects: wrapComp.reconfigure(wrapExt(on)) });
+	});
+
+	$effect(() => {
+		const at = popup ? popupAt : null;
+		if (!view || (at === null && !view.state.field(popupField))) return;
+		// NOTE: the text a load is still to put in may be shorter than what it was meant for
+		const pos = at === null ? null : Math.min(at, view.state.doc.length);
+		view.dispatch({ effects: setPopup.of(pos === null ? null : popupTip(view, pos)) });
 	});
 
 	$effect(() => {

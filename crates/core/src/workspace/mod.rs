@@ -563,6 +563,12 @@ impl Workspaces {
         (!rest.is_empty()).then(|| rest.to_owned())
     }
 
+    /// The home of `host`'s user, `/` separated; none for a machine that
+    /// did not say.
+    pub fn home_on(&self, host: &str) -> Option<String> {
+        Place::base(self.read().places.get(host)?.home.as_deref())
+    }
+
     /// The workspace holding `cwd` (the longest matching directory).
     pub fn of(&self, cwd: &str) -> Option<String> {
         self.locate(cwd).map(|(name, _)| name)

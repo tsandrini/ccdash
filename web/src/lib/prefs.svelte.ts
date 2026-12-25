@@ -78,6 +78,8 @@ export type EditorLook = {
 	markdown: boolean;
 	/** Long lines wrap (off: they scroll sideways, as `nowrap`). */
 	wrap: boolean;
+	/** A path being typed is completed from the session's machine. */
+	paths: boolean;
 	/** With vim keys: `,` then two characters jumps to a match (hop.nvim). */
 	hop: boolean;
 	/** The label keys of the jump, nearest match first. */
@@ -94,6 +96,7 @@ const EDITOR_SETTING: Record<keyof EditorLook, string> = {
 	numbers: 'composer.numbers',
 	markdown: 'composer.markdown',
 	wrap: 'composer.wrap',
+	paths: 'composer.paths',
 	hop: 'composer.hop',
 	hopKeys: 'composer.hop_keys',
 	clipboard: 'composer.clipboard',
@@ -389,6 +392,7 @@ class Prefs {
 			numbers: shared.get<Numbers>('composer.numbers'),
 			markdown: shared.get<boolean>('composer.markdown'),
 			wrap: shared.get<boolean>('composer.wrap'),
+			paths: shared.get<boolean>('composer.paths'),
 			hop: shared.get<boolean>('composer.hop'),
 			hopKeys: shared.get<string>('composer.hop_keys'),
 			clipboard: shared.get<boolean>('composer.clipboard'),

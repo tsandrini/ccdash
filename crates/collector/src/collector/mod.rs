@@ -7,6 +7,7 @@
 
 mod api;
 pub mod attachments;
+mod completion;
 mod found;
 pub mod harness;
 pub mod link;
@@ -939,6 +940,8 @@ struct Actor {
     worktrees: Option<Vec<Worktree>>,
     worktrees_at: i64,
     worktrees_every_ms: i64,
+    /// Reads a directory for a path typed in the panel.
+    paths: completion::Reader,
     /// The shells of this machine; None when it keeps none
     /// (`[shells] enable`, or no tmux).
     #[cfg(unix)]
@@ -1022,6 +1025,7 @@ impl Actor {
             worktrees: None,
             worktrees_at: 0,
             worktrees_every_ms: 0,
+            paths: completion::Reader::default(),
             #[cfg(unix)]
             shells: None,
         }
@@ -2094,6 +2098,10 @@ impl Actor {
                 name,
                 op,
             } => self.project_ask(id, &workspace, name, op),
+            ToCollector::PathAsk { id, dir, name } => {
+                self.paths
+                    .answer(self.hub.clone(), &self.workspaces, id, dir, name);
+            }
             ToCollector::Private { projects, hidden } => {
                 self.private = Private::from_pairs(projects);
                 self.desktop_hides = hidden;

@@ -238,6 +238,17 @@ impl Core {
                 let _ = reply.send(Err(format!("{host} disconnected")));
             }
         }
+        let unread: Vec<String> = self
+            .path_waits
+            .iter()
+            .filter(|(_, (asked, _))| asked == host)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in unread {
+            if let Some((_, reply)) = self.path_waits.remove(&id) {
+                let _ = reply.send(Err(format!("{host} disconnected")));
+            }
+        }
         let now = now_ms();
         let waiting = self.power_waits.remove(host);
         let asleep = waiting

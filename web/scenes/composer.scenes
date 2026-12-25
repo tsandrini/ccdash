@@ -1,0 +1,63 @@
+# The composer: what it offers while a prompt is typed
+viewports phone,laptop
+
+# A path that starts with /, ./, ../ or ~/ lists what is there on the
+# session's machine: nothing is picked until Tab or an arrow picks it, a
+# directory goes on with what is in it, and Enter without a pick is a new
+# line.
+scene path /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	fill .cm-content "Look at ./src/"
+	see data-testid=path-menu "checkout/"
+	gone data-testid=path-menu >> [aria-selected=true]
+	shot offered
+	press Tab
+	see data-testid=path-menu >> [aria-selected=true] "api/"
+	press Tab
+	see data-testid=path-menu >> [aria-selected=true] "checkout/"
+	press Shift+Tab
+	press Control+j
+	shot picked
+	press Enter
+	see .cm-content "Look at ./src/checkout/"
+	see data-testid=path-menu "coupon.ts"
+	press c
+	press o
+	press ArrowUp
+	see data-testid=path-menu >> [aria-selected=true] "coupon.ts"
+	press Enter
+	see .cm-content "Look at ./src/checkout/coupon.ts"
+	gone data-testid=path-menu
+
+# A name with a space gets its backslash; a click takes a name too.
+scene space /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	fill .cm-content "Read ./docs/on"
+	click data-testid=path-menu >> role=option
+	see .cm-content "Read ./docs/on\\ call.md"
+	gone data-testid=path-menu
+	shot taken
+
+# A word that starts with anything else is no path, however real, nor is
+# a web address: nothing opens. At the start of a message `/` is a
+# skill first, and a path where no skill goes by the name.
+scene none /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	fill .cm-content "Look at src/"
+	pause
+	gone data-testid=path-menu
+	fill .cm-content "https://example.com/"
+	gone data-testid=path-menu
+	fill .cm-content "/"
+	gone data-testid=path-menu
+	fill .cm-content "/ho"
+	see data-testid=path-menu "home/"
+	shot root
+
+# A new session's paths start in its workspace, on the picked machine.
+scene start /
+	click data-testid=new
+	click data-testid=new-s
+	fill role=dialog >> .cm-content "Compare ~/code/acme/ with ../"
+	see data-testid=path-menu "acme/"
+	shot dialog
+	press Escape
+	gone data-testid=path-menu
+	see role=dialog >> .cm-content "Compare"

@@ -8,6 +8,7 @@ pub mod agent_message;
 pub mod ask;
 pub mod attachments;
 pub mod claims;
+pub mod completion;
 pub mod config;
 pub mod fsx;
 pub mod git;

@@ -42,6 +42,7 @@ use tracing::{info, warn};
 
 use super::{attachments::PICTURES, chats};
 use crate::{
+    completion::Listed,
     machine::PowerAction,
     model::{
         Activity, Draft, HostFeatures, HostStatus, HubStatus, Launch, RateLimits, Refused, Session,
@@ -318,6 +319,9 @@ struct Core {
     /// Project asks waiting for their machine's answer, by id.
     project_waits: HashMap<String, (String, oneshot::Sender<Result<ProjectReply, String>>)>,
     next_project_ask: u64,
+    /// Asks for a directory's names that wait for their machine, by id.
+    path_waits: HashMap<String, (String, oneshot::Sender<PathAnswer>)>,
+    next_path_ask: u64,
     /// The shells each machine last reported; kept while it is offline
     /// (they run on), gone with a hub restart until it reports again.
     terminals: HashMap<String, Vec<Shell>>,
@@ -352,6 +356,10 @@ struct Core {
     transcribe_waits: HashMap<String, (String, oneshot::Sender<Result<String, String>>)>,
     next_transcribe: u64,
 }
+
+/// What a machine says of a directory it was asked for: its names, none when
+/// there is no such directory, or why it was not read.
+pub type PathAnswer = Result<Option<Listed>, String>;
 
 /// Where a project lives (`Hub::project_places`).
 #[derive(Debug, Clone, Default)]
@@ -798,3 +806,6 @@ mod project_tests;
 
 #[cfg(test)]
 mod place_tests;
+
+#[cfg(test)]
+mod completion_tests;

@@ -7,7 +7,7 @@ use ccdash_collector::{ask, channel, client, collector, emit};
 use ccdash_core::{config, report, util, version, wire, worktrees};
 // NOTE: the protocol's tests name them
 #[cfg(test)]
-use ccdash_core::{fsx, model, visibility};
+use ccdash_core::{completion, fsx, model, visibility};
 #[cfg(test)]
 use ccdash_hub::harness;
 use ccdash_hub::{demo, hub, knowledge, permissions, store, tokens, workspace};

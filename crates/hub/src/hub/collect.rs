@@ -339,6 +339,12 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
         },
         ToHub::Dirs { dirs } => Cmd::Dirs { host, dirs },
         ToHub::Worktrees { worktrees } => Cmd::Worktrees { host, worktrees },
+        ToHub::PathAnswer { id, listed, error } => Cmd::PathAnswer {
+            host,
+            id,
+            listed,
+            error,
+        },
         ToHub::ProjectAnswer {
             id,
             facts,

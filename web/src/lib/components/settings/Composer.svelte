@@ -1,8 +1,8 @@
 <script lang="ts">
 	// Settings › Composer: how the field behaves (line numbers, markdown,
-	// wrapping), vim mode with what goes with it, the quick replies, the
-	// templates and how photos are attached. These are shared: the same on
-	// every device.
+	// wrapping, completing paths), vim mode with what goes with it, the
+	// quick replies, the templates and how photos are attached. These are
+	// shared: the same on every device.
 	// Which machine puts a recording into words and which one opens the
 	// editor are this device's.
 	import { access } from '#lib/access.svelte.js';
@@ -48,6 +48,12 @@
 	<SharedSetting key="composer.numbers" />
 	<SharedSetting key="composer.markdown" />
 	<SharedSetting key="composer.wrap" />
+	<SharedSetting key="composer.paths">
+		{#snippet note()}
+			A relative path starts in the session's directory. Tab or the arrows pick, Enter takes what is
+			picked and is a new line otherwise.
+		{/snippet}
+	</SharedSetting>
 </SettingsGroup>
 
 <SettingsGroup

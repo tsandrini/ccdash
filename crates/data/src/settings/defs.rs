@@ -222,6 +222,13 @@ pub fn all() -> Vec<Definition> {
         )
         .with_default(json!(true)),
         setting(
+            "composer.paths",
+            "Complete file paths as you type",
+            "One that starts with /, ./, ../ or ~/ lists what is there on the session's machine.",
+            Kind::Switch,
+        )
+        .with_default(json!(true)),
+        setting(
             "composer.clipboard",
             "The system clipboard is the unnamed register",
             "Yanks and deletes go to it, and the browser's paste keys paste as p does.",

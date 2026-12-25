@@ -10,10 +10,12 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
-    Decision, Dirs, LaunchReq, Located, Opened, Outcome, ProjectPlaces, Waiter, WorkspaceState,
+    Decision, Dirs, LaunchReq, Located, Opened, Outcome, PathAnswer, ProjectPlaces, Waiter,
+    WorkspaceState,
 };
 use crate::{
     ask::Answer,
+    completion::Listed,
     harness,
     hub::chats,
     knowledge,
@@ -395,6 +397,21 @@ pub enum Cmd {
         done: Option<String>,
         error: Option<String>,
     },
+    /// Read the directory `dir` of `host` for the names that hold `name`:
+    /// none when there is no such directory.
+    PathAsk {
+        host: String,
+        dir: String,
+        name: String,
+        reply: oneshot::Sender<PathAnswer>,
+    },
+    /// What `host` answers to path ask `id`.
+    PathAnswer {
+        host: String,
+        id: String,
+        listed: Option<Listed>,
+        error: Option<String>,
+    },
     /// Make, look at or delete a project's directory on `host`.
     ProjectAsk {
         host: String,
@@ -698,6 +715,12 @@ pub fn unsupported_answer(
             id,
             facts: None,
             done: None,
+            error,
+        }),
+        "path_ask" => text("id").map(|id| Cmd::PathAnswer {
+            host,
+            id,
+            listed: None,
             error,
         }),
         "terminal" => text("ask").map(|ask| Cmd::TerminalAnswer { host, ask, error }),

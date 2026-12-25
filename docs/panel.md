@@ -189,6 +189,23 @@ When a message starts with `/` the composer offers the skills Claude Code
 loads for that session (the machine's, the plugins', the workspace's), as
 the terminal does.
 
+**A path is completed from the session's machine.** A word that starts
+with `/`, `./`, `../` or `~/` opens a menu at the cursor with what is in
+that directory: directories first, hidden names last, narrowed as you type
+(a name is found from its middle too). A word that starts with anything
+else (`src/`, `and/or`, a web address) opens nothing and asks nothing. The
+keys are those of a Neovim completion: `Tab`, `Shift Tab`, the arrows or
+`Ctrl j` and `Ctrl k` pick, `Enter` takes what is picked and is a new line
+while nothing is, `Escape` closes the menu, and a click or a tap takes a
+name. A directory goes on with what is in it; a space in a name is written
+with a backslash before it. `./` and `../` start where Claude reads them
+from: the session's working directory (often the workspace's root, not the
+project's), and in the start dialog the directory the new session gets.
+When the machine is offline or may not read the directory, the menu says
+so. **Complete file paths as you type** in Settings › Composer switches it
+off for every device. Only names are read, and only for a token that may
+write prompts ([security](security.md)).
+
 The field and its buttons are one frame, and the buttons are one row on
 every screen, so the chat keeps the height:
 
@@ -775,12 +792,12 @@ unfolds the group; so does a search result that leads into it.
 The sections:
 
 - **Composer**: how the field behaves, shared. The text field (line
-  numbers, markdown, wrapping), vim mode (off by default; Auto is on with
-  a mouse and off on touch) with the clipboard, what a bare `p` pastes,
-  hop and its label keys and the vimrc, quick replies (up to 20, in an
-  order), templates (up to 50), and whether photos are made smaller
-  before upload. This device's own: which machine puts dictation into
-  words and which opens the external editor.
+  numbers, markdown, wrapping, completing file paths), vim mode (off by
+  default; Auto is on with a mouse and off on touch) with the clipboard,
+  what a bare `p` pastes, hop and its label keys and the vimrc, quick
+  replies (up to 20, in an order), templates (up to 50), and whether
+  photos are made smaller before upload. This device's own: which machine
+  puts dictation into words and which opens the external editor.
 - **Appearance**: this device's theme, colours, size and whether code
   wraps. Shared: the grid behind the project pages and how the knowledge
   graph is drawn (the same choices as under Display on the graph itself).

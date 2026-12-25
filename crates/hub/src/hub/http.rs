@@ -15,6 +15,7 @@
 //! and `/sync/` take a collector's token (see `super::collect`,
 //! `crate::sync::hub`).
 
+mod completion;
 mod devices;
 mod figures;
 mod harness;
@@ -78,6 +79,7 @@ use crate::{
     },
 };
 
+pub(crate) use self::completion::*;
 pub(crate) use self::devices::*;
 use self::figures::*;
 pub(crate) use self::harness::*;
@@ -426,6 +428,8 @@ pub(crate) fn routes() -> Routes {
         // NOTE: also read to pin a session's project and to make a project
         .get("/launch-targets", P::SessionsRead, launch_targets)
         .get("/skills", P::SessionsRead, skills)
+        // NOTE: it names the files of a machine: for who writes a prompt there, not for who reads
+        .get("/paths", P::SessionsReply, paths)
         .get("/past", P::SessionsRead, past)
         .get("/past/{id}", P::SessionsRead, past_session)
         .get(

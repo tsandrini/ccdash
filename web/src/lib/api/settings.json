@@ -90,6 +90,20 @@
 		},
 		{
 			"default": true,
+			"help": "One that starts with /, ./, ../ or ~/ lists what is there on the session's machine.",
+			"key": "composer.paths",
+			"kind": {
+				"type": "switch"
+			},
+			"label": "Complete file paths as you type",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "composer",
+			"workspaces": false
+		},
+		{
+			"default": true,
 			"help": "Yanks and deletes go to it, and the browser's paste keys paste as p does.",
 			"key": "composer.clipboard",
 			"kind": {

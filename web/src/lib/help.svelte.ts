@@ -64,6 +64,8 @@ export const KEY_GROUPS: KeyGroup[] = [
 			['Ctrl Shift f', 'Expand the field to the screen, and back'],
 			['/', 'Skills, at the start of the message'],
 			['[[', 'Link a note'],
+			['/  ./  ../  ~/', "A path: the names there, from the session's machine"],
+			['Tab, Shift Tab, ↑ ↓', 'In that list: pick a name; Enter takes it, Esc closes the list'],
 			['Ctrl v, or a drop', 'Attach a copied screenshot or file'],
 			['Ctrl Shift d', 'Dictate: record, then Done; the words land at the cursor']
 		]

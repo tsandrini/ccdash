@@ -2380,6 +2380,29 @@ snippets: Array<Snippet>, };
 export type PastText = { id: number, at: number, text: string, };
 
 /**
+ * A name in a directory.
+ */
+export type PathEntry = { name: string, 
+/**
+ * A directory, or a link to one.
+ */
+dir: boolean, };
+
+/**
+ * The names in a directory that hold what was typed of one: first those
+ * that start with it, the directories before the files, hidden names last.
+ */
+export type PathListing = { 
+/**
+ * Whether there is such a directory.
+ */
+found: boolean, entries: Array<PathEntry>, 
+/**
+ * More names hold it than are listed.
+ */
+more: boolean, };
+
+/**
  * One thing a token may do: the code a route needs.
  */
 export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "harness:read" | "harness:write" | "harness:publish" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";

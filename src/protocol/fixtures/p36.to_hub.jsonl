@@ -1,0 +1,85 @@
+{"type":"hello","v":36,"host":"rig","terminals":["com.mitchellh.ghostty","foot","kitty","Alacritty","org.wezfurlong.wezterm"],"features":{"edit":false,"attach":false,"launch":false,"channel":false,"sync":false,"workspace":false,"attachments":true,"transcribe":false,"worktrees":true,"terminal":false},"place":{"home":"/home/demo"},"unknown_keys":[]}
+{"type":"dirs","dirs":{}}
+{"type":"skills","skills":[{"command":"deploy","description":"Roll the storefront out to staging.","scope":"workspace","workspace":"acme"},{"command":"tools:lint","description":"Run the linters.","scope":"plugin","workspace":null}]}
+{"type":"palette","palette":{"source":"dms","wallpaper":"wallpaper.jpg","dark":{"background":"#18120d","foreground":"#ede0d7","primary":"#c79a6b","secondary":"#e0c1a3","tertiary":"#f9febb","surface":"#201811","muted":"#b1a092","ansi":["#130d09","#e46e66","#74c763","#f8e16f","#bd8954","#6e4b23","#c79a6b","#d0cbc4","#413d39","#ffa59f","#a9ee9b","#ffefa5","#dab084","#ffd6ac","#ffe5c9","#fffcf8"]},"light":{"background":"#fff8f5","foreground":"#211a15","primary":"#825621","secondary":"#735b42","tertiary":"#5e632e","surface":"#fcebde","muted":"#6b5c51","ansi":["#fff8f5","#7b140c","#126102","#876f00","#88571d","#ffdcbb","#825621","#242322","#bebbb9","#9b2f27","#2c8f19","#a68800","#955d1a","#a98050","#a98c69","#c3c0bd"]}}}
+{"type":"machine","report":{"at":1797427988100,"boot_at":1797062515262,"slept_ms":116429771,"resumed_at":null,"os":"NixOS 26.11","kernel":"7.2.0","reboot_pending":false,"cpu":{"cores":8,"usage_pct":null,"load":[0.89,0.86,0.76],"temp_c":64.875},"memory":{"total":16000000000,"used":4000000000,"swap_total":0,"swap_used":0},"disks":[{"path":"/","total":500000000000,"used":120000000000,"avail":380000000000}],"battery":null,"nics":[{"name":"eth0","mac":"02:00:00:00:00:01","ipv4":["192.0.2.10/24"],"wake":true}],"can_suspend":false,"can_lock":false,"locked":false}}
+{"type":"worktrees","worktrees":[]}
+{"type":"agents","list":[],"at":1797427988104,"dead":[]}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428015098,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"SessionStart","model":"claude-fable-5-2","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","source":"startup"}}}
+{"type":"call","id":0,"call":{"call":"inject","who":{"session":"9136f50c-95ce-4cab-a11e-d74b0204e781","pid":3283807,"cwd":"/home/demo/code/acme/storefront"},"what":{"what":"session_start"}}}
+{"type":"envelope","envelope":{"v":1,"source":"statusline","ts":1797428015143,"pid":3283807,"payload":{"context_window":{"used_percentage":3},"cost":{"total_cost_usd":0.04,"total_lines_added":0,"total_lines_removed":0},"cwd":"/home/demo/code/acme/storefront","model":{"display_name":"Fable 5.2","id":"claude-fable-5-2"},"session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","session_name":"Retry the payment client"}}}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428015146,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"UserPromptSubmit","permission_mode":"default","prompt":"The payment client gives up on the first timeout. Add a retry with backoff and a test for it.","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781"}}}
+{"type":"call","id":1,"call":{"call":"guard","who":{"session":"9136f50c-95ce-4cab-a11e-d74b0204e781","pid":3283807,"cwd":"/home/demo/code/acme/storefront"}}}
+{"type":"call","id":2,"call":{"call":"inject","who":{"session":"9136f50c-95ce-4cab-a11e-d74b0204e781","pid":3283807,"cwd":"/home/demo/code/acme/storefront"},"what":{"what":"prompt","since":null}}}
+{"type":"injected","session":"9136f50c-95ce-4cab-a11e-d74b0204e781"}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428015191,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","delta":"I'll read the client first, then add the retry and run its tests.","final":true,"hook_event_name":"MessageDisplay","message_id":"9136f50c-1","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781"}}}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428015193,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"PreToolUse","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","tool_input":{"file_path":"/home/demo/code/acme/storefront/src/payments/client.ts"},"tool_name":"Read"}}}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428015195,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","duration_ms":40,"hook_event_name":"PostToolUse","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","tool_input":{"file_path":"/home/demo/code/acme/storefront/src/payments/client.ts"},"tool_name":"Read"}}}
+{"type":"ask","id":"8bc6a5512a5fd0e5","envelope":{"v":1,"source":"hook","ts":1797428016260,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"PermissionRequest","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","tool_input":{"command":"git push origin retry-payments","description":"Push the branch"},"tool_name":"Bash"}}}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428017314,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"Stop","last_assistant_message":"The client now retries three times with backoff; the new test covers a timeout followed by a success. All 12 payment tests pass.","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781"}}}
+{"type":"call","id":9,"call":{"call":"inject","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":3284547,"cwd":"/home/demo/code/acme/storefront/.claude/worktrees/cart-badge"},"what":{"what":"edit","path":"/home/demo/code/acme/storefront/.claude/worktrees/cart-badge/src/lib/CartIcon.svelte"}}}
+{"type":"stopped","session":"d9e28c54-5ba6-4c62-b669-3fefdfe669cf","error":null}
+{"type":"envelope","envelope":{"v":1,"source":"hook","ts":1797428072983,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"SessionEnd","reason":"prompt_input_exit","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781"}}}
+{"type":"hello","v":36,"host":"rig","terminals":[],"features":{"edit":false,"attach":false,"launch":false,"channel":false,"sync":false,"workspace":false,"attachments":false,"transcribe":false,"worktrees":false,"terminal":false},"place":{},"unknown_keys":[]}
+{"type":"niri","event":{"event":"windows","data":[{"id":7,"app_id":"foot","title":"claude","focused":true}]}}
+{"type":"niri","event":{"event":"focus","data":7}}
+{"type":"niri","event":{"event":"window_closed","data":7}}
+{"type":"procs","polls":[{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","cpu_pct":12.5,"mem_bytes":420000000,"procs":3,"top":[],"forked_from":null}],"at":1797428074103}
+{"type":"usage","limits":[{"label":"Fable","used_pct":41.0,"resets_at":1797600787,"severity":"normal","read_at":1797427988073}],"at":1797428074103}
+{"type":"telemetry","records":[{"ts":1797428074103,"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","name":"claude_code.api_request","data":{"cost_usd":0.02,"input_tokens":12,"model":"claude-fable-5-2","output_tokens":340}}]}
+{"type":"channel_open","pid":4242}
+{"type":"channel_closed","pid":4242}
+{"type":"ask_gone","id":"c48663bbae73cda2"}
+{"type":"call","id":21,"call":{"call":"rename","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","title":"Cart badge"}}
+{"type":"call","id":22,"call":{"call":"reply","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","text":"go on"}}
+{"type":"call","id":23,"call":{"call":"answer","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","ask":"c48663bbae73cda2","answer":{"action":"deny","message":"not now"}}}
+{"type":"call","id":24,"call":{"call":"note","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"op":{"op":"remember","title":"Staging needs the VPN","body":"The staging API answers only from the VPN.","slug":null,"project":null,"summary":null,"supersedes":null,"status":null}}}
+{"type":"call","id":25,"call":{"call":"note","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"op":{"op":"progress","text":"Retry added to the payment client.","issue":null,"project":null}}}
+{"type":"call","id":26,"call":{"call":"recall","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"query":{"slug":null,"text":"staging","kinds":[],"project":null,"limit":null}}}
+{"type":"call","id":27,"call":{"call":"inject","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"what":{"what":"session_start"}}}
+{"type":"call","id":28,"call":{"call":"inject","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"what":{"what":"prompt","since":1797428000000}}}
+{"type":"call","id":29,"call":{"call":"tell","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"to":"d9e28c54","text":"the client is mine"}}
+{"type":"call","id":30,"call":{"call":"claim","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"what":"payment retries","paths":["src/payments"],"until":null,"issue":null,"project":null}}
+{"type":"call","id":31,"call":{"call":"release","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"}}}
+{"type":"queued","call":{"call":"note","who":{"session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","pid":4242,"cwd":"/home/demo/code/acme/storefront"},"op":{"op":"verify","slug":"acme--staging-needs-the-vpn"}},"at":1797428074103}
+{"type":"launched","launch":"l-1","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","error":null}
+{"type":"launched","launch":"l-2","session":null,"error":"claude is not on the PATH"}
+{"type":"edited","id":"e-1","key":"rig/2a5eb028-386b-4530-b2f1-48a9ae208f0c","text":"half a prompt","error":null}
+{"type":"edited","id":"e-2","key":"rig/2a5eb028-386b-4530-b2f1-48a9ae208f0c","text":null,"error":"the editor is gone"}
+{"type":"stopped","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","error":null}
+{"type":"interrupted","session":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","at":1797428066684}
+{"type":"dirs","dirs":{"acme":["billing","storefront"],"personal":["plant-monitor"]}}
+{"type":"worktrees","worktrees":[{"workspace":"acme","project":"storefront","name":"cart-badge","path":"/home/demo/code/acme/storefront/.claude/worktrees/cart-badge","branch":"cart-badge","head":"1a2b3c4","base":"main","ahead":1,"behind":0,"changed":2,"untracked":1,"size":1048576,"changed_at":1797428019655,"missing":false,"locked":false,"made_by":"2a5eb028-386b-4530-b2f1-48a9ae208f0c","made_at":1797428000000,"tried":false}]}
+{"type":"palette","palette":null}
+{"type":"sync","status":{"files":120,"bytes":5000000,"pending_up":1,"pending_down":0,"held":0,"conflicts":0,"last_pass":1797428074103,"error":null,"backfill":null,"watching":true}}
+{"type":"sync_resolved","id":3,"error":null,"copy":"history.jsonl.rig"}
+{"type":"workspace_units","units":[{"unit":"acme/storefront","kind":"git","size":4096,"selected":true,"excluded":{},"unsyncable":null}]}
+{"type":"workspace","status":{"root":"/home/demo/code","setup_version":2,"watching":true,"units":2,"in_step":1,"pending":1,"error":null,"progress":null,"last_pass":1797428074103,"cost":null},"units":[{"unit":"acme/storefront","kind":"git","state":"in_step","detail":null,"snapshot":null,"files":42,"last_pass":null,"failing_since":null,"conflicts":[],"held":null,"diverged":[],"ignored":[]},{"unit":"acme/billing","kind":"plain","state":"ahead","detail":"2 files to send","snapshot":null,"files":7,"last_pass":null,"failing_since":null,"conflicts":[],"held":null,"diverged":[],"ignored":[]}],"full":true}
+{"type":"workspace_resolved","id":4,"error":null}
+{"type":"workspace_held_done","unit":"acme/storefront","commit":"1a2b3c4","error":null}
+{"type":"workspace_held_done","unit":"acme/storefront","commit":null,"error":"nothing is held"}
+{"type":"workspace_config","config":{"depth":2,"include":[],"exclude":["scratch"],"always_exclude":["node_modules"],"sync_ignored":[{"pattern":".env","quiescent":false}],"max_file_mb":50,"auto_include_mb":200,"conflicts":"markers","bundles":{},"units":{}}}
+{"type":"power_done","id":"p-1","error":null}
+{"type":"power_done","id":"p-2","error":"the session is locked"}
+{"type":"transcribed","id":"t-1","text":"add a retry","error":null}
+{"type":"transcribed","id":"t-2","text":null,"error":"no model is set up"}
+{"type":"project_answer","id":"j-1","facts":{"exists":true,"git":true,"bytes":4096,"files":12,"dirty":1,"unpushed":0,"stashes":0,"remotes":1,"branch":"main","outside_worktrees":[],"sessions":1},"done":null,"error":null}
+{"type":"project_answer","id":"j-2","facts":null,"done":"created","error":null}
+{"type":"project_answer","id":"j-3","facts":null,"done":null,"error":"the directory is not empty"}
+{"type":"worktree_answer","id":"w-1","changes":{"base":"main","files":[{"path":"src/lib/CartIcon.svelte","status":"M","added":1,"removed":1}],"diff":"--- a/src/lib/CartIcon.svelte\n+++ b/src/lib/CartIcon.svelte\n","truncated":false},"done":null,"error":null}
+{"type":"worktree_answer","id":"w-2","changes":null,"done":"removed","error":null}
+{"type":"worktree_answer","id":"w-3","changes":null,"done":null,"error":"it holds uncommitted changes"}
+{"type":"terminals","shells":[{"id":"s-1","cwd":"/home/demo/code/acme","command":"bash","title":null,"session":null,"created_at":1797428000000,"attached":false}]}
+{"type":"terminal_answer","ask":"a-1","error":null}
+{"type":"terminal_answer","ask":"a-2","error":"no such shell"}
+{"type":"ask","id":"aa11","envelope":{"v":1,"source":"hook","ts":1797428015098,"pid":3283807,"payload":{"cwd":"/home/demo/code/acme/storefront","hook_event_name":"SessionStart","model":"claude-fable-5-2","session_id":"9136f50c-95ce-4cab-a11e-d74b0204e781","source":"startup"}}}
+{"type":"hello","v":36,"host":"rig","terminals":[],"features":{"edit":false,"attach":false,"launch":false,"channel":false,"sync":false,"workspace":false,"attachments":false,"transcribe":false,"worktrees":false,"terminal":false},"place":{},"unknown_keys":["hub.tokn","shels"]}
+{"type":"unsupported","kind":"worktree_ask","echo":{"id":"worktree-7","path":"/home/demo/code/acme/storefront"}}
+{"type":"call","id":41,"call":{"call":"project_request","who":{"session":"s-storefront","pid":null,"cwd":null},"project":"storefront","why":"the notes on its checkout belong under it"}}
+{"type":"harness_found","walk":3,"part":0,"last":true,"items":[{"place":{"workspace":null,"project":null},"kind":"file","path":"CLAUDE.md","link":"/nix/store/0c5b-claude-home/CLAUDE.md","problem":null,"count":0,"bytes":0,"files":[{"path":"CLAUDE.md","content":"# Everywhere\n","encoding":"text","executable":false}]},{"place":{"workspace":"acme","project":null},"kind":"rule","path":".claude/rules/api/errors.md","link":null,"problem":null,"count":0,"bytes":0,"files":[{"path":"errors.md","content":"Say why a request failed.\n","encoding":"text","executable":false}]},{"place":{"workspace":"acme","project":"storefront"},"kind":"skill","path":".claude/skills/deploy","link":null,"problem":null,"count":0,"bytes":0,"files":[{"path":"SKILL.md","content":"---\nname: deploy\ndescription: Ship the storefront.\n---\n\n# Deploy\n","encoding":"text","executable":false},{"path":"scripts/deploy.sh","content":"IyEvYmluL3NoCg==","encoding":"base64","executable":true}]},{"place":{"workspace":null,"project":null},"kind":"skill","path":"skills/archive","link":null,"problem":"70 files: a version has at most 64","count":70,"bytes":91200,"files":[]}]}
+{"type":"models","models":[{"value":"opus","resolved":"claude-opus-5-6","label":"Opus 5.6","description":"For complex work and everyday tasks","efforts":["low","high"]},{"value":"claude-haiku-4-5-20251001","resolved":null,"label":"Haiku 4.5","description":"","efforts":[]}]}
+{"type":"harness_need","id":1,"version":1}
+{"type":"harness_on","entries":[{"id":1,"version":1,"state":"changed","why":"`errors.md` was changed here"}]}
+{"type":"harness_changed","id":1,"version":1,"files":[{"path":"errors.md","content":"Changed on the machine.\n","encoding":"text","executable":false}]}
+{"type":"call","id":42,"call":{"call":"harness_propose","who":{"session":"s-storefront","pid":null,"cwd":null},"proposal":{"kind":"instruction","name":"errors","everywhere":false,"why":"the limit was raised","edits":[{"path":null,"old":"Published.","new":"Published twice."}],"files":[],"remove":[]}}}
+{"type":"path_answer","id":"path-3","listed":{"real":"/home/demo/code/acme/storefront","entries":[{"name":"src","dir":true}],"more":false},"error":null}

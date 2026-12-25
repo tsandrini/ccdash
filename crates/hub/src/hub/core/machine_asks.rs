@@ -1,6 +1,6 @@
 //! What a machine is asked for on behalf of the panel: a shell, a
 //! project's directory (made, removed, renamed; the removals that waited),
-//! a worktree.
+//! a worktree, the names in a directory.
 //!
 //! The methods that hold an `async` block stand first, in a block of their
 //! own: a line added above one of them has the next build write the crate's
@@ -11,7 +11,7 @@ use anyhow::Result;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
-use super::{Cmd, Core};
+use super::{Cmd, Core, PathAnswer};
 use crate::{
     hub::removals,
     projects::{self, ProjectOp, ProjectReply},
@@ -216,6 +216,34 @@ impl Core {
                 op,
             },
         );
+    }
+
+    /// Asks `host` for the names in its directory `dir` that hold `name`;
+    /// refused at once for a machine that is offline.
+    pub(super) fn path_ask(
+        &mut self,
+        host: &str,
+        dir: String,
+        name: String,
+        reply: oneshot::Sender<PathAnswer>,
+    ) {
+        let refusal = match self.hosts.get(host) {
+            None => Some(format!("no machine called {host}")),
+            Some(s) if !s.connected || !self.links.contains_key(host) => {
+                Some(format!("{host} is not connected"))
+            }
+            Some(_) => None,
+        };
+        if let Some(why) = refusal {
+            let _ = reply.send(Err(why));
+            return;
+        }
+        // NOTE: whoever asked stopped listening at its deadline: those waits go here
+        self.path_waits.retain(|_, (_, reply)| !reply.is_closed());
+        self.next_path_ask += 1;
+        let id = format!("path-{}", self.next_path_ask);
+        self.path_waits.insert(id.clone(), (host.to_owned(), reply));
+        self.tell(host, ToCollector::PathAsk { id, dir, name });
     }
 
     /// The workspace sync's unit of the project `name` of `workspace`: its

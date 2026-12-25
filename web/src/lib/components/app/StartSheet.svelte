@@ -563,6 +563,7 @@
 					historyNote="The workspace's prompts."
 					{host}
 					workspace={ws || null}
+					continues={resume?.id}
 					placeholder={switching
 						? 'What should it do next, on the new model or effort?'
 						: resume

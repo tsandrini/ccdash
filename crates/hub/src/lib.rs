@@ -8,9 +8,9 @@
 //! this crate's files beside them.
 
 pub use ccdash_core::{
-    TS, actions, agent_message, ask, attachments, config, fsx, git, machine, markdown, model,
-    paths, projects, protocol, report, state, task_notification, util, visibility, wire, worktrees,
-    wrap_up,
+    TS, actions, agent_message, ask, attachments, completion, config, fsx, git, machine, markdown,
+    model, paths, projects, protocol, report, state, task_notification, util, visibility, wire,
+    worktrees, wrap_up,
 };
 pub use ccdash_data::{
     analytics, claims, command, conversation, drafts, harness, history, knowledge, list, messages,

@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use super::{
-    script::{DIRECTORIES, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUESTS, ROOT},
+    script::{DIRECTORIES, HOME, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUESTS, ROOT, TREE},
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     actions::EFFORTS,
+    completion::{Listed, Pick},
     hub::core::{Cmd, Dirs, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
     model::{HostFeatures, HostModel, ScopedLimit},
@@ -19,16 +20,52 @@ use crate::{
     protocol::{Call, ToCollector, Who},
     util::now_ms,
     wire::Source,
+    workspace::Place,
 };
 
 const HOSTS: &[&str] = &["desk", "laptop"];
 const GIB: u64 = 1 << 30;
 const MACHINES_EVERY_MS: u64 = 30_000;
 
+/// What a stand-in machine has in its directory `dir` for the typed `name`:
+/// each project of `dirs` holds the files of [`TREE`], and there is nothing
+/// beside them; none for a directory that leads to no file.
+fn listed(dirs: &Dirs, dir: &str, name: &str) -> Option<Listed> {
+    let at = format!("{}/", dir.trim_end_matches('/'));
+    let mut names = BTreeMap::new();
+    for (workspace, projects) in dirs {
+        for (project, file) in projects
+            .iter()
+            .flat_map(|p| TREE.iter().map(move |f| (p, f)))
+        {
+            let path = format!("{ROOT}/{workspace}/{project}/{file}");
+            if let Some(rest) = path.strip_prefix(&at) {
+                let (name, below) = rest.split_once('/').unwrap_or((rest, ""));
+                names.insert(name.to_owned(), !below.is_empty());
+            }
+        }
+    }
+    if names.is_empty() {
+        return None;
+    }
+    let mut pick = Pick::new(name);
+    for (name, dir) in names {
+        if pick.wants(&name) {
+            pick.add(name, dir);
+        }
+    }
+    let (entries, more) = pick.done();
+    Some(Listed {
+        real: dir.to_owned(),
+        entries,
+        more,
+    })
+}
+
 /// What a stand-in machine answers about its projects' directories: it
 /// has those of `dirs`, makes the one it is asked to make (and reports it),
-/// and deletes or moves none. The rest of what a machine is asked
-/// (launches, answers) goes nowhere.
+/// and deletes or moves none; and what is in them, for a path being typed.
+/// The rest of what a machine is asked (launches, answers) goes nowhere.
 async fn stand_in(
     tx: mpsc::Sender<Cmd>,
     host: &'static str,
@@ -36,14 +73,26 @@ async fn stand_in(
     mut rx: mpsc::Receiver<ToCollector>,
 ) {
     while let Some(msg) = rx.recv().await {
-        let ToCollector::ProjectAsk {
-            id,
-            workspace,
-            name,
-            op,
-        } = msg
-        else {
-            continue;
+        let (id, workspace, name, op) = match msg {
+            ToCollector::ProjectAsk {
+                id,
+                workspace,
+                name,
+                op,
+            } => (id, workspace, name, op),
+            ToCollector::PathAsk { id, dir, name } => {
+                let answer = Cmd::PathAnswer {
+                    host: host.to_owned(),
+                    id,
+                    listed: listed(&dirs, &dir, &name),
+                    error: None,
+                };
+                if tx.send(answer).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            _ => continue,
         };
         let has = dirs.get(&workspace).is_some_and(|d| d.contains(&name));
         let dir = format!("{ROOT}/{workspace}/{name}");
@@ -128,7 +177,10 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
                 worktrees: false,
                 terminal: false,
             },
-            place: crate::workspace::Place::default(),
+            place: Place {
+                home: Some(HOME.into()),
+                root: None,
+            },
             addr: None,
             tx: link,
         })

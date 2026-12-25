@@ -159,6 +159,14 @@ protocol 25 its changes brought into the repository's own checkout and
 taken out again ([worktrees](worktrees.md#31-trying-it-under-the-dev-server)).
 The machine only acts on a worktree of its own last report.
 
+The names in a directory, for a path typed in a prompt, are asked for the
+same way (`path_ask`, `path_answer`, protocol 36). The hub makes the typed
+path absolute and decides whether the caller may see it
+(`crates/hub/src/hub/http/completion.rs`); the machine reads that one
+directory, never a file, and says where links led it, which the hub
+checks again. It answers with at most 200 names, the best for what was
+typed first (`crates/core/src/completion.rs`).
+
 **What the hub publishes of the harness is written by the collectors**
 (protocol 35). After every welcome and every decision a machine is told
 what it is to have (`harness_wanted`): the published instructions and

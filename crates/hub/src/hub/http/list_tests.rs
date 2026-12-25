@@ -54,6 +54,10 @@ const WHOLE: &[(&str, &str)] = &[
         "a project's notes to pick from before it is removed: all or it misleads",
     ),
     (
+        "/paths",
+        "a menu: one directory's names, cut by its machine",
+    ),
+    (
         "/projects",
         "the board: open issues by project, one progress entry each",
     ),

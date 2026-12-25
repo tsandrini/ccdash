@@ -24,6 +24,7 @@ use serde_json::{Map, Value};
 use crate::state::Window;
 use crate::{
     ask::Answer,
+    completion::Listed,
     harness::{Body, FoundPart, Gone, On, Proposal, Wanted},
     knowledge::{Hit, Note, NoteOp, NoteView, Query, Upsert, Written},
     machine::{MachineReport, PowerAction},
@@ -115,7 +116,10 @@ use crate::{
 /// (`HarnessWanted` and `HarnessFiles` down; `HarnessNeed`, `HarnessOn`
 /// and `HarnessChanged` up), and proposed by a session
 /// (`Call::HarnessPropose`).
-pub const VERSION: u32 = 35;
+///
+/// 36: a directory of a machine read for a path being typed in the panel
+/// (`PathAsk` down, `PathAnswer` up).
+pub const VERSION: u32 = 36;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -471,6 +475,15 @@ pub enum ToHub {
         #[serde(default)]
         error: Option<String>,
     },
+    /// What came of `PathAsk` `id`: what the directory holds, or why it
+    /// was not read; neither when there is no such directory.
+    PathAnswer {
+        id: String,
+        #[serde(default)]
+        listed: Option<Listed>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     /// What came of `WorktreeAsk` `id`: the worktree's changes, or what
     /// was done to it, or why not.
     WorktreeAnswer {
@@ -731,6 +744,13 @@ pub enum ToCollector {
         workspace: String,
         name: String,
         op: crate::projects::ProjectOp,
+    },
+    /// Read the directory at `dir`, an absolute path, for the names that
+    /// hold `name`. Answered with `PathAnswer`.
+    PathAsk {
+        id: String,
+        dir: String,
+        name: String,
     },
     /// A private chat ended: the machine deletes what Claude Code and the
     /// collector keep of it.

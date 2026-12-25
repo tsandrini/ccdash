@@ -64,6 +64,7 @@ import type {
 	PastDetail,
 	PastItem,
 	PastPage,
+	PathListing,
 	Session,
 	SettingHeld,
 	Settings,
@@ -242,6 +243,20 @@ export const renameTerminal = (id: string, host: string, title: string) =>
 /** The skills a composer offers after `/`: the host's and the workspace's. */
 export const fetchSkills = (host: string, workspace: string | null) =>
 	getJson<{ skills: Skill[] }>(`skills${query({ host, workspace })}`);
+
+/** Where the paths of a prompt start: the directory of its session, or of
+ * the workspace a new one starts in; on `host`. */
+export type PathPlace = { session?: string; host?: string; workspace?: string | null };
+
+/**
+ * The names in a directory of a machine, for a path being typed.
+ *
+ * @param place - Where relative paths start.
+ * @param dir - The typed path up to and with its last `/`.
+ * @param name - The start of a name: only names that hold it.
+ */
+export const fetchPaths = (place: PathPlace, dir: string, name: string) =>
+	getJson<PathListing>(`paths${query({ ...place, dir, name })}`);
 
 export const fetchLaunch = (id: string) =>
 	getJson<{ launch: Launch }>(`launches/${encodeURIComponent(id)}`);
