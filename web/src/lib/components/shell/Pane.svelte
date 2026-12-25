@@ -1,6 +1,6 @@
 <script lang="ts">
 	// What stands beside the rail: the open sessions, or in a view its
-	// pages. The same on a phone, in a sheet.
+	// pages. A phone has the view's pages in `MoreSheet`.
 	import { page } from '$app/state';
 	import SearchBox from '#lib/components/data-table/SearchBox.svelte';
 	import { isOffered, viewOf } from '#lib/nav-views.js';

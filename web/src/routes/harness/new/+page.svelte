@@ -179,7 +179,8 @@
 	}
 
 	beforeNavigate((navigation) => {
-		if (made || !dirty) return;
+		// NOTE: a sheet opened over the page leaves nothing
+		if (made || !dirty || navigation.shallow) return;
 		// NOTE: on a reload or a closed tab the browser asks itself, and blocks a `confirm`
 		if (navigation.willUnload) return navigation.cancel();
 		if (!confirm('What you wrote is not saved. Leave it?')) navigation.cancel();

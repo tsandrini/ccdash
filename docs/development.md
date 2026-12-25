@@ -97,8 +97,10 @@ What is decided once and then the same everywhere:
 - **The shell is a rail and a pane** (`web/src/lib/components/shell/`,
   `lib/nav-views.ts`), one idea in four sizes that `lib/shell.svelte.ts`
   decides: from 1024 px the pane stands beside the rail, below that it
-  slides over the page, under 768 px the rail is a tab bar and the pane a
-  sheet. A session's side pane goes beside the chat, under it on a
+  slides over the page, under 768 px the rail is a tab bar and a view's
+  pages are one level in the sheet of its last tab (`MoreSheet`). That
+  sheet is a history entry (`page.state.more`), so the phone's Back
+  closes it. A session's side pane goes beside the chat, under it on a
   vertical monitor, or over it (`lib/shell-aside.ts`).
 - **What a page has decides its columns, not the window**: the pane takes
   240 px of it, so a grid goes by the page's own width (`@container` on

@@ -8,19 +8,42 @@ scene new /
 	see data-testid=new-h
 	shot open
 
-# More has the other areas, the theme and the help; a view's title opens
-# the list of its pages
+# More has the other areas, the theme and the help, and one level in a
+# view's pages; in a view the last tab is that view
 scene more /
-	click data-testid=tab-bar >> text=More
+	click data-testid=more
 	see data-testid=more-sheet >> role=button[name="Keys and help"]
 	shot open
-	click data-testid=more-sheet >> role=link[name="Settings"]
-	click data-testid=view-title
-	see data-testid=shell-pane "The hub"
+	click data-testid=more-sheet >> role=button[name="Settings"]
+	see data-testid=more-pages "The hub"
 	shot pages
-	click data-testid=shell-pane >> role=link[name="Devices"]
-	gone data-testid=shell-pane
-	see data-testid=view-title "Devices"
+	click data-testid=more-pages >> role=link[name="Devices"]
+	gone data-testid=more-sheet
+	see data-testid=more "Settings"
+	see header h1 "Devices"
+	click data-testid=more
+	see data-testid=more-pages >> [aria-current=page] "Devices"
+	shot again
+	click role=button[name="Settings: back to all areas"]
+	see data-testid=more-sheet >> role=button[name="Insights"]
+	click data-testid=more-sheet >> role=link[name="Reports"]
+	gone data-testid=more-sheet
+	see data-testid=more "More"
+
+# Back closes the sheet and stays on the page; the page picked in it takes
+# the sheet's place, so Back from there leads to the page before
+scene back /settings/composer
+	click data-testid=more
+	see data-testid=more-pages "The hub"
+	back
+	gone data-testid=more-sheet
+	see header h1 "Composer"
+	click data-testid=more
+	click data-testid=more-pages >> role=link[name="Appearance"]
+	see header h1 "Appearance"
+	back
+	see header h1 "Composer"
+	gone data-testid=more-sheet
 
 # A session's page has no tab bar: the arrow leads back
 scene chat /sessions
@@ -38,3 +61,27 @@ scene scope /
 	shot narrowed
 	press Escape
 	see role=button[name="Scope: narrowed"]
+
+# A notification's link drops its hash from the address, and Back from the
+# session it opened still leads to the page under it
+scene link /#session=7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e
+	see role=link[name="Back to Now"]
+	gone data-testid=tab-bar
+	back
+	see header h1 "Now"
+	click data-testid=more
+	press Escape
+	gone data-testid=more-sheet
+	click data-testid=more
+	see data-testid=more-sheet >> role=button[name="Settings"]
+
+# With something written that is not saved, the sheet opens without asking
+# whether to leave: nothing is left yet
+scene unsaved /harness/new
+	fill data-testid=harness-new-name "web-rules"
+	click data-testid=harness-new-write
+	click data-testid=harness-editor >> css=.cm-content
+	press End
+	press x
+	click data-testid=more
+	see data-testid=more-pages >> [aria-current=page] "Harness"
