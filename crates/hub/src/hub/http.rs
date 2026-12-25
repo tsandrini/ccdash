@@ -789,6 +789,9 @@ impl IntoResponse for ApiError {
 mod tests;
 
 #[cfg(test)]
+mod listener;
+
+#[cfg(test)]
 mod permission_tests;
 
 #[cfg(test)]

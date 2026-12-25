@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use axum::http::Method;
 
-use super::{super::routes::call, *};
+use super::{super::routes::call, listener::Listener, *};
 use crate::{
     hub::core::Cmd,
     model::{Snapshot, Update},
@@ -1054,59 +1054,6 @@ fn a_snapshot_leaves_out_what_belongs_to_a_code_the_token_lacks() {
     assert!(both.rate_limits.is_some() && both.drafts.len() == 2);
 }
 
-/// What `bearer`'s stream sends until it ends or `wait` is over: the
-/// events as (name, data), and whether the hub ended it.
-async fn stream_of(
-    addr: std::net::SocketAddr,
-    bearer: &str,
-    wait: Duration,
-) -> (Vec<(String, Value)>, bool) {
-    use std::io::Read;
-
-    let (url, bearer) = (format!("http://{addr}/api/v1/stream"), bearer.to_owned());
-    tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(wait))
-            .build()
-            .into();
-        let response = agent
-            .get(url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .call()
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 200);
-        let mut reader = response.into_body().into_reader();
-        let (mut text, mut piece) = (Vec::new(), [0u8; 4096]);
-        // NOTE: a read that runs into the timeout is the stream still open
-        let ended = loop {
-            match reader.read(&mut piece) {
-                Ok(0) => break true,
-                Ok(n) => text.extend_from_slice(&piece[..n]),
-                Err(_) => break false,
-            }
-        };
-        let events = String::from_utf8_lossy(&text)
-            .split("\n\n")
-            .filter_map(|event| {
-                let line = |name: &str| {
-                    event
-                        .lines()
-                        .find_map(|l| l.strip_prefix(name))
-                        .map(str::trim)
-                };
-                Some((
-                    line("event:")?.to_owned(),
-                    serde_json::from_str(line("data:")?).unwrap_or_default(),
-                ))
-            })
-            .collect();
-        (events, ended)
-    })
-    .await
-    .unwrap()
-}
-
 #[tokio::test]
 async fn a_stream_carries_only_what_its_token_s_codes_cover() {
     let (addr, store, dir) = hub("stream").await;
@@ -1118,19 +1065,23 @@ async fn a_stream_carries_only_what_its_token_s_codes_cover() {
     };
     put("/api/v1/drafts/start", json!({ "text": "before" })).await;
 
-    let wait = Duration::from_millis(1500);
-    let streams = [alone.as_str(), reads.as_str(), "boot"].map(|bearer| {
-        let bearer = bearer.to_owned();
-        tokio::spawn(async move { stream_of(addr, &bearer, wait).await })
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut streams = Vec::new();
+    for bearer in [alone.as_str(), reads.as_str(), "boot"] {
+        streams.push(Listener::open(addr, bearer).await);
+    }
     put("/api/v1/settings/composer.vim", json!({ "value": "on" })).await;
     put("/api/v1/drafts/start", json!({ "text": "after" })).await;
 
+    let told = |s: &Listener, kind: &str| !s.updates(kind).is_empty();
+    streams[1].until(|s| told(s, "settings")).await;
+    streams[2]
+        .until(|s| told(s, "settings") && told(s, "draft"))
+        .await;
     let mut seen = Vec::new();
     for stream in streams {
-        let (events, ended) = stream.await.unwrap();
-        assert!(!ended, "a stream ended by itself");
+        stream.quiet().await;
+        let events = stream.events();
+        assert!(!stream.ended(), "a stream ended by itself");
         let (first, snapshot) = &events[0];
         assert_eq!(first, "snapshot");
         let kinds: Vec<String> = events[1..]
@@ -1160,30 +1111,20 @@ async fn a_stream_carries_only_what_its_token_s_codes_cover() {
 #[tokio::test]
 async fn a_stream_ends_when_its_token_s_grant_or_life_changes() {
     let (addr, store, dir) = hub("regrant").await;
-    let wait = Duration::from_secs(20);
-    let open = |bearer: &str| {
-        let bearer = bearer.to_owned();
-        tokio::spawn(async move {
-            let started = std::time::Instant::now();
-            let (events, ended) = stream_of(addr, &bearer, wait).await;
-            (events.len(), ended, started.elapsed())
-        })
-    };
     let (regranted_id, regranted) =
         key_of(addr, "Regranted", json!({ "preset": "read-only" })).await;
     let (renamed_id, renamed) = key_of(addr, "Renamed", json!({ "preset": "read-only" })).await;
     let (renewed_id, renewed) = key_of(addr, "Renewed", json!({ "preset": "read-only" })).await;
     let (_, ending) = key_of(addr, "Ending", json!({ "preset": "read-only" })).await;
-    let streams = [&regranted, &renewed, &ending].map(|bearer| open(bearer));
-    let kept = tokio::spawn({
-        let renamed = renamed.clone();
-        async move {
-            stream_of(addr, &renamed, Duration::from_millis(2500))
-                .await
-                .1
-        }
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut streams = Vec::new();
+    for (bearer, what) in [
+        (&regranted, "regranted"),
+        (&renewed, "renewed"),
+        (&ending, "ended"),
+    ] {
+        streams.push((Listener::open(addr, bearer).await, what));
+    }
+    let kept = Listener::open(addr, &renamed).await;
 
     let (status, _) = tokens_call(
         addr,
@@ -1215,16 +1156,15 @@ async fn a_stream_ends_when_its_token_s_grant_or_life_changes() {
     let (status, _) = call(addr, &Method::DELETE, "/api/v1/me", Some(&ending), None).await;
     assert_eq!(status, 200);
 
-    for (stream, what) in streams.into_iter().zip(["regranted", "renewed", "ended"]) {
-        let (events, ended, took) = stream.await.unwrap();
-        assert!(events >= 1, "{what}: no snapshot");
-        assert!(ended && took < Duration::from_secs(10), "{what}: {took:?}");
+    for (stream, what) in streams {
+        stream.until(Listener::ended).await;
+        assert!(stream.ended(), "{what}: the stream is still open");
     }
     // a new name is no reason to end a stream
-    assert!(!kept.await.unwrap());
+    kept.quiet().await;
+    assert!(!kept.ended());
     // the regranted key comes back with what it holds now
-    let (events, _) = stream_of(addr, &regranted, Duration::from_millis(300)).await;
-    assert_eq!(events[0].0, "snapshot");
+    Listener::open(addr, &regranted).await;
     let (status, _) = call(addr, &Method::GET, "/api/v1/tokens", Some(&regranted), None).await;
     assert_eq!(status, 403);
     drop(store);
@@ -1801,12 +1741,10 @@ async fn a_change_to_the_harness_is_told_to_the_streams_that_read_it_and_names_n
         json!({ "codes": ["sessions:read", "harness:read"] }),
     )
     .await;
-    let wait = Duration::from_millis(1500);
-    let streams = [blind.as_str(), reads.as_str(), "boot"].map(|bearer| {
-        let bearer = bearer.to_owned();
-        tokio::spawn(async move { stream_of(addr, &bearer, wait).await })
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut streams = Vec::new();
+    for bearer in [blind.as_str(), reads.as_str(), "boot"] {
+        streams.push(Listener::open(addr, bearer).await);
+    }
     let post = |path: String, body: Option<Value>| async move {
         let (status, answer) = harness_call(addr, Method::POST, &path, "boot", body).await;
         assert_eq!(status, 200, "{path}: {answer}");
@@ -1846,16 +1784,14 @@ async fn a_change_to_the_harness_is_told_to_the_streams_that_read_it_and_names_n
     let (status, _) = harness_call(addr, Method::DELETE, &format!("/{id}"), "boot", None).await;
     assert_eq!(status, 409);
 
+    for stream in &streams[1..] {
+        stream.until(|s| s.updates("harness").len() >= 7).await;
+    }
     let mut told = Vec::new();
     for stream in streams {
-        let (events, ended) = stream.await.unwrap();
-        assert!(!ended, "a stream ended by itself");
-        let updates: Vec<Value> = events
-            .into_iter()
-            .filter(|(name, update)| name == "update" && update["type"] == "harness")
-            .map(|(_, update)| update)
-            .collect();
-        told.push(updates);
+        stream.quiet().await;
+        assert!(!stream.ended(), "a stream ended by itself");
+        told.push(stream.updates("harness"));
     }
     assert!(told[0].is_empty(), "{:?}", told[0]);
     for updates in &told[1..] {

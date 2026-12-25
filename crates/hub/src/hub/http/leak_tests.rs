@@ -30,6 +30,7 @@ use tokio::sync::watch;
 
 use super::{
     super::routes::{call, read},
+    listener::Listener,
     *,
 };
 use crate::{
@@ -1608,46 +1609,11 @@ async fn a_stream_names_no_session_it_never_showed() {
     );
 }
 
-/// What `bearer`'s stream sends in `wait`, as text.
-async fn stream_text(addr: std::net::SocketAddr, bearer: String, wait: Duration) -> (String, bool) {
-    use std::io::Read;
-
-    let (url, bearer) = (format!("http://{addr}/api/v1/stream"), bearer);
-    tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(wait))
-            .build()
-            .into();
-        let response = agent
-            .get(url)
-            .header("Authorization", format!("Bearer {bearer}"))
-            .call()
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 200);
-        let mut reader = response.into_body().into_reader();
-        let (mut text, mut piece) = (Vec::new(), [0u8; 4096]);
-        // NOTE: a read that runs into the timeout is the stream still open
-        let ended = loop {
-            match reader.read(&mut piece) {
-                Ok(0) => break true,
-                Ok(n) => text.extend_from_slice(&piece[..n]),
-                Err(_) => break false,
-            }
-        };
-        (String::from_utf8_lossy(&text).into_owned(), ended)
-    })
-    .await
-    .unwrap()
-}
-
 #[tokio::test]
 async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
     let world = world("stream").await;
-    let wait = Duration::from_millis(2500);
-    let limited = tokio::spawn(stream_text(world.addr, world.limited.clone(), wait));
-    let owner = tokio::spawn(stream_text(world.addr, world.owner.clone(), wait));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let limited = Listener::open(world.addr, &world.limited).await;
+    let owner = Listener::open(world.addr, &world.owner).await;
 
     // while both listen: every kind of update, in both workspaces and in none
     let now = now_ms();
@@ -1743,9 +1709,24 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
         )
         .await;
 
-    let (text, ended) = limited.await.unwrap();
-    let (all, _) = owner.await.unwrap();
-    assert!(!ended, "the stream stays open");
+    let own = ["draft", "harness", "launch", "notes", "session"];
+    let renamed = format!("{MINE} title, renamed");
+    limited
+        .until(|s| own.iter().all(|k| !s.updates(k).is_empty()) && s.text().contains(&renamed))
+        .await;
+    owner
+        .until(|s| {
+            let text = s.text().to_lowercase();
+            s.updates("harness").len() >= 3
+                && [THEIRS, NOWHERE, late, THEIRS_LIVE]
+                    .iter()
+                    .all(|needle| text.contains(needle))
+        })
+        .await;
+    limited.quiet().await;
+    owner.quiet().await;
+    let (text, all) = (limited.text(), owner.text());
+    assert!(!limited.ended(), "the stream stays open");
     for needle in world.forbidden.iter().map(String::as_str).chain([late]) {
         assert!(
             !text.to_lowercase().contains(needle),
@@ -1770,7 +1751,7 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
         kinds.dedup();
         kinds
     };
-    for kind in ["draft", "harness", "launch", "notes", "session"] {
+    for kind in own {
         assert!(
             kinds(&text).iter().any(|k| k == kind),
             "the limited key's stream carries its own {kind} updates: {:?}",
@@ -1791,7 +1772,7 @@ async fn a_limited_key_s_stream_tells_nothing_of_another_workspace() {
         [json!({ "at": "workspace", "workspace": MINE })]
     );
     assert_eq!(harness(&all).len(), 3, "{:?}", harness(&all));
-    assert!(text.contains(&format!("{MINE} title, renamed")));
+    assert!(text.contains(&renamed));
 }
 
 #[tokio::test]
@@ -2355,12 +2336,7 @@ async fn a_limited_key_hands_out_only_what_it_sees() {
     );
 
     // a key that sees all limits and lifts: the limited key's stream ends with the change
-    let listening = tokio::spawn(stream_text(
-        world.addr,
-        world.limited.clone(),
-        Duration::from_secs(5),
-    ));
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let listening = Listener::open(world.addr, &world.limited).await;
     let changed = world
         .owner_puts(
             patch.clone(),
@@ -2369,8 +2345,8 @@ async fn a_limited_key_hands_out_only_what_it_sees() {
         )
         .await;
     assert_eq!(changed["token"]["workspaces"], json!([MINE, THEIRS]));
-    let (_, ended) = listening.await.unwrap();
-    assert!(ended, "a changed limit ends the token's stream");
+    listening.until(Listener::ended).await;
+    assert!(listening.ended(), "a changed limit ends the token's stream");
     let (_, session) = world
         .get(&world.limited, &format!("/sessions/{THEIRS_LIVE}"))
         .await;
