@@ -249,15 +249,34 @@ fn key_of(workspace: Option<&str>, project: Option<&str>) -> String {
     }
 }
 
-/// The session's workspace and project: the store's label when it has
-/// one, else the directory under the workspace.
+/// Where the store has a session: its workspace (none before it was placed,
+/// empty outside every one), its place there, and the project it was given.
+#[derive(Debug, Default)]
+struct Recorded {
+    workspace: Option<String>,
+    place: Option<String>,
+    label: Option<String>,
+}
+
+/// The session's workspace and project: where the store has it, wherever
+/// the workspace's directory is now. One the store does not have is placed
+/// by whose `cwd` was on `host` when it began.
 fn place(
     workspaces: &Workspaces,
-    cwd: &str,
-    label: Option<String>,
+    (host, cwd, at): (&str, &str, i64),
+    recorded: Recorded,
     aliases: &Aliases,
 ) -> (Option<String>, Option<String>) {
-    match workspaces.locate(cwd) {
+    let Recorded {
+        workspace,
+        place,
+        label,
+    } = recorded;
+    let found = match workspace {
+        Some(ws) => (!ws.is_empty()).then_some((ws, place)),
+        None => workspaces.locate_at(host, cwd, at),
+    };
+    match found {
         Some((ws, dir)) => {
             // NOTE: a renamed project's old sessions are placed by their old directory
             let project = label
@@ -286,7 +305,8 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
     let mut stmt = conn.prepare_cached(
         "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_at, 0), COALESCE(c.last_at, 0),
             c.size, c.prompts, c.cost_usd, c.host, s.project,
-            (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n)
+            (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
+            s.workspace, s.place
         FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id
         WHERE c.prompts > 0
         ORDER BY c.last_at DESC",
@@ -302,15 +322,19 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             r.get::<_, i64>(6)?,
             r.get::<_, Option<f64>>(7)?,
             r.get::<_, Option<String>>(8)?,
-            r.get::<_, Option<String>>(9)?,
             r.get::<_, Option<String>>(10)?,
+            Recorded {
+                label: r.get(9)?,
+                workspace: r.get(11)?,
+                place: r.get(12)?,
+            },
         ))
     })?;
     let aliases = aliases(conn);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for row in rows {
-        let (n, id, cwd, first_at, last_at, size, prompts, cost, host, label, hosts) = row?;
+        let (n, id, cwd, first_at, last_at, size, prompts, cost, host, hosts, recorded) = row?;
         // NOTE: a copy of a transcript in another directory (same id) is one session: the newest row wins (ordered by last_at)
         if !seen.insert(id.clone()) {
             continue;
@@ -318,10 +342,11 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
         let mut hosts: Vec<String> = hosts
             .map(|h| h.split('\u{1f}').map(str::to_owned).collect())
             .unwrap_or_default();
+        let ran = (host.as_deref().unwrap_or_default(), cwd.as_str(), first_at);
+        let (workspace, project) = place(workspaces, ran, recorded, &aliases);
         if hosts.is_empty() {
             hosts.extend(host);
         }
-        let (workspace, project) = place(workspaces, &cwd, label, &aliases);
         let key = key_of(workspace.as_deref(), project.as_deref());
         out.push(Light {
             n,
@@ -635,7 +660,8 @@ const SESSION: &str = "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_a
     COALESCE(c.continued_in, (SELECT k.id FROM store.sessions k WHERE k.continues = c.id
         ORDER BY k.started_at DESC, k.id LIMIT 1)),
     COALESCE(c.host, ''), s.project, s.title, s.id IS NOT NULL,
-    (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n)
+    (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
+    s.workspace, s.place
     FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id";
 
 fn session(
@@ -660,7 +686,13 @@ fn session(
             if hosts.is_empty() && !host.is_empty() {
                 hosts.push(host.clone());
             }
-            let (workspace, project) = place(workspaces, &cwd, r.get(27)?, &aliases);
+            let recorded = Recorded {
+                label: r.get(27)?,
+                workspace: r.get(31)?,
+                place: r.get(32)?,
+            };
+            let ran = (host.as_str(), cwd.as_str(), r.get(3)?);
+            let (workspace, project) = place(workspaces, ran, recorded, &aliases);
             let card = |i: usize| -> rusqlite::Result<Option<String>> {
                 Ok(r.get::<_, Option<String>>(i)?
                     .map(|t| truncate(&t, CARD_TEXT)))

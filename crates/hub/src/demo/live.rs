@@ -7,17 +7,21 @@ use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
 use super::{
-    script::{DIRECTORIES, HOME, LIVE, MODELS, Now, PROJECTS, REMOVED, REQUESTS, ROOT, TREE},
+    script::{
+        ARCHIVED, ARCHIVED_PROJECTS, DIRECTORIES, HOME, LIVE, LOOSE, MODELS, Now, PROJECTS,
+        REMOVED, REQUESTS, ROOT, TREE, WORKSHOP, WORKSHOP_HAS, WORKSPACES,
+    },
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     actions::EFFORTS,
     completion::{Listed, Pick},
+    directory::{Below, DirectoryFacts, DirectoryOp},
     hub::core::{Cmd, Dirs, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
     model::{HostFeatures, HostModel, ScopedLimit},
     projects::{ProjectFacts, ProjectOp},
-    protocol::{Call, ToCollector, Who},
+    protocol::{Call, ToCollector, Who, WorkspaceDir},
     util::now_ms,
     wire::Source,
     workspace::Place,
@@ -27,111 +31,236 @@ const HOSTS: &[&str] = &["desk", "laptop"];
 const GIB: u64 = 1 << 30;
 const MACHINES_EVERY_MS: u64 = 30_000;
 
-/// What a stand-in machine has in its directory `dir` for the typed `name`:
-/// each project of `dirs` holds the files of [`TREE`], and there is nothing
-/// beside them; none for a directory that leads to no file.
-fn listed(dirs: &Dirs, dir: &str, name: &str) -> Option<Listed> {
-    let at = format!("{}/", dir.trim_end_matches('/'));
-    let mut names = BTreeMap::new();
-    for (workspace, projects) in dirs {
-        for (project, file) in projects
-            .iter()
-            .flat_map(|p| TREE.iter().map(move |f| (p, f)))
-        {
-            let path = format!("{ROOT}/{workspace}/{project}/{file}");
-            if let Some(rest) = path.strip_prefix(&at) {
-                let (name, below) = rest.split_once('/').unwrap_or((rest, ""));
-                names.insert(name.to_owned(), !below.is_empty());
-            }
-        }
-    }
-    if names.is_empty() {
-        return None;
-    }
-    let mut pick = Pick::new(name);
-    for (name, dir) in names {
-        if pick.wants(&name) {
-            pick.add(name, dir);
-        }
-    }
-    let (entries, more) = pick.done();
-    Some(Listed {
-        real: dir.to_owned(),
-        entries,
-        more,
-    })
+/// A stand-in machine's disk, and the workspaces the hub told it of.
+#[derive(Clone)]
+struct FakeDisk {
+    /// The directories it has by their whole paths, and whether each is a
+    /// git repository; the ones above them are there too.
+    dirs: BTreeMap<String, bool>,
+    workspaces: Vec<WorkspaceDir>,
 }
 
-/// What a stand-in machine answers about its projects' directories: it
-/// has those of `dirs`, makes the one it is asked to make (and reports it),
-/// and deletes or moves none; and what is in them, for a path being typed.
-/// The rest of what a machine is asked (launches, answers) goes nowhere.
-async fn stand_in(
-    tx: mpsc::Sender<Cmd>,
-    host: &'static str,
-    mut dirs: Dirs,
-    mut rx: mpsc::Receiver<ToCollector>,
-) {
-    while let Some(msg) = rx.recv().await {
-        let (id, workspace, name, op) = match msg {
-            ToCollector::ProjectAsk {
-                id,
-                workspace,
-                name,
-                op,
-            } => (id, workspace, name, op),
-            ToCollector::PathAsk { id, dir, name } => {
-                let answer = Cmd::PathAnswer {
-                    host: host.to_owned(),
-                    id,
-                    listed: listed(&dirs, &dir, &name),
-                    error: None,
-                };
-                if tx.send(answer).await.is_err() {
-                    return;
+impl FakeDisk {
+    /// The projects, the removed one's directory, what is no project yet,
+    /// the archived workspace's, and directories of no workspace.
+    fn new() -> Self {
+        let removed: &[(&str, &[&str])] = &[(REMOVED.0, &[REMOVED.1])];
+        let archived: &[(&str, &[&str])] = &[(ARCHIVED.0, ARCHIVED_PROJECTS)];
+        let mut dirs = BTreeMap::new();
+        for (ws, names) in PROJECTS
+            .iter()
+            .chain(DIRECTORIES)
+            .chain(removed)
+            .chain(archived)
+        {
+            dirs.extend(names.iter().map(|p| (format!("{ROOT}/{ws}/{p}"), true)));
+        }
+        dirs.extend(LOOSE.iter().map(|&(p, git)| (format!("{HOME}/{p}"), git)));
+        let workspaces = WORKSPACES
+            .iter()
+            .map(|ws| WorkspaceDir {
+                name: (*ws).to_owned(),
+                dir: format!("{ROOT}/{ws}"),
+                real: None,
+            })
+            .collect();
+        Self { dirs, workspaces }
+    }
+
+    /// The disk of [`WORKSHOP`]: a directory that may be a workspace, and
+    /// none the hub told it of.
+    fn workshop() -> Self {
+        let at = |name: &str| format!("{ROOT}/{}/{name}", WORKSPACES[0]);
+        let dirs = WORKSHOP_HAS.iter().map(|&(name, git)| (at(name), git));
+        Self {
+            dirs: dirs.chain([(format!("{HOME}/Documents"), false)]).collect(),
+            workspaces: Vec::new(),
+        }
+    }
+
+    /// The directories directly under `dir`, none when it is not there.
+    fn below(&self, dir: &str) -> BTreeMap<String, bool> {
+        let at = format!("{}/", dir.trim_end_matches('/'));
+        let mut below = BTreeMap::new();
+        for (path, git) in &self.dirs {
+            if let Some(rest) = path.strip_prefix(&at) {
+                match rest.split_once('/') {
+                    Some((name, _)) => {
+                        below.entry(name.to_owned()).or_insert(false);
+                    }
+                    None => {
+                        below.insert(rest.to_owned(), *git);
+                    }
                 }
-                continue;
             }
-            _ => continue,
-        };
-        let has = dirs.get(&workspace).is_some_and(|d| d.contains(&name));
-        let dir = format!("{ROOT}/{workspace}/{name}");
-        let (facts, done, error) = match op {
+        }
+        below
+    }
+
+    fn look(&self, dir: &str) -> DirectoryFacts {
+        let below = self.below(dir);
+        DirectoryFacts {
+            exists: self.dirs.contains_key(dir) || !below.is_empty(),
+            git: self.dirs.get(dir).copied().unwrap_or_default(),
+            directories: below
+                .into_iter()
+                .map(|(name, git)| Below { name, git })
+                .collect(),
+            ..DirectoryFacts::default()
+        }
+    }
+
+    /// What it reports of its workspaces that are there.
+    fn report(&self) -> Dirs {
+        self.workspaces
+            .iter()
+            .filter(|ws| self.look(&ws.dir).exists)
+            .map(|ws| (ws.name.clone(), self.below(&ws.dir).into_keys().collect()))
+            .collect()
+    }
+
+    /// Where the project `name` of `workspace` is, or would be.
+    fn place(&self, workspace: &str, name: &str) -> String {
+        let of = self.workspaces.iter().find(|ws| ws.name == workspace);
+        let dir = of.map_or(format!("{ROOT}/{workspace}"), |ws| ws.dir.clone());
+        format!("{dir}/{name}")
+    }
+
+    /// What is in its directory `dir` for the typed `name`: each project
+    /// holds the files of [`TREE`], and there is nothing beside them; none
+    /// for a directory that leads to no file.
+    fn listed(&self, dir: &str, name: &str) -> Option<Listed> {
+        let at = format!("{}/", dir.trim_end_matches('/'));
+        let mut names = BTreeMap::new();
+        for ws in &self.workspaces {
+            for (project, file) in self
+                .below(&ws.dir)
+                .into_keys()
+                .flat_map(|p| TREE.iter().map(move |f| (p.clone(), f)))
+            {
+                let path = format!("{}/{project}/{file}", ws.dir);
+                if let Some(rest) = path.strip_prefix(&at) {
+                    let (name, below) = rest.split_once('/').unwrap_or((rest, ""));
+                    names.insert(name.to_owned(), !below.is_empty());
+                }
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let mut pick = Pick::new(name);
+        for (name, dir) in names {
+            if pick.wants(&name) {
+                pick.add(name, dir);
+            }
+        }
+        let (entries, more) = pick.done();
+        Some(Listed {
+            real: dir.to_owned(),
+            entries,
+            more,
+        })
+    }
+
+    /// What it answers about the directory of a project: it makes the one
+    /// it is asked to make, and deletes or moves none.
+    fn project(
+        &mut self,
+        workspace: &str,
+        name: &str,
+        op: &ProjectOp,
+    ) -> Result<(Option<ProjectFacts>, Option<String>), String> {
+        let dir = self.place(workspace, name);
+        let has = self.look(&dir).exists;
+        match op {
             ProjectOp::Inspect => {
                 let facts = ProjectFacts {
                     exists: has,
                     git: has,
                     ..ProjectFacts::default()
                 };
-                (Some(facts), None, None)
+                Ok((Some(facts), None))
             }
-            ProjectOp::Create if has => (None, None, Some(format!("{dir} exists already"))),
+            ProjectOp::Create if has => Err(format!("{dir} exists already")),
             ProjectOp::Create => {
-                dirs.entry(workspace).or_default().push(name);
-                let report = Cmd::Dirs {
-                    host: host.to_owned(),
-                    dirs: dirs.clone(),
-                };
-                if tx.send(report).await.is_err() {
-                    return;
-                }
                 let made = format!("{dir} made, with an empty git repository");
-                (None, Some(made), None)
+                self.dirs.insert(dir, true);
+                Ok((None, Some(made)))
             }
             ProjectOp::Delete { .. } | ProjectOp::Rename { .. } => {
-                let stays = "a stand-in machine of the demo: its directories stay as they are";
-                (None, None, Some(stays.to_owned()))
+                Err("a stand-in machine of the demo: its directories stay as they are".into())
             }
+        }
+    }
+}
+
+/// What a stand-in machine answers about its [`FakeDisk`], which it reports
+/// whenever that or its workspaces change. The rest of what a machine is
+/// asked (launches, answers) goes nowhere.
+async fn stand_in(
+    tx: mpsc::Sender<Cmd>,
+    host: &'static str,
+    mut disk: FakeDisk,
+    mut rx: mpsc::Receiver<ToCollector>,
+) {
+    let host = host.to_owned();
+    while let Some(msg) = rx.recv().await {
+        let before = disk.report();
+        let answer = match msg {
+            ToCollector::Welcome { workspaces, .. } => {
+                disk.workspaces = workspaces;
+                None
+            }
+            ToCollector::ProjectAsk {
+                id,
+                workspace,
+                name,
+                op,
+            } => {
+                let said = disk.project(&workspace, &name, &op);
+                let error = said.as_ref().err().cloned();
+                let (facts, done) = said.unwrap_or_default();
+                Some(Cmd::ProjectAnswer {
+                    host: host.clone(),
+                    id,
+                    facts,
+                    done,
+                    error,
+                })
+            }
+            ToCollector::PathAsk { id, dir, name } => Some(Cmd::PathAnswer {
+                host: host.clone(),
+                id,
+                listed: disk.listed(&dir, &name),
+                error: None,
+            }),
+            ToCollector::DirectoryAsk { id, dir, op } => {
+                let (facts, done) = match op {
+                    DirectoryOp::Look => (Some(disk.look(&dir)), None),
+                    DirectoryOp::Make => {
+                        disk.dirs.insert(dir.clone(), false);
+                        (None, Some(format!("{dir} made")))
+                    }
+                };
+                Some(Cmd::DirectoryAnswer {
+                    host: host.clone(),
+                    id,
+                    facts,
+                    done,
+                    error: None,
+                })
+            }
+            _ => None,
         };
-        let answer = Cmd::ProjectAnswer {
-            host: host.to_owned(),
-            id,
-            facts,
-            done,
-            error,
-        };
-        if tx.send(answer).await.is_err() {
-            return;
+        let dirs = disk.report();
+        let report = (dirs != before).then(|| Cmd::Dirs {
+            host: host.clone(),
+            dirs,
+        });
+        for cmd in report.into_iter().chain(answer) {
+            if tx.send(cmd).await.is_err() {
+                return;
+            }
         }
     }
 }
@@ -148,17 +277,14 @@ pub fn spawn(hub: Hub, limits: Limits) {
 async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
     let tx = hub.sender();
     let now = now_ms();
-    for (conn, host) in HOSTS.iter().enumerate() {
+    for (conn, host) in HOSTS.iter().chain([&WORKSHOP]).enumerate() {
         let (link, rx) = mpsc::channel(256);
-        // NOTE: the projects, the removed one's directory, and what is no project yet
-        let mut dirs: Dirs = BTreeMap::new();
-        let removed: &[(&str, &[&str])] = &[(REMOVED.0, &[REMOVED.1])];
-        for (ws, names) in PROJECTS.iter().chain(DIRECTORIES).chain(removed) {
-            dirs.entry((*ws).to_owned())
-                .or_default()
-                .extend(names.iter().map(|p| (*p).to_owned()));
-        }
-        tokio::spawn(stand_in(tx.clone(), host, dirs.clone(), rx));
+        let disk = match *host {
+            WORKSHOP => FakeDisk::workshop(),
+            _ => FakeDisk::new(),
+        };
+        let dirs = disk.report();
+        tokio::spawn(stand_in(tx.clone(), host, disk, rx));
         tx.send(Cmd::CollectorOpen {
             protocol: crate::protocol::VERSION,
             unknown_keys: Vec::new(),
@@ -317,7 +443,7 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
             }
             _ = machines.tick() => {
                 let now = now_ms();
-                for host in HOSTS {
+                for host in HOSTS.iter().chain([&WORKSHOP]) {
                     tx.send(Cmd::Machine {
                         host: (*host).to_owned(),
                         report: Box::new(machine(host, now)),

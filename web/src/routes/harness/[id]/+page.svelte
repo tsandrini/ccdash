@@ -399,11 +399,11 @@
 						<a
 							href="{projectHref(entry.scope.workspace, project)}?tab=harness"
 							class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
-							title="The instructions and skills of {project ?? entry.scope.workspace}"
+							title="The instructions and skills of {project ?? live.wsName(entry.scope.workspace)}"
 							data-testid="harness-for"
 							>{project
-								? `${entry.scope.workspace} › ${project}`
-								: `Workspace ${entry.scope.workspace}`}</a
+								? `${live.wsName(entry.scope.workspace)} › ${project}`
+								: `Workspace ${live.wsName(entry.scope.workspace)}`}</a
 						>
 					{/if}
 					{#if stands !== 'published'}

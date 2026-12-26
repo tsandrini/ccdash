@@ -23,7 +23,7 @@ use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use tracing::info;
 
 use super::{
-    ApiError, App, Auth, Caller, HOUR_MS, SESSION_MESSAGES, STOP_WAIT, Seen, Told, scope_dirs,
+    ApiError, App, Auth, Caller, HOUR_MS, SESSION_MESSAGES, STOP_WAIT, Seen, Told, scope_of,
 };
 use crate::{
     TS,
@@ -484,8 +484,8 @@ pub(super) async fn prompts(
 ) -> Result<Json<Page<conversation::Prompt>>, ApiError> {
     let list = params.check(&conversation::PROMPTS)?;
     let names = query.workspace.as_deref().filter(|w| !w.is_empty());
-    let (dirs, except) = scope_dirs(&app.workspaces, &seen, names)?;
-    let dirs = dirs.map(|dirs| crate::workspace::dirs_param(&dirs, &except));
+    let of = scope_of(&app.workspaces, &seen, names)?;
+    let of = of.map(|of| crate::workspace::workspaces_param(&of));
     let session = match query.session.filter(|s| !s.is_empty()) {
         None => None,
         Some(key) => {
@@ -498,7 +498,7 @@ pub(super) async fn prompts(
         conversation::prompts(
             &store.reader()?,
             session.as_deref(),
-            dirs.as_deref(),
+            of.as_deref(),
             &list,
             &seen.sight,
         )

@@ -103,7 +103,7 @@
 	);
 	const words = $derived(searchWords(view.q));
 
-	const where = (r: ReportCard) => whereOf(r, several);
+	const where = (r: ReportCard) => whereOf({ ...r, workspace: live.wsName(r.workspace) }, several);
 	/** What the search found in the abstract; none while the row shows every word itself. */
 	const passageOf = (r: ReportCard) => {
 		if (!r.passage || !words.length) return null;

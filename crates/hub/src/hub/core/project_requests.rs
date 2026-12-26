@@ -141,7 +141,7 @@ pub struct Outcome {
 
 /// A project a session added by itself, for the owner's notification.
 pub struct Added {
-    workspace: String,
+    pub(super) workspace: String,
     name: String,
     session: Option<String>,
     at: i64,

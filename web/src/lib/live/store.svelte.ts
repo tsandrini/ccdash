@@ -52,6 +52,11 @@ class Live {
 	#hereAt = 0;
 	rateLimits = $state<RateLimits | null>(null);
 	workspaces = $state<string[]>([]);
+	/** What the workspaces are called whose name is not their identifier. */
+	workspaceNames = $state<Record<string, string>>({});
+	/** Counts what is said of the workspaces: a change of one, or of how it
+	 * stands on a machine. */
+	workspacesTold = $state(0);
 	hosts = $state<HostStatus[]>([]);
 	/** The hub's own machine. */
 	hub = $state<HubStatus | null>(null);
@@ -94,6 +99,16 @@ class Live {
 	 * not heard from. */
 	features(host: string): HostFeatures {
 		return this.hosts.find((h) => h.name === host)?.features ?? NO_FEATURES;
+	}
+
+	/** What the workspace `id` is called. */
+	wsName(id: string): string {
+		return this.workspaceNames[id] ?? id;
+	}
+
+	/** What the workspaces of a limit are called; null, no limit, stays that. */
+	wsNames(ids: string[] | null): string[] | null {
+		return ids && ids.map((id) => this.wsName(id));
 	}
 
 	/** Whether any machine's collector does `feature`. */
@@ -222,6 +237,7 @@ class Live {
 		for (const s of snapshot.sessions) this.sessions.set(s.id, s);
 		this.rateLimits = snapshot.rate_limits;
 		this.workspaces = snapshot.workspaces ?? [];
+		this.workspaceNames = snapshot.workspace_names ?? {};
 		this.hosts = snapshot.hosts ?? [];
 		this.hub = snapshot.hub ?? null;
 		const keys = new Set((snapshot.drafts ?? []).map((d) => d.key));
@@ -273,6 +289,11 @@ class Live {
 				break;
 			case 'terminals':
 				this.terminals = { host: update.host, n: this.terminals.n + 1 };
+				break;
+			case 'workspaces':
+				this.workspaces = update.workspaces;
+				this.workspaceNames = update.names;
+				this.workspacesTold += 1;
 				break;
 			case 'settings':
 				this.settings += 1;

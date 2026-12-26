@@ -343,7 +343,7 @@
 	{#if live.hub?.features.workspace}
 		<section class="flex flex-col gap-2">
 			<div class="flex items-baseline gap-2">
-				<h2 class="text-base font-semibold">Workspace</h2>
+				<h2 class="text-base font-semibold">Workspace sync</h2>
 				<a href="/workspace/machines" class="text-xs text-muted-foreground hover:underline"
 					>every machine</a
 				>

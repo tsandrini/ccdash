@@ -61,7 +61,7 @@
 >
 	{#if stone}
 		<p class="min-w-0 flex-1">
-			<strong class="font-semibold">{name}</strong> was a project of {ws},
+			<strong class="font-semibold">{name}</strong> was a project of {live.wsName(ws)},
 			{removalText(stone.removed_at, stone.notes, live.now)}. Sessions file nothing under it until
 			it is restored.
 		</p>
@@ -75,8 +75,9 @@
 		<Button size="sm" needs="projects:manage" onclick={() => (adding = true)}>Add it</Button>
 	{:else}
 		<p class="min-w-0 flex-1">
-			<strong class="font-semibold">{name}</strong> is not a project of {ws}{holders === null &&
-			access.can('projects:manage')
+			<strong class="font-semibold">{name}</strong> is not a project of {live.wsName(
+				ws
+			)}{holders === null && access.can('projects:manage')
 				? '.'
 				: holders
 					? ': no connected machine has a directory of that name.'

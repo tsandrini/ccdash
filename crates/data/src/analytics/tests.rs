@@ -81,11 +81,10 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
         since: sunday,
         until: sunday + 31 * WEEK_MS,
         now: sunday + 31 * WEEK_MS,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     };
-    let year = analytics(&conn, &scope, tz, &[], None, &Workspaces::default()).unwrap();
+    let year = analytics(&conn, &scope, tz, &[], None).unwrap();
     assert_eq!(year.bucket_ms, WEEK_MS);
     // the span starts on a Sunday: its week began the Monday before
     assert_eq!(year.buckets[0].start, sunday - 6 * DAY_MS);
@@ -104,7 +103,7 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
         until: sunday + 93 * DAY_MS,
         ..scope
     };
-    let quarter = analytics(&conn, &quarter, tz, &[], None, &Workspaces::default()).unwrap();
+    let quarter = analytics(&conn, &quarter, tz, &[], None).unwrap();
     assert_eq!((quarter.bucket_ms, quarter.buckets.len()), (DAY_MS, 93));
 }
 
@@ -112,36 +111,27 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
 fn workspace_scope_and_day_buckets() {
     let conn = db();
     let t0 = 20 * DAY_MS;
-    for (id, cwd) in [("a", "/ws/one/repo"), ("b", "/ws/two")] {
+    for (id, workspace) in [("a", "one"), ("b", "two")] {
         conn.execute(
-            "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES (?1, 'h', ?2, NULL, NULL, 'interactive', ?3, NULL)",
-            params![id, cwd, t0],
+            "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES (?1, 'h', '/w', 'interactive', ?2, ?3)",
+            params![id, t0, workspace],
         )
         .unwrap();
         event(&conn, id, t0 + 1000, "prompt", r#"{"text":"x"}"#);
     }
     event(&conn, "a", t0 + 3 * DAY_MS, "prompt", r#"{"text":"x"}"#);
-    let scope = |dir: Option<&str>| Scope {
+    let scope = |one: Option<&str>| Scope {
         since: t0,
         until: t0 + 4 * DAY_MS,
         now: t0 + 4 * DAY_MS,
-        dirs: dir.map(|d| vec![d.to_owned()]),
-        except: Vec::new(),
+        workspaces: one.map(|ws| vec![ws.to_owned()]),
         host: None,
     };
-    let all = analytics(&conn, &scope(None), 0, &[], None, &Workspaces::default()).unwrap();
+    let all = analytics(&conn, &scope(None), 0, &[], None).unwrap();
     assert_eq!((all.bucket_ms, all.buckets.len()), (DAY_MS, 4));
     let prompts: Vec<u32> = all.buckets.iter().map(|b| b.prompts).collect();
     assert_eq!(prompts, [2, 0, 0, 1]);
-    let one = analytics(
-        &conn,
-        &scope(Some("/ws/one")),
-        0,
-        &[],
-        None,
-        &Workspaces::default(),
-    )
-    .unwrap();
+    let one = analytics(&conn, &scope(Some("one")), 0, &[], None).unwrap();
     let prompts: Vec<u32> = one.buckets.iter().map(|b| b.prompts).collect();
     assert_eq!(prompts, [1, 0, 0, 1]);
 }
@@ -208,11 +198,10 @@ fn turns_responses_cost_and_lines() {
         since: t0,
         until: t0 + 300_000,
         now: t0 + 300_000,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     };
-    let a = analytics(&conn, &scope, 0, &[], None, &Workspaces::default()).unwrap();
+    let a = analytics(&conn, &scope, 0, &[], None).unwrap();
     assert_eq!((a.bucket_ms, a.buckets.len()), (HOUR_MS, 1));
     let day = &a.buckets[0];
     assert_eq!(day.prompts, 2);

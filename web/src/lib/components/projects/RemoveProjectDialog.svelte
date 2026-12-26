@@ -142,8 +142,8 @@
 		<Dialog.Header>
 			<Dialog.Title>Remove {project}</Dialog.Title>
 			<Dialog.Description>
-				From the workspace {ws}: its notes, its settings and, if you choose, its directory. What is
-				deleted cannot be brought back; take the archives first.
+				From the workspace {live.wsName(ws)}: its notes, its settings and, if you choose, its
+				directory. What is deleted cannot be brought back; take the archives first.
 			</Dialog.Description>
 		</Dialog.Header>
 

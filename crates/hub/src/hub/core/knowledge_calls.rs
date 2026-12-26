@@ -28,6 +28,15 @@ use crate::{
     worktrees,
 };
 
+/// What becomes of a call whose author is in no active workspace.
+enum Unplaced {
+    /// It lands in the archived workspace it was written in.
+    Rests(Caller),
+    /// Its session is told this.
+    Told(String),
+    Refused,
+}
+
 impl Core {
     /// Runs the lifecycle pass and resends the caches it changed.
     pub(super) fn reflect(&self) {
@@ -94,7 +103,11 @@ impl Core {
         let caller = match who {
             Some(who) => match self.locate(&host, who) {
                 Ok(c) => Some(c),
-                Err(e) => return answer(Err(e)),
+                Err(refused) => match self.unplaced(&host, id.is_none(), &call, who) {
+                    Unplaced::Rests(c) => Some(c),
+                    Unplaced::Told(text) => return answer(Ok(Reply::Context(Some(text)))),
+                    Unplaced::Refused => return answer(Err(refused)),
+                },
             },
             None => None,
         };
@@ -327,8 +340,9 @@ impl Core {
                 self.harness_propose(&c, *proposal, answer);
             }
             Call::Import { dir, notes } => {
-                let Some((workspace, _)) = self.workspaces.locate(&dir) else {
-                    return answer(Err(self.workspaces.outside(&dir)));
+                let placed = self.workspaces.locate(&host, &dir).map(|(ws, _)| ws);
+                let Some(workspace) = placed.filter(|ws| self.workspaces.is_active(ws)) else {
+                    return answer(Err(self.workspaces.outside(&host, &dir)));
                 };
                 tokio::spawn(async move {
                     let ws = workspace.clone();
@@ -411,15 +425,31 @@ impl Core {
             Some(s) => (
                 s.workspace
                     .clone()
-                    .ok_or_else(|| self.workspaces.outside(cwd))?,
+                    .ok_or_else(|| self.workspaces.outside(host, cwd))?,
                 s.project.clone(),
             ),
             None => self
                 .workspaces
-                .locate(cwd)
-                .ok_or_else(|| self.workspaces.outside(cwd))?,
+                .locate(host, cwd)
+                .ok_or_else(|| self.workspaces.outside(host, cwd))?,
         };
-        Ok(Caller {
+        // NOTE: an archived workspace, and what a deleted one left, are found by their paths
+        if !self.workspaces.is_active(&workspace) {
+            return Err(self.workspaces.outside(host, cwd));
+        }
+        Ok(self.caller(host, who, session, (workspace, project), cwd))
+    }
+
+    /// The author of a knowledge call, once it is placed.
+    fn caller(
+        &self,
+        host: &str,
+        who: &Who,
+        session: Option<&Session>,
+        (workspace, project): (String, Option<String>),
+        cwd: &str,
+    ) -> Caller {
+        Caller {
             host: host.to_owned(),
             workspace,
             project,
@@ -428,7 +458,49 @@ impl Core {
                 .or_else(|| who.session.clone()),
             title: session.and_then(|s| s.title.clone()),
             cwd: cwd.to_owned(),
-        })
+        }
+    }
+
+    /// What becomes of a call whose author is in no active workspace. A
+    /// note that waited for the hub lands in an archived one all the same:
+    /// its session was told that it would. One that cannot land is
+    /// remembered, and the session hears of it with its next prompt.
+    fn unplaced(&mut self, host: &str, replayed: bool, call: &Call, who: &Who) -> Unplaced {
+        let session = self.session_of(host, who);
+        let key = session
+            .map(|s| s.id.clone())
+            .or_else(|| who.session.clone());
+        if let Call::Inject { what, .. } = call {
+            let asks = matches!(what, Injection::SessionStart | Injection::Prompt { .. });
+            let lost = asks.then_some(key).flatten();
+            return match lost.and_then(|key| self.lost_notes.remove(&key)) {
+                Some(lost) => Unplaced::Told(format!(
+                    "ccdash: {lost} note(s) this session wrote while the hub was offline were \
+                    not kept: their workspace is gone from ccdash. Tell the user when it matters."
+                )),
+                None => Unplaced::Refused,
+            };
+        }
+        if !replayed || !matches!(call, Call::Note { .. }) {
+            return Unplaced::Refused;
+        }
+        let cwd = session
+            .map(|s| s.cwd.clone())
+            .or_else(|| who.cwd.clone())
+            .unwrap_or_default();
+        let placed = match session {
+            Some(s) => s.workspace.clone().map(|ws| (ws, s.project.clone())),
+            None => self.workspaces.locate(host, &cwd),
+        };
+        match placed.filter(|(ws, _)| self.workspaces.is_archived(ws)) {
+            Some(at) => Unplaced::Rests(self.caller(host, who, session, at, &cwd)),
+            None => {
+                if let Some(key) = key {
+                    *self.lost_notes.entry(key).or_default() += 1;
+                }
+                Unplaced::Refused
+            }
+        }
     }
 
     /// Places a session started with `claude --project`, or keeps why not
@@ -458,12 +530,11 @@ impl Core {
         }
     }
 
-    /// The directory of `project` in the workspace holding `cwd`, else the
+    /// The directory of `project` in the workspace holding `cwd` on `host`, else the
     /// workspace's, else `cwd` itself: the base claims resolve against and
     /// are shown relative to.
-    pub(super) fn root_of(&self, cwd: &str, project: Option<&str>) -> String {
-        // NOTE: the directory `cwd` is in: a workspace may list one per machine
-        match self.workspaces.dir_of(cwd) {
+    pub(super) fn root_of(&self, host: &str, cwd: &str, project: Option<&str>) -> String {
+        match self.workspaces.dir_of(host, cwd) {
             Some(dir) => match project {
                 Some(p) => crate::workspace::join(&dir, p),
                 None => dir,
@@ -564,7 +635,7 @@ impl Core {
                             "; claims {}",
                             claims::describe(
                                 claim,
-                                &self.root_of(&s.cwd, s.project.as_deref()),
+                                &self.root_of(&s.host, &s.cwd, s.project.as_deref()),
                                 now
                             )
                         )

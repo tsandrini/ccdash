@@ -10,12 +10,13 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
-    Decision, Dirs, LaunchReq, Located, Opened, Outcome, PathAnswer, ProjectPlaces, Waiter,
-    WorkspaceState,
+    Decision, DirectoryAnswer, Dirs, LaunchReq, Located, Opened, Outcome, PathAnswer,
+    ProjectPlaces, Waiter, WorkspaceState,
 };
 use crate::{
     ask::Answer,
     completion::Listed,
+    directory::{DirectoryFacts, DirectoryOp},
     harness,
     hub::chats,
     knowledge,
@@ -28,7 +29,7 @@ use crate::{
     sync::{SyncHost, SyncStatus},
     terminal::{Shell, TerminalAsk, hub::HostShells},
     wire::Envelope,
-    workspace::{HeldAction, Place, SeenUnit, UnitStatus, WorkspaceConfig, WorkspaceStatus},
+    workspace::{HeldAction, Kept, Place, SeenUnit, UnitStatus, WorkspaceConfig, WorkspaceStatus},
     worktrees::{HostWorktrees, Worktree, WorktreeAsk, WorktreeReply, changes::Changes},
 };
 
@@ -419,6 +420,29 @@ pub enum Cmd {
         listed: Option<Listed>,
         error: Option<String>,
     },
+    /// Look at the directory `dir` of `host`, or make it: a workspace's.
+    DirectoryAsk {
+        host: String,
+        dir: String,
+        op: DirectoryOp,
+        reply: oneshot::Sender<DirectoryAnswer>,
+    },
+    /// What `host` answers to directory ask `id`.
+    DirectoryAnswer {
+        host: String,
+        id: String,
+        facts: Option<DirectoryFacts>,
+        done: Option<String>,
+        error: Option<String>,
+    },
+    /// The workspaces there are now, with their directories.
+    WorkspacesChanged {
+        kept: Vec<Kept>,
+        reply: oneshot::Sender<()>,
+    },
+    /// A workspace stands otherwise on a machine than the panels were told;
+    /// the workspaces are as they were.
+    WorkspacesLooked,
     /// Make, look at or delete a project's directory on `host`.
     ProjectAsk {
         host: String,
@@ -729,6 +753,13 @@ pub fn unsupported_answer(
             host,
             id,
             listed: None,
+            error,
+        }),
+        "directory_ask" => text("id").map(|id| Cmd::DirectoryAnswer {
+            host,
+            id,
+            facts: None,
+            done: None,
             error,
         }),
         "terminal" => text("ask").map(|ask| Cmd::TerminalAnswer { host, ask, error }),

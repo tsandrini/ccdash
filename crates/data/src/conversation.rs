@@ -665,12 +665,12 @@ pub static PROMPTS: Spec = Spec {
 
 /// A page of the distinct prompts, newest first: of one session (with
 /// those of the sessions it continues as a copy), or of every session
-/// under `dirs` (every session when None). The search keeps the prompts
+/// of `workspaces` (`workspace::workspaces_param`; every session when None). The search keeps the prompts
 /// that hold every one of its words (ASCII letters match in either case).
 pub fn prompts(
     conn: &Connection,
     session: Option<&str>,
-    dirs: Option<&str>,
+    workspaces: Option<&str>,
     list: &List,
     sight: &Sight,
 ) -> Result<list::Page<Prompt>> {
@@ -702,7 +702,7 @@ pub fn prompts(
     let sight = sight.sql();
     let mut bound: Vec<(&str, &dyn ToSql)> = vec![
         (":words", &words),
-        (":dirs", &dirs),
+        (":workspaces", &workspaces),
         (":host", &None::<String>),
         (":sight", &sight),
     ];

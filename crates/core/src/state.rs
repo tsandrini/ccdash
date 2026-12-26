@@ -563,7 +563,12 @@ impl State {
         };
         let (project, pinned) = match project {
             Some(p) => (Some(p), true),
-            None => (self.workspaces.locate(&s.cwd).and_then(|(_, p)| p), false),
+            None => (
+                self.workspaces
+                    .locate(&self.host, &s.cwd)
+                    .and_then(|(_, p)| p),
+                false,
+            ),
         };
         if s.project != project || s.project_pinned != pinned {
             s.project = project;
@@ -577,6 +582,31 @@ impl State {
             fx.touched.insert(id.to_owned());
         }
         true
+    }
+
+    /// The hub's workspaces, or this machine's directories of them, are
+    /// others than before: a session placed in none, or in one that is no
+    /// more, is placed by its directory again. The rows are the caller's to
+    /// change.
+    pub fn workspaces_changed(&mut self, fx: &mut Effects) {
+        let kept = self.workspaces.kept_names();
+        for (id, s) in &mut self.sessions {
+            let is = s.workspace.as_deref();
+            if is.is_some_and(|is| kept.iter().any(|id| id == is)) {
+                continue;
+            }
+            let (workspace, project) = self
+                .workspaces
+                .locate(&self.host, &s.cwd)
+                .map_or((None, None), |(ws, project)| (Some(ws), project));
+            if s.workspace != workspace {
+                s.workspace = workspace;
+                if !s.project_pinned {
+                    s.project = project;
+                }
+                fx.touched.insert(id.clone());
+            }
+        }
     }
 
     /// Flags the session as started from the panel, under the launch's
@@ -944,7 +974,7 @@ impl State {
             s.cwd = cwd.to_owned();
             // NOTE: placed once: a `cd` never moves a session to another project or out of a private one
             if s.workspace.is_none()
-                && let Some((workspace, project)) = self.workspaces.locate(cwd)
+                && let Some((workspace, project)) = self.workspaces.locate(&self.host, cwd)
             {
                 s.workspace = Some(workspace);
                 if !s.project_pinned {
@@ -2088,6 +2118,9 @@ impl State {
         if self.sessions.contains_key(id) {
             return;
         }
+        let (workspace, project) = cwd
+            .and_then(|cwd| self.workspaces.locate(&self.host, cwd))
+            .map_or((None, None), |(ws, project)| (Some(ws), project));
         let session = Session {
             host: self.host.clone(),
             id: id.to_owned(),
@@ -2099,10 +2132,8 @@ impl State {
             pid: None,
             cwd: cwd.unwrap_or_default().to_owned(),
             started_in: None,
-            workspace: cwd.and_then(|cwd| self.workspaces.of(cwd)),
-            project: cwd
-                .and_then(|cwd| self.workspaces.locate(cwd))
-                .and_then(|(_, p)| p),
+            workspace,
+            project,
             project_pinned: false,
             branch: None,
             launched: false,

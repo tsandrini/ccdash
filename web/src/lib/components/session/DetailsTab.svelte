@@ -36,7 +36,7 @@
 			['Window', s.window ? `niri #${s.window.id}` : null],
 			['Started', `${fmtStamp(s.started_at)} (${fmtDuration(live.now - s.started_at)} ago)`],
 			['Directory', s.cwd],
-			['Workspace', s.workspace],
+			['Workspace', s.workspace && live.wsName(s.workspace)],
 			[
 				'Project',
 				s.workspace && (shown(s) === 'gone' || !live.connected(s.host)) ? (s.project ?? '—') : null

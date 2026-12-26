@@ -180,14 +180,16 @@ pub(super) async fn sync_stats(
     let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let stats = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
-        let cwds: Vec<String> = conn
-            .prepare("SELECT DISTINCT cwd FROM sessions")?
-            .query_map([], |r| r.get(0))?
+        let ran: Vec<(String, String, i64)> = conn
+            .prepare(
+                "SELECT host, cwd, max(started_at) FROM sessions GROUP BY host, cwd ORDER BY 3",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        let labels: std::collections::HashMap<String, String> = cwds
+        let labels: std::collections::HashMap<String, String> = ran
             .iter()
-            .filter_map(|cwd| {
-                let (ws, project) = workspaces.locate(cwd)?;
+            .filter_map(|(host, cwd, at)| {
+                let (ws, project) = workspaces.locate_at(host, cwd, *at)?;
                 let label = project.map_or_else(|| ws.clone(), |p| format!("{ws}/{p}"));
                 Some((format!("projects/{}", sync::hub::dir_name(cwd)), label))
             })

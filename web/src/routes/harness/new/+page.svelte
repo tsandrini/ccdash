@@ -81,7 +81,7 @@
 				]),
 		...live.workspaces.map((w) => ({
 			value: w,
-			label: w,
+			label: live.wsName(w),
 			hint: 'all of it, or one project',
 			meta: `${w}/.claude`,
 			group: 'A workspace'

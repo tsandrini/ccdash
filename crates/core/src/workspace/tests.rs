@@ -94,46 +94,51 @@ fn config_selects_and_folds_rules() {
     }
 }
 
+/// A machine with the home `home` and the workspace root `root`.
+fn place(home: &str, root: Option<&str>) -> Place {
+    Place {
+        home: Some(home.into()),
+        root: root.map(str::to_owned),
+    }
+}
+
+fn located(ws: &str, project: Option<&str>) -> Option<(String, Option<String>)> {
+    Some((ws.to_owned(), project.map(str::to_owned)))
+}
+
 #[test]
-fn names_and_lookup() {
+fn one_machine_s_table_names_workspaces_after_their_directories() {
     let ws = Workspaces::new(
         &["~/PB/meteopress".into(), "/srv/PB/tsandrini/".into()],
         "/home/u",
     );
     assert_eq!(ws.names(), ["meteopress", "tsandrini"]);
-    assert!(!ws.outside("/x").contains("has none"));
-    assert!(
-        Workspaces::new(&[], "/home/u")
-            .outside("/x")
-            .contains("has none yet")
-    );
+    assert!(!ws.outside("any", "/x").contains("has none"));
+    let empty = Workspaces::new(&[], "/home/u");
+    assert!(empty.outside("any", "/x").contains("has none yet"));
     assert_eq!(
         ws.dir("meteopress").as_deref(),
         Some("/home/u/PB/meteopress")
     );
+    let at = |cwd: &str| ws.locate("any", cwd);
+    assert_eq!(at("/home/u/PB/meteopress-old"), None);
     assert_eq!(
-        ws.of("/home/u/PB/meteopress/radar"),
-        Some("meteopress".into())
+        at("/home/u/PB/meteopress/radar/src"),
+        located("meteopress", Some("radar"))
     );
-    assert_eq!(ws.of("/home/u/PB/meteopress-old"), None);
-    assert_eq!(ws.of("/srv/PB/tsandrini"), Some("tsandrini".into()));
-    assert_eq!(
-        ws.locate("/home/u/PB/meteopress/radar/src"),
-        Some(("meteopress".into(), Some("radar".into())))
-    );
-    assert_eq!(
-        ws.locate("/srv/PB/tsandrini/"),
-        Some(("tsandrini".into(), None))
-    );
+    assert_eq!(at("/srv/PB/tsandrini/"), located("tsandrini", None));
     // a worktree stands for its repository
     assert_eq!(
-        ws.locate("/home/u/PB/meteopress/radar/.claude/worktrees/fix/src"),
-        Some(("meteopress".into(), Some("radar".into())))
+        at("/home/u/PB/meteopress/radar/.claude/worktrees/fix/src"),
+        located("meteopress", Some("radar"))
     );
     assert_eq!(
-        ws.locate("/srv/PB/tsandrini/.claude/worktrees/harness"),
-        Some(("tsandrini".into(), None))
+        at("/srv/PB/tsandrini/.claude/worktrees/harness"),
+        located("tsandrini", None)
     );
+    // an entry that names no directory is left out
+    let odd = ["~", "../up", "  ", "rel"].map(str::to_owned);
+    assert!(Workspaces::new(&odd, "/home/u").names().is_empty());
 }
 
 #[test]
@@ -142,7 +147,6 @@ fn windows_directories_match_windows_cwds() {
         &[r"C:\Users\u\PB\meteopress\".into(), "~/PB/tsandrini".into()],
         r"C:\Users\u",
     );
-    assert_eq!(ws.names(), ["meteopress", "tsandrini"]);
     assert_eq!(
         ws.dir("meteopress").as_deref(),
         Some("C:/Users/u/PB/meteopress")
@@ -151,28 +155,16 @@ fn windows_directories_match_windows_cwds() {
         ws.dir("tsandrini").as_deref(),
         Some("C:/Users/u/PB/tsandrini")
     );
+    let at = |cwd: &str| ws.locate("any", cwd);
     assert_eq!(
-        ws.locate(r"C:\Users\u\PB\meteopress\radar\src"),
-        Some(("meteopress".into(), Some("radar".into())))
+        at(r"C:\Users\u\PB\meteopress\radar\src"),
+        located("meteopress", Some("radar"))
     );
-    assert_eq!(ws.of(r"C:\Users\u\PB\meteopress-old"), None);
-    // NOTE: one workspace, a directory per machine
-    let both = Workspaces::new(&["/home/u/w".into(), r"C:\Users\u\w".into()], "/home/u");
-    assert_eq!(both.names(), ["w"]);
-    assert_eq!(both.dirs("w"), ["/home/u/w", "C:/Users/u/w"]);
-    assert_eq!(
-        both.dir_of(r"C:\Users\u\w\p").as_deref(),
-        Some("C:/Users/u/w")
-    );
-    assert_eq!(both.dir_of("/home/u/w/p").as_deref(), Some("/home/u/w"));
-    assert_eq!(both.dir_of("/elsewhere"), None);
-    assert_eq!(both.elsewhere("/home/u/w/p"), ["C:/Users/u/w/p"]);
-    assert_eq!(both.elsewhere(r"C:\Users\u\w"), ["/home/u/w"]);
-    assert!(both.elsewhere("/elsewhere").is_empty());
+    assert_eq!(at(r"C:\Users\u\PB\meteopress-old"), None);
     // NOTE: Windows ignores case; the project keeps the cwd's
     assert_eq!(
-        ws.locate(r"c:\users\U\pb\Meteopress\Radar"),
-        Some(("meteopress".into(), Some("Radar".into())))
+        at(r"c:\users\U\pb\Meteopress\Radar"),
+        located("meteopress", Some("Radar"))
     );
     assert_eq!(slashed(r"\\nas\PB"), "//nas/PB");
     // NOTE: any letter's case, also one whose lower case is shorter (the Kelvin sign)
@@ -181,272 +173,452 @@ fn windows_directories_match_windows_cwds() {
         "/",
     );
     assert_eq!(
-        czech.locate(r"c:\users\U\účty\Projekt\src"),
-        Some(("Účty".into(), Some("Projekt".into())))
+        czech.locate("any", r"c:\users\U\účty\Projekt\src"),
+        located("Účty", Some("Projekt"))
     );
-    assert_eq!(czech.locate(r"C:\Users\u\k\p").unwrap().1, Some("p".into()));
+    assert_eq!(
+        czech.locate("any", r"C:\Users\u\k\p").unwrap().1,
+        Some("p".into())
+    );
     assert_eq!(after_key(r"C:\Ú\x", "c:/ú".len()), Some(r"\x"));
     assert_eq!(after_key("/a/b", 2), Some("/b"));
     // NOTE: a drive's root keeps its slash; a POSIX `//` is `/`
     let roots = Workspaces::new(&[r"C:\".into(), "//srv/Data/".into()], "/home/u");
-    assert_eq!(roots.dir_of(r"c:\Users\x").as_deref(), Some("C:/"));
-    assert_eq!(roots.locate(r"C:\Users\x").unwrap().1, Some("Users".into()));
-    assert_eq!(roots.dir_of("/srv/Data/x").as_deref(), Some("/srv/Data"));
-    assert_eq!(roots.dir_of("/srv/data/x"), None, "case counts on Linux");
+    let dir_of = |cwd: &str| roots.dir_of("any", cwd);
+    assert_eq!(dir_of(r"c:\Users\x").as_deref(), Some("C:/"));
+    assert_eq!(
+        roots.locate("any", r"C:\Users\x").unwrap().1,
+        Some("Users".into())
+    );
+    assert_eq!(dir_of("/srv/Data/x").as_deref(), Some("/srv/Data"));
+    assert_eq!(dir_of("/srv/data/x"), None, "case counts on Linux");
     // NOTE: a project under a root: no doubled slash, which would read as a share
     assert_eq!(join("C:/", "proj"), "C:/proj");
     assert_eq!(join("/", "proj"), "/proj");
     assert_eq!(join("/home/u/w", "proj"), "/home/u/w/proj");
-    let root = join(&roots.dir_of(r"C:\proj\src").unwrap(), "proj");
+    let root = join(&dir_of(r"C:\proj\src").unwrap(), "proj");
     assert!(crate::claims::within("C:/proj/src", &root), "{root}");
     assert_eq!(slashed(r"/home/u/a\b"), r"/home/u/a\b");
 }
 
 #[test]
-fn entries_stand_for_each_machine_s_own_directory() {
-    let place = |home: &str, root: Option<&str>| Place {
-        home: Some(home.into()),
-        root: root.map(str::to_owned),
-    };
-    let ws = Workspaces::configured(&[
-        "/srv/shared/".into(),
-        "~/code/work".into(),
-        r"clients\acme".into(),
-        "~".into(),
-        "../up".into(),
-        "  ".into(),
-    ]);
-    // NOTE: before any machine: the path of its own, and every name
-    assert_eq!(ws.names(), ["shared", "work", "acme"]);
-    assert_eq!(ws.of("/srv/shared/p"), Some("shared".into()));
-    assert_eq!(ws.of("/home/alice/code/work/p"), None);
-    assert_eq!(ws.dir("work"), None);
+fn a_workspace_is_where_a_record_says_on_each_machine() {
+    let ws = Workspaces::default();
+    ws.place("alice", place("/home/alice/", Some("/home/alice/src")));
+    ws.place("win", place(r"C:\Users\Bob", None));
+    ws.place("twin", place("/home/alice", None));
+    let kept = [
+        Kept::active(
+            "work",
+            "~/code/work",
+            vec![
+                Held::on("alice", "/home/alice/code/work"),
+                Held::on("win", r"C:\Users\Bob\code\work"),
+            ],
+        ),
+        Kept::active(
+            "acme",
+            "clients/acme",
+            vec![Held::on("alice", "/home/alice/src/clients/acme")],
+        ),
+        Kept::active("later", "~/later", Vec::new()),
+    ];
+    assert!(ws.set(&kept));
+    assert!(!ws.set(&kept), "said again, nothing changed");
+    assert_eq!(ws.names(), ["work", "acme", "later"]);
 
-    let alice = place("/home/alice/", Some("/home/alice/src"));
-    assert!(ws.place("alice", alice.clone()));
-    assert!(!ws.place("alice", alice), "said again, nothing moved");
-    assert!(ws.place("win", place(r"C:\Users\Bob", None)));
     assert_eq!(
-        ws.dirs("work"),
-        ["/home/alice/code/work", "C:/Users/Bob/code/work"]
-    );
-    assert_eq!(ws.dirs("acme"), ["/home/alice/src/clients/acme"]);
-    assert_eq!(
-        ws.locate(r"c:\users\bob\code\work\Proj\src"),
-        Some(("work".into(), Some("Proj".into())))
+        ws.locate("win", r"c:\users\bob\code\work\Proj\src"),
+        located("work", Some("Proj"))
     );
     assert_eq!(
-        ws.locate("/home/alice/src/clients/acme/site"),
-        Some(("acme".into(), Some("site".into())))
+        ws.locate("alice", "/home/alice/src/clients/acme/site"),
+        located("acme", Some("site"))
     );
+    // the very same path on a machine without a record is nothing of it
+    assert_eq!(ws.locate("twin", "/home/alice/code/work/p"), None);
+    assert_eq!(ws.dir_on("twin", "work"), None);
+    assert!(ws.of_host("twin").is_empty());
+    let said = ws.outside("twin", "/home/alice/code/work/p");
+    assert!(
+        said.contains("not known to be the workspace work"),
+        "{said}"
+    );
+    let said = ws.outside("twin", "/elsewhere");
+    assert!(said.ends_with("outside every ccdash workspace"), "{said}");
+    // … nor on one the owner left out, which is not asked about either
+    let mut left = kept.clone();
+    left[0].left_out = vec!["twin".into()];
+    ws.set(&left);
+    let said = ws.outside("twin", "/home/alice/code/work/p");
+    assert!(said.ends_with("outside every ccdash workspace"), "{said}");
 
     // a path below a machine's root, as the workspace sync names a unit
+    let unit = |host: &str, path: &str| ws.below_root(host, path);
     assert_eq!(
-        ws.below_root(
+        unit(
             "alice",
             "/home/alice/src/clients/acme/.claude/worktrees/fix/"
         ),
         Some("clients/acme/.claude/worktrees/fix".into())
     );
-    assert_eq!(ws.below_root("alice", "/home/alice/src"), None);
-    assert_eq!(ws.below_root("alice", "/home/alice/srcs/x"), None);
+    assert_eq!(unit("alice", "/home/alice/src"), None);
+    assert_eq!(unit("alice", "/home/alice/srcs/x"), None);
+    assert_eq!(unit("win", r"C:\Users\Bob\code\work"), None, "no root");
+    assert_eq!(unit("nobody", "/home/alice/src/x"), None);
     assert_eq!(
-        ws.below_root("win", r"C:\Users\Bob\code\work"),
-        None,
-        "no root"
+        ws.locate_unit("clients/acme/site"),
+        located("acme", Some("site"))
     );
-    assert_eq!(ws.below_root("nobody", "/home/alice/src/x"), None);
 
-    // NOTE: a machine's directory of a workspace: its own, else a path of its own
     assert_eq!(
         ws.dir_on("win", "work").as_deref(),
         Some("C:/Users/Bob/code/work")
     );
-    assert_eq!(ws.dir_on("win", "acme"), None, "no root on that machine");
-    assert_eq!(ws.dir_on("win", "shared").as_deref(), Some("/srv/shared"));
-    assert_eq!(ws.dir_on("stranger", "work"), None);
-    assert_eq!(
-        ws.known_dir("win", "work").as_deref(),
-        Some("C:/Users/Bob/code/work")
-    );
-    assert_eq!(
-        ws.known_dir("win", "shared").as_deref(),
-        Some("/srv/shared")
-    );
-    assert_eq!(ws.known_dir("win", "acme"), None);
-    let two = Workspaces::configured(&["/home/a/w".into(), r"C:\Users\b\w".into()]);
-    assert_eq!(two.known_dir("any", "w"), None, "only the machine can tell");
     let names =
         |host: &str| -> Vec<String> { ws.of_host(host).into_iter().map(|w| w.name).collect() };
-    assert_eq!(names("alice"), ["shared", "work", "acme"]);
-    assert_eq!(names("win"), ["shared", "work"]);
+    assert_eq!(names("alice"), ["work", "acme"]);
+    assert_eq!(names("win"), ["work"]);
+    assert_eq!(ws.entries().len(), 3);
 
-    // NOTE: where a session ran, as another machine has it
+    // where a session ran, as another machine has it
+    let on = |from: &str, cwd: &str, to: &str| ws.on((from, cwd), 5, to);
     assert_eq!(
-        ws.on("win", "/home/alice/code/work/proj/src").as_deref(),
+        on("alice", "/home/alice/code/work/proj/src", "win").as_deref(),
         Some("C:/Users/Bob/code/work/proj/src")
     );
     assert_eq!(
-        ws.on("alice", r"C:\Users\Bob\code\work").as_deref(),
+        on("win", r"C:\Users\Bob\code\work", "alice").as_deref(),
         Some("/home/alice/code/work")
     );
+    let own = "/home/alice/code/work/p";
+    assert_eq!(on("alice", own, "alice").as_deref(), Some(own));
+    let acme = "/home/alice/src/clients/acme/x";
     assert_eq!(
-        ws.on("alice", "/home/alice/code/work/p").as_deref(),
-        Some("/home/alice/code/work/p")
-    );
-    assert_eq!(
-        ws.on("win", "/home/alice/src/clients/acme/x").as_deref(),
-        Some("/home/alice/src/clients/acme/x"),
+        on("alice", acme, "win").as_deref(),
+        Some(acme),
         "that machine has no directory to take it to"
     );
-    assert_eq!(
-        ws.on("win", "/srv/shared/p").as_deref(),
-        Some("/srv/shared/p")
-    );
-    assert_eq!(ws.on("win", "/elsewhere"), None);
+    assert_eq!(on("alice", "/elsewhere", "win"), None);
 
-    // NOTE: the same place below a workspace, on machines that keep it elsewhere
-    let below = |path: &str| ws.below(path).unwrap();
-    assert_eq!(below("/home/alice/code/work").rest, "");
-    assert_eq!(below("/home/alice/code/work/p/src/").rest, "p/src");
+    // every holder sees a change
+    let held = ws.clone();
+    held.set(&kept[1..]);
+    assert_eq!(ws.names(), ["acme", "later"]);
+}
+
+#[test]
+fn the_same_place_on_two_machines() {
+    let ws = Workspaces::default();
+    ws.set(&[
+        Kept::active(
+            "work",
+            "~/code/work",
+            vec![
+                Held::on("alice", "/home/alice/code/work"),
+                Held::on("win", r"C:\Users\Bob\code\work"),
+            ],
+        ),
+        Kept::active(
+            "shared",
+            "/srv/shared",
+            vec![Held::on("alice", "/srv/shared")],
+        ),
+    ]);
+    let a = |path: &str| ws.below("alice", path).unwrap();
+    let w = |path: &str| ws.below("win", path).unwrap();
+    assert_eq!(a("/home/alice/code/work").rest, "");
+    assert_eq!(a("/home/alice/code/work/p/src/").rest, "p/src");
+    assert!(w(r"C:\Users\Bob\code\work\p\src\hub.rs").within(&a("/home/alice/code/work/p/src")));
+    assert!(a("/home/alice/code/work/p/src").within(&w(r"c:\users\bob\code\work\P\SRC")));
+    assert!(a("/home/alice/code/work/p").within(&a("/home/alice/code/work")));
+    assert!(!a("/home/alice/code/work/p/srcs/x").within(&w(r"C:\Users\Bob\code\work\p\src")));
+    assert!(!a("/home/alice/code/work/p").within(&a("/home/alice/code/work/p/src")));
+    assert!(!a("/srv/shared/p/src").within(&a("/home/alice/code/work/p/src")));
     assert!(
-        below(r"C:\Users\Bob\code\work\p\src\hub.rs").within(&below("/home/alice/code/work/p/src"))
-    );
-    assert!(below("/home/alice/code/work/p/src").within(&below(r"c:\users\bob\code\work\P\SRC")));
-    assert!(below("/home/alice/code/work/p").within(&below("/home/alice/code/work")));
-    assert!(
-        !below("/home/alice/code/work/p/srcs/x").within(&below(r"C:\Users\Bob\code\work\p\src"))
-    );
-    assert!(!below("/home/alice/code/work/p").within(&below("/home/alice/code/work/p/src")));
-    assert!(!below("/srv/shared/p/src").within(&below("/home/alice/code/work/p/src")));
-    assert!(
-        !below("/home/alice/code/work/P").within(&below("/home/alice/code/work/p")),
+        !a("/home/alice/code/work/P").within(&a("/home/alice/code/work/p")),
         "case counts on Linux"
     );
-    assert_eq!(ws.below("/elsewhere/p"), None);
+    assert_eq!(ws.below("alice", "/elsewhere/p"), None);
+    assert_eq!(ws.below("win", "/srv/shared/p"), None, "alice's alone");
+}
 
-    // NOTE: a second machine with the same layout: no new directory, but its own
-    assert!(!ws.place("twin", place("/home/alice", None)));
+#[test]
+fn a_linked_directory_is_known_by_where_it_leads() {
+    let linked = Held {
+        real: Some("/disk/acme".into()),
+        ..Held::on("desk", "/home/me/code/acme")
+    };
+    let ws = Workspaces::default();
+    ws.set(&[Kept::active("acme", "~/code/acme", vec![linked])]);
+    for cwd in ["/home/me/code/acme/shop", "/disk/acme/shop"] {
+        assert_eq!(
+            ws.locate("desk", cwd),
+            located("acme", Some("shop")),
+            "{cwd}"
+        );
+    }
+    // one directory all the same, by the path it was given
     assert_eq!(
-        ws.dir_on("twin", "work").as_deref(),
-        Some("/home/alice/code/work")
+        ws.dir_on("desk", "acme").as_deref(),
+        Some("/home/me/code/acme")
     );
-    // NOTE: a home that is no path names nothing
-    assert!(!ws.place("odd", place("somewhere", Some("rel/root"))));
-    assert_eq!(ws.dir_on("odd", "work"), None);
-
-    // NOTE: every holder sees a machine arrive, and go
-    let held = ws.clone();
-    assert!(held.place("late", place("/home/late", None)));
-    assert_eq!(ws.of("/home/late/code/work/p"), Some("work".into()));
-    assert!(ws.displace("late"));
-    assert_eq!(held.of("/home/late/code/work/p"), None);
-    assert!(!ws.displace("late"));
-    assert!(!ws.displace("twin"), "its directory is alice's too");
-    assert_eq!(ws.of("/home/alice/code/work"), Some("work".into()));
-
-    // NOTE: collectors get every directory, and map one to their own
-    let there = Workspaces::from_entries(&ws.entries());
+    let told = ws.of_host("desk");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].real.as_deref(), Some("/disk/acme"));
+    let there = Workspaces::from_entries(&told);
     assert_eq!(
-        there.elsewhere("/home/alice/code/work/p"),
-        ["C:/Users/Bob/code/work/p"]
+        there.locate("any", "/disk/acme/shop"),
+        located("acme", Some("shop"))
     );
-    // NOTE: one machine's table at once keeps `~/` as its home
-    let one = Workspaces::new(&["~/w".into(), "rel".into()], "/home/u");
-    assert_eq!(one.dirs("w"), ["/home/u/w"]);
-    assert_eq!(one.dir_on("any", "w").as_deref(), Some("/home/u/w"));
-    assert_eq!(one.dir("rel"), None);
+    assert_eq!(
+        ws.clash("desk", "/disk/acme", None, None),
+        Some(Clash::Same("acme".into())),
+        "the same directory cannot be a second workspace"
+    );
+    assert_eq!(
+        ws.clash("desk", "/home/me/link", Some("/disk/acme/shop"), None),
+        Some(Clash::Inside("acme".into()))
+    );
+}
+
+#[test]
+fn what_ran_in_a_directory_is_placed_by_whose_it_was_then() {
+    let ws = Workspaces::default();
+    ws.place("desk", place("/home/me", None));
+    ws.place("twin", place("/home/me", None));
+    ws.place("mac", place("/Users/me", None));
+    let old = Held {
+        since: 10,
+        until: Some(100),
+        ..Held::on("desk", "/home/me/code/acme")
+    };
+    let moved = Held {
+        since: 100,
+        ..Held::on("desk", "/home/me/work/acme")
+    };
+    let other = Held {
+        since: 200,
+        ..Held::on("desk", "/home/me/code/acme")
+    };
+    ws.set(&[
+        Kept::active("acme", "~/work/acme", vec![old, moved]),
+        Kept::active("fresh", "~/code/acme", vec![other]),
+    ]);
+    let cwd = "/home/me/code/acme/shop";
+    let at = |host: &str, cwd: &str, at: i64| ws.locate_at(host, cwd, at).map(|(ws, _)| ws);
+    assert_eq!(at("desk", cwd, 50).as_deref(), Some("acme"));
+    assert_eq!(
+        at("desk", cwd, 5).as_deref(),
+        Some("acme"),
+        "from before it was a workspace: the first one there has it"
+    );
+    assert_eq!(at("desk", cwd, 250).as_deref(), Some("fresh"));
+    assert_eq!(
+        ws.locate("desk", cwd).unwrap().0,
+        "fresh",
+        "now it is the other's"
+    );
+    // it goes on where the directory is now, on the same machine too
+    assert_eq!(
+        ws.on(("desk", cwd), 50, "desk").as_deref(),
+        Some("/home/me/work/acme/shop")
+    );
+    // a transcript a machine merely brought along: by the machine it ran on
+    assert_eq!(at("mac", cwd, 50).as_deref(), Some("acme"));
+    assert_eq!(at("gone", cwd, 50).as_deref(), Some("acme"));
+    // but a machine whose own directory of that path is known to be none
+    let twins = "/home/me/work/acme/shop";
+    assert_eq!(at("twin", twins, 150), None);
+    assert_eq!(at("mac", twins, 150).as_deref(), Some("acme"));
 }
 
 #[test]
 fn sql_scope_matches_rust() {
     let conn = Connection::open_in_memory().unwrap();
-    let list = |dirs: &[&str]| -> Vec<String> { dirs.iter().map(|d| (*d).to_owned()).collect() };
-    let within = |cwd: &str, dirs: Option<&[&str]>, except: &[&str]| -> bool {
+    let hit = |workspace: Option<&str>, scope: Option<&[&str]>, host: Option<&str>| -> bool {
         let scope = Scope {
             since: 0,
             until: 0,
             now: 0,
-            dirs: dirs.map(list),
-            except: list(except),
-            host: None,
+            workspaces: scope.map(|all| all.iter().map(|w| (*w).to_owned()).collect()),
+            host: host.map(str::to_owned),
         };
         let sql: bool = conn
             .query_row(
                 &format!(
-                    "SELECT {IN_SCOPE} FROM (SELECT :cwd AS cwd, :key AS cwd_key, 'h' AS host) x"
+                    "SELECT COALESCE({IN_SCOPE}, 0) FROM (SELECT :ws AS workspace, 'h' AS host) x"
                 ),
                 named_params! {
-                    ":cwd": cwd,
-                    ":key": path_key(cwd),
-                    ":dirs": scope.dirs_param(),
+                    ":ws": workspace,
+                    ":workspaces": scope.workspaces_param(),
                     ":host": scope.host
                 },
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(
-            sql,
-            scope.matcher().covers("h", cwd),
-            "{cwd} in {dirs:?} except {except:?}"
-        );
+        assert_eq!(sql, scope.covers("h", workspace), "{workspace:?}");
         sql
     };
-    let hit = |cwd: &str, dirs: Option<&[&str]>| within(cwd, dirs, &[]);
-    assert!(hit("/a/b_c/d", Some(&["/a/b_c"])));
-    assert!(!hit("/a/bxc/d", Some(&["/a/b_c"])));
-    assert!(!hit("/a/b_cd", Some(&["/a/b_c"])));
-    assert!(hit("/z/y", Some(&["/a/b_c", "/z"])));
-    assert!(!hit("/q", Some(&["/a/b_c", "/z"])));
-    assert!(!hit("/q", Some(&[])));
-    assert!(hit("/anything", None));
-    // NOTE: Windows cwds are stored as Windows has them; directories as configured
-    assert!(hit(r"C:\Users\u\PB\x", Some(&["C:/Users/u/PB"])));
-    assert!(hit(r"c:\users\U\pb", Some(&["C:/Users/u/PB"])));
-    assert!(!hit(r"C:\Users\u\PBx", Some(&["C:/Users/u/PB"])));
-    assert!(hit(r"\\NAS\PB\y", Some(&["//nas/PB"])));
-    assert!(hit(r"C:\Users\u\účty\x", Some(&[r"C:\Users\u\Účty"])));
-    assert!(!hit("/A/b_c/d", Some(&["/a/b_c"])));
-    assert!(!hit(r"/a/b_c\d", Some(&["/a/b_c"])));
-    assert!(hit(r"C:\Users\x", Some(&["C:/"])));
-    assert!(hit(r"c:\", Some(&["C:/"])));
-    assert!(!hit(r"D:\x", Some(&["C:/"])));
-    assert!(hit("/a", Some(&["/"])));
-    // NOTE: a directory left out below one that is in: the nearest above counts
-    assert!(within("/a/x", Some(&["/a"]), &["/a/in", "/b"]));
-    assert!(!within("/a/in", Some(&["/a"]), &["/a/in", "/b"]));
-    assert!(!within("/a/in/x", Some(&["/a"]), &["/a/in"]));
-    assert!(within("/a/inx", Some(&["/a"]), &["/a/in"]));
-    assert!(within("/a/in/x", Some(&["/a/in"]), &["/a"]));
-    assert!(!within("/a/x", Some(&["/a/in"]), &["/a"]));
-    assert!(
-        !within("/a/x", Some(&["/a"]), &["/a"]),
-        "left out wins a tie"
-    );
-    assert!(!within("/b/x", Some(&["/a"]), &["/b"]));
-    assert!(within(r"c:\pb\w\x", Some(&["C:/PB/w"]), &["C:/PB"]));
-    assert!(!within(
-        r"c:\pb\w\in\x",
-        Some(&["C:/PB/w"]),
-        &["C:/PB/W/In"]
-    ));
+    assert!(hit(Some("a"), Some(&["a", "b"]), None));
+    assert!(!hit(Some("c"), Some(&["a", "b"]), None));
+    assert!(!hit(Some("a"), Some(&[]), None));
+    assert!(hit(Some("a"), None, None));
+    // outside every workspace: an empty one, or none
+    for outside in [Some(""), None] {
+        assert!(!hit(outside, Some(&["a"]), None));
+        assert!(hit(outside, None, None));
+    }
+    assert!(hit(Some("a"), Some(&["a"]), Some("h")));
+    assert!(!hit(Some("a"), Some(&["a"]), Some("other")));
+}
 
-    let one = Scope {
-        since: 0,
-        until: 0,
-        now: 0,
-        dirs: None,
-        except: Vec::new(),
-        host: Some("h".into()),
-    };
-    let on = |host: &str| -> bool {
-        conn.query_row(
-            &format!("SELECT {IN_SCOPE} FROM (SELECT '/w' AS cwd, NULL AS cwd_key, :h AS host) x"),
-            named_params! {":h": host, ":dirs": one.dirs_param(), ":host": one.host},
-            |r| r.get(0),
+#[test]
+fn a_workspace_has_a_name_beside_its_identifier() {
+    let ws = Workspaces::default();
+    let mut shop = Kept::active(
+        "shop",
+        "~/code/acme",
+        vec![Held::on("desk", "/home/me/code/acme")],
+    );
+    shop.name = "Acme's shop (EU)".into();
+    ws.set(std::slice::from_ref(&shop));
+    assert_eq!(ws.names(), ["shop"]);
+    assert_eq!(ws.labels()[0].name, "Acme's shop (EU)");
+    assert_eq!(ws.name_of("shop"), "Acme's shop (EU)");
+    assert_eq!(ws.name_of("none"), "none");
+    assert_eq!(
+        ws.locate("desk", "/home/me/code/acme/billing/src"),
+        located("shop", Some("billing"))
+    );
+    shop.name = "Shop".into();
+    assert!(ws.set(&[shop]), "another name is a change");
+}
+
+#[test]
+fn an_archived_workspace_is_found_by_its_paths_alone() {
+    let ws = Workspaces::default();
+    let held = |id: &str| Kept::active(id, "", vec![Held::on("desk", &format!("/w/{id}"))]);
+    ws.set(&[
+        held("a"),
+        Kept {
+            name: "Bee".into(),
+            reach: Reach::Archived,
+            ..held("b")
+        },
+    ]);
+    assert_eq!(ws.names(), ["a"]);
+    assert_eq!(ws.kept_names(), ["a", "b"]);
+    assert!(ws.is_archived("b") && !ws.is_archived("a"));
+    assert!(ws.is_active("a") && !ws.is_active("b"));
+    assert_eq!((ws.dir("b"), ws.dir_on("desk", "b")), (None, None));
+    assert_eq!(ws.of_host("desk").len(), 1, "a machine is not sent it");
+    assert_eq!(ws.entries().len(), 1);
+    // NOTE: a private project in it is told by this
+    assert_eq!(
+        ws.locate("desk", "/w/b/secret/src"),
+        located("b", Some("secret"))
+    );
+    let said = ws.outside("desk", "/w/b/secret");
+    assert!(said.contains("Bee is archived"), "{said}");
+    assert!(ws.outside("desk", "/w/c").contains("outside every"));
+}
+
+#[test]
+fn a_deleted_workspace_leaves_its_private_projects_paths() {
+    let ws = Workspaces::default();
+    let trace = |path: &str| Kept {
+        reach: Reach::Trace(["Secret".to_owned()].into()),
+        ..Kept::active(
+            "b",
+            "",
+            vec![Held {
+                since: 10,
+                until: Some(100),
+                ..Held::on("desk", path)
+            }],
         )
-        .unwrap()
     };
-    assert!(on("h") && one.matcher().covers("h", "/w"));
-    assert!(!on("other") && !one.matcher().covers("other", "/w"));
+    ws.set(&[trace("/w/b")]);
+    assert!(ws.names().is_empty() && ws.kept_names().is_empty());
+    let secret = located("b", Some("Secret"));
+    assert_eq!(ws.locate("desk", "/w/b/Secret/src"), secret);
+    for at in [5, 50, 500] {
+        assert_eq!(ws.locate_at("desk", "/w/b/Secret/src", at), secret, "{at}");
+    }
+    for open in ["/w/b/open", "/w/b/Secret2", "/w/b"] {
+        assert_eq!(ws.locate("desk", open), None, "{open}");
+    }
+    assert_eq!(
+        ws.clash("desk", "/w/b", None, None),
+        None,
+        "its place is free"
+    );
+    ws.set(&[trace(r"C:\w\b")]);
+    assert!(ws.locate("desk", r"c:\W\B\secret\src").is_some());
+    // a new workspace there has what runs in it from then on, not what ran before
+    let new = Held {
+        since: 200,
+        ..Held::on("desk", "/w/b")
+    };
+    ws.set(&[trace("/w/b"), Kept::active("new", "/w/b", vec![new])]);
+    assert_eq!(ws.locate("desk", "/w/b/Secret").unwrap().0, "new");
+    assert_eq!(ws.locate_at("desk", "/w/b/Secret", 50).unwrap().0, "b");
+    assert_eq!(ws.locate_at("desk", "/w/b/Secret", 300).unwrap().0, "new");
+}
+
+#[test]
+fn a_directory_is_kept_as_every_machine_understands_it() {
+    let ws = Workspaces::default();
+    ws.place("desk", place("/home/me", None));
+    ws.place("win", place(r"C:\Users\me", None));
+    let on = |host: &str, typed: &str| ws.entry_on(host, typed);
+    assert_eq!(on("desk", "/home/me/code/acme/").unwrap(), "~/code/acme");
+    assert_eq!(on("desk", " ~/code/acme ").unwrap(), "~/code/acme");
+    assert_eq!(on("desk", "/srv/acme").unwrap(), "/srv/acme");
+    assert_eq!(on("desk", "clients/acme").unwrap(), "clients/acme");
+    assert_eq!(on("win", r"c:\users\ME\code\Acme").unwrap(), "~/code/Acme");
+    assert_eq!(on("win", r"D:\work").unwrap(), "D:/work");
+    assert_eq!(on("unknown", "/home/me/x").unwrap(), "/home/me/x");
+    for whole in ["~", "~/", "/", "/home", "/home/me", "", "~/..", "a/../b"] {
+        assert!(on("desk", whole).is_err(), "{whole:?}");
+    }
+    assert!(on("win", r"C:\").is_err());
+    let at = |host: &str, dir: &str| ws.resolve_on(host, dir);
+    assert_eq!(
+        at("desk", "~/code/acme").as_deref(),
+        Some("/home/me/code/acme")
+    );
+    assert_eq!(at("unknown", "~/code/acme"), None);
+    assert_eq!(at("unknown", "/srv/a").as_deref(), Some("/srv/a"));
+}
+
+#[test]
+fn workspaces_lie_side_by_side_on_each_machine() {
+    let ws = Workspaces::default();
+    ws.set(&[
+        Kept::active("a", "~/pb/a", vec![Held::on("desk", "/home/me/pb/a")]),
+        Kept {
+            reach: Reach::Archived,
+            ..Kept::active("old", "~/old", vec![Held::on("desk", "/home/me/old")])
+        },
+        Kept::active(
+            "gone",
+            "~/gone",
+            vec![Held {
+                until: Some(9),
+                ..Held::on("desk", "/home/me/gone")
+            }],
+        ),
+    ]);
+    let clash = |path: &str| ws.clash("desk", path, None, None);
+    assert_eq!(clash("/home/me/pb/a/"), Some(Clash::Same("a".into())));
+    assert_eq!(clash("/home/me/pb/a/x"), Some(Clash::Inside("a".into())));
+    assert_eq!(clash("/home/me/pb"), Some(Clash::Around("a".into())));
+    assert_eq!(clash("/home/me/old/x"), Some(Clash::Inside("old".into())));
+    assert_eq!(clash("/home/me/pb/ab"), None);
+    assert_eq!(clash("/home/me/gone"), None, "it moved away from there");
+    assert_eq!(ws.clash("lap", "/home/me/pb/a", None, None), None);
+    let own = ws.clash("desk", "/home/me/pb/a", None, Some("a"));
+    assert_eq!(own, None, "its own place");
 }

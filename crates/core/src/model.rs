@@ -1,5 +1,7 @@
 //! Types shared by the daemon state and every API.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -777,8 +779,11 @@ pub struct Snapshot {
     /// The machine answering: the hub, or a collector showing its mirror.
     pub host: String,
     pub now: i64,
-    /// Configured workspace names, for filtering.
+    /// The active workspaces by identifier, for filtering.
     pub workspaces: Vec<String>,
+    /// What those are called whose name is another than their identifier.
+    #[serde(default)]
+    pub workspace_names: BTreeMap<String, String>,
     /// Machines with sessions, for filtering.
     #[serde(default)]
     pub hosts: Vec<HostStatus>,
@@ -835,6 +840,14 @@ pub enum Update {
     },
     /// A shared setting changed; the panel reads them again.
     Settings,
+    /// The workspaces changed: one was made, renamed, archived, restored
+    /// or deleted, or stands otherwise on a machine.
+    Workspaces {
+        /// The active ones now by identifier, in their order.
+        workspaces: Vec<String>,
+        /// [`Snapshot::workspace_names`].
+        names: BTreeMap<String, String>,
+    },
     /// An instruction or a skill of `scope` changed: a draft, a publish,
     /// a rejection, a removal. The panel reads the list again; nothing of
     /// the entry is in here.

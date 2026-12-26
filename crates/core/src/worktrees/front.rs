@@ -112,6 +112,7 @@ pub async fn scan(cwd: &Path) -> Vec<Worktree> {
     let here = WorkspaceDir {
         name: name_of(cwd),
         dir: cwd.to_string_lossy().into_owned(),
+        real: None,
     };
     Scanner::default().scan(&[here]).await
 }

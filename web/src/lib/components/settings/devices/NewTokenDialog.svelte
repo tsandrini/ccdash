@@ -121,7 +121,11 @@
 	/** What the made token may do and sees, in a few words. */
 	const terms = $derived.by(() => {
 		if (!made) return '';
-		const sees = seesLabel(made.token, access.who, Infinity);
+		const sees = seesLabel(
+			{ ...made.token, workspaces: live.wsNames(made.token.workspaces) },
+			access.who,
+			Infinity
+		);
 		return grantLabel(made.token).toLowerCase() + (sees ? `, ${sees}` : '');
 	});
 </script>

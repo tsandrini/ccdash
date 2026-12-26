@@ -73,7 +73,7 @@
 		id="deployment.workspace"
 		name="workspace.enable"
 		label="Workspace sync"
-		help="The workspace root travels between the machines through the hub. What travels is set under Workspace › Configuration."
+		help="The workspace root travels between the machines through the hub. What travels is set under Workspace sync › Configuration."
 		small
 	>
 		{@render onOff(features?.workspace)}

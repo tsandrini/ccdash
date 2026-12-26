@@ -1923,3 +1923,50 @@ fn a_copy_is_linked_to_the_session_it_continues() {
     assert!(fx.touched.contains(SID));
     assert!(!st.continued_as("nobody", "copy", &mut fx));
 }
+
+#[test]
+fn live_sessions_follow_the_workspaces() {
+    use crate::workspace::{Held, Kept, Reach};
+
+    let workspaces = Workspaces::default();
+    let mut st = State::new("testhost".into(), Vec::new(), workspaces.clone());
+    hook(&mut st, 1, "SessionStart", json!({"source": "startup"}));
+    let at = |st: &State| {
+        let s = st.session(SID).unwrap();
+        (s.workspace.clone(), s.project.clone())
+    };
+    assert_eq!(at(&st), (None, None), "outside every workspace");
+
+    // another machine's directory of that path is nothing of this one's
+    let work = |host: &str| Kept::active("work", "/work", vec![Held::on(host, "/work")]);
+    workspaces.set(&[work("other")]);
+    let mut fx = Effects::default();
+    st.workspaces_changed(&mut fx);
+    assert_eq!(at(&st), (None, None));
+
+    // made around it: the session joins
+    workspaces.set(&[work("testhost")]);
+    st.workspaces_changed(&mut fx);
+    assert_eq!(at(&st), (Some("work".into()), Some("repo".into())));
+    assert!(fx.touched.contains(SID));
+
+    // the directory is not the workspace's any more, or it is archived: a session stays
+    // where it was placed, so a private project's stays hidden
+    st.set_project(SID, Some("other".into()), &mut fx);
+    let archived = Kept {
+        reach: Reach::Archived,
+        ..work("testhost")
+    };
+    for kept in [Kept::active("work", "/work", Vec::new()), archived] {
+        let mut fx = Effects::default();
+        workspaces.set(&[kept]);
+        st.workspaces_changed(&mut fx);
+        assert_eq!(at(&st), (Some("work".into()), Some("other".into())));
+        assert!(fx.touched.is_empty());
+    }
+
+    // deleted: in none
+    workspaces.set(&[]);
+    st.workspaces_changed(&mut fx);
+    assert_eq!(at(&st).0, None);
+}

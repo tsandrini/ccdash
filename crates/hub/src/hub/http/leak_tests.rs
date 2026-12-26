@@ -38,7 +38,7 @@ use crate::{
     fsx::Scratch,
     harness,
     hub::{
-        core::{Cmd, Input, Notes},
+        core::{Cmd, Input, Notes, tests::recorded},
         projects as registry,
     },
     knowledge::{self, Upsert},
@@ -593,7 +593,10 @@ pub(super) async fn world(name: &str) -> World {
             crate::settings::seed(&conn, wait, json!(3600), 1).unwrap();
         }
     }
-    let workspaces = Workspaces::configured(&[MINE.into(), THEIRS.into()]);
+    let workspaces = recorded(&[
+        (MINE, &[(HOST, &format!("{ROOT}/{MINE}"))]),
+        (THEIRS, &[(HOST, &format!("{ROOT}/{THEIRS}"))]),
+    ]);
     let repos =
         Arc::new(wshub::Repos::open(&dir.join("workspace"), wshub::Travels::UNITS).unwrap());
     // NOTE: the composer started long ago: what the seed opens notifies
@@ -1292,6 +1295,48 @@ fn plain(path: &str) -> bool {
     !path.contains('{')
 }
 
+/// Which workspaces there are is about all of them: a limited key is
+/// refused, for its own workspace as for one that does not exist.
+#[tokio::test]
+async fn a_limited_key_manages_no_workspace() {
+    let world = world("workspaces").await;
+    let (_, table) = routes().finish();
+    let of = |path: &str, ws: &str| match path {
+        "/manage/directory" => format!("{path}?host={HOST}&path=/{ws}"),
+        "/manage/workspace-check" => format!("{path}?on={HOST}&directory=/{ws}"),
+        path => path.replace("{id}", ws).replace("{host}", HOST),
+    };
+    let mut walked = 0;
+    for route in table
+        .iter()
+        .filter(|r| r.needs == Some(Permission::WorkspacesManage))
+    {
+        let body = match route.path.rsplit('/').next() {
+            _ if route.method == Method::GET => json!({}),
+            Some("workspaces") => {
+                json!({ "on": HOST, "directory": "/x",
+                    "machines": { HOST: { "do": "use" } } })
+            }
+            Some("rename") => json!({ "name": "x" }),
+            Some("{host}") => json!({ "do": "leave_out" }),
+            Some("archive" | "restore") => json!({ "confirm": "x" }),
+            Some("delete") => json!({ "confirm": "x", "unsync": false }),
+            _ => json!({}),
+        };
+        for ws in [MINE, THEIRS, GHOST] {
+            let path = of(route.path, ws);
+            let method = route.method.clone();
+            let (status, said) = world
+                .send(&world.limited, method, &path, body.clone())
+                .await;
+            assert_eq!(status, 403, "{} {path}: {said}", route.method);
+            assert!(said.contains("it sees only some workspaces"), "{said}");
+        }
+        walked += 1;
+    }
+    assert!(walked >= 10, "{walked} routes");
+}
+
 #[tokio::test]
 async fn a_limited_key_reads_nothing_of_another_workspace() {
     let world = world("reads").await;
@@ -1299,6 +1344,8 @@ async fn a_limited_key_reads_nothing_of_another_workspace() {
     let gets: Vec<&str> = table
         .iter()
         .filter(|r| r.method == Method::GET && r.path != "/stream")
+        // NOTE: refused to every limited token, see `a_limited_key_manages_no_workspace`
+        .filter(|r| r.needs != Some(Permission::WorkspacesManage))
         .map(|r| r.path)
         .collect();
     assert!(gets.len() > 35, "{} GET routes", gets.len());

@@ -220,6 +220,15 @@ status: string,
  */
 ac: boolean | null, };
 
+/**
+ * A directory directly under the one looked at.
+ */
+export type Below = { name: string, 
+/**
+ * It is a git repository, a linked worktree included.
+ */
+git: boolean, };
+
 export type Bucket = { 
 /**
  * Local midnight (or the hour), as a timestamp.
@@ -256,6 +265,19 @@ export type Card = { workspace: string, slug: string, kind: NoteKind, project: s
  * The issue a progress entry is on.
  */
 issue: string | null, excerpt: string, };
+
+/**
+ * What the workspace sync carries of a workspace.
+ */
+export type Carried = { 
+/**
+ * Repositories and directories, worktrees left out.
+ */
+units: number, 
+/**
+ * How large they are on the machines, in bytes.
+ */
+bytes: number, };
 
 /**
  * What kind of thing a notification is about; a device mutes kinds
@@ -313,6 +335,12 @@ issue: string | null, since: number,
  * When it lapses by itself; None until released or the session ends.
  */
 until: number | null, };
+
+export type ConfirmWorkspace = { 
+/**
+ * The workspace's identifier, typed by hand.
+ */
+confirm: string, };
 
 /**
  * How a set-aside copy compares with the version in place, worked out
@@ -530,6 +558,34 @@ export type Decision = { "kind": "selected", rule: string | null, } | { "kind": 
 
 export type DecisionUse = { source: string, decision: string, count: number, };
 
+export type DeleteWorkspace = { 
+/**
+ * The workspace's identifier, typed by hand.
+ */
+confirm: string, 
+/**
+ * The workspace sync carries what is in it no more, and the hub's
+ * copies of its repositories go. The machines' stay.
+ */
+unsync: boolean, };
+
+/**
+ * What a deletion did, and what it left for the owner to clean up.
+ */
+export type DeletedWorkspace = { 
+/**
+ * What was deleted on the hub.
+ */
+stakes: WorkspaceStakes, 
+/**
+ * Repositories the workspace sync let go of.
+ */
+units: number, 
+/**
+ * The machines that have its directory, which stays there.
+ */
+left: Array<WorkspaceMachine>, };
+
 /**
  * What a refused request is told (403): the codes its route needs and
  * those of them the token lacks.
@@ -570,6 +626,40 @@ export type Directory = { name: string, standing: Standing, };
  * Where the directory goes.
  */
 export type DirectoryAction = { "where": "keep" } | { "where": "here", host: string, } | { "where": "everywhere" };
+
+/**
+ * What a machine has at a path.
+ */
+export type DirectoryFacts = { 
+/**
+ * A directory is there.
+ */
+exists: boolean, 
+/**
+ * Something is there that is no directory.
+ */
+other: boolean, 
+/**
+ * It is a git repository itself.
+ */
+git: boolean, 
+/**
+ * The directories directly under it that can be projects, by name.
+ */
+directories: Array<Below>, 
+/**
+ * More were left out ([`MAX_DIRECTORIES`]).
+ */
+more: boolean, 
+/**
+ * Directories that can be no project for their names (a space in one),
+ * hidden ones not counted.
+ */
+unfit: number, 
+/**
+ * Where the path leads, when a part of it is a symbolic link.
+ */
+real: string | null, };
 
 /**
  * One file system, in bytes.
@@ -1575,6 +1665,21 @@ export type IgnoredDir = { path: string, files: number, bytes: number,
  */
 carried: boolean, quiescent: boolean, };
 
+/**
+ * What a directory that was found has in common with the workspace's on
+ * another machine, by the names of what is in them.
+ */
+export type InCommon = { host: string, 
+/**
+ * How many repositories that machine's has; directories, where it has
+ * no repository.
+ */
+of: number, 
+/**
+ * How many of them are here too.
+ */
+shared: number, };
+
 export type Issue = { in_progress: boolean, 
 /**
  * The live session working on it: by claim, else the one that last
@@ -1899,6 +2004,38 @@ title: string | null, note_kind: NoteKind | null, status: Status | null, };
 export type LiveSession = { id: string, host: string, title: string | null, };
 
 /**
+ * What a machine has at a path, and whether it can be a workspace's.
+ */
+export type LookedAt = { host: string, 
+/**
+ * The path on that machine.
+ */
+path: string, 
+/**
+ * As the hub would keep it: `~/…` where it is under the home, so it
+ * means the same on every machine.
+ */
+directory: string, 
+/**
+ * The directory's own name: what a workspace there is identified by.
+ */
+name: string, facts: DirectoryFacts, 
+/**
+ * Why no workspace can be there.
+ */
+problem: string | null, };
+
+/**
+ * A machine's part in a workspace, as the owner says it.
+ */
+export type MachineChoice = { do: MachineDo, 
+/**
+ * Where on it: a whole path, or `~/…`, that ends in the workspace's
+ * identifier. The usual place without one.
+ */
+path?: string, };
+
+/**
  * One machine of a project's workspace, as the removal dialog shows it.
  */
 export type MachineDir = { host: string, connected: boolean, 
@@ -1910,6 +2047,11 @@ facts: ProjectFacts | null,
  * What would be lost with it, in words.
  */
 at_stake: Array<string>, error: string | null, };
+
+/**
+ * What a machine is to do about a workspace.
+ */
+export type MachineDo = "use" | "make" | "leave_out" | "ask";
 
 /**
  * How a machine is doing, as it last said.
@@ -1955,6 +2097,78 @@ can_lock: boolean,
  * `LockedHint`, which the screen locker sets); None without one.
  */
 locked: boolean | null, };
+
+/**
+ * What came of a machine's part in a new workspace.
+ */
+export type MachineResult = { host: string, 
+/**
+ * What the machine made or is to make, in words; none where it only
+ * took what was there or goes without.
+ */
+done: string | null, 
+/**
+ * Why it does not have the workspace; the others do all the same.
+ */
+problem: string | null, };
+
+/**
+ * How a workspace stands on a machine.
+ */
+export type MachineState = "in_use" | "arriving" | "missing" | "found" | "not_there" | "to_make" | "waiting" | "left_out";
+
+/**
+ * Whether the workspace sync carries a directory.
+ */
+export type MachineSync = { 
+/**
+ * Its path below the machine's workspace root: a directory with the
+ * same one on another machine is the same directory. None where it
+ * does not travel.
+ */
+unit: string | null, 
+/**
+ * Why it does not travel.
+ */
+why: string | null, };
+
+/**
+ * What making a workspace did.
+ */
+export type MadeWorkspace = { machines: Array<MachineResult>, 
+/**
+ * The projects listed with it.
+ */
+projects: Array<string>, 
+/**
+ * Past sessions that ran there and are its own now.
+ */
+sessions: number, 
+/**
+ * Notes the hub still had under the identifier.
+ */
+notes: number, 
+/**
+ * Its identifier: what everything holds it by. It never changes.
+ */
+id: string, 
+/**
+ * What it is called.
+ */
+name: string, 
+/**
+ * Where a machine is looked at first: `~/…` under its home, a relative
+ * path under its workspace root, or a path of its own.
+ */
+usual: string, 
+/**
+ * When it was added (ms).
+ */
+added_at: number, 
+/**
+ * When it was archived (ms); none for an active one.
+ */
+archived_at: number | null, };
 
 /**
  * What the caller is and may do (`GET /me`).
@@ -2114,6 +2328,31 @@ expires_in_days?: number,
  * it sees what the caller sees.
  */
 workspaces?: Array<string> | null, };
+
+export type NewWorkspace = { 
+/**
+ * What it is called; its identifier without one.
+ */
+name?: string, 
+/**
+ * The machine `directory` was typed or picked on.
+ */
+on: string, 
+/**
+ * Where it is, and where every other machine is looked at first: a
+ * whole path, or `~/…`. Its last component is the workspace's
+ * identifier, which never changes.
+ */
+directory: string, 
+/**
+ * What each machine does. One that is not named is looked at, and the
+ * owner asked when there is something.
+ */
+machines: { [key in string]: MachineChoice }, 
+/**
+ * Directories in it that become projects at once.
+ */
+projects?: Array<string>, };
 
 export type Nic = { name: string, mac: string, 
 /**
@@ -2435,7 +2674,7 @@ more: boolean, };
 /**
  * One thing a token may do: the code a route needs.
  */
-export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "harness:read" | "harness:write" | "harness:publish" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";
+export type Permission = "sessions:read" | "sessions:reply" | "sessions:answer" | "sessions:stop" | "sessions:manage" | "sessions:launch" | "shells:read" | "shells:use" | "worktrees:read" | "worktrees:manage" | "machines:power" | "machines:forget" | "notes:read" | "notes:write" | "projects:manage" | "workspaces:manage" | "harness:read" | "harness:write" | "harness:publish" | "attachments:read" | "attachments:write" | "analytics:read" | "sync:read" | "sync:manage" | "workspace:read" | "workspace:manage" | "devices:read" | "devices:manage" | "settings:read" | "settings:write" | "private:view" | "push:manage";
 
 export type Permissions = { asks: number, allowed: number, denied: number, median_answer_ms: number | null, questions: number, median_question_ms: number | null, plans: number, plans_approved: number, 
 /**
@@ -2448,9 +2687,9 @@ blocked: Array<[string, number]>,
 rules: Array<RuleStat>, };
 
 /**
- * Where a machine keeps its workspaces, as its collector says: its
- * user's home, for the `~/…` entries, and its workspace root (`[workspace]
- * root`), for the relative ones.
+ * Where a machine has its user's home, for the `~/…` entries, and its
+ * workspace root (`[workspace] root`), for the relative ones, as its
+ * collector says.
  */
 export type Place = { home?: string, root?: string, };
 
@@ -2750,6 +2989,8 @@ pending: Array<string>, notes: number, };
 export type Rename = { title: string, };
 
 export type RenameProject = { to: string, };
+
+export type RenameWorkspace = { name: string, };
 
 /**
  * What a rename did.
@@ -3254,9 +3495,13 @@ export type Snapshot = {
  */
 host: string, now: number, 
 /**
- * Configured workspace names, for filtering.
+ * The active workspaces by identifier, for filtering.
  */
 workspaces: Array<string>, 
+/**
+ * What those are called whose name is another than their identifier.
+ */
+workspace_names: { [key in string]: string }, 
 /**
  * Machines with sessions, for filtering.
  */
@@ -3825,7 +4070,15 @@ refs: { [key in string]: string }, paused: boolean, };
 
 export type Unsubscribe = { endpoint: string, };
 
-export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, } | { "type": "settings" } | { "type": "harness", scope: HarnessScope, };
+export type Update = { "type": "session", session: Session, } | { "type": "removed", host: string, id: string, } | { "type": "rate_limits", rate_limits: RateLimits, } | { "type": "hosts", hosts: Array<HostStatus>, } | { "type": "hub", hub: HubStatus, } | { "type": "notes", workspace: string, } | { "type": "launch", launch: Launch, } | { "type": "draft", draft: Draft, } | { "type": "worktrees", host: string, } | { "type": "terminals", host: string, } | { "type": "settings" } | { "type": "workspaces", 
+/**
+ * The active ones now by identifier, in their order.
+ */
+workspaces: Array<string>, 
+/**
+ * [`Snapshot::workspace_names`].
+ */
+names: { [key in string]: string }, } | { "type": "harness", scope: HarnessScope, };
 
 /**
  * A full write of one note, as the importer and the tools produce it;
@@ -3890,6 +4143,67 @@ export type Working = { session: string, host: string, label: string,
 claimed: boolean, };
 
 /**
+ * A workspace as the panel lists it.
+ */
+export type WorkspaceCard = { 
+/**
+ * Its projects in the caller's sight.
+ */
+projects: number, 
+/**
+ * Its notes of every kind in the caller's sight, archived ones too.
+ */
+notes: number, 
+/**
+ * How it stands on every machine the hub knows, as each said last.
+ */
+machines: Array<WorkspaceMachine>, 
+/**
+ * Its identifier: what everything holds it by. It never changes.
+ */
+id: string, 
+/**
+ * What it is called.
+ */
+name: string, 
+/**
+ * Where a machine is looked at first: `~/…` under its home, a relative
+ * path under its workspace root, or a path of its own.
+ */
+usual: string, 
+/**
+ * When it was added (ms).
+ */
+added_at: number, 
+/**
+ * When it was archived (ms); none for an active one.
+ */
+archived_at: number | null, };
+
+/**
+ * What stands in the way of a workspace that is being typed, and what
+ * every machine has where it would be.
+ */
+export type WorkspaceCheck = { 
+/**
+ * Why the directory's name cannot be the workspace's identifier; none
+ * too while there is no directory.
+ */
+identifier: string | null, 
+/**
+ * Why the name cannot be.
+ */
+name: string | null, 
+/**
+ * The directory as the hub would keep it.
+ */
+usual: string | null, 
+/**
+ * Why no workspace can be there, on any machine.
+ */
+directory: string | null, machines: Array<WorkspaceMachine>, };
+
+/**
  * The unit scope and the rules, owned by the hub and edited in the
  * panel; collectors cache the last one they got for an offline start.
  */
@@ -3940,6 +4254,50 @@ export type WorkspaceConflictBody = {
  */
 action: string, };
 
+/**
+ * What an archive or a deletion of a workspace would touch.
+ */
+export type WorkspaceDetail = { stakes: WorkspaceStakes, 
+/**
+ * How many of its projects are private and out of the caller's sight:
+ * counted in `stakes` all the same, since they go too.
+ */
+hidden: number, 
+/**
+ * The live sessions in it: they keep it from being archived or deleted.
+ */
+live: Array<LiveSession>, 
+/**
+ * How it stands on every machine, asked now.
+ */
+machines: Array<WorkspaceMachine>, 
+/**
+ * What the workspace sync carries of it; none when it carries nothing
+ * or is off.
+ */
+carried: Carried | null, 
+/**
+ * Its identifier: what everything holds it by. It never changes.
+ */
+id: string, 
+/**
+ * What it is called.
+ */
+name: string, 
+/**
+ * Where a machine is looked at first: `~/…` under its home, a relative
+ * path under its workspace root, or a path of its own.
+ */
+usual: string, 
+/**
+ * When it was added (ms).
+ */
+added_at: number, 
+/**
+ * When it was archived (ms); none for an active one.
+ */
+archived_at: number | null, };
+
 export type WorkspaceHeldBody = { action: HeldAction, 
 /**
  * The held commit the panel showed; the host acts only on that one.
@@ -3954,6 +4312,29 @@ export type WorkspaceHost = { host: string, connected: boolean,
  * Round trip of the hub's last WebSocket ping to the collector.
  */
 rtt_ms: number | null, status: WorkspaceStatus | null, };
+
+/**
+ * A workspace on one machine.
+ */
+export type WorkspaceMachine = { host: string, connected: boolean, state: MachineState, 
+/**
+ * Where it is there, or would be; none for a machine that does not
+ * say where its home is.
+ */
+path: string | null, 
+/**
+ * What is there, as far as the machine was asked.
+ */
+facts: DirectoryFacts | null, 
+/**
+ * Why the machine cannot be asked, why the directory can be no
+ * workspace, or why it could not be made.
+ */
+problem: string | null, 
+/**
+ * None where no machine syncs its workspaces.
+ */
+sync: MachineSync | null, in_common: InCommon | null, };
 
 export type WorkspaceProjects = { name: string, 
 /**
@@ -3975,6 +4356,63 @@ flagged: Array<Card>,
 total: number, };
 
 export type WorkspaceResyncBody = { unit: string | null, };
+
+/**
+ * A workspace's row.
+ */
+export type WorkspaceRow = { 
+/**
+ * Its identifier: what everything holds it by. It never changes.
+ */
+id: string, 
+/**
+ * What it is called.
+ */
+name: string, 
+/**
+ * Where a machine is looked at first: `~/…` under its home, a relative
+ * path under its workspace root, or a path of its own.
+ */
+usual: string, 
+/**
+ * When it was added (ms).
+ */
+added_at: number, 
+/**
+ * When it was archived (ms); none for an active one.
+ */
+archived_at: number | null, };
+
+/**
+ * What the hub keeps of a workspace: what an archive puts away and a
+ * deletion deletes.
+ */
+export type WorkspaceStakes = { 
+/**
+ * The projects listed in it, private ones too.
+ */
+projects: number, 
+/**
+ * Its notes by kind (`memory`, `issue`, `progress`, `doc`, `report`),
+ * archived ones too.
+ */
+notes: { [key in string]: number }, 
+/**
+ * Instructions and skills kept for it.
+ */
+harness: number, 
+/**
+ * Its own settings and its projects'.
+ */
+settings: number, 
+/**
+ * Past sessions placed in it. A deletion keeps their history.
+ */
+sessions: number, 
+/**
+ * The devices and keys held to some workspaces, this one among them.
+ */
+tokens: Array<string>, };
 
 /**
  * `GET /api/v1/workspace/stats?since=&until=`: traffic, cost and growth

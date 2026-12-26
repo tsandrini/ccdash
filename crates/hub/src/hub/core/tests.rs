@@ -14,7 +14,7 @@ use crate::{
     state::AgentEntry,
     store,
     wire::{Envelope, Source},
-    workspace::{SeenUnit, UnitKind, UnitState, WorkspaceStatus, hub as wshub},
+    workspace::{Held, Kept, SeenUnit, UnitKind, UnitState, WorkspaceStatus, hub as wshub},
     worktrees::{UnitSync, WorktreeAsk, WorktreeView},
 };
 
@@ -95,6 +95,21 @@ pub(super) async fn next(
     }
 }
 
+/// Workspaces with the directory each has on the machines, none of them
+/// archived.
+pub(in crate::hub) fn recorded(all: &[(&str, &[(&str, &str)])]) -> Workspaces {
+    let kept: Vec<Kept> = all
+        .iter()
+        .map(|(id, dirs)| {
+            let held = dirs.iter().map(|(host, path)| Held::on(host, path));
+            Kept::active(id, &format!("~/{id}"), held.collect())
+        })
+        .collect();
+    let workspaces = Workspaces::default();
+    workspaces.set(&kept);
+    workspaces
+}
+
 /// The guard's answer for `session` on `host`.
 pub(super) async fn guard(
     hub: &Hub,
@@ -128,7 +143,13 @@ async fn a_machine_s_hello_places_its_workspaces() {
     let dir = std::env::temp_dir().join(format!("ccdash-place-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let spawn = || {
-        let workspaces = Workspaces::configured(&["~/code/w".into(), "w2".into()]);
+        let workspaces = recorded(&[
+            (
+                "w",
+                &[("navi", "/home/n/code/w"), ("flat", "C:/Users/F/code/w")],
+            ),
+            ("w2", &[("navi", "/home/n/src/w2")]),
+        ]);
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),
@@ -207,7 +228,9 @@ async fn a_machine_s_hello_places_its_workspaces() {
     let dirs: Vec<&str> = own.iter().map(|w| w.dir.as_str()).collect();
     assert_eq!(dirs, ["C:/Users/F/code/w"]);
     assert_eq!(
-        workspaces.on("flat", "/home/n/code/w/proj").as_deref(),
+        workspaces
+            .on(("navi", "/home/n/code/w/proj"), 1, "flat")
+            .as_deref(),
         Some("C:/Users/F/code/w/proj")
     );
     drop((hub, navi, flat));
@@ -216,21 +239,9 @@ async fn a_machine_s_hello_places_its_workspaces() {
     // NOTE: after a restart, a machine that is off still has its directories
     let (hub, workspaces) = spawn();
     hub.snapshot().await.unwrap();
-    assert_eq!(
-        workspaces.of("/home/n/code/w/proj").as_deref(),
-        Some("w"),
-        "kept with the machine"
-    );
-    assert_eq!(workspaces.of(r"c:\users\f\code\w").as_deref(), Some("w"));
-    // NOTE: a forgotten machine takes its directories along
-    ask(&hub, |reply| Cmd::ForgetHost {
-        host: "flat".into(),
-        reply,
-    })
-    .await
-    .unwrap();
-    assert_eq!(workspaces.of(r"C:\Users\F\code\w"), None);
-    assert_eq!(workspaces.of("/home/n/code/w"), Some("w".into()));
+    let at = |host: &str, cwd: &str| workspaces.locate(host, cwd).map(|(id, _)| id);
+    assert_eq!(at("navi", "/home/n/code/w/proj").as_deref(), Some("w"));
+    assert_eq!(at("flat", r"c:\users\f\code\w").as_deref(), Some("w"));
     drop(hub);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1201,7 +1212,7 @@ async fn a_worktrees_removal_reaches_the_other_machines_and_its_card() {
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
-        Workspaces::configured(&["w".into()]),
+        recorded(&[("w", &[("navi", "/navi/w"), ("flat", "/flat/w")])]),
         Store::open(&dir.join("t.db"), Default::default()).unwrap(),
         None,
         0,
@@ -1960,7 +1971,7 @@ async fn a_claim_meets_an_edit_on_a_machine_with_another_layout() {
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
-        Workspaces::configured(&["~/w".into()]),
+        recorded(&[("w", &[("navi", "/home/n/w"), ("win", "C:/Users/F/w")])]),
         Store::open(&dir.join("t.db"), Default::default()).unwrap(),
         None,
         0,

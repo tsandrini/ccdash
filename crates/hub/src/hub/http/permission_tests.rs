@@ -21,12 +21,12 @@ async fn hub(name: &str) -> (std::net::SocketAddr, Store, PathBuf) {
 
 /// The same, and the hub itself, for a test that reports to it as a
 /// machine would; this one keeps attachments.
-async fn hub_with(name: &str) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
-    hub_around(name, core_of).await
+pub(in crate::hub) async fn hub_with(name: &str) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
+    hub_around(name, core_of, None).await
 }
 
 /// The core of a hub with nothing in it.
-fn core_of(workspaces: Workspaces, store: Store) -> Hub {
+pub(in crate::hub) fn core_of(workspaces: Workspaces, store: Store) -> Hub {
     Hub::spawn(
         "hub".into(),
         "http://hub".into(),
@@ -40,15 +40,17 @@ fn core_of(workspaces: Workspaces, store: Store) -> Hub {
     )
 }
 
-/// The same around the core `core` makes.
-async fn hub_around(
+/// The same around the core `core` makes, with the repositories `repos`
+/// where the workspace sync is on.
+pub(in crate::hub) async fn hub_around(
     name: &str,
     core: impl FnOnce(Workspaces, Store) -> Hub,
+    repos: Option<Arc<crate::workspace::hub::Repos>>,
 ) -> (std::net::SocketAddr, Store, PathBuf, Hub) {
     let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
-    let workspaces = Workspaces::configured(&[]);
+    let workspaces = Workspaces::default();
     let hub = core(workspaces.clone(), store.clone());
     let sync = sync::hub::Mirror::open(store.clone(), &dir.join("sync"), hub.clone()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -65,7 +67,10 @@ async fn hub_around(
         None,
         dir.join("web"),
         sync,
-        None,
+        repos.map(|repos| crate::workspace::hub::GitState {
+            repos,
+            cmds: hub.sender(),
+        }),
         Arc::new(reports::Reports::open(&dir.join("reports"), 1).unwrap()),
         Some(Arc::new(files.unwrap())),
         Catalog::open(&dir.join("catalog.db"), &dir.join("t.db")).unwrap(),
@@ -75,7 +80,7 @@ async fn hub_around(
 }
 
 /// A key of `grant`, as the store mints it: its secret.
-async fn key(store: &Store, grant: Grant) -> String {
+pub(in crate::hub) async fn key(store: &Store, grant: Grant) -> String {
     store
         .exec(move |conn| tokens::mint_key(conn, "test", &grant, None, now_ms()))
         .await
@@ -1037,6 +1042,7 @@ fn a_snapshot_leaves_out_what_belongs_to_a_code_the_token_lacks() {
         host: "hub".into(),
         now: 1,
         workspaces: vec!["acme".into()],
+        workspace_names: BTreeMap::new(),
         hosts: Vec::new(),
         sessions: Vec::new(),
         rate_limits: Some(Default::default()),
@@ -1698,7 +1704,7 @@ async fn a_write_to_the_harness_that_the_core_cannot_be_told_of_is_answered_as_l
         };
         std::thread::spawn(gone).join().unwrap()
     };
-    let (addr, store, dir, hub) = hub_around("harness-deaf", deaf).await;
+    let (addr, store, dir, hub) = hub_around("harness-deaf", deaf, None).await;
     let change = crate::harness::Change {
         scope: crate::harness::Scope::Everywhere,
         machines: false,

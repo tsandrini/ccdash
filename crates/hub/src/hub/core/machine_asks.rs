@@ -254,7 +254,7 @@ impl Core {
             return None;
         }
         self.hosts.keys().find_map(|host| {
-            let dir = self.workspaces.known_dir(host, workspace)?;
+            let dir = self.workspaces.dir_on(host, workspace)?;
             self.workspaces
                 .below_root(host, &crate::workspace::join(&dir, name))
         })
@@ -310,7 +310,7 @@ impl Core {
         let id = if travels.units {
             self.workspaces.below_root(host, path)?
         } else {
-            let below = self.workspaces.below(path)?;
+            let below = self.workspaces.below(host, path)?;
             format!("{}/{}", below.workspace, below.rest)
         };
         crate::workspace::units::worktree_of(&id)

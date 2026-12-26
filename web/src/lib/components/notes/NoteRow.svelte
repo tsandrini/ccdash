@@ -2,6 +2,7 @@
 	// A note in a list: kind, title, where, status, one line. A button when
 	// it opens the panel, a link with `href`, plain content inside a list
 	// item that handles the picking itself (the palette's).
+	import { live } from '#lib/live/store.svelte.js';
 	import type { Card } from '#lib/api/types.js';
 	import { fmtStamp } from '#lib/format.js';
 	import { line } from '#lib/notes.js';
@@ -32,7 +33,9 @@
 	} = $props();
 
 	const where = $derived(
-		[workspace ? card.workspace : null, project ? card.project : null].filter(Boolean).join(' / ')
+		[workspace ? live.wsName(card.workspace) : null, project ? card.project : null]
+			.filter(Boolean)
+			.join(' / ')
 	);
 	const text = $derived(reason && card.stale_reason ? card.stale_reason : line(card));
 	const parts = $derived(snippet ? snippet.split(/\[([^\]]+)\]/) : null);

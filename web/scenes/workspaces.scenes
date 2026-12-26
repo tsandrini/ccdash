@@ -1,0 +1,139 @@
+# Workspaces: the page with every machine's directory, one made of a new or
+# an existing directory, renamed, archived, deleted with what is left to
+# clean up
+viewports phone,laptop
+
+# The page: what is in use, what was found and waits for a word, the
+# archived; nothing on it acts without a dialog that says what follows
+scene page /workspaces
+	see data-testid=acme-on-desk "/home/demo/code/acme"
+	see data-testid=acme-on-workshop "3 directories, 2 with git"
+	shot page
+	click data-testid=acme-on-workshop >> role=button[name="Elsewhere…"]
+	see data-testid=place-is "is there: 3 directories, 2 with git"
+	shot directory
+	click data-testid=place-picker >> role=button[name="Up"]
+	see data-testid=place-is "~/acme is not there yet: it will be made"
+	press Escape
+	click data-testid=archived-workspaces >> text=Archived workspaces
+	see data-testid=archived-workspaces "freelance"
+	shot archived
+
+# What a machine is to do is confirmed first; nothing here is
+scene confirm /workspaces
+	click data-testid=acme-on-workshop >> role=button[name="Use it…"]
+	see data-testid=workspace-machine "Use the directory on workshop as acme?"
+	see data-testid=workspace-machine "get the notes of acme"
+	shot use
+	press Escape
+	gone data-testid=workspace-machine
+	click data-testid=personal-on-workshop >> role=button[name="Make it…"]
+	see data-testid=workspace-machine "workshop makes the directory /home/demo/code/personal"
+	press Escape
+	click role=button[name="acme on desk: more"]
+	click role=menuitem[name="Not on this machine…"]
+	see data-testid=workspace-machine "get no notes of acme any more"
+	shot leave-out
+
+# An archived one comes back only with its identifier typed
+scene restore /workspaces
+	click data-testid=archived-workspaces >> text=Archived workspaces
+	click data-testid=archived-workspaces >> role=button[name="Restore…"]
+	see data-testid=restore-workspace "It comes back to every list and search"
+	see data-testid=restore-workspace "Type freelance to restore it."
+	shot asked
+	fill data-testid=restore-workspace >> role=textbox "freelance"
+	gone text=Type freelance to restore it.
+	shot typed
+
+scene menu /workspaces
+	click role=button[name="More for Personal things"]
+	see role=menuitem[name="Rename…"]
+	shot menu
+
+# A new directory: the identifier follows the name and is the directory's
+# name, only what it lies in is picked; every machine says what it has there
+scene new /workspaces
+	click role=button[name="New workspace"] >> nth=0
+	see data-testid=new-workspace-blocked "Give it a name."
+	shot empty
+	fill data-testid=new-workspace >> role=textbox[name=/^Name/] "Moji klienti"
+	see data-testid=new-workspace-directory "The workspace is ~/code/moji-klienti"
+	see data-testid=new-on-desk "will be made"
+	see data-testid=new-on-old-laptop "made when it is, unless something is there"
+	shot named
+	fill data-testid=new-workspace >> role=textbox[name=/^Name/] "Acme"
+	see data-testid=new-workspace-name "There is a workspace acme already."
+	shot taken
+
+# A machine has a directory there already: it waits for a word
+scene found /workspaces
+	click role=button[name="New workspace"] >> nth=0
+	fill data-testid=new-workspace >> role=textbox[name=/^Name/] "scratch"
+	see data-testid=new-workspace-blocked "Say whether"
+	shot asks
+	click data-testid=new-on-workshop >> role=button[name="Elsewhere…"]
+	see data-testid=place-is "~/code/scratch is not there yet"
+	shot elsewhere
+
+# An existing directory, walked to, with its projects ticked
+scene existing /workspaces
+	click role=button[name="New workspace"] >> nth=0
+	click data-testid=new-workspace-mode >> text=Existing directory
+	click data-testid=new-workspace >> role=combobox[name="Machine"]
+	click role=option[name="desk"]
+	see data-testid=directory-picker "workspace acme"
+	shot walk
+	click data-testid=directory-picker >> role=button[name="open-source"]
+	see data-testid=new-workspace-directory "2 directories ticked to become projects"
+	see data-testid=new-workspace-identifier "open-source"
+	see data-testid=new-on-desk "/home/demo/code/open-source"
+	shot picked
+
+# Renaming changes what it is called, and nothing else
+scene rename /workspaces
+	click role=button[name="More for acme"]
+	click role=menuitem[name="Rename…"]
+	fill data-testid=rename-workspace >> role=textbox "Acme Corporation"
+	see data-testid=rename-stays "Links and Claude go on using its identifier"
+	shot rename
+
+# Archiving and deleting stop at the live sessions, and want the identifier typed
+scene archive /workspaces
+	click role=button[name="More for acme"]
+	click role=menuitem[name="Archive…"]
+	see data-testid=archive-workspace "Sessions work in acme."
+	shot sessions-in-it
+
+scene delete /workspaces
+	click role=button[name="More for acme"]
+	click role=menuitem[name="Delete…"]
+	see data-testid=workspace-leftovers "Your files stay, for you to clean up"
+	shot sessions-in-it
+
+# An archived one goes no further than its identifier typed: the data is the scenes'
+scene delete-archived /workspaces
+	click data-testid=archived-workspaces >> text=Archived workspaces
+	click data-testid=archived-workspaces >> role=button[name="Delete…"]
+	see data-testid=delete-workspace "Deleted for good"
+	fill data-testid=delete-workspace >> role=textbox "freelance"
+	see data-testid=delete-workspace >> role=button[name="Delete freelance"]
+	shot typed
+
+# A workspace is no project: a frame of its own on Projects, a header of its
+# own, and settings that say whose they are, beside a project's
+scene projects /projects
+	see role=link[name=/^Manage/]
+	see data-testid=workspace-own-acme "For the whole workspace"
+	shot projects
+
+scene settings /projects/personal?tab=settings
+	see data-testid=workspace-header "Workspace"
+	see data-testid=settings-part-sessions "Sessions in all of its projects"
+	shot workspace
+	hover role=button[name="Delete…"]
+	shot danger
+
+scene settings-of-a-project /projects/acme/storefront?tab=settings
+	see data-testid=settings-part-project "a project of the workspace acme"
+	shot project

@@ -127,11 +127,21 @@ pub struct App {
     /// view of private projects changed; open streams on them end.
     revoked: broadcast::Sender<i64>,
     /// The workspace repositories, when the workspace sync is on.
-    git: Option<GitState>,
+    pub(crate) git: Option<GitState>,
     /// Every past session, from the synced transcripts.
     catalog: Catalog,
     /// Tickets for the machines' shells (see `crate::terminal::hub`).
     pub(crate) terminals: Arc<crate::terminal::hub::Terminals>,
+}
+
+impl App {
+    /// The tokens `ids` see something else than when their open streams
+    /// began: those end, and their panels open them again.
+    pub(crate) fn sight_changed(&self, ids: &[i64]) {
+        for id in ids {
+            let _ = self.revoked.send(*id);
+        }
+    }
 }
 
 /// What `auth` checks a bearer against.
@@ -268,7 +278,7 @@ impl Caller {
 
     /// The workspaces its token is limited to, as the token names them;
     /// none when it sees all of them, as the hub's own token does.
-    fn limit(&self) -> Option<&[String]> {
+    pub(crate) fn limit(&self) -> Option<&[String]> {
         self.token.as_deref().and_then(|t| t.workspaces.as_deref())
     }
 
@@ -287,7 +297,7 @@ impl Caller {
     /// caller sees (`what`: "hand out a workspace it does not see"): a
     /// 403 in the shape of the others, with no code missing and no
     /// workspace named. It is logged as the routes' own refusals are.
-    fn beyond(&self, what: &str) -> Denied {
+    pub(crate) fn beyond(&self, what: &str) -> Denied {
         let denied = Denied {
             message: format!(
                 "{} may not {what}: it sees only some workspaces",
@@ -454,6 +464,7 @@ pub(crate) fn routes() -> Routes {
         .post("/worktrees/back", P::WorktreesManage, worktree_back)
         .merge(crate::terminal::hub::api())
         .merge(super::manage::api())
+        .merge(super::workspaces::api())
         .get("/analytics", P::AnalyticsRead, analytics)
         .get("/store", P::AnalyticsRead, kept)
         .get("/limits", P::AnalyticsRead, limits)
@@ -792,7 +803,7 @@ mod tests;
 mod listener;
 
 #[cfg(test)]
-mod permission_tests;
+pub(super) mod permission_tests;
 
 #[cfg(test)]
 mod leak_tests;

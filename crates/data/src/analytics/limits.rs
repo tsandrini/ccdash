@@ -14,7 +14,7 @@ use serde::Serialize;
 use crate::{
     TS,
     model::{Limit, RateLimits},
-    workspace::{Scope, Workspaces},
+    workspace::Scope,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -111,7 +111,6 @@ pub fn limits(
     scope: &Scope,
     tz_min: i64,
     live: Option<&RateLimits>,
-    workspaces: &Workspaces,
 ) -> Result<Limits> {
     let now = scope.now;
     let recent = readings(conn, now - SEVEN_DAYS_MS, now)?;
@@ -166,7 +165,7 @@ pub fn limits(
     }
     out.history = histories(conn, scope, tz_min, live)?;
     out.stops = stops(conn, scope.since, scope.until)?;
-    out.shares = shares(conn, scope, week_start, workspaces)?;
+    out.shares = shares(conn, scope, week_start)?;
     Ok(out)
 }
 
@@ -438,15 +437,10 @@ fn forecast(
     })
 }
 
-fn shares(
-    conn: &Connection,
-    scope: &Scope,
-    since: i64,
-    workspaces: &Workspaces,
-) -> Result<Vec<Share>> {
+fn shares(conn: &Connection, scope: &Scope, since: i64) -> Result<Vec<Share>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), coalesce(x.cwd, ''),
-            coalesce(x.host, '')
+        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), coalesce(x.host, ''),
+            NULLIF(x.workspace, '')
             FROM samples s LEFT JOIN sessions x ON x.id = s.session
             WHERE s.ts >= ?1 AND s.ts < ?2 AND s.cost_usd IS NOT NULL
             GROUP BY s.session",
@@ -457,16 +451,15 @@ fn shares(
             r.get::<_, f64>(1)?,
             r.get::<_, i64>(2)?,
             r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
+            r.get::<_, Option<String>>(4)?,
         ))
     })?;
     let mut by: BTreeMap<(bool, Option<String>), f64> = BTreeMap::new();
-    let covered = scope.matcher();
     for row in rows {
-        let (min, max, started_at, cwd, host) = row?;
+        let (min, max, started_at, host, workspace) = row?;
         let cost = if started_at >= since { max } else { max - min };
-        let key = if covered.covers(&host, &cwd) {
-            (false, workspaces.of(&cwd))
+        let key = if scope.covers(&host, workspace.as_deref()) {
+            (false, workspace)
         } else {
             (true, None)
         };

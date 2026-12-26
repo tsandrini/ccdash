@@ -20,6 +20,33 @@ pub const DIRECTORIES: &[(&str, &[&str])] = &[
     ("acme", &["design-system", "playground"]),
     ("personal", &["recipes"]),
 ];
+/// The workspace the owner archived (its name, days ago), with its
+/// projects and the titles of its notes.
+pub const ARCHIVED: (&str, i64) = ("freelance", 40);
+pub const ARCHIVED_PROJECTS: &[&str] = &["client-site", "invoices"];
+pub const ARCHIVED_NOTES: &[&str] = &[
+    "The client's site is deployed by hand on Fridays",
+    "Invoices are numbered per year, not per client",
+];
+/// Directories below [`HOME`] that belong to no workspace, and whether each
+/// is a git repository: what New workspace can take as it is.
+pub const LOOSE: &[(&str, bool)] = &[
+    ("Documents", false),
+    ("Downloads", false),
+    ("code/open-source", false),
+    ("code/open-source/htmx-notes", true),
+    ("code/open-source/rust-by-night", true),
+    ("code/open-source/talks", false),
+    ("code/scratch", false),
+];
+/// A machine no session ran on: it has a directory where [`WORKSPACES`]'
+/// first one would be, with these in it (and whether each is a git
+/// repository), and nobody said yet whether it is the workspace.
+pub const WORKSHOP: &str = "workshop";
+pub const WORKSHOP_HAS: &[(&str, bool)] =
+    &[("taxes-2025", true), ("infra", true), ("scans", false)];
+/// A machine that is off, and for how many days.
+pub const AWAY: (&str, i64) = ("old-laptop", 23);
 /// The files in every directory of [`PROJECTS`] and [`DIRECTORIES`], for a
 /// path typed in a prompt: names only, there is nothing in them.
 pub const TREE: &[&str] = &[

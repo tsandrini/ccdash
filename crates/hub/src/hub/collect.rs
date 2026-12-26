@@ -350,6 +350,18 @@ fn command(host: &str, msg: ToHub) -> Option<Cmd> {
             listed,
             error,
         },
+        ToHub::DirectoryAnswer {
+            id,
+            facts,
+            done,
+            error,
+        } => Cmd::DirectoryAnswer {
+            host,
+            id,
+            facts,
+            done,
+            error,
+        },
         ToHub::ProjectAnswer {
             id,
             facts,

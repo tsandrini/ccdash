@@ -221,7 +221,7 @@ dropped, how long one lives, per repository) is a section of
   lists what needs a look first (conflicts, a kept copy, work to land,
   then the newest change), eight lines until **Show all**, and folds to
   its line of figures; the same search and filters narrow every machine
-  at once. Below, the units themselves as Workspace › Units lists them.
+  at once. Below, the units themselves as Workspace sync › Units lists them.
 
 A **session's page** shows the worktrees the session works in:
 
@@ -364,7 +364,7 @@ A worktree you remove on one machine goes from the others too.
   its page and `ccdash workspace status` what it holds. It is asked again
   every minute at most and goes once the work is landed or undone.
   `--discard` on one machine never discards a copy on another.
-- **Bring it back** on the worktree's page (or under Workspace › Units ›
+- **Bring it back** on the worktree's page (or under Workspace sync › Units ›
   New directories) undoes the removal while a copy is left: the copies
   travel again and the machine that removed it gets the worktree back.
 - Once no machine holds a copy, the hub forgets the worktree and its

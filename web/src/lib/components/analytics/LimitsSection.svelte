@@ -3,6 +3,7 @@
 	// what a week leaves, how the days go and this week against the usual,
 	// the 5-hour windows and how high they went, and each workspace's share
 	// of this week. Where a limit stands right now is the Now page's.
+	import { live } from '#lib/live/store.svelte.js';
 	import type { Analytics } from '#lib/api/types.js';
 	import { hourly } from '#lib/analytics.js';
 	import { COLOR, fmtCount, pct, shortDay } from '#lib/charts.js';
@@ -93,7 +94,11 @@
 	const total = $derived(l.shares.reduce((n, sh) => n + sh.cost_usd, 0));
 	const shares = $derived(
 		l.shares.map((sh) => ({
-			label: sh.other ? 'Other workspaces' : (sh.workspace ?? 'Outside the workspaces'),
+			label: sh.other
+				? 'Other workspaces'
+				: sh.workspace
+					? live.wsName(sh.workspace)
+					: 'Outside the workspaces',
 			cost: sh.cost_usd,
 			total: sh.cost_usd,
 			parts: [[sh.cost_usd, COLOR.neutral]] as [number, string][]

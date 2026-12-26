@@ -210,7 +210,7 @@
 											autocomplete="off"
 											spellcheck={false}
 											disabled={busy}
-											placeholder="always, in all of {pick.item.workspace}"
+											placeholder="always, in all of {live.wsName(pick.item.workspace ?? '')}"
 											data-testid="found-import-paths"
 										/>
 									</label>
@@ -221,7 +221,7 @@
 							<p class="text-xs text-muted-foreground">
 								In the hub an entry is its workspace's, and its paths say which project it is for:
 								they are put before the text as a frontmatter. Globs, a comma between; none: all of
-								{pick.item.workspace}.
+								{live.wsName(pick.item.workspace ?? '')}.
 							</p>
 						{/if}
 						{#if problems[at]}
@@ -237,8 +237,8 @@
 						{#if pick.item.workspace !== null && privacy.isPrivate(pick.item.workspace, pick.item.project)}
 							<p class="text-xs text-warning" data-testid="found-import-private">
 								{pick.item.project} is a private project, and an entry is its workspace's: whoever reads
-								{pick.item.workspace}'s entries reads this text and its name, with or without the
-								project.
+								{live.wsName(pick.item.workspace ?? '')}'s entries reads this text and its name,
+								with or without the project.
 							</p>
 						{/if}
 					{/if}

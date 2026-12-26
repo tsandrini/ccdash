@@ -191,7 +191,7 @@ async fn sends_signed_encrypted_messages_and_drops_gone_subscriptions() {
         &cfg,
         "http://hub",
         private,
-        Workspaces::configured(&[]),
+        Workspaces::default(),
     );
     let (url, server) = capture("201 Created");
     let sub = Subscribe {
@@ -494,7 +494,7 @@ async fn a_note_goes_to_the_desk_and_to_the_others_each_at_its_time_and_once() {
     let dir = Scratch::new("ccdash-push-stages");
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     let (_private, private) = watch::channel(Private::default());
-    let (push, sent) = Push::recording(&dir, store.clone(), private, Workspaces::configured(&[]));
+    let (push, sent) = Push::recording(&dir, store.clone(), private, Workspaces::default());
     store
         .exec(|conn| {
             subscribe(conn, &guessing("https://p/desk", Some(true)), None, None, 1)?;
@@ -582,7 +582,7 @@ async fn a_desk_device_the_push_service_no_longer_knows_is_dropped() {
         &config::Push::default(),
         "http://hub",
         private,
-        Workspaces::configured(&[]),
+        Workspaces::default(),
     );
     let (gone_url, gone) = capture("410 Gone");
     let (phone_url, phone) = capture("201 Created");

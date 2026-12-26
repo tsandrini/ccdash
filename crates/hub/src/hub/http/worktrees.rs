@@ -26,7 +26,7 @@ pub(super) async fn worktrees(State(app): State<App>, seen: Seen) -> Result<Json
     let sessions = seen.may(Permission::SessionsRead);
     for host in &mut hosts {
         host.worktrees
-            .retain(|w| seen.worktree(&app.workspaces, &w.worktree));
+            .retain(|w| seen.worktree(&app.workspaces, &host.host, &w.worktree));
         if !sessions {
             for w in &mut host.worktrees {
                 w.sessions.clear();
@@ -66,7 +66,7 @@ async fn worktree_ask(
         .map_or_else(
             // NOTE: a limit denies what it cannot place
             || seen.limited(),
-            |w| !seen.worktree(&app.workspaces, &w.worktree),
+            |w| !seen.worktree(&app.workspaces, &at.host, &w.worktree),
         );
     if hidden {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such worktree".into()));

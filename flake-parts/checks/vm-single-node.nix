@@ -58,8 +58,6 @@ in
         enable = true;
         user = "alice";
       };
-      # NOTE: under the home alice's collector reports, not a path of the hub's
-      workspaces = [ "~/code" ];
     };
 
     home-manager = {
@@ -154,7 +152,31 @@ in
         assert snap["hub"]["features"] == {
             "workspace": False, "worktree_sync": False, "attachments": True,
         }, snap["hub"]
+        assert snap["workspaces"] == [], snap["workspaces"]
+
+    with subtest("a workspace is made of a directory the machine has"):
+        post = f"curl -s -H 'Authorization: Bearer {token}' -H 'content-type: application/json'"
+        workspaces = "http://127.0.0.1:7837/api/v1/manage/workspaces"
+        ask = {
+            "name": "Alice's code", "on": "solo",
+            "directory": "/home/alice/code", "machines": {"solo": {"do": "use"}},
+        }
+        solo.succeed(f"cat > /tmp/ask.json <<'EOF'\n{json.dumps(ask)}\nEOF")
+        made = json.loads(solo.succeed(f"{post} -f -d @/tmp/ask.json {workspaces}"))
+        # NOTE: kept under the home, so it is suggested in the same place on every machine
+        assert (made["id"], made["usual"]) == ("code", "~/code"), made
+        # one that is made is the user's, not root's
+        ask = {
+            "on": "solo", "directory": "~/side",
+            "machines": {"solo": {"do": "make"}},
+        }
+        solo.succeed(f"{post} -f -d '{json.dumps(ask)}' {workspaces}")
+        assert solo.succeed("stat -c %U /home/alice/side").strip() == "alice"
+        solo.succeed(f"{post} -f -d '{json.dumps({'confirm': 'side', 'unsync': False})}' {workspaces}/side/delete")
+        solo.succeed("test -d /home/alice/side")
+        snap = json.loads(solo.succeed(f"{post} -f http://127.0.0.1:7837/api/v1/snapshot"))
         assert snap["workspaces"] == ["code"], snap["workspaces"]
+        assert snap["workspace_names"] == {"code": "Alice's code"}, snap["workspace_names"]
 
     with subtest("nothing of the history goes by age unless an age is set"):
         kept = json.loads(solo.succeed(

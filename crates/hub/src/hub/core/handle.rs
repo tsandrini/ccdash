@@ -12,11 +12,12 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::{info, warn};
 
 use super::{
-    Cmd, Core, Dirs, LaunchReq, Located, Notes, PathAnswer, ProjectPlaces, WorkspaceCore,
-    WorkspaceState, run,
+    Cmd, Core, DirectoryAnswer, Dirs, LaunchReq, Located, Notes, PathAnswer, ProjectPlaces,
+    WorkspaceCore, WorkspaceState, run,
 };
 use crate::{
     ask::Answer,
+    directory::DirectoryOp,
     drafts, harness,
     hub::chats,
     knowledge,
@@ -30,7 +31,7 @@ use crate::{
     util::now_ms,
     visibility::Private,
     workspace::{
-        HeldAction, Workspaces,
+        HeldAction, Kept, Workspaces,
         hub::{self as wshub, Repos},
     },
     worktrees::{HostWorktrees, WorktreeAsk, WorktreeReply},
@@ -47,6 +48,8 @@ pub struct Hub {
     chats: watch::Receiver<HashSet<String>>,
     /// Private chats that ended, for the purge of their synced files.
     chat_ended: broadcast::Sender<String>,
+    /// What the machines said of the workspaces' directories.
+    looks: Arc<crate::hub::workspaces::Looks>,
 }
 
 impl Hub {
@@ -180,6 +183,7 @@ impl Hub {
             stops: HashMap::new(),
             on: HashMap::new(),
             refused_projects: HashMap::new(),
+            lost_notes: HashMap::new(),
             dirs: HashMap::new(),
             requests: HashMap::new(),
             added: Vec::new(),
@@ -191,6 +195,8 @@ impl Hub {
             next_project_ask: 0,
             path_waits: HashMap::new(),
             next_path_ask: 0,
+            directory_waits: HashMap::new(),
+            next_directory_ask: 0,
             terminals: HashMap::new(),
             terminal_waits: HashMap::new(),
             next_terminal_ask: 0,
@@ -232,7 +238,13 @@ impl Hub {
             private,
             chats,
             chat_ended,
+            looks: Arc::default(),
         }
+    }
+
+    /// What the machines said of the workspaces' directories.
+    pub(crate) fn looks(&self) -> &crate::hub::workspaces::Looks {
+        &self.looks
     }
 
     /// Whether `session` is a private chat (seen since the hub started).
@@ -474,6 +486,34 @@ impl Hub {
             reply,
         })
         .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Looks at the directory `dir` of `host`, an absolute path, or makes
+    /// it. The inner error is the machine's refusal, or why it could not be
+    /// asked.
+    pub async fn directory_ask(
+        &self,
+        host: &str,
+        dir: &str,
+        op: DirectoryOp,
+    ) -> Result<DirectoryAnswer> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::DirectoryAsk {
+            host: host.to_owned(),
+            dir: dir.to_owned(),
+            op,
+            reply,
+        })
+        .await?;
+        rx.await.context("hub stopped")
+    }
+
+    /// Takes `kept` as the workspaces there are, for everything that is
+    /// live: the sessions, the open panels, the connected machines.
+    pub async fn workspaces_changed(&self, kept: Vec<Kept>) -> Result<()> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Cmd::WorkspacesChanged { kept, reply }).await?;
         rx.await.context("hub stopped")
     }
 

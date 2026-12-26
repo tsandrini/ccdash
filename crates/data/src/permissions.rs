@@ -109,6 +109,8 @@ permissions! {
         "Write, verify and remove notes; notes are put into sessions at their start";
     ProjectsManage = "projects:manage", ESCALATION,
         "Make, add, rename, remove and restore projects with their directories, download them, and answer a session that asks for one";
+    WorkspacesManage = "workspaces:manage", ESCALATION,
+        "Make, rename, archive, restore and delete workspaces, say which directory each is on a machine, and look at the machines' directories for it; never for a token held to some workspaces";
     HarnessRead = "harness:read", None,
         "See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk";
     HarnessWrite = "harness:write", None,

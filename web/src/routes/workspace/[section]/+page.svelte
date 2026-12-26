@@ -131,7 +131,7 @@
 		{#if narrowed}
 			<p class="text-xs text-muted-foreground">
 				Narrowed by the bar to {scope.current.ws.length
-					? scope.current.ws.join(', ')
+					? scope.current.ws.map((w) => live.wsName(w)).join(', ')
 					: 'every workspace'}{scope.current.host ? ` on ${scope.current.host}` : ''}.
 			</p>
 		{/if}

@@ -4,6 +4,7 @@
 	// asked first and where it ended (Claude Code's recap, else Claude's last
 	// words), or with a search the places it matched; its numbers and marks.
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+	import { live } from '#lib/live/store.svelte.js';
 	import type { PastSession } from '#lib/api/types.js';
 	import { fmtBytes, fmtDuration, fmtUsd, place, plain, plural } from '#lib/format.js';
 	import { modelName } from '#lib/models.js';
@@ -28,7 +29,7 @@
 	} = $props();
 
 	const where = $derived(
-		s.workspace ? [s.workspace, s.project].filter(Boolean).join(' › ') : place(s.cwd)
+		s.workspace ? [live.wsName(s.workspace), s.project].filter(Boolean).join(' › ') : place(s.cwd)
 	);
 	const others = $derived(s.hosts.filter((h) => h !== s.host));
 	const numbers = $derived(

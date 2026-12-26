@@ -24,8 +24,9 @@ use crate::{
     TS,
     history::lanes,
     model::{Activity, RateLimits, Session},
+    visibility::{SQL_SESSION_SEEN, Sight},
     waits,
-    workspace::{IN_SCOPE, Scope, Workspaces},
+    workspace::{IN_SCOPE, Scope},
 };
 
 pub use self::{
@@ -96,23 +97,20 @@ pub struct Analytics {
 }
 
 impl Analytics {
-    /// Leaves out the details of the sessions in `hidden` and of the
-    /// private projects out of `sight`: who, where and what was said. The
+    /// Leaves out the details of the sessions in `hidden`, of the private
+    /// projects out of `sight`, and the directories out of it (`seen`, from
+    /// [`directories_in`]): who, where and what was said. The
     /// totals (buckets, the heatmap, costs, models, machines) keep counting
     /// the private projects. A workspace out of `sight` is in no total:
     /// the scope the figures were made over leaves it out already
-    /// (`Scope::except`), and here its share of the limit goes, with what
+    /// (`Scope::workspaces`), and here its share of the limit goes, with what
     /// every workspace out of the scope shares.
     pub fn hide(
         &mut self,
         hidden: &std::collections::HashSet<String>,
         sight: &crate::visibility::Sight,
-        workspaces: &Workspaces,
+        seen: &std::collections::HashSet<String>,
     ) {
-        let seen_cwd = |cwd: &str| {
-            let placed = workspaces.locate(cwd);
-            sight.sees_placed(placed.as_ref().map(|(ws, p)| (ws.as_str(), p.as_deref())))
-        };
         if sight.limited() {
             self.limits.shares.retain(|share| {
                 !share.other
@@ -122,7 +120,9 @@ impl Analytics {
                         .is_some_and(|ws| sight.sees_workspace(ws))
             });
         }
-        self.projects.retain(|p| seen_cwd(&p.cwd));
+        // NOTE: `?` is what ran in a directory nobody knows
+        self.projects
+            .retain(|p| seen.contains(&p.cwd) || (p.cwd == "?" && !sight.limited()));
         self.context.sessions.retain(|s| !hidden.contains(&s.id));
         self.anatomy
             .slowest
@@ -152,6 +152,22 @@ impl Analytics {
     pub fn leave_out_worktrees(&mut self) {
         self.worktrees.oldest.clear();
     }
+}
+
+/// The directories, a worktree's being its repository's, in which a session
+/// in `sight` ran: the ones [`Analytics::hide`] leaves in.
+pub fn directories_in(
+    conn: &Connection,
+    sight: &Sight,
+) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT DISTINCT x.cwd FROM sessions x WHERE {SQL_SESSION_SEEN}"
+    ))?;
+    let rows = stmt.query_map(named_params! {":sight": sight.sql()}, |r| {
+        r.get::<_, String>(0)
+    })?;
+    rows.map(|cwd| Ok(crate::worktrees::base_path(&cwd?)))
+        .collect()
 }
 
 #[derive(Debug, Default, Serialize, TS)]
@@ -431,14 +447,13 @@ impl Phases {
 }
 
 /// Everything the analytics view shows for `scope`. `limits` is the live
-/// rate-limit reading; `workspaces` names the shares of the week's usage.
+/// rate-limit reading.
 pub fn analytics(
     conn: &Connection,
     scope: &Scope,
     tz_min: i64,
     live: &[Session],
     limits: Option<&RateLimits>,
-    workspaces: &Workspaces,
 ) -> Result<Analytics> {
     let clock = Clock::spanning(scope.since, scope.until, tz_min);
     let bucket_ms = clock.bucket_ms;
@@ -507,7 +522,7 @@ pub fn analytics(
             ORDER BY e.ts, e.rowid"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -570,7 +585,7 @@ pub fn analytics(
     hosts.sort_by(|a, b| busiest(&a.tally, &b.tally));
     let parallel = parallel::parallel(&lanes, scope.since, scope.until);
     phases.done("parallel");
-    let limits = limits::limits(conn, scope, tz_min, limits, workspaces)?;
+    let limits = limits::limits(conn, scope, tz_min, limits)?;
     phases.done("limits");
     let worktrees = worktrees::worktrees(conn, scope, &clock)?;
     phases.done("worktrees");
@@ -622,7 +637,7 @@ fn session_events(
             ORDER BY e.session, e.ts, e.rowid"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -700,7 +715,7 @@ fn sample_deltas(
             WHERE s.ts >= :since AND s.ts < :until AND {IN_SCOPE}
             ORDER BY s.session, s.ts"
     ))?;
-    let params = named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host};
+    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
     let rows = stmt.query_map(params, |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -797,7 +812,7 @@ fn resources(
             FROM proc_samples p LEFT JOIN sessions x ON x.id = p.session
             WHERE p.ts >= :since AND p.ts < :until AND {IN_SCOPE} ORDER BY p.ts"
     ))?;
-    let params = named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host};
+    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
     let rows = stmt.query_map(params, |r| {
         Ok((
             r.get::<_, i64>(0)?,

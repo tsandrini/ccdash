@@ -73,7 +73,7 @@ pub(super) async fn paths(
     let Some(dir) = resolve(&base, home.as_deref(), &query.dir) else {
         return nothing();
     };
-    if !seen.path(&app.workspaces, &dir) {
+    if !seen.path(&app.workspaces, &host, &dir) {
         return nothing();
     }
     let asked = app.hub.path_ask(&host, &dir, &query.name);
@@ -87,14 +87,14 @@ pub(super) async fn paths(
         })??
         .map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
     // NOTE: a link may lead out of the caller's sight: the directory behind it counts too
-    let Some(listed) = listed.filter(|l| seen.path(&app.workspaces, &l.real)) else {
+    let Some(listed) = listed.filter(|l| seen.path(&app.workspaces, &host, &l.real)) else {
         return nothing();
     };
     let mut entries = listed.entries;
     entries.retain(|e| {
         [&dir, &listed.real]
             .iter()
-            .all(|at| seen.path(&app.workspaces, &join(at, &e.name)))
+            .all(|at| seen.path(&app.workspaces, &host, &join(at, &e.name)))
     });
     Ok(Json(PathListing {
         found: true,
@@ -123,7 +123,7 @@ async fn start(app: &App, seen: &Seen, query: &PathsQuery) -> Result<(String, St
             session.cwd
         } else {
             app.workspaces
-                .on(&host, &session.cwd)
+                .on((&session.host, &session.cwd), session.started_at, &host)
                 .unwrap_or(session.cwd)
         };
         return Ok((host, cwd));

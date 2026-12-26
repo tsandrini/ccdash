@@ -103,7 +103,7 @@ struct TestHub {
 
 impl TestHub {
     async fn start(name: &str, min: u32) -> Self {
-        Self::with(name, min, Workspaces::configured(&[])).await
+        Self::with(name, min, Workspaces::default()).await
     }
 
     /// The same, of a hub that has `workspaces`.

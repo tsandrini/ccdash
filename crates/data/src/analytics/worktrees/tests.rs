@@ -22,8 +22,7 @@ fn stats(conn: &Connection, since: i64, until: i64, host: Option<&str>) -> Workt
         since,
         until,
         now: until,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: host.map(str::to_owned),
     };
     let clock = Clock::spanning(since, until, 0);

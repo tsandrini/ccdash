@@ -90,7 +90,7 @@ fn refuse(status: StatusCode, why: impl Into<String>) -> ApiError {
 /// workspace out of the caller's sight is answered as one the hub does
 /// not have.
 fn checked(app: &App, seen: &Seen, workspace: &str, name: &str) -> Result<(), ApiError> {
-    if app.workspaces.dir(workspace).is_none() || !seen.sight.sees_workspace(workspace) {
+    if !app.workspaces.is_active(workspace) || !seen.sight.sees_workspace(workspace) {
         return Err(refuse(
             StatusCode::NOT_FOUND,
             format!("unknown workspace {workspace:?}"),
@@ -163,7 +163,7 @@ async fn create(
         existing,
     } = body;
     let existing = existing == Some(true);
-    if app.workspaces.dir(&workspace).is_none() || !seen.sight.sees_workspace(&workspace) {
+    if !app.workspaces.is_active(&workspace) || !seen.sight.sees_workspace(&workspace) {
         return Err(refuse(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("unknown workspace {workspace:?}"),
@@ -348,7 +348,7 @@ async fn directories(
     Path(workspace): Path<String>,
     Query(query): Query<DirectoriesQuery>,
 ) -> Result<Json<Directories>, ApiError> {
-    if app.workspaces.dir(&workspace).is_none() || !seen.sight.sees_workspace(&workspace) {
+    if !app.workspaces.is_active(&workspace) || !seen.sight.sees_workspace(&workspace) {
         return Err(refuse(
             StatusCode::NOT_FOUND,
             format!("unknown workspace {workspace:?}"),
@@ -539,9 +539,9 @@ pub(crate) struct MachineDir {
 #[derive(Debug, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub(crate) struct LiveSession {
-    id: String,
-    host: String,
-    title: Option<String>,
+    pub(super) id: String,
+    pub(super) host: String,
+    pub(super) title: Option<String>,
 }
 
 /// What removing a project would touch (`GET /manage/projects/{ws}/{p}`).

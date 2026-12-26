@@ -31,6 +31,7 @@ use super::{
 };
 use crate::{
     completion::{Listed, PathEntry},
+    directory::{Below, DirectoryFacts, DirectoryOp},
     harness::{
         Body, Edit, Encoding, Found, FoundFile, FoundKind, FoundPart, Gone, Kind, On, OnState,
         Place, Proposal, Scope, Wanted, WantedFile, digest,
@@ -140,6 +141,23 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 }],
                 more: false,
             }),
+            error: None,
+        },
+        ToHub::DirectoryAnswer {
+            id: "directory-1".into(),
+            facts: Some(DirectoryFacts {
+                unfit: 1,
+                real: Some("/srv/code/acme".into()),
+                exists: true,
+                other: false,
+                git: false,
+                directories: vec![Below {
+                    name: "storefront".into(),
+                    git: true,
+                }],
+                more: false,
+            }),
+            done: None,
             error: None,
         },
         ToHub::HarnessNeed { id: 1, version: 1 },
@@ -321,6 +339,11 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             session: "2a5eb028-386b-4530-b2f1-48a9ae208f0c".into(),
         },
         session_on_its_way(),
+        ToCollector::DirectoryAsk {
+            id: "directory-1".into(),
+            dir: "/home/demo/code/acme".into(),
+            op: DirectoryOp::Look,
+        },
         ToCollector::HarnessWanted {
             entries: vec![Wanted {
                 id: 1,

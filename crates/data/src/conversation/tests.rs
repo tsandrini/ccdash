@@ -548,8 +548,9 @@ fn prompts_are_distinct_and_scoped() {
     use serde_json::json;
     let conn = db();
     conn.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES
-                ('s', 'h', '/work/a', 'interactive', 0), ('t', 'h', '/other', 'interactive', 0)",
+        "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES
+                ('s', 'h', '/work/a', 'interactive', 0, 'work'),
+                ('t', 'h', '/other', 'interactive', 0, '')",
         [],
     )
     .unwrap();
@@ -577,8 +578,8 @@ fn prompts_are_distinct_and_scoped() {
     );
     let mine = prompts(&conn, Some("s"), None, &asked(&[]), &Sight::everything()).unwrap();
     assert_eq!((mine.items.len(), mine.total), (2, 2));
-    let dirs = crate::workspace::dirs_param(&["/work".to_owned()], &[]);
-    let scoped = prompts(&conn, None, Some(&dirs), &asked(&[]), &Sight::everything()).unwrap();
+    let work = crate::workspace::workspaces_param(&["work".to_owned()]);
+    let scoped = prompts(&conn, None, Some(&work), &asked(&[]), &Sight::everything()).unwrap();
     assert_eq!(scoped.total, 2);
     // a page, counted by the texts and not by how often each was sent
     let second = asked(&[("limit", "1"), ("offset", "1")]);

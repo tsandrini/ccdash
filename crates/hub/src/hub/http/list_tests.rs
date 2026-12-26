@@ -49,6 +49,11 @@ const WHOLE: &[(&str, &str)] = &[
         "/manage/directories/{workspace}",
         "a menu: one workspace's directories",
     ),
+    ("/manage/workspaces", "the owner's workspaces: a handful"),
+    (
+        "/manage/workspaces/{id}/notes",
+        "a workspace's notes to keep before it is deleted: all or it misleads",
+    ),
     (
         "/manage/projects/{workspace}/{name}/notes",
         "a project's notes to pick from before it is removed: all or it misleads",
@@ -85,8 +90,11 @@ const ONE: &[&str] = &[
     "/history",
     "/launches/{id}",
     "/limits",
+    "/manage/directory",
+    "/manage/workspace-check",
     "/manage/projects/{workspace}/{name}",
     "/manage/projects/{workspace}/{name}/bundle",
+    "/manage/workspaces/{id}",
     "/me",
     "/notes/{workspace}/{slug}",
     "/past/{id}",

@@ -182,7 +182,7 @@
 				<a
 					class="text-xs text-muted-foreground hover:underline"
 					href={projectHref(v.workspace, v.project)}
-					>{v.workspace}{v.project ? ` / ${v.project}` : ''}</a
+					>{live.wsName(v.workspace)}{v.project ? ` / ${v.project}` : ''}</a
 				>
 			</div>
 			<h2 class="text-lg leading-tight font-semibold">{v.title}</h2>

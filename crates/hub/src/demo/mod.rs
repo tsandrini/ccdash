@@ -47,7 +47,11 @@ pub fn run(
         .build()?
         .block_on(async {
             let now = now_ms();
-            let workspaces = Workspaces::new(&cfg.workspaces.dirs, "");
+            let dirs: Vec<String> = script::WORKSPACES
+                .iter()
+                .map(|ws| format!("{}/{ws}", script::ROOT))
+                .collect();
+            let workspaces = Workspaces::new(&dirs, "");
             let mut limits = timeline::Limits::new(now);
             {
                 let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
@@ -99,17 +103,12 @@ fn config(
     // NOTE: a JSON string is a valid TOML basic string
     let q = |s: String| serde_json::to_string(&s).unwrap_or_default();
     let path = |name: &str| q(dir.join(name).display().to_string());
-    let dirs: Vec<String> = script::WORKSPACES
-        .iter()
-        .map(|ws| q(format!("{}/{ws}", script::ROOT)))
-        .collect();
     let toml = format!(
         "host = \"homelab\"\n\
         [http]\nlisten = [{listen}]\ntoken_file = {token}\npublic_url = {url}\n\
         [store]\npath = {db}\n\
         [push]\nenabled = {push}\nkey_file = {vapid}\n\
         [knowledge]\nreflect = false\n\
-        [workspaces]\ndirs = [{dirs}]\n\
         [sync]\ndir = {sync}\n\
         [reports]\ndir = {reports}\n\
         {collect}",
@@ -118,7 +117,6 @@ fn config(
         url = q(format!("http://{listen}")),
         db = path("ccdash.db"),
         vapid = path("vapid.p8"),
-        dirs = dirs.join(", "),
         sync = path("claude"),
         reports = path("reports"),
         collect = collector.map_or_else(String::new, |host| format!(

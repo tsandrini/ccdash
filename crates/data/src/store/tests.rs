@@ -143,7 +143,11 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     let done: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(done, 7);
+    assert_eq!(done, 8);
+    // it is from before workspaces were rows: the configuration's are taken over, once
+    let named = ["/srv/w".to_owned()];
+    let made = crate::hub::workspaces::migrate(&conn, &named, &[], 1).unwrap();
+    assert_eq!(made.unwrap(), ["w"]);
     // the numbers followed every rewrite, and hold no text
     let facts: Vec<(String, String)> = conn
         .prepare("SELECT kind, data FROM event_facts ORDER BY event")

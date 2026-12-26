@@ -48,8 +48,8 @@
 	const options = $derived(offered(live.workspaces, saved));
 	const order = $derived(options.map((o) => o.name));
 	/** Why "All workspaces" cannot be chosen; nothing for a caller that sees all. */
-	const notAll = $derived(whyNotAll(access.who, own));
-	const warning = $derived(reachWarning(limit, codes, PERMISSIONS));
+	const notAll = $derived(whyNotAll(access.who, live.wsNames(own)));
+	const warning = $derived(reachWarning(live.wsNames(limit), codes, PERMISSIONS));
 	const beyond = $derived(reaching(codes, PERMISSIONS).map(spoken).join('\n'));
 	/** The names last ticked: back when "Only these" is chosen again. */
 	let kept = $state<string[] | null>(null);
@@ -125,7 +125,7 @@
 							onchange={(e) =>
 								(limit = ticked(limit ?? [], option.name, e.currentTarget.checked, order))}
 						/>
-						<span class="font-mono text-[0.8125rem]">{option.name}</span>
+						<span class="text-[0.8125rem]">{live.wsName(option.name)}</span>
 						{#if option.gone}
 							<span class="text-xs text-muted-foreground">(not on this hub: shows nothing)</span>
 						{/if}

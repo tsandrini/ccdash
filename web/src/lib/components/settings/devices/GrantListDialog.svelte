@@ -3,6 +3,7 @@
 	// from the grant on its row. Changing it is the row's "Change what it
 	// may do".
 	import { untrack } from 'svelte';
+	import { live } from '#lib/live/store.svelte.js';
 	import type { Token } from '#lib/api/index.js';
 	import SheetDialog from '#lib/components/app/SheetDialog.svelte';
 	import PermissionList from '#lib/components/permissions/PermissionList.svelte';
@@ -53,7 +54,9 @@
 		{:else}
 			A set of its own: {plural(permissions.length, 'permission')}, as picked.
 		{/if}
-		{#if shown}<span data-testid="grant-list-sees">{seesTitle(shown, access.who)}.</span>{/if}
+		{#if shown}<span data-testid="grant-list-sees"
+				>{seesTitle({ ...shown, workspaces: live.wsNames(shown.workspaces) }, access.who)}.</span
+			>{/if}
 	{/snippet}
 
 	<PermissionList {permissions} emptyText="It holds no permission." />

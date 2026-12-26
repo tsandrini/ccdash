@@ -31,6 +31,7 @@ import {
 import { attention } from './attention.svelte';
 import { areas, type Area } from './nav';
 import { SECTIONS as SETTINGS, sectionOf, type Section as SettingsSection } from './settings';
+import { workspaces } from './workspaces.svelte';
 
 export type NavItem = {
 	href: string;
@@ -56,6 +57,7 @@ export type NavView = {
 };
 
 const WANTS: Record<string, () => number> = {
+	'/workspaces': () => workspaces.questions.length,
 	'/workspace': () => attention.workspace,
 	'/state': () => attention.state
 };
@@ -133,7 +135,7 @@ export const views: NavView[] = [
 		icon: ServerCogIcon,
 		entry: '/machines',
 		groups: [
-			{ items: ['/machines', '/workspace', '/state'].map(areaItem) },
+			{ items: ['/machines', '/workspaces', '/workspace', '/state'].map(areaItem) },
 			{ items: [areaItem('/harness')] }
 		]
 	},

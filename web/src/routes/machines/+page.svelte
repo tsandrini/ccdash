@@ -196,7 +196,7 @@
 								</dd>
 							{/if}
 							{#if live.hub?.features.workspace}
-								<dt class="text-muted-foreground">Workspace</dt>
+								<dt class="text-muted-foreground">Workspace sync</dt>
 								<dd>
 									{#if wh}
 										{hostSummary(wh, live.now)}

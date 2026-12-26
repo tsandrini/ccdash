@@ -25,6 +25,7 @@
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
+	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
 	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
@@ -92,6 +93,8 @@
 
 	const area = $derived(areas.find((a) => a.match(page.url.pathname)));
 	const title = $derived(area?.label ?? 'ccdash');
+	/** The hub is from before this page: no permission would help. */
+	const older = $derived(live.hub && area?.since && live.hub.protocol < area.since);
 	/** The permission this page reads with, when the hub said this token lacks it. */
 	const unread = $derived(
 		area?.needs && access.me && !access.can(area.needs) ? area.needs : undefined
@@ -251,7 +254,14 @@
 						<a class="underline" href="/settings">Pick which to keep</a>
 					</p>
 				{/if}
-				{#if unread}
+				{#if older}
+					<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-newer">
+						{title} is newer than this hub (protocol {live.hub?.protocol}, it takes {area?.since}).
+						No permission changes that: update the hub, or look at the page on a copy of its data (<code
+							>just live up copy</code
+						>).
+					</p>
+				{:else if unread}
 					<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-denied">
 						{access.who} may not read {title}: missing <code>{unread}</code>.
 					</p>
@@ -270,3 +280,4 @@
 <HelpDialog />
 <NotePanel />
 <StartSheet />
+<WorkspaceDialogs />

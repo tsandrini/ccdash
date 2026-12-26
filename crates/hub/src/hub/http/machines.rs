@@ -99,5 +99,7 @@ pub(super) async fn forget_machine(
     rx.await
         .context("hub stopped")?
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    // NOTE: its directories of the workspaces went with it
+    crate::hub::workspaces::Keeper::from(&app).changed().await?;
     Ok(Json(json!({})))
 }

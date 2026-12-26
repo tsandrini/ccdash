@@ -128,11 +128,9 @@ pub(super) async fn launch(
     if !app.workspaces.names().contains(&body.workspace) {
         return Err(refuse(format!("unknown workspace {:?}", body.workspace)));
     }
-    // NOTE: the machine's own directory of the workspace; its collector looks again
     let ws_dir = app
         .workspaces
         .dir_on(&body.host, &body.workspace)
-        .or_else(|| app.workspaces.dir(&body.workspace))
         .ok_or_else(|| {
             refuse(format!(
                 "{} has no directory of the workspace {:?}",
@@ -193,7 +191,7 @@ pub(super) async fn launch(
             let ran_in = s.started_in.as_deref().unwrap_or(&s.cwd);
             let cwd = app
                 .workspaces
-                .on(&body.host, ran_in)
+                .on((&s.host, ran_in), s.started_at, &body.host)
                 .unwrap_or_else(|| ran_in.to_owned());
             if s.host != body.host {
                 let here = targets_of(&app, &seen.sight)
@@ -364,7 +362,7 @@ pub(super) fn launch_targets_from(
                     Some(TargetWorkspace {
                         name: ws.clone(),
                         projects: names.iter().filter(|p| here.contains(p)).cloned().collect(),
-                        dir: workspaces.known_dir(&host, ws),
+                        dir: workspaces.dir_on(&host, ws),
                     })
                 })
                 .collect(),

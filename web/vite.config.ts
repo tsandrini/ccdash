@@ -31,10 +31,14 @@ function rigSlot(): number {
  * a plain `npm run dev`. */
 const live = (['demo', 'real'] as const).find((name) => name === process.env.CCDASH_LIVE);
 
+/** What it is called: `copy` is the `demo` of a second rig, on a copy of a
+ * hub's database. */
+const liveAs = live && (process.env.CCDASH_LIVE_AS || live);
+
 /** What a tab of that dev server starts its title with
  * (`src/lib/live-mark.ts`): a mark, the checkout's directory, the data.
  * Empty for every other server and for the build. */
-const LIVE_MARK = live ? `◆ ${basename(new URL('..', import.meta.url).pathname)} ${live}` : '';
+const LIVE_MARK = liveAs ? `◆ ${basename(new URL('..', import.meta.url).pathname)} ${liveAs}` : '';
 
 /** The ports of this checkout's dev servers and of `vite preview`: ccdash's
  * own instead of Vite's 5173 and 4173, which other projects take, and one
@@ -269,7 +273,7 @@ export default defineConfig({
 	build: { target: 'es2022' },
 	define: { __CCDASH_LIVE__: JSON.stringify(LIVE_MARK) },
 	// NOTE: two dev servers of one web/ would rewrite each other's optimized dependencies; .svelte-kit they share, written only where it differs and the same from both
-	...(live ? { cacheDir: `node_modules/.vite-${live}` } : {}),
+	...(live ? { cacheDir: `node_modules/.vite-${liveAs}` } : {}),
 	preview: { port: PREVIEW_PORT, strictPort: true },
 	server: {
 		port: DEV_PORT,

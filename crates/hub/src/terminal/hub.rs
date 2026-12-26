@@ -377,7 +377,7 @@ async fn list(State(app): State<App>, seen: Seen) -> Result<Json<Value>, ApiErro
     };
     for host in &mut hosts {
         host.shells
-            .retain(|shell| seen.path(&app.workspaces, &shell.cwd));
+            .retain(|shell| seen.path(&app.workspaces, &host.host, &shell.cwd));
         for shell in &mut host.shells {
             if !sessions
                 || shown
@@ -403,7 +403,7 @@ async fn in_sight(app: &App, seen: &Seen, host: &str, id: &str) -> Result<(), Ap
         .flat_map(|h| &h.shells)
         .find(|shell| shell.id == id);
     let hidden = match shell {
-        Some(shell) => !seen.path(&app.workspaces, &shell.cwd),
+        Some(shell) => !seen.path(&app.workspaces, host, &shell.cwd),
         None => seen.limited(),
     };
     if hidden {
@@ -451,7 +451,7 @@ async fn open(
     seen: Seen,
     Json(body): Json<Open>,
 ) -> Result<Json<Value>, ApiError> {
-    if !seen.path(&app.workspaces, &body.cwd) {
+    if !seen.path(&app.workspaces, &body.host, &body.cwd) {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such directory".into()));
     }
     app.hub.terminal_host(&body.host).await?.map_err(conflict)?;

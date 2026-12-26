@@ -12,7 +12,7 @@ Start with [finding your way](#finding-your-way); then the areas:
 2. [A session's page](#2-a-sessions-page)
 3. [Projects](#3-projects)
 4. [History and Analytics](#4-history-and-analytics)
-5. [Machines, Claude state and Workspace](#5-machines-claude-state-and-workspace)
+5. [Machines, workspaces and the syncs](#5-machines-workspaces-and-the-syncs)
 6. [Themes](#6-themes)
 7. [Settings](#7-settings)
 
@@ -20,8 +20,9 @@ Start with [finding your way](#finding-your-way); then the areas:
 
 The **rail** on the left holds the areas and never changes: the daily ones
 on top, then **Insights** (History and Analytics), **System** (Machines,
-Workspace, Claude state, Harness) and **Settings**, and at the end the
-round **?** with every key. An orange number is what waits for you there.
+Workspaces, Workspace sync, Claude state, Harness) and **Settings**, and
+at the end the round **?** with every key. An orange number is what waits
+for you there.
 
 The **pane** beside it lists the open sessions, those that need you first.
 In Insights, System and Settings it lists that view's pages instead. The
@@ -324,6 +325,19 @@ for every note ([knowledge](knowledge.md)). The worktrees of every
 repository and machine have a page of their own, **Worktrees**
 ([worktrees](worktrees.md#5-where-it-shows)).
 
+Each workspace is a frame: its name with a **⋯** menu (rename, settings,
+archive, delete), under it a line for what belongs to the whole workspace
+and to no single project (its own notes, the sessions at its root), and in
+it a card per project. Its name opens the workspace's own page, whose tabs
+are about all of its projects together. Workspaces are managed on a page
+of their own, **Manage** or System › [Workspaces](#51-workspaces).
+
+**Settings of a workspace and of a project** have the same three parts:
+what it is (a workspace's name, identifier and machines; a project's name
+and whether it is private), what the sessions in it go by, and the danger
+zone. A project's settings are as its workspace has them until they are
+changed there.
+
 **What a project is.** The hub keeps the list of each workspace's
 projects. A directory under the workspace is a project only once it is on
 that list: every project has its card (one without a note too), sessions
@@ -538,7 +552,7 @@ sets the `OTEL_*` variables and starts a receiver in the collector on
 `127.0.0.1:7839`. It keeps counts and timings only; prompt text stays
 redacted, as Claude Code sends it by default.
 
-## 5. Machines, Claude state and Workspace
+## 5. Machines, workspaces and the syncs
 
 **System** in the rail holds this section's pages. **Files**, also in the
 rail, lists what was attached to prompts and is still on the hub, with
@@ -570,7 +584,7 @@ Then it gathers what the other areas know about the node:
 - its workspace sync (units in step, what moved and what it cost in the
   range, the units not in step there, its large transfers)
 
-Host names on the Now page and in the Workspace area open it.
+Host names on the Now page and in the Workspace sync area open it.
 
 **Harness** keeps what Claude Code is told: instructions (a markdown file
 each, as under `~/.claude/rules`, with `paths:` in its frontmatter when it
@@ -722,14 +736,55 @@ removing need `harness:publish` ([who may do what](security.md)).
 sync](state-sync.md)): machines with Resync, conflicts with their
 resolutions, sizes and growth.
 
-Claude state and Workspace are in **System** only while their sync is on
+### 5.1 Workspaces
+
+Every workspace with the machines it is on: where it is there, what is in
+it, and what waits for your word
+([what each line means](getting-started.md#2-workspaces-and-projects)).
+A directory that turned up on another machine is counted on System and on
+the Now page until you answered. **Look again** asks the machines anew.
+All of it takes `workspaces:manage`, and never a key held to some
+workspaces.
+
+- **New workspace** makes one of a new directory or of one a machine has,
+  and says for every machine what will happen there before it does.
+- **Not on this machine…** (a machine's **⋯**) leaves a machine out: its
+  sessions there belong to no workspace from then on, past ones stay. The
+  directory stays too, with what ccdash wrote into it (instructions and
+  skills under `.claude`).
+- **Elsewhere…** says where it is on one machine, or where it is to be
+  made: you go to what it lies in, and its directory is called by the
+  workspace's identifier there too.
+- **Rename…** changes what it is called and nothing else.
+- **Archive…** takes it out of every list and search with everything kept.
+  Sessions in its directory get no notes and can write none. It is under
+  **Archived workspaces** at the foot of the page, with **Restore…**.
+- **Delete…** shows what goes for good (its notes, projects, reports,
+  instructions and settings) and offers the notes as a `.zip` first. **Its
+  directories stay on your machines for you to clean up**: the dialog
+  lists them by machine, before and after. With the workspace sync on,
+  **Stop syncing it** also deletes the hub's copies; left off, the sync
+  goes on, and what you delete on one machine is deleted on the others.
+  The history of its sessions stays, in no workspace.
+
+Everything here is about all that is in a workspace, so nothing happens
+with one click: a dialog says first what follows from it. Archiving,
+restoring and deleting also ask you to type the workspace's identifier.
+Archiving and deleting do nothing while a session works in it. A session
+of a machine that is off counts as well; if the machine is gone for good,
+forget it under Machines. ccdash never moves a directory: move it
+yourself, then **Find it…** on that machine.
+
+### 5.2 Claude state and the workspace sync
+
+Claude state and Workspace sync are in **System** only while their sync is on
 (a collector with `sync.enable`, a hub with `workspace.enable`); so are
 their lines on the Now and Machines pages. Each collector tells the hub
 what it does, so Open, Edit, Start and Resolved show only on machines that
 can.
 
-**Workspace** is the workspace root on every machine (the [workspace
-sync](workspace.md#7-the-workspace-area)), in sections: **Overview** (the
+**Workspace sync** is the workspace root on every machine (the [workspace
+sync](workspace.md#7-the-workspace-sync-area)), in sections: **Overview** (the
 tiles, what needs you with the buttons at hand, the machines in a line
 each, the last day's traffic, the units that changed last), **Units** (a
 sortable table with a search, state filters and a chip per machine, new

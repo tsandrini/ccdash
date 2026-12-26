@@ -78,6 +78,18 @@ mod tests {
         crate::hub::manage::Directories::export_all(&cfg).unwrap();
         crate::hub::manage::RestoreProject::export_all(&cfg).unwrap();
         crate::hub::manage::Restored::export_all(&cfg).unwrap();
+        ccdash_data::hub::workspaces::WorkspaceRow::export_all(&cfg).unwrap();
+        crate::hub::workspaces::WorkspaceCard::export_all(&cfg).unwrap();
+        crate::hub::workspaces::LookedAt::export_all(&cfg).unwrap();
+        crate::hub::workspaces::NewWorkspace::export_all(&cfg).unwrap();
+        crate::hub::workspaces::MadeWorkspace::export_all(&cfg).unwrap();
+        crate::hub::workspaces::WorkspaceDetail::export_all(&cfg).unwrap();
+        crate::hub::workspaces::RenameWorkspace::export_all(&cfg).unwrap();
+        crate::hub::workspaces::MachineChoice::export_all(&cfg).unwrap();
+        crate::hub::workspaces::WorkspaceCheck::export_all(&cfg).unwrap();
+        crate::hub::workspaces::ConfirmWorkspace::export_all(&cfg).unwrap();
+        crate::hub::workspaces::DeleteWorkspace::export_all(&cfg).unwrap();
+        crate::hub::workspaces::DeletedWorkspace::export_all(&cfg).unwrap();
         crate::projects::ProjectOp::export_all(&cfg).unwrap();
         crate::hub::http::PrivateShow::export_all(&cfg).unwrap();
         crate::hub::http::Reveal::export_all(&cfg).unwrap();

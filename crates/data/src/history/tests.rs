@@ -6,8 +6,7 @@ fn scope(since: i64, until: i64) -> Scope {
         since,
         until,
         now: until,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     }
 }

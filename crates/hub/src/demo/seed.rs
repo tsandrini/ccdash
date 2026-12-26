@@ -9,14 +9,16 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use ccdash_data::hub::workspaces as rows;
 use ring::digest;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
     script::{
-        CLOSED, DemoReport, FILES, HARNESS, HARNESS_OWNER, HISTORY, HarnessStep, LIVE, NOTES,
-        PAGES, PROJECTS, REMOVED, REMOVED_NOTES, REPORTS, WORK,
+        ARCHIVED, ARCHIVED_NOTES, ARCHIVED_PROJECTS, AWAY, CLOSED, DemoReport, FILES, HARNESS,
+        HARNESS_OWNER, HISTORY, HOME, HarnessStep, LIVE, NOTES, PAGES, PROJECTS, REMOVED,
+        REMOVED_NOTES, REPORTS, ROOT, WORK, WORKSPACES,
     },
     timeline::{self, Built, Limits, POLL_MS},
     usage,
@@ -155,6 +157,8 @@ pub async fn seed(
         .exec(move |conn| -> Result<()> {
             keep_files(conn, &files, now)?;
             keep_harness(conn, now)?;
+            keep_away(conn, now)?;
+            keep_workspaces(conn, now)?;
             keep_projects(conn, now)?;
             // NOTE: on the earliest session, which no figure counts twice
             usage::keep(conn, &usage, earliest.id, earliest.host)?;
@@ -239,6 +243,84 @@ pub async fn seed(
             Ok(())
         })
         .await??;
+    Ok(())
+}
+
+/// The machine that is off, as the hub knew it last.
+fn keep_away(conn: &Connection, now: i64) -> Result<()> {
+    let (name, days) = AWAY;
+    let status = json!({
+        "name": name,
+        "connected": false,
+        "since": now - days * DAY,
+        "place": { "home": HOME },
+        "protocol": crate::protocol::VERSION,
+    });
+    conn.execute(
+        "INSERT INTO hosts (name, status) VALUES (?1, ?2)",
+        [name, &status.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The workspaces, and the archived one with its projects and notes.
+fn keep_workspaces(conn: &Connection, now: i64) -> Result<()> {
+    let made = now - 60 * DAY;
+    let add = |id: &str| -> Result<()> {
+        let path = format!("{ROOT}/{id}");
+        // NOTE: one is called otherwise than its identifier
+        let name = if id == "personal" {
+            "Personal things"
+        } else {
+            id
+        };
+        let usual = format!("~/code/{id}");
+        rows::add(
+            conn,
+            (id, name),
+            &usual,
+            rows::Origin::Existing,
+            "panel",
+            made,
+        )?;
+        for host in ["desk", "laptop"] {
+            let used = rows::Standing::Used {
+                path: path.clone(),
+                real: None,
+                seen_at: Some(made),
+            };
+            rows::stand(conn, id, host, Some(&used), made)?;
+        }
+        Ok(())
+    };
+    for name in WORKSPACES {
+        add(name)?;
+    }
+    let (name, days) = ARCHIVED;
+    let at = now - days * DAY;
+    add(name)?;
+    for project in ARCHIVED_PROJECTS {
+        let origin = registry::Origin::Existing;
+        registry::add(conn, name, project, "panel", origin, made)?;
+    }
+    for title in ARCHIVED_NOTES {
+        let up = Upsert {
+            slug: knowledge::slugify(title),
+            kind: NoteKind::Memory,
+            project: None,
+            title: (*title).to_owned(),
+            summary: None,
+            status: Status::Active,
+            extra: json!({}),
+            body: format!("{title}.\n\n{MADE_UP}"),
+            links: Vec::new(),
+            created_at: Some(at - 5 * DAY),
+            updated_at: Some(at),
+            verified: false,
+        };
+        knowledge::upsert(conn, name, &up, None, at)?;
+    }
+    rows::archive(conn, name, "panel", at)?;
     Ok(())
 }
 
@@ -443,11 +525,7 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        attachments::Kind,
-        demo::script::{PROJECTS, ROOT, WORKSPACES},
-        util::now_ms,
-    };
+    use crate::{attachments::Kind, demo::script::PROJECTS, util::now_ms};
 
     #[tokio::test]
     async fn the_week_goes_through_the_reducer_into_every_table() {
@@ -488,8 +566,12 @@ mod tests {
         assert_eq!(ended, sessions, "every past session ends");
         assert_eq!(
             notes,
-            (NOTES.len() + PAGES.len() * WORK.len() + REPORTS.len() + REMOVED_NOTES.len()) as i64,
-            "the notes, the older progress, the reports and what a removed project left archived"
+            (NOTES.len()
+                + PAGES.len() * WORK.len()
+                + REPORTS.len()
+                + REMOVED_NOTES.len()
+                + ARCHIVED_NOTES.len()) as i64,
+            "the notes, the older progress, the reports and what a removed project and an archived workspace left"
         );
         assert!(asks > 0 && samples > 0 && procs > 0, "{counts:?}");
         assert!(

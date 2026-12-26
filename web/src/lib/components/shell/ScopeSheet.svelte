@@ -71,7 +71,7 @@
 				<h3 class="px-3 pt-2 pb-1 text-xs text-muted-foreground">Workspaces</h3>
 				{@render row('All', !current.ws.length, () => scope.set({ ws: [] }))}
 				{#each live.workspaces as name (name)}
-					{@render row(name, current.ws.includes(name), () => toggleWs(name))}
+					{@render row(live.wsName(name), current.ws.includes(name), () => toggleWs(name))}
 				{/each}
 				{#if live.multiHost || current.host}
 					<h3 class="px-3 pt-3 pb-1 text-xs text-muted-foreground">Machine</h3>

@@ -94,7 +94,7 @@
 		)}
 		<p data-testid="project-request">
 			{before} <strong class="font-semibold">{ask.name}</strong>{after}.
-			<span class="text-xs text-muted-foreground">Workspace {ask.workspace}.</span>
+			<span class="text-xs text-muted-foreground">Workspace {live.wsName(ask.workspace)}.</span>
 		</p>
 		{#if ask.why}
 			<p class="rounded-md bg-muted px-2 py-1.5 text-xs whitespace-pre-wrap">{ask.why}</p>

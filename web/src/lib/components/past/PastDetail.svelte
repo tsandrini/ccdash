@@ -273,7 +273,7 @@
 				{/each}
 				{#if s.workspace}
 					<span class="text-muted-foreground"
-						>{[s.workspace, s.project].filter(Boolean).join(' › ')}</span
+						>{[live.wsName(s.workspace), s.project].filter(Boolean).join(' › ')}</span
 					>
 				{/if}
 				{#if s.branch}

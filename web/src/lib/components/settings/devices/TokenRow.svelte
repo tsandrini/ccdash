@@ -59,7 +59,8 @@
 	let error = $state('');
 
 	const status = $derived(tokenStatus(t, live.now));
-	const sees = $derived(seesLabel(t, onlooker.who));
+	const named = $derived({ ...t, workspaces: live.wsNames(t.workspaces) });
+	const sees = $derived(seesLabel(named, onlooker.who));
 	const off = (action: RowAction) => offBecause(whyOff(action, t, onlooker));
 	const tones = {
 		works: 'text-muted-foreground',
@@ -172,7 +173,7 @@
 				onclick={() => onaction('list')}>{grantLabel(t).toLowerCase()}</button
 			>
 			{#if sees}
-				<Badge variant="outline" title={seesTitle(t, onlooker.who)} data-testid="device-sees"
+				<Badge variant="outline" title={seesTitle(named, onlooker.who)} data-testid="device-sees"
 					>{sees}</Badge
 				>
 			{/if}

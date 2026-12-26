@@ -87,7 +87,7 @@ _all-files-known:
     exit 1
   fi
 
-# The live stack of this checkout, detached dev servers of its panel with hot reload, `demo` on its rig and `real` on a hub in use (CCDASH_HUB, CCDASH_KEY): up [demo] [real] [-- VITE ARGS], down [demo] [real], restart [demo] [real], status, where, open [--print]
+# The live stack of this checkout, detached dev servers of its panel with hot reload, `demo` on its rig, `real` on a hub in use (CCDASH_HUB, CCDASH_KEY) and `copy` on a rig of its own with a copy of a hub's database (CCDASH_COPY): up [demo] [real] [copy] [-- VITE ARGS], down [demo] [real] [copy], restart [demo] [real] [copy], status, where, open [--print]
 [no-exit-message]
 [positional-arguments]
 live *args: _node-modules

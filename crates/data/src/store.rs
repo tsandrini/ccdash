@@ -473,6 +473,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(crate::worktrees::log::SCHEMA)?;
     conn.execute_batch(crate::hub::removals::SCHEMA)?;
     conn.execute_batch(crate::hub::projects::SCHEMA)?;
+    conn.execute_batch(crate::hub::workspaces::SCHEMA)?;
     conn.execute_batch(crate::harness::SCHEMA)?;
     conn.execute_batch(crate::harness::found::SCHEMA)?;
     conn.execute_batch(crate::harness::machines::SCHEMA)?;
@@ -672,6 +673,7 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                 tx.execute("DELETE FROM hosts WHERE name = ?1", [host])?;
                 crate::harness::found::forget(&tx, host)?;
                 crate::harness::machines::forget(&tx, host)?;
+                crate::hub::workspaces::forget_host(&tx, host, crate::util::now_ms())?;
             }
             StoreMsg::Draft { key, text, at } => crate::drafts::put(&tx, key, text, *at)?,
             StoreMsg::DraftRemove { key } => crate::drafts::remove(&tx, key)?,
@@ -912,6 +914,22 @@ fn rewrite(conn: &Connection) -> Result<()> {
             info!("store: {moved} sessions put on the machine they went on on");
         }
         tx.pragma_update(None, "user_version", 7)?;
+        tx.commit()?;
+    }
+    if done < 8 {
+        let tx = conn.unchecked_transaction()?;
+        // Workspaces were named in the hub's configuration; now they are rows, and the hub
+        // makes them of it once (`hub::workspaces::migrate`). A new database has nothing to move.
+        let used: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ui_tokens) OR EXISTS (SELECT 1 FROM hosts)
+                OR EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM notes)",
+            [],
+            |r| r.get(0),
+        )?;
+        if used {
+            crate::hub::workspaces::owe(&tx, crate::util::now_ms())?;
+        }
+        tx.pragma_update(None, "user_version", 8)?;
         tx.commit()?;
     }
     // NOTE: at every open (an import or an older hub writes none), in one transaction
@@ -1269,13 +1287,16 @@ pub fn place_sessions(
     conn: &Connection,
     workspaces: &crate::workspace::Workspaces,
 ) -> Result<usize> {
-    let rows: Vec<(String, String, Option<String>)> = conn
-        .prepare("SELECT id, cwd, project FROM sessions WHERE workspace IS NULL")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    type Row = (String, String, String, i64, Option<String>);
+    let rows: Vec<Row> = conn
+        .prepare("SELECT id, host, cwd, started_at, project FROM sessions WHERE workspace IS NULL")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let tx = conn.unchecked_transaction()?;
-    for (id, cwd, pinned) in &rows {
-        let (workspace, place) = match workspaces.locate(cwd) {
+    for (id, host, cwd, started_at, pinned) in &rows {
+        let (workspace, place) = match workspaces.locate_at(host, cwd, *started_at) {
             Some((ws, dir)) => (ws, pinned.clone().or(dir)),
             None => (String::new(), None),
         };
@@ -1344,7 +1365,11 @@ pub fn ended_session(
     )?;
     let saved = restored(conn, &host, &id)?;
     let last = last_stored.unwrap_or(started_at).max(started_at);
-    let (workspace, project) = match saved.place.clone().or_else(|| workspaces.locate(&cwd)) {
+    let (workspace, project) = match saved
+        .place
+        .clone()
+        .or_else(|| workspaces.locate_at(&host, &cwd, started_at))
+    {
         Some((ws, project)) => (Some(ws), project),
         None => (None, None),
     };

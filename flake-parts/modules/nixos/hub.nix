@@ -112,31 +112,16 @@ in
       '';
     };
 
+    # NOTE: read once more by the hub whose database is from before 2027, then only warned about
     workspaces = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      example = [
-        "~/code/work"
-        "clients"
-        "/srv/shared"
-      ];
+      visible = false;
       description = ''
-        The workspaces: top-level directories on the workstations, each
-        holding project directories (repository clones). Memories, issues,
-        documents and reports belong to a workspace and are shared by its
-        sessions; the panel scopes by them. A workspace is named by its
-        entry's last path component, and an entry is one of:
-
-        - `~/code/work`: a directory under each workstation's home, whatever
-          its user is called;
-        - `clients`, `clients/acme`: a directory under each workstation's
-          workspace root (Home Manager `services.ccdash.workspace.root`,
-          `[workspace] root`); a machine without a root has none of it;
-        - `/srv/shared`, `C:\work`: that path, on every machine that has it.
-
-        So the machines need neither the same user nor the same layout. The
-        knowledge tools refuse sessions outside every workspace, so set at
-        least one.
+        Deprecated: workspaces are managed in the panel (System ›
+        Workspaces) and kept in the hub's database. A hub that is updated
+        takes the ones listed here over at its first start; a new hub does
+        not read them.
       '';
     };
 
@@ -184,7 +169,6 @@ in
       default = { };
       example = literalExpression ''
         {
-          workspaces.dirs = [ "~/code/work" ];
           store.text_days = 365;
           reports.max_mb = 32;
         }
@@ -392,7 +376,7 @@ in
           web_dir = mkDefault webDir;
         };
         collect.tokens = cfg.collectors // optionalAttrs local.enable { ${local.host} = localTokenFile; };
-        workspaces.dirs = mkDefault cfg.workspaces;
+        workspaces = mkIf (cfg.workspaces != [ ]) { dirs = mkDefault cfg.workspaces; };
         store.path = mkDefault "${stateDir}/ccdash.db";
         push.key_file = mkDefault "${stateDir}/vapid.p8";
         sync.dir = mkDefault cfg.sync.directory;
@@ -428,6 +412,12 @@ in
           "ccdash/web".source = cfg.webPackage;
         };
       };
+
+      warnings = lib.optional (cfg.settings.workspaces.dirs or [ ] != [ ]) ''
+        services.ccdash-hub: `workspaces` (`settings.workspaces.dirs`) is deprecated. Workspaces are
+        managed in the panel and kept in the hub's database: a hub from before that takes the listed
+        ones over at its first start with this version. Deploy once with the list, then remove it.
+      '';
 
       assertions = [
         {

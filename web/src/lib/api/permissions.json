@@ -76,6 +76,11 @@
 			"hint": "escalation"
 		},
 		{
+			"code": "workspaces:manage",
+			"description": "Make, rename, archive, restore and delete workspaces, say which directory each is on a machine, and look at the machines' directories for it; never for a token held to some workspaces",
+			"hint": "escalation"
+		},
+		{
 			"code": "harness:read",
 			"description": "See Claude Code's instructions and skills as the hub keeps them, with every version, and the ones the machines have on disk",
 			"hint": null
@@ -174,6 +179,7 @@
 				"notes:read",
 				"notes:write",
 				"projects:manage",
+				"workspaces:manage",
 				"harness:read",
 				"harness:write",
 				"harness:publish",

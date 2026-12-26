@@ -90,7 +90,7 @@
 	const workspaces = $derived(
 		[...new Set((targets ?? []).flatMap((t) => t.workspaces.map((w) => w.name)))].map((w) => ({
 			value: w,
-			label: w
+			label: live.wsName(w)
 		}))
 	);
 	const hosts = $derived(
@@ -252,7 +252,9 @@
 						data-testid="new-project-name"
 					>
 						{#if check.kind === 'listed'}
-							<span class="text-destructive">{ws} has a project {name.trim()} already.</span>
+							<span class="text-destructive"
+								>{live.wsName(ws)} has a project {name.trim()} already.</span
+							>
 							<a
 								class="underline underline-offset-2"
 								href={projectHref(ws, name.trim())}
@@ -260,7 +262,8 @@
 							>
 						{:else if check.kind === 'removed'}
 							<span class="text-destructive"
-								>{name.trim()} is a removed project of {ws}: it is restored, not made again.</span
+								>{name.trim()} is a removed project of {live.wsName(ws)}: it is restored, not made
+								again.</span
 							>
 							{#if check.hosts.length}
 								<button

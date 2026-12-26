@@ -39,14 +39,14 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 `project_request`
 (asks you to make a directory a project, to restore a removed one, or to
 make a new one), `harness_propose` (a change to an instruction or a skill
-the hub keeps, or a new one, as a draft for you: [Harness](panel.md#5-machines-claude-state-and-workspace)),
+the hub keeps, or a new one, as a draft for you: [Harness](panel.md#5-machines-workspaces-and-the-syncs)),
 and between sessions `claim`, `release` and `tell_session`. The plugin
 also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
 skills.
 
-The tools need a **workspace**: a session outside every one the hub lists
-(`services.ccdash-hub.workspaces`, the TOML's `workspaces.dirs`) is
-refused, and the Now page says so while the list is empty. Bring in
+The tools need a **workspace** (System › Workspaces): a session
+outside every one, or in an archived one, is refused, and the Now page
+says so while there is none. Bring in
 what you had before with `ccdash import` ([below](#6-import-and-export)).
 
 - Every call is scoped to the calling session's workspace; a session never

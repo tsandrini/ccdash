@@ -49,7 +49,7 @@
 						></span>
 						<span class="flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
 							<span class="font-mono tabular-nums">{fmtTime(e.logged_at)}</span>
-							<span class="truncate">{e.project ?? e.workspace}</span>
+							<span class="truncate">{e.project ?? live.wsName(e.workspace)}</span>
 						</span>
 						<button
 							type="button"

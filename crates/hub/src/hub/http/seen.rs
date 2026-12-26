@@ -57,19 +57,24 @@ impl Seen {
         self.sight.sees_placed(workspace.map(|ws| (ws, project)))
     }
 
-    /// Whether `path` on a machine is in sight, by the workspace and the
+    /// Whether `path` on `host` is in sight, by the workspace and the
     /// project it lies in; one outside every workspace is, unless the
     /// token is limited to some.
-    pub fn path(&self, workspaces: &Workspaces, path: &str) -> bool {
-        let placed = workspaces.locate(path);
+    pub fn path(&self, workspaces: &Workspaces, host: &str, path: &str) -> bool {
+        let placed = workspaces.locate(host, path);
         self.sight
             .sees_placed(placed.as_ref().map(|(ws, p)| (ws.as_str(), p.as_deref())))
     }
 
     /// Whether a worktree a machine reported is in sight: by the workspace
     /// and project the machine names, and by where its path lies.
-    pub(super) fn worktree(&self, workspaces: &Workspaces, w: &crate::worktrees::Worktree) -> bool {
-        self.sight.sees(&w.workspace, w.project.as_deref()) && self.path(workspaces, &w.path)
+    pub(super) fn worktree(
+        &self,
+        workspaces: &Workspaces,
+        host: &str,
+        w: &crate::worktrees::Worktree,
+    ) -> bool {
+        self.sight.sees(&w.workspace, w.project.as_deref()) && self.path(workspaces, host, &w.path)
     }
 
     /// Refuses a write to a note of a workspace out of sight as if there
@@ -127,6 +132,8 @@ impl Seen {
         }
         if self.limited() {
             snap.workspaces = self.workspaces(snap.workspaces);
+            snap.workspace_names
+                .retain(|id, _| self.sight.sees_workspace(id));
             // NOTE: a draft of the start sheet, or of a session not shown, stands in no
             // workspace this token is known to see
             let shown: HashSet<&str> = snap.sessions.iter().map(|s| s.id.as_str()).collect();
@@ -159,6 +166,7 @@ impl Seen {
             | Update::Removed { .. }
             | Update::Hosts { .. }
             | Update::Hub { .. }
+            | Update::Workspaces { .. }
             | Update::Launch { .. } => None,
         }
     }
@@ -181,6 +189,14 @@ impl Seen {
                     .then_some(Update::Removed { host, id })
             }
             Update::Notes { workspace } if !self.sight.sees_workspace(&workspace) => None,
+            Update::Workspaces {
+                mut workspaces,
+                mut names,
+            } => {
+                workspaces.retain(|id| self.sight.sees_workspace(id));
+                names.retain(|id, _| self.sight.sees_workspace(id));
+                Some(Update::Workspaces { workspaces, names })
+            }
             // NOTE: an entry for everywhere is the whole hub's: none of a limited token's
             Update::Harness { scope } if !scope.seen_by(&self.sight) => None,
             Update::Session { session } if !self.sees(&session) => {

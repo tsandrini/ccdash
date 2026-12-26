@@ -145,7 +145,7 @@
 			{#if note}
 				<p class="truncate text-xs text-muted-foreground">
 					<a class="hover:underline" href={projectHref(note.workspace, note.project)}
-						>{note.workspace}{note.project ? ` / ${note.project}` : ''}</a
+						>{live.wsName(note.workspace)}{note.project ? ` / ${note.project}` : ''}</a
 					>
 					· {fmtStamp(note.updated_at)}
 					{#if made}· made {made}{/if}

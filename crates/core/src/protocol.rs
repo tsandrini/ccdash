@@ -124,7 +124,12 @@ use crate::{
 /// 37: a session restarted with something changed, on its machine or on
 /// another ([`RESTARTS`]): `Launch` without a prompt and with a `name`;
 /// `Settle` and `Left` down, `Settled` up.
-pub const VERSION: u32 = 37;
+///
+/// 38: a workspace's directory looked at or made for the panel
+/// (`DirectoryAsk` down, `DirectoryAnswer` up; [`DIRECTORY_ASKS`]). The
+/// welcome may come again on a link that is up: the workspaces changed. A
+/// workspace's directory says where it leads (`WorkspaceDir::real`).
+pub const VERSION: u32 = 38;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +157,9 @@ impl From<&Session> for Was {
 /// without a prompt, keep its title and take their own older job of it
 /// away, so it goes on under its id.
 pub const RESTARTS: u32 = 37;
+
+/// Collectors from this number on look at a directory and make one.
+pub const DIRECTORY_ASKS: u32 = 38;
 
 /// The lowest number of a collector the hub serves; one below it is turned
 /// away at its hello, and its machine shows as outdated. Raising it is a
@@ -523,6 +531,17 @@ pub enum ToHub {
         #[serde(default)]
         error: Option<String>,
     },
+    /// What came of `DirectoryAsk` `id`: what is there, or what was made,
+    /// or why not.
+    DirectoryAnswer {
+        id: String,
+        #[serde(default)]
+        facts: Option<crate::directory::DirectoryFacts>,
+        #[serde(default)]
+        done: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     /// What came of `WorktreeAsk` `id`: the worktree's changes, or what
     /// was done to it, or why not.
     WorktreeAnswer {
@@ -747,11 +766,16 @@ pub enum Reply {
     Said(String),
 }
 
-/// A configured workspace, so collectors can scope offline reads.
+/// A workspace's directory on the machine that is told, so collectors can
+/// scope offline reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceDir {
+    /// The workspace's identifier.
     pub name: String,
     pub dir: String,
+    /// Where `dir` leads, for one with a symbolic link in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real: Option<String>,
 }
 
 /// One OpenTelemetry metric point or event a collector received.
@@ -790,6 +814,13 @@ pub enum ToCollector {
         id: String,
         dir: String,
         name: String,
+    },
+    /// Look at the directory `dir`, an absolute path, or make it: a
+    /// workspace's. Answered with `DirectoryAnswer`.
+    DirectoryAsk {
+        id: String,
+        dir: String,
+        op: crate::directory::DirectoryOp,
     },
     /// A private chat ended: the machine deletes what Claude Code and the
     /// collector keep of it.

@@ -15,7 +15,7 @@ in the panel. Nothing to run by hand.
 4. [What stays home](#4-what-stays-home)
 5. [Conflicts, held snapshots, diverged branches](#5-conflicts-held-snapshots-diverged-branches)
 6. [A new machine, an existing copy](#6-a-new-machine-an-existing-copy)
-7. [The Workspace area](#7-the-workspace-area)
+7. [The Workspace sync area](#7-the-workspace-sync-area)
 8. [On the hub](#8-on-the-hub)
 9. [Costs](#9-costs)
 
@@ -33,7 +33,7 @@ services.ccdash.workspace = {                  # Home Manager, every workstation
 
 The Home Manager options are the starting configuration: the first
 collector to reach a hub without one hands it over, and from then on the
-hub owns the configuration and the panel edits it (Workspace ›
+hub owns the configuration and the panel edits it (Workspace sync ›
 Configuration). Every machine needs the same user and the same root path.
 
 ## 2. Units
@@ -81,7 +81,7 @@ A directory that appears at unit depth and is not configured is **new**:
 the collector reports it with its size (working tree plus `.git`, the
 never-travelling directories left out); the hub includes it by itself when
 it is under the threshold (500 MB, per bundle in the configuration) and
-otherwise lists it on the Workspace page for a tap (Include or Ignore). A
+otherwise lists it on the Workspace sync page for a tap (Include or Ignore). A
 unit whose directory disappears on one host shows as missing there; the
 directory is never deleted elsewhere.
 
@@ -152,7 +152,7 @@ four worker threads (a unit is in one pass at a time):
   section 2); a repository's snapshot leaves the directories of its
   worktrees out, ignored or not. It also leaves out the instructions and
   skills ccdash writes itself under `.claude`, which each machine has
-  from the hub ([panel](panel.md#5-machines-claude-state-and-workspace)).
+  from the hub ([panel](panel.md#5-machines-workspaces-and-the-syncs)).
 - **Remotes and upstreams.** A repository's snapshot also carries its
   remotes (`remote.<name>.url`, `pushurl`, `fetch`, `push`) and branch
   upstreams (`branch.<name>.remote`, `merge`, `pushRemote`); nothing else
@@ -194,7 +194,7 @@ merges.
   point into another machine's `/nix/store`; build trees are rewritten by
   every build.
 - **Opted in** (`sync_ignored`, per configuration, bundle or unit; the
-  Workspace page's unit view lists the ignored directories present with
+  Workspace sync page's unit view lists the ignored directories present with
   their size and a switch each): gitignored files and directories that
   travel anyway, by default `.env`, `.env.*`, `.envrc.local`. A
   `node_modules` can be carried this way (measured: 38k files hashed in
@@ -281,7 +281,7 @@ ccdash workspace init                     # create what the hub has and this mac
 ccdash workspace adopt [unit] [--prefer mine|hub]   # copies that exist on both sides: merge, or one side wins
 ```
 
-## 7. The Workspace area
+## 7. The Workspace sync area
 
 Sections, as tabs:
 

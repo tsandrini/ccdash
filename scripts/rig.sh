@@ -20,7 +20,8 @@
 #                          Unset: the one this checkout had last, else the lowest free one.
 #                          The checkout's dev servers (scripts/live.sh) share it: scripts/slot.sh.
 #   CCDASH_RIG_DIR         where it keeps its files (default: target/rig).
-#   CCDASH_RIG_WORKSPACES  with --from: the hub's workspace directories, `:` between them.
+#   CCDASH_RIG_WORKSPACES  with --from a backup from before workspaces were kept in the database: the
+#                          directories the hub's configuration listed, `:` between them (taken over once).
 #
 # Run through the dev shell (`just rig …`): it needs just, cargo, node and npm.
 

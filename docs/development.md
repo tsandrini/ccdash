@@ -129,7 +129,7 @@ What is decided once and then the same everywhere:
   `name`. With a `card` snippet the rows become cards on a narrow width.
   A list that grows is paged on the hub: the table gets `total` and only
   says what to ask for ([Lists](#lists); Reports is the pattern). One that
-  is bounded by what a person set up (Worktrees, Workspace › Units) hands
+  is bounded by what a person set up (Worktrees, Workspace sync › Units) hands
   it every row, and the table searches, sorts and pages them itself. A new
   list starts there, never with a hand-made table.
 - **When something is from is a `TimeRangePicker`**
@@ -319,22 +319,24 @@ JSON answers of more than 1 KiB are compressed when the client takes gzip
 `just live` runs the panel's dev server detached, so a change to `web/`
 shows in the browser a second after it is saved, with nothing deployed,
 while the shell that started it does something else or is gone. A
-checkout has up to two, side by side, and every checkout and worktree
+checkout has up to three, side by side, and every checkout and worktree
 its own:
 
 | Name   | Address                          | Data                                                                                 |
 | ------ | -------------------------------- | ------------------------------------------------------------------------------------ |
 | `demo` | `http://localhost:<5180 + slot>` | this checkout's [rig](#5-the-rig): made up, writable, `just rig emit` plays sessions |
 | `real` | `http://localhost:<5230 + slot>` | a hub in use: `CCDASH_HUB`, signed in with `CCDASH_KEY`                              |
+| `copy` | `http://localhost:<5180 + slot>` | a second rig, a slot of its own: this checkout's hub on a copy of a hub's database   |
 
 ```sh
 just live up                     # demo; the rig comes up first when it is not
 just live up demo real           # both (real: CCDASH_HUB and CCDASH_KEY, below)
+just live up copy                # real data on this checkout's own hub (CCDASH_COPY, below)
 just live status                 # per server its address, pid, log and what it is on
 just live where                  # for a script: a line per running server, <name><TAB><address>
 just live open                   # the running servers as tabs of one new browser window (--print: the addresses)
-just live restart [demo] [real]  # none named: the ones that run
-just live down [demo] [real]     # none named: both, and the rig
+just live restart [demo] [real] [copy]  # none named: the ones that run
+just live down [demo] [real] [copy]     # none named: all, and the rigs
 just live up real -- --host      # what follows `--` goes to Vite
 ```
 
@@ -372,6 +374,26 @@ just live up real -- --host      # what follows `--` goes to Vite
   change to `vite.config.ts` restarts a server in its place.
 
 ### On real data
+
+Two servers show real data. **`real`** is the panel alone, on the hub in
+use: right for a change to the panel. **`copy`** is this checkout's hub as
+well, on a copy of that hub's database: the only one that shows what the
+hub in use does not have yet (a new page over new endpoints, a new
+permission), and a try of a database migration. On `real` such a page says
+that it is newer than the hub.
+
+```sh
+export CCDASH_COPY=~/backups/ccdash-2026-12-26.db   # a file `ccdash backup` made
+just live up copy
+just live down copy                                 # its copy of the data is deleted
+```
+
+In `copy` everything works and nothing reaches the hub in use. That hub's
+machines are listed as not connected; the one that is, `rig`, is this
+computer with its real directories. The copy is made anew when its rig
+starts, so what is changed there is gone after `down`. For a database from
+before workspaces were kept in it, `CCDASH_RIG_WORKSPACES` names their
+directories ([the rig](#5-the-rig), Data).
 
 `real` works against a hub that is in use, so a change shows on real
 sessions, with nothing deployed:
@@ -1142,9 +1164,9 @@ is. The settings that were set on the rig come along onto the new data
   [the demo's](#4-the-demo) made-up week, written anew at every start,
   and the token `demo`. `just rig up --from backup.db` starts a plain hub
   on a copy of a backup instead (`ccdash backup`; the token is `rig`,
-  `CCDASH_RIG_WORKSPACES=/a:/b` names its workspace
-  directories). The copy is made at every `up --from`; the backup itself
-  is only read.
+  and for a backup from before workspaces were kept in the database
+  `CCDASH_RIG_WORKSPACES=/a:/b` names the ones to take over). The copy
+  is made at every `up --from`; the backup itself is only read.
 - **Web Push** is off unless the rig is started with `--push` (`just rig
 up --push`, `restart --push`): the hub then makes a key pair of its
   own in `target/rig/hub` and notifies a browser that turns push on at

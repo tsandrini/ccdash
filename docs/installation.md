@@ -58,7 +58,6 @@ imports = [ inputs.ccdash.nixosModules.hub ];
 services.ccdash-hub = {
   enable = true;
   localCollector = { enable = true; user = "me"; };
-  workspaces = [ "~/code" ]; # under the home of each machine's user
 };
 
 # Home Manager, user me
@@ -77,8 +76,9 @@ sudo -u ccdash ccdash url --hub --config /etc/ccdash/hub.toml
 ```
 
 It prints a link that signs the browser in with a token of its own. The
-**workspaces** are the directories your projects live in; see
-[getting started](getting-started.md#2-workspaces-and-projects).
+first thing to make there is a **workspace**, the directory your projects
+live in: System › Workspaces › **New workspace**
+([getting started](getting-started.md#2-workspaces-and-projects)).
 
 The collector starts with `graphical-session.target`. On a machine nobody
 logs in to graphically, start it with the user manager instead:
@@ -103,7 +103,6 @@ services.ccdash-hub = {
     desk = "/run/agenix/ccdash-collector-desk"; # host name → its token file
     laptop = "/run/agenix/ccdash-collector-laptop";
   };
-  workspaces = [ "~/code/work" "~/code/personal" ];
   nginx = { enable = true; domain = "ccdash.example.org"; };
   backup.enable = true;
 };
@@ -114,10 +113,19 @@ services.nginx.virtualHosts."ccdash.example.org" = {
 };
 ```
 
-`~/…` is a directory under each workstation's own home, so the users and
-the homes may differ; an entry with no `/` or `~/` in front (`work`) is
-under each workstation's workspace root, and an absolute path is that
-path everywhere ([getting started](getting-started.md#2-workspaces-and-projects)).
+Once a workstation is connected, make your workspaces in the panel
+(System › Workspaces › **New workspace**): you say for every workstation
+which directory it is, so the users and the homes may differ
+([getting started](getting-started.md#2-workspaces-and-projects)).
+
+**Coming from a version that listed them here** (`workspaces`,
+`settings.workspaces.dirs`): deploy this version once with the list still
+in place. The hub takes it over at that start, for every workstation it
+knows, and says so in its log; after that it reads the list no more, and
+the build warns until you remove it. Taken out too early, nothing is
+lost: the log names the workspaces whose notes wait, and putting the list
+back for one start, or making a workspace with the same identifier,
+brings them back.
 
 Keep it off the public internet: see [security](security.md).
 

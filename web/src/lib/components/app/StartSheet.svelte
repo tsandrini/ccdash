@@ -190,7 +190,7 @@
 	const wsChoices = $derived<Choice[]>(
 		workspacesHere.map((w) => ({
 			value: w.name,
-			label: w.name,
+			label: live.wsName(w.name),
 			hint: plural(w.projects.length, 'project'),
 			meta: open(running.filter((s) => s.workspace === w.name).length)
 		}))
@@ -534,8 +534,8 @@
 					</p>
 				{:else if inTerminal && resumeHosts.every((h) => h === switching.host)}
 					<p class="text-xs text-critical">
-						No other connected machine has the workspace {switching.workspace}, and a terminal's
-						session changes its model in that terminal.
+						No other connected machine has the workspace {live.wsName(switching.workspace ?? '')},
+						and a terminal's session changes its model in that terminal.
 					</p>
 				{:else if stopped}
 					<p class="text-xs text-muted-foreground" data-slot="switch-warning">
@@ -578,7 +578,7 @@
 			{:else if resume}
 				{#if !resumeHosts.length}
 					<p class="text-xs text-critical">
-						No connected machine has the workspace {resume.workspace}.
+						No connected machine has the workspace {live.wsName(resume.workspace ?? '')}.
 					</p>
 				{:else if host && host !== resume.host}
 					<p class="text-xs text-muted-foreground">

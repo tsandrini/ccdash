@@ -11,7 +11,7 @@
 		!current.ws.length
 			? 'All workspaces'
 			: current.ws.length === 1
-				? current.ws[0]
+				? live.wsName(current.ws[0])
 				: `${current.ws.length} workspaces`
 	);
 	const hostLabel = $derived(current.host ? live.hostLabel(current.host) : 'All hosts');
@@ -42,7 +42,8 @@
 				<DropdownMenu.CheckboxItem
 					checked={current.ws.includes(name)}
 					closeOnSelect={false}
-					onCheckedChange={(on) => toggleWs(name, on)}>{name}</DropdownMenu.CheckboxItem
+					onCheckedChange={(on) => toggleWs(name, on)}
+					>{live.wsName(name)}</DropdownMenu.CheckboxItem
 				>
 			{/each}
 		</DropdownMenu.Content>

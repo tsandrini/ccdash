@@ -78,7 +78,7 @@ pub(super) async fn past(
     let workspaces = values(query.workspace.as_deref());
     if let Some(unknown) = workspaces
         .iter()
-        .find(|w| app.workspaces.dir(w).is_none() || !seen.sight.sees_workspace(w))
+        .find(|w| !app.workspaces.is_active(w) || !seen.sight.sees_workspace(w))
     {
         return Err(unknown_workspace(unknown));
     }

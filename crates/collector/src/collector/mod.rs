@@ -36,6 +36,7 @@ use crate::{
     agents,
     channel::ToChannel,
     config::{CollectorConfig, Launch, Power},
+    directory::{self, DirectoryOp},
     fsx, git, ipc,
     knowledge::{self, Note, Query},
     machine::{self, MachineReport, PowerAction, Sampler, display_session},
@@ -1302,9 +1303,39 @@ impl Actor {
         }
     }
 
-    /// Answers the hub about a worktree: what it holds, or its removal.
-    /// Only a worktree of the last report is looked at or touched, so the
-    /// hub cannot point this machine at a path of its choosing.
+    /// Looks at a workspace's directory for the hub, or makes it, off the
+    /// loop. What is in it is reported once the hub counts it as one.
+    fn directory_ask(&self, id: String, dir: String, op: DirectoryOp) {
+        let hub = self.hub.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let at = Path::new(&dir);
+                if !at.is_absolute() {
+                    return Err(format!("{dir} is no path of this machine"));
+                }
+                match op {
+                    DirectoryOp::Look => directory::look(at).map(|facts| (Some(facts), None)),
+                    DirectoryOp::Make => directory::make(at).map(|done| (None, Some(done))),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the machine's task failed: {e}")));
+            let (facts, done, error) = match result {
+                Ok((facts, done)) => (facts, done, None),
+                Err(why) => (None, None, Some(why)),
+            };
+            if let Some(done) = &done {
+                info!("workspace: {done}");
+            }
+            let _ = hub.send(ToHub::DirectoryAnswer {
+                id,
+                facts,
+                done,
+                error,
+            });
+        });
+    }
+
     /// Makes, looks at or deletes a project's directory for the hub, off
     /// the loop; the directories are reported again after a change.
     fn project_ask(&mut self, id: String, workspace: &str, name: String, op: ProjectOp) {
@@ -1359,6 +1390,9 @@ impl Actor {
         });
     }
 
+    /// Answers the hub about a worktree: what it holds, or its removal.
+    /// Only a worktree of the last report is looked at or touched, so the
+    /// hub cannot point this machine at a path of its choosing.
     fn worktree_ask(&mut self, id: String, path: &str, what: WorktreeAsk) {
         let known = self
             .worktrees
@@ -1677,7 +1711,7 @@ impl Actor {
         let (hub, cfg) = (self.hub.clone(), self.launch.clone());
         let whole = self.cfg.clone();
         let jobs = self.jobs.clone();
-        let inside = self.workspaces.locate(&spec.cwd).is_some();
+        let inside = self.workspaces.locate(&self.host, &spec.cwd).is_some();
         let sync = self.sync.clone().filter(|_| spec.resume.is_some());
         tokio::spawn(async move {
             if let Some(sync) = sync
@@ -1932,8 +1966,8 @@ impl Actor {
             .ok_or("cannot tell which session is asking")?;
         let (ws, project) = self
             .workspaces
-            .locate(&cwd)
-            .ok_or_else(|| format!("{cwd} is outside every ccdash workspace"))?;
+            .locate(&self.host, &cwd)
+            .ok_or_else(|| self.workspaces.outside(&self.host, &cwd))?;
         let notes = self
             .notes
             .get(&ws)
@@ -2002,6 +2036,7 @@ impl Actor {
             host: self.host.clone(),
             now,
             workspaces: self.workspaces.names(),
+            workspace_names: BTreeMap::new(),
             hosts: vec![HostStatus {
                 name: self.host.clone(),
                 connected: self.connected,
@@ -2135,6 +2170,7 @@ impl Actor {
                 name,
                 op,
             } => self.project_ask(id, &workspace, name, op),
+            ToCollector::DirectoryAsk { id, dir, op } => self.directory_ask(id, dir, op),
             ToCollector::PathAsk { id, dir, name } => {
                 self.paths
                     .answer(self.hub.clone(), &self.workspaces, id, dir, name);
@@ -2169,6 +2205,7 @@ impl Actor {
                 | Update::Worktrees { .. }
                 | Update::Terminals { .. }
                 | Update::Settings
+                | Update::Workspaces { .. }
                 | Update::Harness { .. }
                 | Update::Launch { .. } => {}
             },
@@ -2235,19 +2272,13 @@ impl Actor {
                     && resume
                         .as_deref()
                         .is_some_and(|id| self.has_saved_options(id));
-                // NOTE: the hub names a workspace's first directory; this machine's may be another
-                let cwd = if Path::new(&cwd).is_dir() {
+                // NOTE: a session goes on without the directory it was in (a worktree not here)
+                let cwd = if Path::new(&cwd).is_dir() || resume.is_none() {
                     cwd
                 } else {
                     self.workspaces
-                        .elsewhere(&cwd)
-                        .into_iter()
-                        .find(|dir| Path::new(dir).is_dir())
-                        // NOTE: a session goes on without the directory it was in (a worktree not here)
-                        .or_else(|| {
-                            let (name, _) = self.workspaces.locate(&cwd)?;
-                            self.workspaces.dir(&name).filter(|_| resume.is_some())
-                        })
+                        .locate(&self.host, &cwd)
+                        .and_then(|(ws, _)| self.workspaces.dir(&ws))
                         .unwrap_or(cwd)
                 };
                 let was = if saved || resume.is_none() {

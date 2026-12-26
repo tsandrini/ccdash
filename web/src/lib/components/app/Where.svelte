@@ -21,7 +21,7 @@
 	const before = $derived(
 		[
 			live.multiHost ? s.host : null,
-			workspace ? s.workspace : null,
+			workspace && s.workspace ? live.wsName(s.workspace) : null,
 			s.project ?? (workspace && dir === s.workspace ? null : dir)
 		]
 			.filter(Boolean)

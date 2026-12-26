@@ -51,6 +51,7 @@ pub mod hub {
     pub mod projects;
     pub mod removals;
     pub mod reports;
+    pub mod workspaces;
 }
 
 #[cfg(test)]

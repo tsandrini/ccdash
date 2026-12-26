@@ -135,7 +135,7 @@
 					class="h-8 rounded-lg border border-input bg-transparent px-2 text-sm text-foreground dark:bg-input/30"
 					bind:value={workspace}
 				>
-					{#each live.workspaces as w (w)}<option value={w}>{w}</option>{/each}
+					{#each live.workspaces as w (w)}<option value={w}>{live.wsName(w)}</option>{/each}
 				</select>
 			</label>
 		{/if}

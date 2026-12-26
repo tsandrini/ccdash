@@ -49,7 +49,10 @@ fn targets_are_noted_projects_with_a_directory_and_the_models_of_the_host() {
         ),
         ("PesekMudra".to_owned(), vec!["site".to_owned()]),
     ];
-    let workspaces = Workspaces::configured(&["meteopress".into(), "/pb/tsandrini".into()]);
+    let workspaces = crate::hub::core::tests::recorded(&[
+        ("meteopress", &[("navi", "/home/n/PB/meteopress")]),
+        ("tsandrini", &[("navi", "/pb/tsandrini")]),
+    ]);
     workspaces.place(
         "navi",
         crate::workspace::Place {

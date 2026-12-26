@@ -39,7 +39,18 @@ import type {
 	HostStatus,
 	Preview,
 	Side,
+	DeletedWorkspace,
+	DeleteWorkspace,
+	LookedAt,
+	MadeWorkspace,
+	MachineChoice,
+	NewWorkspace,
+	WorkspaceCard,
+	WorkspaceCheck,
 	WorkspaceConfig,
+	WorkspaceDetail,
+	WorkspaceMachine,
+	WorkspaceRow,
 	WorkspaceStats,
 	WorkspaceUnitBody,
 	WorkspaceView,
@@ -649,6 +660,63 @@ export const renameProject = (workspace: string, name: string, to: string) =>
 		`manage/projects/${encodeURIComponent(workspace)}/${encodeURIComponent(name)}/rename`,
 		{ to }
 	);
+
+const workspaceAt = (id: string) => `manage/workspaces/${encodeURIComponent(id)}`;
+
+/** Every workspace, archived ones too, in the order they were added, with
+ * how each stands on the machines as they said last. */
+export const fetchWorkspaces = () => getJson<WorkspaceCard[]>('manage/workspaces');
+
+/** What `host` has at `path` (`~`, `~/…` or a whole path), and whether a
+ * workspace can be there. */
+export const lookAt = (host: string, path: string) =>
+	getJson<LookedAt>(`manage/directory${query({ host, path })}`);
+
+/** What stands in the way of a workspace that is being typed, and what
+ * every machine has where it would be. */
+export const checkWorkspace = (typed: {
+	identifier?: string;
+	name?: string;
+	on: string;
+	directory?: string;
+}) => getJson<WorkspaceCheck>(`manage/workspace-check${query(typed)}`);
+
+/** Makes a workspace, with what each machine does about it. */
+export const createWorkspace = (body: NewWorkspace) =>
+	postJson<MadeWorkspace>('manage/workspaces', body);
+
+/** What the hub keeps of a workspace and how it stands on the machines,
+ * each asked now. */
+export const fetchWorkspaceDetail = (id: string) => getJson<WorkspaceDetail>(workspaceAt(id));
+
+/** Asks the machines about a workspace again. */
+export const lookForWorkspace = (id: string) =>
+	postJson<WorkspaceMachine[]>(`${workspaceAt(id)}/look`, {});
+
+/** Says what `host` does about a workspace; how it stands everywhere then. */
+export const sayOnMachine = (id: string, host: string, body: MachineChoice) =>
+	postJson<WorkspaceMachine[]>(`${workspaceAt(id)}/machines/${encodeURIComponent(host)}`, body);
+
+/** Calls a workspace otherwise; its identifier stays. */
+export const renameWorkspace = (id: string, name: string) =>
+	postJson<WorkspaceRow>(`${workspaceAt(id)}/rename`, { name });
+
+export const archiveWorkspace = (id: string, confirm: string) =>
+	postJson<WorkspaceRow>(`${workspaceAt(id)}/archive`, { confirm });
+
+/** Brings an archived workspace back; `confirm` is its identifier, typed. */
+export const restoreWorkspace = (id: string, confirm: string) =>
+	postJson<WorkspaceRow>(`${workspaceAt(id)}/restore`, { confirm });
+
+/** Deletes what the hub keeps of a workspace; the answer says which
+ * directories are left on the machines. */
+export const deleteWorkspace = (id: string, body: DeleteWorkspace) =>
+	postJson<DeletedWorkspace>(`${workspaceAt(id)}/delete`, body);
+
+/** A workspace's notes as a zip, an archived one's too. */
+export async function workspaceNotes(id: string): Promise<Blob> {
+	return (await api(`${workspaceAt(id)}/notes`)).blob();
+}
 
 /** The instructions and skills the hub keeps, each with its published
  * version and the drafts that wait; with `removed` the removed ones too. */

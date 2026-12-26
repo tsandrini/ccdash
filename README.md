@@ -111,7 +111,6 @@ panel on a made-up workspace with two stand-in machines at
       desk = "/run/agenix/ccdash-collector-desk";       # one token per machine
       laptop = "/run/agenix/ccdash-collector-laptop";
     };
-    workspaces = [ "~/code/work" "~/code/personal" ];
     nginx = { enable = true; domain = "ccdash.example.org"; };
     backup.enable = true;                               # nightly database copy
   };
@@ -121,12 +120,14 @@ panel on a made-up workspace with two stand-in machines at
 ```
 
 A collector token is any secret string in a file the `ccdash` user can
-read (`openssl rand -hex 32`), kept with agenix, sops-nix or by hand. The
-**workspaces** are the directories your projects live in, here under each
-machine's own home ([other ways](docs/getting-started.md#2-workspaces-and-projects)):
-notes, issues and reports belong to one, and the knowledge tools refuse
-sessions outside them. Keep the hub on your LAN or
-VPN: see [security](docs/security.md).
+read (`openssl rand -hex 32`), kept with agenix, sops-nix or by hand. Keep
+the hub on your LAN or VPN: see [security](docs/security.md).
+
+Once a workstation is connected, make a **workspace** in the panel
+(System › Workspaces): the directory your projects live in, new or
+one you have. Notes, issues and reports belong to one, and the knowledge
+tools refuse sessions outside them. See
+[workspaces and projects](docs/getting-started.md#2-workspaces-and-projects).
 
 ### 3.2 Each workstation
 
@@ -177,7 +178,6 @@ collector's token and the Home Manager module picks it up.
 services.ccdash-hub = {
   enable = true;
   localCollector = { enable = true; user = "me"; };
-  workspaces = [ "~/code" ];
 };
 # Home Manager (user me)
 services.ccdash = {

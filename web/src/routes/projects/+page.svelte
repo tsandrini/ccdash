@@ -5,35 +5,32 @@
 	// over every note with kind, sort and retired-notes toggles. Results can
 	// be picked across searches and exported as an archive for someone
 	// without ccdash.
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import DownloadIcon from '@lucide/svelte/icons/download';
+	import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { exportNotes, type Hit } from '#lib/api/index.js';
 	import type { Ask, ProjectRequest, Tombstone } from '#lib/api/types.js';
 	import Pager, { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import AskCard from '#lib/components/app/AskCard.svelte';
-	import LockIcon from '@lucide/svelte/icons/lock';
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
 	import NewProjectDialog from '#lib/components/projects/NewProjectDialog.svelte';
-	import ProjectCard from '#lib/components/projects/ProjectCard.svelte';
 	import RestoreProjectDialog from '#lib/components/projects/RestoreProjectDialog.svelte';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import WorkspaceGroup from '#lib/components/projects/WorkspaceGroup.svelte';
+	import NewWorkspaceDialog from '#lib/components/workspaces/NewWorkspaceDialog.svelte';
+	import NoWorkspaces from '#lib/components/workspaces/NoWorkspaces.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { plural } from '#lib/format.js';
 	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { needs } from '#lib/access.svelte.js';
-	import { newNoteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
-	import { privacy } from '#lib/private.svelte.js';
-	import { removalText } from '#lib/project-registry.js';
 	import { label } from '#lib/session.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { projects } from '#lib/projects.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
+	import { workspaces as managed } from '#lib/workspaces.svelte.js';
 
 	let query = $state('');
 	const search = new NoteSearch(
@@ -102,15 +99,12 @@
 	$effect(() => {
 		void live.notes.n;
 		void projects.claimsSignature;
+		void live.workspaces;
 		const { workspace } = scope.params();
 		if (live.ready) projects.schedule(workspace);
 	});
 
-	const workspaces = $derived(
-		(projects.data?.workspaces ?? []).filter(
-			(w) => w.total > 0 || w.projects.length || w.removed.length
-		)
-	);
+	const workspaces = $derived(projects.data?.workspaces ?? []);
 	const requests = $derived(projects.data?.requests ?? []);
 
 	/** A request as the prompt its session shows. */
@@ -145,29 +139,43 @@
 		createIn = ws;
 		creating = true;
 	}
+
+	let creatingWorkspace = $state(false);
 </script>
 
 <NewProjectDialog bind:open={creating} workspace={createIn} />
 <RestoreProjectDialog bind:open={restoring} ws={restoreIn} stone={restored} />
+<NewWorkspaceDialog bind:open={creatingWorkspace} />
 
 <div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
 	<div class="flex flex-col gap-2">
-		<div class="flex items-center gap-2">
+		<div class="flex flex-wrap items-center gap-2">
 			<Input
 				type="search"
 				bind:value={query}
 				placeholder="Search notes…"
 				aria-label="Search notes"
 				maxlength={MAX_Q}
-				class="max-w-md"
+				class="w-full sm:w-auto sm:max-w-md sm:flex-1"
 			/>
 			<Button
-				variant="outline"
+				variant="ghost"
 				size="sm"
-				class="ml-auto"
-				needs="projects:manage"
-				onclick={() => newProject()}
+				class="sm:ml-auto"
+				{...managed.off}
+				onclick={() => (creatingWorkspace = true)}
 			>
+				<FolderPlusIcon /> New workspace
+			</Button>
+			{#if managed.may}
+				<Button variant="ghost" size="sm" href="/workspaces"
+					>Manage{#if managed.questions.length}<span
+							class="size-2 rounded-full bg-warning"
+							title="A directory waits for your word"
+						></span>{/if}</Button
+				>
+			{/if}
+			<Button variant="outline" size="sm" needs="projects:manage" onclick={() => newProject()}>
 				<PlusIcon /> New project
 			</Button>
 		</div>
@@ -249,11 +257,7 @@
 	{:else if !projects.data}
 		<p class="text-sm text-muted-foreground">Loading…</p>
 	{:else if !workspaces.length}
-		<p class="text-sm text-muted-foreground">
-			No projects and no notes yet. New project makes a project or adds a directory a machine has;
-			sessions write notes with the ccdash tools, and <code>ccdash import memory</code> brings in memory
-			files.
-		</p>
+		<NoWorkspaces oncreate={() => (creatingWorkspace = true)} />
 	{:else}
 		{#if requests.length}
 			<section class="flex flex-col gap-2" data-testid="project-requests">
@@ -279,107 +283,7 @@
 			</section>
 		{/if}
 		{#each workspaces as w (w.name)}
-			<section class="flex flex-col gap-2">
-				<div class="flex flex-wrap items-baseline gap-2">
-					<a href={projectHref(w.name)} class="text-base font-semibold hover:underline">{w.name}</a>
-					<span class="text-xs text-muted-foreground"
-						>{plural(w.total, 'note')}{w.flagged.length
-							? ` · ${w.flagged.length} flagged`
-							: ''}</span
-					>
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger>
-							{#snippet child({ props })}
-								<Button variant="ghost" size="xs" class="ml-auto" {...props}>
-									<PlusIcon /> New <ChevronDownIcon class="size-3 opacity-60" />
-								</Button>
-							{/snippet}
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item onSelect={() => newProject(w.name)} {...needs('projects:manage')}
-								>Project</DropdownMenu.Item
-							>
-							<DropdownMenu.Separator />
-							<DropdownMenu.Item {...needs('notes:write')}>
-								{#snippet child({ props })}
-									<a href={newNoteHref(w.name, 'issue')} {...props}>Issue</a>
-								{/snippet}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item {...needs('notes:write')}>
-								{#snippet child({ props })}
-									<a href={newNoteHref(w.name, 'memory')} {...props}>Memory</a>
-								{/snippet}
-							</DropdownMenu.Item>
-							<DropdownMenu.Item {...needs('notes:write')}>
-								{#snippet child({ props })}
-									<a href={newNoteHref(w.name, 'doc')} {...props}>Document</a>
-								{/snippet}
-							</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				</div>
-				{#if w.flagged.length}
-					<details class="rounded-lg border border-warning/50 bg-card">
-						<summary class="cursor-pointer px-3 py-2 text-sm select-none">
-							Flagged <span class="text-muted-foreground">{w.flagged.length}</span>
-							<span class="text-xs text-muted-foreground">
-								· stale memories: verify, rewrite or archive</span
-							>
-						</summary>
-						<ul class="divide-y border-t">
-							{#each w.flagged as c (c.slug)}
-								<li>
-									<NoteRow
-										card={c}
-										kind
-										project
-										reason
-										onclick={() => notePanel.show(w.name, c.slug)}
-									/>
-								</li>
-							{/each}
-						</ul>
-					</details>
-				{/if}
-				<div class="grid grid-cols-1 gap-2 @xl:grid-cols-2 @5xl:grid-cols-3">
-					{#each w.projects as p (p.project ?? '')}
-						<ProjectCard ws={w.name} project={p} />
-					{/each}
-				</div>
-				{#if w.removed.length}
-					<details class="rounded-lg border bg-card" data-testid="removed-projects">
-						<summary class="cursor-pointer px-3 py-2 text-sm select-none">
-							Removed <span class="text-muted-foreground">{w.removed.length}</span>
-							<span class="text-xs text-muted-foreground">
-								· no longer projects in ccdash: each can be restored</span
-							>
-						</summary>
-						<ul class="divide-y border-t">
-							{#each w.removed as r (r.name)}
-								<li class="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
-									<span class="font-medium">{r.name}</span>
-									{#if privacy.isPrivate(w.name, r.name)}
-										<LockIcon
-											class="size-3.5 shrink-0 text-muted-foreground"
-											aria-label="Private"
-										/>
-									{/if}
-									<span class="text-xs text-muted-foreground"
-										>{removalText(r.removed_at, r.notes, live.now)}</span
-									>
-									<Button
-										variant="outline"
-										size="xs"
-										class="ml-auto"
-										needs="projects:manage"
-										onclick={() => restore(w.name, r)}>Restore…</Button
-									>
-								</li>
-							{/each}
-						</ul>
-					</details>
-				{/if}
-			</section>
+			<WorkspaceGroup {w} onnew={() => newProject(w.name)} onrestore={(r) => restore(w.name, r)} />
 		{/each}
 	{/if}
 </div>

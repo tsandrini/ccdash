@@ -230,7 +230,6 @@ impl Task {
 /// The log's rows in scope that began before the range ends, as
 /// worktrees, oldest first.
 fn tasks(conn: &Connection, scope: &Scope) -> Result<Vec<Task>> {
-    let matcher = scope.matcher();
     let mut stmt = conn.prepare_cached(
         "SELECT host, path, workspace, project, name, first_at, known_start, gone_at, peak_files,
                 peak_ahead, last_files, last_ahead, sessions
@@ -258,7 +257,7 @@ fn tasks(conn: &Connection, scope: &Scope) -> Result<Vec<Task>> {
     let mut tasks: Vec<Task> = Vec::new();
     for row in rows {
         let row = row?;
-        if !matcher.covers(&row.host, &row.path) {
+        if !scope.covers(&row.host, Some(&row.workspace)) {
             continue;
         }
         let key = (row.workspace.clone(), row.project.clone(), row.name.clone());

@@ -8,8 +8,8 @@
 	import { fetchSync, fetchWorkspace, type SyncView, type WorkspaceView } from '#lib/api/index.js';
 	import { fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { DOCS_WORKSPACES } from '#lib/docs.js';
 	import { ATTENTION } from '#lib/workspace.js';
+	import { workspaces } from '#lib/workspaces.svelte.js';
 
 	const EVERY_MS = 60_000;
 
@@ -63,11 +63,20 @@
 		[
 			live.ready &&
 				!live.workspaces.length && {
-					href: DOCS_WORKSPACES,
+					href: '/workspaces',
 					name: 'Workspaces',
-					text: 'none set: the knowledge tools refuse every session',
+					text: 'none yet: the knowledge tools refuse every session',
 					warn: true
 				},
+			workspaces.questions.length > 0 && {
+				href: `/workspaces#${workspaces.questions[0].card.id}`,
+				name: 'Workspaces',
+				text:
+					workspaces.questions.length === 1
+						? `is the directory on ${workspaces.questions[0].machine.host} ${workspaces.questions[0].card.name}?`
+						: `${workspaces.questions.length} directories wait for your word`,
+				warn: true
+			},
 			issues && {
 				href: '/projects',
 				name: 'Issues',
@@ -78,7 +87,7 @@
 			},
 			units && {
 				href: '/workspace',
-				name: 'Workspace',
+				name: 'Workspace sync',
 				text: units.attention
 					? `${plural(units.attention, 'unit')} need${units.attention === 1 ? 's' : ''} you`
 					: `${units.inStep} of ${units.total} in step${newDirs ? ` · ${newDirs} new` : ''}`,

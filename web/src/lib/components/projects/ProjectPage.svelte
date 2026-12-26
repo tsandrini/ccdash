@@ -1,10 +1,12 @@
 <script lang="ts">
-	// A project (or a whole workspace) with its tabs: Board, Now, Worktrees,
+	// A project, or a whole workspace, with its tabs: Board, Now, Worktrees,
 	// Progress, Docs, Memories, Instructions & skills, Graph. The tab lives
-	// in the URL query.
+	// in the URL query. A workspace is no project: its header is a frame of
+	// its own, as on the Projects page, and its tabs are about all of them.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import FoldersIcon from '@lucide/svelte/icons/folders';
 	import Grid3x3Icon from '@lucide/svelte/icons/grid-3x3';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlayIcon from '@lucide/svelte/icons/play';
@@ -26,6 +28,8 @@
 	import HarnessTab from './HarnessTab.svelte';
 	import MemoriesTab from './MemoriesTab.svelte';
 	import NotAProject from './NotAProject.svelte';
+	import NotAWorkspace from '#lib/components/workspaces/NotAWorkspace.svelte';
+	import WorkspaceMenu from '#lib/components/workspaces/WorkspaceMenu.svelte';
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
@@ -60,7 +64,8 @@
 	$effect(() => {
 		void live.notes.n;
 		void projects.claimsSignature;
-		if (live.ready) projects.schedule(ws);
+		void live.workspaces;
+		if (live.ready && live.workspaces.includes(ws)) projects.schedule(ws);
 	});
 
 	const data = $derived(projects.workspace(ws));
@@ -74,7 +79,11 @@
 				data.removed
 			) !== 'listed'
 	);
+	/** The hub has no such workspace: archived, deleted, or never one. */
+	const gone = $derived(live.ready && !live.workspaces.includes(ws));
 	const stone = $derived(data?.removed.find((r) => r.name === project) ?? null);
+	/** The workspace's projects; its own notes are none. */
+	const listed = $derived((data?.projects ?? []).filter((p) => p.project !== null));
 	const parts = $derived(
 		(data?.projects ?? []).filter((p) => project === null || p.project === project)
 	);
@@ -131,12 +140,14 @@
 			? 'max-w-[120rem]'
 			: 'max-w-6xl'} flex-col gap-3 p-3 sm:p-4"
 	>
-		<header class="flex flex-wrap items-center gap-2">
-			<nav class="flex min-w-0 items-baseline gap-1.5 text-sm" aria-label="Breadcrumb">
-				<a class="text-muted-foreground hover:underline" href="/projects">Projects</a>
-				<span class="text-muted-foreground">/</span>
-				{#if project}
-					<a class="text-muted-foreground hover:underline" href={projectHref(ws)}>{ws}</a>
+		{#if project}
+			<header class="flex flex-wrap items-center gap-2">
+				<nav class="flex min-w-0 items-baseline gap-1.5 text-sm" aria-label="Breadcrumb">
+					<a class="text-muted-foreground hover:underline" href="/projects">Projects</a>
+					<span class="text-muted-foreground">/</span>
+					<a class="text-muted-foreground hover:underline" href={projectHref(ws)}
+						>{live.wsName(ws)}</a
+					>
 					<span class="text-muted-foreground">/</span>
 					<h2 class="truncate text-base font-semibold">{project}</h2>
 					{#if privacy.isPrivate(ws, project)}
@@ -145,68 +156,56 @@
 							aria-label="Private"
 						/>
 					{/if}
-				{:else}
-					<h2 class="truncate text-base font-semibold">{ws}</h2>
-				{/if}
-			</nav>
-			{#if !missing}<span class="text-xs text-muted-foreground">{facts.join(' · ')}</span>{/if}
-			<Button
-				size="sm"
-				class="ml-auto"
-				disabled={!live.hosts.some((h) => h.connected) || missing}
-				needs="sessions:launch"
-				title={live.hosts.some((h) => h.connected)
-					? 'Start a Claude Code session here'
-					: 'No host is connected'}
-				onclick={() => starter.show({ ws, project })}
+				</nav>
+				{#if !missing && !gone}<span class="text-xs text-muted-foreground">{facts.join(' · ')}</span
+					>{/if}
+				{@render actions()}
+			</header>
+		{:else}
+			<header
+				class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-muted/50 px-3 py-2.5"
+				data-testid="workspace-header"
 			>
-				<PlayIcon /> Start
-			</Button>
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button variant="outline" size="sm" needs="notes:write" {...props}>
-							<PlusIcon /> New <ChevronDownIcon class="size-3 opacity-60" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end">
-					<DropdownMenu.Item>
-						{#snippet child({ props })}
-							<a href={newNoteHref(ws, 'issue', project)} {...props}>Issue</a>
-						{/snippet}
-					</DropdownMenu.Item>
-					<DropdownMenu.Item>
-						{#snippet child({ props })}
-							<a href={newNoteHref(ws, 'memory', project)} {...props}>Memory</a>
-						{/snippet}
-					</DropdownMenu.Item>
-					<DropdownMenu.Item>
-						{#snippet child({ props })}
-							<a href={newNoteHref(ws, 'doc', project)} {...props}>Document</a>
-						{/snippet}
-					</DropdownMenu.Item>
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
-			<Button
-				variant={prefs.grid ? 'secondary' : 'ghost'}
-				size="icon"
-				aria-label="Grid behind the board"
-				aria-pressed={prefs.grid}
-				title="Grid"
-				needs="settings:write"
-				onclick={() => prefs.setGrid(!prefs.grid)}
-			>
-				<Grid3x3Icon />
-			</Button>
-		</header>
-		{#if projects.error}
+				<span
+					class="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card text-muted-foreground"
+					aria-hidden="true"><FoldersIcon class="size-5" /></span
+				>
+				<div class="flex min-w-0 flex-1 basis-64 flex-col">
+					<nav
+						class="flex items-baseline gap-1.5 text-xs text-muted-foreground"
+						aria-label="Breadcrumb"
+					>
+						<a class="hover:underline" href="/projects">Projects</a>
+						<span>/</span>
+						<span>Workspace</span>
+					</nav>
+					<div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+						<h2 class="truncate text-lg leading-tight font-semibold">{live.wsName(ws)}</h2>
+						{#if live.wsName(ws) !== ws}
+							<span class="font-mono text-xs text-muted-foreground">{ws}</span>
+						{/if}
+					</div>
+					{#if !gone}
+						<span class="text-xs text-muted-foreground"
+							>{[plural(listed.length, 'project'), ...facts].join(' · ')}</span
+						>
+					{/if}
+				</div>
+				<div class="flex w-full items-center gap-2 sm:w-auto">
+					{@render actions()}
+					{#if !gone}<WorkspaceMenu {ws} />{/if}
+				</div>
+			</header>
+		{/if}
+		{#if gone}
+			<NotAWorkspace {ws} />
+		{:else if projects.error}
 			<p class="text-sm text-critical" role="alert">{projects.error}</p>
 		{/if}
 		{#if missing && project}
 			<NotAProject {ws} name={project} {stone} />
 		{/if}
-		<Tabs.Root value={tab} onValueChange={setTab} class={missing ? 'hidden' : 'gap-3'}>
+		<Tabs.Root value={tab} onValueChange={setTab} class={missing || gone ? 'hidden' : 'gap-3'}>
 			<div>
 				<Tabs.List
 					class="w-fit flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto"
@@ -270,3 +269,57 @@
 		</Tabs.Root>
 	</div>
 </div>
+
+{#snippet actions()}
+	{#if !gone}
+		<Button
+			size="sm"
+			class="ml-auto"
+			disabled={!live.hosts.some((h) => h.connected) || missing}
+			needs="sessions:launch"
+			title={live.hosts.some((h) => h.connected)
+				? 'Start a Claude Code session here'
+				: 'No host is connected'}
+			onclick={() => starter.show({ ws, project })}
+		>
+			<PlayIcon /> Start
+		</Button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button variant="outline" size="sm" needs="notes:write" {...props}>
+						<PlusIcon /> New <ChevronDownIcon class="size-3 opacity-60" />
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end">
+				<DropdownMenu.Item>
+					{#snippet child({ props })}
+						<a href={newNoteHref(ws, 'issue', project)} {...props}>Issue</a>
+					{/snippet}
+				</DropdownMenu.Item>
+				<DropdownMenu.Item>
+					{#snippet child({ props })}
+						<a href={newNoteHref(ws, 'memory', project)} {...props}>Memory</a>
+					{/snippet}
+				</DropdownMenu.Item>
+				<DropdownMenu.Item>
+					{#snippet child({ props })}
+						<a href={newNoteHref(ws, 'doc', project)} {...props}>Document</a>
+					{/snippet}
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+		<Button
+			variant={prefs.grid ? 'secondary' : 'ghost'}
+			size="icon"
+			aria-label="Grid behind the board"
+			aria-pressed={prefs.grid}
+			title="Grid"
+			needs="settings:write"
+			onclick={() => prefs.setGrid(!prefs.grid)}
+		>
+			<Grid3x3Icon />
+		</Button>
+	{/if}
+{/snippet}

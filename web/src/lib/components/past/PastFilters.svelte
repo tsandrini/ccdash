@@ -138,7 +138,7 @@
 				{#each groups as g (g.ws)}
 					<DropdownMenu.Separator />
 					{#if g.ws}<DropdownMenu.Label class="text-xs text-muted-foreground"
-							>{g.ws}</DropdownMenu.Label
+							>{live.wsName(g.ws)}</DropdownMenu.Label
 						>{/if}
 					{#each g.items as p (p.key)}
 						<DropdownMenu.RadioItem value={p.key}>

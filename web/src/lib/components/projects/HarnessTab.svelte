@@ -87,11 +87,11 @@
 		<p class="min-w-0 flex-1 text-sm text-muted-foreground">
 			{#if project}
 				What Claude Code is to be told when it works in <span class="font-mono">{project}/</span>:
-				the project's own instructions and skills, those of all of {ws}, and the ones for
-				everywhere.
+				the project's own instructions and skills, those of all of {live.wsName(ws)}, and the ones
+				for everywhere.
 			{:else}
-				What Claude Code is to be told in {ws}: the workspace's instructions and skills, those of
-				one project of it, and the ones for everywhere.
+				What Claude Code is to be told in {live.wsName(ws)}: the workspace's instructions and
+				skills, those of one project of it, and the ones for everywhere.
 			{/if}
 			Kept in the <a href="/harness" class="underline underline-offset-2">Harness</a> area; what
 			lies on the machines' disks for {here} is listed below them.
@@ -148,8 +148,8 @@
 			<h2 class="text-sm font-semibold">On disk</h2>
 			<p class="max-w-prose text-xs text-muted-foreground">
 				The <span class="font-mono">CLAUDE.md</span> files, rules and skills the machines have that
-				Claude Code reads {project ? `in ${project}/` : `in ${ws}`}, as their collectors last
-				reported them. Import takes one into the hub; nothing on a machine changes.
+				Claude Code reads {project ? `in ${project}/` : `in ${live.wsName(ws)}`}, as their
+				collectors last reported them. Import takes one into the hub; nothing on a machine changes.
 			</p>
 			{#if found !== null && !lies}
 				<p class="rounded-md border p-3 text-sm text-muted-foreground">

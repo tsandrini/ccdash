@@ -141,22 +141,18 @@ your own, one opens for a moment.
 ## 4. The hub's side
 
 A collector token under the machine's host name
-([installation](installation.md#41-the-hub)). The workspaces need nothing
-written for Windows when they are under the home or the root:
+([installation](installation.md#41-the-hub)):
 
 ```nix
-services.ccdash-hub = {
-  collectors.winbox = "/run/agenix/ccdash-collector-winbox";
-  workspaces = [ "~/code/work" "clients" ];
-};
+services.ccdash-hub.collectors.winbox = "/run/agenix/ccdash-collector-winbox";
 ```
 
-`~/code/work` is `C:\Users\me\code\work` here and `/home/me/code/work` on
-a Linux machine; `clients` is under each machine's workspace root, here
-what `--root` set (`D:\src\clients`). Both are one workspace on every
-machine, and a session started or resumed from the panel goes to the
-machine's own directory. A path of its own (`''D:\work''`) names the
-workspace `work` on the machines that have that path
+The workspaces need nothing done for Windows: you say on the panel's
+Workspaces page which directory each one is on this machine.
+`C:\Users\me\code\work` here and `/home/me/code/work` on a Linux machine
+are one workspace, and so is `D:\work`, picked with **Elsewhere…**: only
+the directory's own name has to be the same. A session started or resumed
+from the panel goes to the machine's own directory
 ([getting started](getting-started.md#2-workspaces-and-projects)).
 
 ## 5. Updating

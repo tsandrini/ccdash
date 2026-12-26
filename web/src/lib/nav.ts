@@ -15,6 +15,7 @@ import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 import FolderSyncIcon from '@lucide/svelte/icons/folder-sync';
 import FilesIcon from '@lucide/svelte/icons/files';
+import FoldersIcon from '@lucide/svelte/icons/folders';
 import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import ListIcon from '@lucide/svelte/icons/list';
@@ -37,6 +38,8 @@ export type Area = {
 	on?: () => boolean;
 	/** The permission its pages read with; without one any token reads them. */
 	needs?: Permission;
+	/** The hub's protocol the area came with: a dev server's hub may be older. */
+	since?: number;
 };
 
 const under = (prefix: string) => (path: string) =>
@@ -119,6 +122,14 @@ export const areas: Area[] = [
 		match: under('/machines')
 	},
 	{
+		href: '/workspaces',
+		needs: 'workspaces:manage',
+		since: 38,
+		label: 'Workspaces',
+		icon: FoldersIcon,
+		match: under('/workspaces')
+	},
+	{
 		href: '/harness',
 		needs: 'harness:read',
 		label: 'Harness',
@@ -136,7 +147,7 @@ export const areas: Area[] = [
 	{
 		href: '/workspace',
 		needs: 'workspace:read',
-		label: 'Workspace',
+		label: 'Workspace sync',
 		icon: FolderSyncIcon,
 		match: under('/workspace'),
 		on: () => Boolean(live.hub?.features.workspace)

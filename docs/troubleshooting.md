@@ -53,12 +53,12 @@ file that its daemon does not know. None of these stops anything:
 ## 2. The knowledge tools refuse
 
 `… is outside every ccdash workspace`: the session runs in a directory
-under none of the hub's `workspaces`. With `the hub has none yet` the list
-is empty; set `services.ccdash-hub.workspaces`. Otherwise start the session
-inside a workspace as this machine has it: the hub's log names each
-machine's directories when its collector connects (`workspaces of desk:
-work in /home/me/code/work`). A relative workspace needs the machine's
-`workspace.root`
+under none of the hub's workspaces, as they are on this machine. With
+`the hub has none yet` make one: System › Workspaces › **New
+workspace**, also of the very directory the session runs in. `the
+workspace … is archived` says that it rests; restore it at the foot of
+that page. Otherwise look the machine up there: the directory may wait
+for your word (**Use it**), or be gone from where it was (**Find it…**)
 ([getting started](getting-started.md#2-workspaces-and-projects)).
 
 ## 3. A session has no ccdash tools or skills
@@ -74,14 +74,14 @@ work in /home/me/code/work`). A relative workspace needs the machine's
 
 The panel offers only what the machine does.
 
-| Missing                           | Turn on                                                                                           |
-| --------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Reply, Resolved                   | the channel: `claudeCode.channel.enable` and `programs.ccdash.channel.allow`; restart the session |
-| Open, Edit in the editor          | `services.ccdash.terminal` and `editor`                                                           |
-| Start a session (no machine)      | a connected collector with Claude Code (`launch.command`)                                         |
-| Lock, Suspend                     | `power.lock`, `power.suspend`                                                                     |
-| Terminals, Run on a code block    | `shells.enable` on the machine, and tmux 3.2 or later there ([terminal](terminal.md))             |
-| The Claude state, Workspace pages | `sync.enable`; the hub's and the collectors' `workspace.enable`                                   |
+| Missing                                | Turn on                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Reply, Resolved                        | the channel: `claudeCode.channel.enable` and `programs.ccdash.channel.allow`; restart the session |
+| Open, Edit in the editor               | `services.ccdash.terminal` and `editor`                                                           |
+| Start a session (no machine)           | a connected collector with Claude Code (`launch.command`)                                         |
+| Lock, Suspend                          | `power.lock`, `power.suspend`                                                                     |
+| Terminals, Run on a code block         | `shells.enable` on the machine, and tmux 3.2 or later there ([terminal](terminal.md))             |
+| The Claude state, Workspace sync pages | `sync.enable`; the hub's and the collectors' `workspace.enable`                                   |
 
 On Windows the switches of `ccdash win setup` turn these on
 ([Windows](windows.md#2-optional-features)).

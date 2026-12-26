@@ -178,8 +178,11 @@
 						<a
 							href="{projectHref(item.workspace, item.project)}?tab=harness"
 							class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
-							title="The instructions and skills of {item.project ?? item.workspace}"
-							>{item.project ? foundPlace(item) : `Workspace ${item.workspace}`}</a
+							title="The instructions and skills of {item.project ??
+								live.wsName(item.workspace ?? '')}"
+							>{item.project
+								? foundPlace(item)
+								: `Workspace ${live.wsName(item.workspace ?? '')}`}</a
 						>
 					{/if}
 					<FoundBadge state={copyState(copy)} />

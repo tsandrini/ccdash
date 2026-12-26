@@ -24,21 +24,46 @@ sees them; `ccdash url` prints the panel's address.
 
 ## 2. Workspaces and projects
 
-A **workspace** is a directory you listed in the hub's `workspaces`; it is
-named by its last component. A **project** is a directory directly under
-it, a repository clone as a rule. An entry is written one of three ways:
+A **workspace** is a directory on your machines that holds projects. A
+**project** is a directory directly under it, a repository clone as a
+rule. You make and manage workspaces in the panel, **System ›
+Workspaces** (or the plus menu, `c` then `w`):
 
-| Entry                  | The directory on a machine                                                     |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `~/code`               | under its user's home: `/home/me/code`, `C:\Users\me\code`                     |
-| `work`, `clients/acme` | under its workspace root: `services.ccdash.workspace.root`, `[workspace] root` |
-| `/srv/code`, `C:\code` | that path, on every machine that has it                                        |
+- **New directory**: type a name and pick what the directory goes in
+  (`~/code`; beside your other workspaces unless you say otherwise). It is
+  made there on every machine that stays ticked.
+- **Existing directory**: walk to a directory a machine has. It becomes
+  the workspace as it is, and the directories you tick in it (its git
+  repositories are ticked already) become projects. Past sessions that ran
+  there belong to it from then on.
 
-So `~/code` is the workspace `code` on every machine, whatever its user is
-called, and `/home/me/code/shop` is its project `shop` there. A machine
-with no root has no directory of a relative entry, and no home is needed
-for a path of its own.
+A workspace has a name and an identifier. Its **name** is any text, and
+you can change it whenever you like. Its **identifier** is its
+directory's name, on every machine, and never changes: links, Claude's
+tools and old sessions go by it. So a directory whose name can be no
+identifier (`Moje projekty`: a space) has to be renamed before it can be
+a workspace, and two workspaces cannot both be called `app`.
 
+**Where it is, you say for every machine.** ccdash suggests the same
+place on each (`~/code` is `/home/me/code` on one and
+`C:\Users\me\code` on another), and the Workspaces page shows what each
+machine has there:
+
+| What it says                        | What it means                                                                                                         |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| a path, with what is in it          | this is the workspace on that machine                                                                                 |
+| there is a directory                | it lies in the same place, and may be anything: **Use it**, say that it is **Elsewhere…**, or **Not on this machine** |
+| nothing there                       | **Make it**, or say that it is, or goes, **Elsewhere…**                                                               |
+| the directory is gone from there    | you moved or deleted it: **Find it…**, or make a new one                                                              |
+| not connected: looked at when it is | nothing is known yet; **Make it when it connects** makes one only where nothing is                                    |
+| not on this machine                 | you left the machine out; **Use it here after all** asks it again                                                     |
+
+A directory that turns up on another machine is never taken in without
+your word, since its sessions would share the workspace's notes. The one
+exception is the [workspace sync](workspace.md): what it keeps the same
+on two machines is the same workspace on both, so nothing is asked.
+
+- Workspaces neither overlap nor lie in one another.
 - Memories, issues, progress, documents and reports belong to a workspace,
   and to a project of it or to the whole workspace. Every session of the
   workspace shares them, on every machine.
@@ -49,11 +74,12 @@ for a path of its own.
 - A session outside every workspace still shows in the panel, but the
   knowledge tools refuse it, and the Now page warns while the hub has no
   workspace at all.
-- The machines' paths may differ: each tells the hub where its home and
-  its root are, and a session's workspace is found in its own machine's
-  directory. Started or resumed from the panel on another machine, a
-  session runs in that machine's directory of the same workspace
-  ([sessions](sessions.md#2-resume)).
+- The machines' paths may differ: a session's workspace is found by its
+  own machine's directory. Started or resumed from the panel on another
+  machine, a session runs in that machine's directory of the same
+  workspace ([sessions](sessions.md#2-resume)).
+- A past session stays where it was recorded, also after its directory was
+  moved or its workspace deleted.
 
 ## 3. The knowledge tools and skills
 

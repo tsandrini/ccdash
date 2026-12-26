@@ -57,7 +57,7 @@ async fn rig(name: &str) -> Rig {
     let dir = std::env::temp_dir().join(format!("ccdash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
-    let workspaces = Workspaces::configured(&[]);
+    let workspaces = Workspaces::default();
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),

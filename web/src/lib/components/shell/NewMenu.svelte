@@ -10,6 +10,7 @@
 	import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
+	import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
 	import MessageSquarePlusIcon from '@lucide/svelte/icons/message-square-plus';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -17,6 +18,7 @@
 	import { access, needs } from '#lib/access.svelte.js';
 	import type { Permission } from '#lib/api/types.js';
 	import NewProjectDialog from '#lib/components/projects/NewProjectDialog.svelte';
+	import NewWorkspaceDialog from '#lib/components/workspaces/NewWorkspaceDialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -30,6 +32,7 @@
 
 	let open = $state(false);
 	let creating = $state(false);
+	let creatingWorkspace = $state(false);
 	let trigger = $state<HTMLElement | null>(null);
 
 	/** What the page is about: its project, else the picked workspace. */
@@ -50,7 +53,7 @@
 	);
 	const noteWs = $derived(here?.ws ?? scope.current.ws[0] ?? live.workspaces[0] ?? '');
 
-	const title = $derived(here ? `New in ${here.project ?? here.ws}` : 'New');
+	const title = $derived(here ? `New in ${here.project ?? live.wsName(here.ws)}` : 'New');
 
 	type Row = {
 		key: string;
@@ -113,6 +116,15 @@
 			line: true
 		},
 		{
+			key: 'w',
+			label: 'Workspace',
+			about: 'A directory that holds projects',
+			icon: FolderPlusIcon,
+			needs: 'workspaces:manage',
+			run: () => (creatingWorkspace = true),
+			off: access.limited
+		},
+		{
 			key: 'h',
 			label: 'Instruction or skill',
 			about: 'What Claude is told on every machine',
@@ -155,6 +167,7 @@
 <svelte:window onkeydown={onwindowkey} />
 
 <NewProjectDialog bind:open={creating} workspace={here?.ws ?? ''} />
+<NewWorkspaceDialog bind:open={creatingWorkspace} />
 
 {#if look === 'tab'}
 	<Button

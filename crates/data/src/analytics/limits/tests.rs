@@ -36,14 +36,10 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(crate::store::SCHEMA).unwrap();
     let now = 1_000 * HOUR_MS;
-    for (id, cwd, cost) in [
-        ("a", "/ws/one/repo", 3.0),
-        ("b", "/ws/two", 2.0),
-        ("c", "/elsewhere", 1.0),
-    ] {
+    for (id, workspace, cost) in [("a", "one", 3.0), ("b", "two", 2.0), ("c", "", 1.0)] {
         conn.execute(
-            "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES (?1, 'h', ?2, NULL, NULL, 'interactive', ?3, NULL)",
-            params![id, cwd, now - HOUR_MS],
+            "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES (?1, 'h', '/w', 'interactive', ?2, ?3)",
+            params![id, now - HOUR_MS, workspace],
         )
         .unwrap();
         conn.execute(
@@ -52,17 +48,15 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
         )
         .unwrap();
     }
-    let ws = Workspaces::new(&["/ws/one".into(), "/ws/two".into()], "/home/u");
-    let scope = |dirs: Option<Vec<String>>| Scope {
+    let scope = |workspaces: Option<Vec<String>>| Scope {
         since: now - HOUR_MS,
         until: now,
         now,
-        dirs,
-        except: Vec::new(),
+        workspaces,
         host: None,
     };
-    let rows = |dirs| {
-        shares(&conn, &scope(dirs), now - 2 * HOUR_MS, &ws)
+    let rows = |workspaces| {
+        shares(&conn, &scope(workspaces), now - 2 * HOUR_MS)
             .unwrap()
             .into_iter()
             .map(|s| (s.workspace, s.other, s.cost_usd))
@@ -77,7 +71,7 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
         ]
     );
     assert_eq!(
-        rows(Some(vec!["/ws/one".into()])),
+        rows(Some(vec!["one".into()])),
         [(Some("one".into()), false, 3.0), (None, true, 3.0)]
     );
 }
@@ -110,11 +104,10 @@ fn scoped_limits_get_a_forecast_and_a_week() {
         since: now - 24 * HOUR_MS,
         until: now,
         now,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     };
-    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
+    let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let fable = &l.scoped[0];
     let f = fable.forecast.as_ref().unwrap();
     assert_eq!(
@@ -238,11 +231,10 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
         since: now - 7 * 24 * HOUR_MS,
         until: now,
         now,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     };
-    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
+    let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let keys: Vec<&str> = l.history.iter().map(|h| h.key.as_str()).collect();
     assert_eq!(keys, ["seven_day", "Fable", "five_hour"]);
     let seven = &l.history[0];
@@ -333,11 +325,10 @@ fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
         since: opened - week,
         until: opened + 3 * 24 * HOUR_MS,
         now,
-        dirs: None,
-        except: Vec::new(),
+        workspaces: None,
         host: None,
     };
-    let l = limits(&conn, &scope, 0, Some(&live), &Workspaces::default()).unwrap();
+    let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let seven = &l.history[0];
     assert_eq!(seven.windows.len(), 1);
     let w = &seven.windows[0];

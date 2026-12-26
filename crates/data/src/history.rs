@@ -96,6 +96,7 @@ struct Row {
     id: String,
     host: String,
     cwd: String,
+    workspace: Option<String>,
     name: Option<String>,
     title: Option<String>,
     kind: String,
@@ -169,7 +170,7 @@ fn prompts_by_host(conn: &Connection, scope: &Scope) -> Result<Vec<(String, i64)
             GROUP BY 1"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -182,9 +183,8 @@ pub fn lanes(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<Vec<L
     let mut transitions = transitions_in(conn, scope)?;
     let mut closes = closes_in(conn, scope)?;
     let mut lanes = Vec::new();
-    let covered = scope.matcher();
     for row in sessions_overlapping(conn, scope)? {
-        if !covered.covers(&row.host, &row.cwd) {
+        if !scope.covers(&row.host, row.workspace.as_deref()) {
             continue;
         }
         let current = live.get(row.id.as_str()).copied();
@@ -263,7 +263,7 @@ fn tools(conn: &Connection, scope: &Scope) -> Result<Vec<ToolCount>> {
             GROUP BY tool ORDER BY 2 DESC, tool LIMIT 12"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok(ToolCount {
                 name: r.get(0)?,
@@ -315,7 +315,9 @@ fn finished_is_idle(segments: &mut Vec<(i64, i64, Activity)>) {
 
 fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, host, cwd, name, title, kind, started_at, ended_at, COALESCE(launched, 0) FROM sessions
+        "SELECT id, host, cwd, name, title, kind, started_at, ended_at, COALESCE(launched, 0),
+                workspace
+            FROM sessions
             WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)",
     )?;
     let rows = stmt.query_map(params![scope.since, scope.until], |r| {
@@ -323,6 +325,7 @@ fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
             id: r.get(0)?,
             host: r.get(1)?,
             cwd: r.get(2)?,
+            workspace: r.get(9)?,
             name: r.get(3)?,
             title: r.get(4)?,
             kind: r.get(5)?,
@@ -435,7 +438,7 @@ fn cost_by_host(conn: &Connection, scope: &Scope) -> Result<BTreeMap<String, f64
             GROUP BY s.session"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":dirs": scope.dirs_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok((
                 r.get::<_, f64>(0)?,

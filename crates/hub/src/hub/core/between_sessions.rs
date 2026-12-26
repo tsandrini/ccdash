@@ -118,7 +118,7 @@ impl Core {
         let claim = match spec {
             Some(spec) => {
                 // NOTE: paths are relative to the project (a root session has a pinned one), not to cwd
-                let root = self.root_of(&c.cwd, c.project.as_deref());
+                let root = self.root_of(&c.host, &c.cwd, c.project.as_deref());
                 let claim = claims::new(
                     spec.what, spec.paths, spec.until, spec.issue, &root, &root, at,
                 )?;
@@ -178,14 +178,15 @@ impl Core {
         ids
     }
 
-    /// Whether `claim` covers `path`: the path itself, or the same place
-    /// below the workspace on a machine that keeps it under another path.
-    fn claim_covers(&self, claim: &Claim, path: &str) -> bool {
+    /// Whether the claim of a session on `by` covers `path` on `host`: the
+    /// path itself, or the same place below the workspace on a machine that
+    /// keeps it under another path.
+    fn claim_covers(&self, (by, claim): (&str, &Claim), (host, path): (&str, &str)) -> bool {
         claims::covers(claim, path)
-            || self.workspaces.below(path).is_some_and(|at| {
+            || self.workspaces.below(host, path).is_some_and(|at| {
                 claim.paths.iter().any(|held| {
                     self.workspaces
-                        .below(held)
+                        .below(by, held)
                         .is_some_and(|held| at.within(&held))
                 })
             })
@@ -203,7 +204,7 @@ impl Core {
                     || s.activity == Activity::Gone
                     || s.workspace.as_deref() != Some(c.workspace.as_str())
                     || !sight.sees(&c.workspace, s.project.as_deref())
-                    || !self.claim_covers(claim, path)
+                    || !self.claim_covers((host, claim), (&c.host, path))
                 {
                     continue;
                 }
@@ -211,7 +212,11 @@ impl Core {
                 lines.push(format!(
                     "{} claims {}, since {since} min ago",
                     session_ref(s, host),
-                    claims::describe(claim, &self.root_of(&s.cwd, s.project.as_deref()), now)
+                    claims::describe(
+                        claim,
+                        &self.root_of(&s.host, &s.cwd, s.project.as_deref()),
+                        now
+                    )
                 ));
             }
         }
@@ -275,11 +280,10 @@ impl Core {
             text: text.to_owned(),
         };
         // NOTE: a replayed message may name a session the state has dropped
-        let (to, workspaces, workspace) =
-            (to.to_owned(), self.workspaces.clone(), c.workspace.clone());
+        let (to, workspace) = (to.to_owned(), c.workspace.clone());
         let find = move |conn: &Connection| -> Result<(String, String)> {
             let mut stmt = conn.prepare(
-                "SELECT id, host, cwd, ended_at, project FROM sessions
+                "SELECT id, host, COALESCE(workspace, ''), ended_at, place FROM sessions
                     WHERE id = ?1 OR id LIKE ?1 || '%' LIMIT 2",
             )?;
             type Row = (String, String, String, Option<i64>, Option<String>);
@@ -288,18 +292,15 @@ impl Core {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
-            let (id, host, cwd, ended, pinned) = match rows.as_slice() {
+            let (id, host, at, ended, project) = match rows.as_slice() {
                 [one] => one.clone(),
                 [] => bail!("no session matches {to:?}"),
                 _ => bail!("{to:?} matches more than one session"),
             };
-            let Some((at, derived)) = workspaces.locate(&cwd) else {
-                bail!("that session works in another workspace");
-            };
             if at != workspace {
                 bail!("that session works in another workspace");
             }
-            if !reachable(&workspace, pinned.or(derived).as_deref()) {
+            if !reachable(&workspace, project.as_deref()) {
                 bail!("no session matches {to:?}");
             }
             if ended.is_some() && !replayed {

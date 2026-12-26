@@ -61,6 +61,7 @@ async fn a_scan_finds_the_worktrees_of_a_workspace_with_their_state() {
     let workspaces = [WorkspaceDir {
         name: "w".into(),
         dir: root.to_string_lossy().into_owned(),
+        real: None,
     }];
     let mut scanner = Scanner::default();
     assert!(

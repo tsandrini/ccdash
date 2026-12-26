@@ -107,7 +107,7 @@
 				reach,
 				at: reach ?? scopeKey(e.scope),
 				where: reach
-					? reachLabel(reach, appliesOf(e), place?.ws ?? '', place?.project ?? project)
+					? reachLabel(reach, appliesOf(e), live.wsName(place?.ws ?? ''), place?.project ?? project)
 					: project
 						? `${scopeLabel(e.scope)} › ${project}`
 						: scopeLabel(e.scope)

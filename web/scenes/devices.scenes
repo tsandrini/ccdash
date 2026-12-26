@@ -185,7 +185,7 @@ scene sight-new /settings/devices
 	gone data-testid=sight-warning
 	click data-testid=grant-field >> input[value="observer"]
 	see data-testid=grant-field >> input[value="observer"]:checked
-	see data-testid=grant-count "12 of 31 picked"
+	see data-testid=grant-count "12 of 32 picked"
 	shot observer
 	fill data-testid=token-label "Hall display"
 	click data-testid=token-make
@@ -207,7 +207,7 @@ scene sight-warning /settings/devices
 	see data-testid=sight-warning "that reaches beyond it."
 	shot warned
 	click [data-workspace="personal"]
-	see data-testid=sight-warning "Sees only acme and personal, but may"
+	see data-testid=sight-warning "Sees only acme and Personal things, but may"
 	see data-testid=sight-warning "that reaches beyond them."
 	click data-testid=grant-field >> input[value="observer"]
 	gone data-testid=sight-warning
@@ -234,7 +234,7 @@ scene sight-change /settings/devices
 	shot changed
 	click data-testid=grant-save
 	gone data-testid=token-grant
-	see [data-testid=device]:has-text("Hall display") >> data-testid=device-sees "sees only acme and personal"
+	see [data-testid=device]:has-text("Hall display") >> data-testid=device-sees "sees only acme and Personal things"
 	shot saved
 	click [data-testid=device]:has-text("Hall display") >> data-testid=device-regrant
 	click data-testid=sight-field >> input[value="all"]

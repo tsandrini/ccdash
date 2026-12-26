@@ -16,6 +16,7 @@ pub mod removals;
 pub mod reports;
 pub mod routes;
 mod web;
+pub mod workspaces;
 
 use std::{
     path::{Path, PathBuf},
@@ -24,6 +25,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use ccdash_data::hub::workspaces as rows;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -58,19 +60,56 @@ pub fn run(cfg: HubConfig) -> Result<()> {
 /// of this machine's numbers.
 pub type Demo = Box<dyn FnOnce(Hub) + Send>;
 
+/// The workspaces the store has. `named`, those of the configuration file,
+/// become rows once, on a hub from before they were kept in the store.
+async fn stored_workspaces(store: &Store, named: &[String]) -> Result<Workspaces> {
+    let dirs = named.to_vec();
+    let (made, kept, unclaimed) = store
+        .exec(move |conn| -> Result<_> {
+            let machines: Vec<_> = crate::store::hosts(conn)?
+                .into_iter()
+                .map(|host| (host.name, host.place))
+                .collect();
+            let made = rows::migrate(conn, &dirs, &machines, now_ms())?;
+            Ok((made, rows::kept(conn)?, rows::unclaimed(conn)?))
+        })
+        .await??;
+    if let Some(made) = made.filter(|made| !made.is_empty()) {
+        info!(
+            "the configuration file's workspaces are the hub's own now, managed in the panel: {}",
+            made.join(", ")
+        );
+    }
+    if !unclaimed.is_empty() {
+        warn!(
+            "there are notes of workspaces the hub does not have: {}. New workspace in the panel \
+            with that name brings them back; so does the list this hub's configuration had \
+            (`[workspaces] dirs`), put back for one start",
+            unclaimed.join(", ")
+        );
+    }
+    if !named.is_empty() {
+        warn!(
+            "`[workspaces] dirs` is no longer read (NixOS: `services.ccdash-hub.workspaces`, \
+            `settings.workspaces.dirs`): workspaces are managed in the panel; remove it"
+        );
+    }
+    let all = Workspaces::default();
+    all.set(&kept);
+    if all.names().is_empty() {
+        info!("no workspaces yet: the panel makes one (Workspaces › New workspace)");
+    }
+    Ok(all)
+}
+
 /// Runs the hub until a signal.
 pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     let host = cfg.host();
     for key in &cfg.unknown {
         warn!("{}", config::unknown_warning::<HubConfig>(key));
     }
-    let workspaces = Workspaces::configured(&cfg.workspaces.dirs);
-    if cfg.workspaces.dirs.is_empty() {
-        warn!(
-            "no workspaces (`[workspaces] dirs`): the knowledge tools refuse every session until one is set"
-        );
-    }
     let store = Store::open(&cfg.store_path(), cfg.store.keep())?;
+    let workspaces = stored_workspaces(&store, &cfg.workspaces.dirs).await?;
     // What moved out of the file into the shared settings is taken over once.
     let (notify_file, knowledge_file) = (cfg.notify.clone(), cfg.knowledge.clone());
     let attachments_file = cfg.attachments.clone();
@@ -215,6 +254,13 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
         catalog.clone(),
         attachments.clone(),
     ));
+    let keeper = workspaces::Keeper::new(
+        hub.clone(),
+        store.clone(),
+        workspaces.clone(),
+        git.as_ref().is_some_and(|git| git.repos.travels.units),
+    );
+    tokio::spawn(keeper.watch(hub.subscribe()));
     let terminals = crate::terminal::hub::Terminals::new().context("terminal tickets")?;
     let tokens = collect::Tokens::new(cfg.collect.tokens.clone());
     if cfg.collect.tokens.is_empty() {

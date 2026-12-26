@@ -53,66 +53,36 @@ impl RangeQuery {
             .since
             .unwrap_or(until - default_ms)
             .clamp((until - longest_ms).max(0), until - 60_000);
-        let (dirs, except) = scope_dirs(workspaces, seen, self.workspace.as_deref())?;
+        let covered = scope_of(workspaces, seen, self.workspace.as_deref())?;
         Ok(Scope {
             since,
             until,
             now,
-            dirs,
-            except,
+            workspaces: covered,
             host: self.host.clone().filter(|h| !h.is_empty()),
         })
     }
 }
 
-/// The directories a request's scope covers and those it leaves out below
-/// them (`Scope::dirs`, `Scope::except`): those of the comma-separated
-/// workspace `names`, or everything without them. For a token limited to
-/// some workspaces, everything is the directories of those, and the
-/// directories of the others are left out wherever they lie.
-pub(super) fn scope_dirs(
+/// The workspaces a request's scope covers (`Scope::workspaces`): the
+/// comma-separated `names`, or everything without them. For a token limited
+/// to some workspaces, everything is those. 400 for one the hub does not
+/// have, and the same for one out of the caller's sight.
+pub(super) fn scope_of(
     workspaces: &Workspaces,
     seen: &Seen,
     names: Option<&str>,
-) -> Result<(Option<Vec<String>>, Vec<String>), ApiError> {
-    let of = |names: Vec<String>| -> Vec<String> {
-        names
-            .iter()
-            .flat_map(|name| workspaces.dirs(name))
-            .collect()
+) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(names) = names else {
+        let own = || seen.workspaces(workspaces.names());
+        return Ok(seen.limited().then(own));
     };
-    let dirs = match names {
-        Some(names) => Some(workspace_dirs(workspaces, seen, names)?),
-        None if seen.limited() => Some(of(seen.workspaces(workspaces.names()))),
-        None => None,
-    };
-    let except = if seen.limited() {
-        let mut out = workspaces.names();
-        out.retain(|name| !seen.sight.sees_workspace(name));
-        of(out)
-    } else {
-        Vec::new()
-    };
-    Ok((dirs, except))
-}
-
-/// Every directory of the comma-separated workspace `names`: a workspace
-/// may list one per machine. 400 for one the hub does not have, and the
-/// same for one out of the caller's sight.
-fn workspace_dirs(
-    workspaces: &Workspaces,
-    seen: &Seen,
-    names: &str,
-) -> Result<Vec<String>, ApiError> {
-    let mut dirs = Vec::new();
-    for name in names.split(',') {
-        let of = workspaces.dirs(name);
-        if of.is_empty() || !seen.sight.sees_workspace(name) {
-            return Err(unknown_workspace(name));
-        }
-        dirs.extend(of);
+    let names: Vec<String> = names.split(',').map(str::to_owned).collect();
+    let unknown = |id: &&String| !workspaces.is_active(id) || !seen.sight.sees_workspace(id);
+    match names.iter().find(unknown) {
+        Some(id) => Err(unknown_workspace(id)),
+        None => Ok(Some(names)),
     }
-    Ok(dirs)
 }
 
 /// Starts `scope` where the history does, at the start of that day for a
@@ -177,7 +147,7 @@ pub(super) async fn analytics(
     let mut scope = query.scope(&app.workspaces, &seen, 7 * DAY_MS, ANALYTICS_SPAN_MS)?;
     let tz = query.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let snapshot = app.hub.snapshot().await?;
-    let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
+    let store = app.store.clone();
     let analytics = tokio::task::spawn_blocking(move || {
         let conn = store.reader()?;
         from_the_start(&conn, &mut scope, tz)?;
@@ -187,10 +157,10 @@ pub(super) async fn analytics(
             tz,
             &snapshot.sessions,
             snapshot.rate_limits.as_ref(),
-            &workspaces,
         )?;
         let hidden = seen.hidden_sessions(&conn, &snapshot.sessions)?;
-        analytics.hide(&hidden, &seen.sight, &workspaces);
+        let directories = analytics::directories_in(&conn, &seen.sight)?;
+        analytics.hide(&hidden, &seen.sight, &directories);
         if !seen.may(Permission::SessionsRead) {
             analytics.leave_out_sessions();
         }

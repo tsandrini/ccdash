@@ -17,6 +17,7 @@ mod replies;
 mod restarts;
 mod run;
 mod workspace_sync;
+mod workspaces;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -44,6 +45,7 @@ use tracing::{info, warn};
 use super::{attachments::PICTURES, chats};
 use crate::{
     completion::Listed,
+    directory::DirectoryFacts,
     machine::PowerAction,
     model::{
         Activity, Draft, HostFeatures, HostStatus, HubStatus, Launch, RateLimits, Refused, Session,
@@ -312,6 +314,9 @@ struct Core {
     /// Why the project a session asked for at its start was refused, until
     /// its startup context tells Claude.
     refused_projects: HashMap<String, String>,
+    /// How many notes of a session, by its id, waited for the hub and could
+    /// not land: it hears of them with its next prompt.
+    lost_notes: HashMap<String, u32>,
     /// The project directories each host reported.
     dirs: HashMap<String, Dirs>,
     /// What sessions asked the owner about a project and wait for, by
@@ -336,6 +341,9 @@ struct Core {
     /// Asks for a directory's names that wait for their machine, by id.
     path_waits: HashMap<String, (String, oneshot::Sender<PathAnswer>)>,
     next_path_ask: u64,
+    /// Asks about a workspace's directory that wait for their machine, by id.
+    directory_waits: HashMap<String, (String, oneshot::Sender<DirectoryAnswer>)>,
+    next_directory_ask: u64,
     /// The shells each machine last reported; kept while it is offline
     /// (they run on), gone with a hub restart until it reports again.
     terminals: HashMap<String, Vec<Shell>>,
@@ -369,6 +377,18 @@ struct Core {
     /// Transcriptions asked of a machine, by id: the machine, and who waits.
     transcribe_waits: HashMap<String, (String, oneshot::Sender<Result<String, String>>)>,
     next_transcribe: u64,
+}
+
+/// What a machine says of a workspace's directory it was asked about, or
+/// made; or why not.
+pub type DirectoryAnswer = Result<DirectoryReply, String>;
+
+/// See [`DirectoryAnswer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectoryReply {
+    Facts(DirectoryFacts),
+    /// What was made, in words.
+    Done(String),
 }
 
 /// What a machine says of a directory it was asked for: its names, none when
@@ -458,6 +478,7 @@ impl Core {
             host: self.host.clone(),
             now,
             workspaces: self.workspaces.names(),
+            workspace_names: self.workspace_names(),
             hosts: self.hosts.values().cloned().collect(),
             sessions,
             rate_limits: self.rate_limits(),
@@ -817,7 +838,7 @@ fn session_ref(s: &Session, host: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod project_tests;

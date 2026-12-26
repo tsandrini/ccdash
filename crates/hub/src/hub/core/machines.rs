@@ -95,16 +95,7 @@ impl Core {
             );
         }
         // NOTE: before its sessions are read: their workspaces come from its directories
-        let moved = self.workspaces.place(&host, place.clone());
-        if moved {
-            let own: Vec<String> = self
-                .workspaces
-                .of_host(&host)
-                .into_iter()
-                .map(|w| format!("{} in {}", w.name, w.dir))
-                .collect();
-            info!("workspaces of {host}: {}", own.join(", "));
-        }
+        self.workspaces.place(&host, place.clone());
         if !self.states.contains_key(&host) {
             let open = self
                 .reader
@@ -164,12 +155,7 @@ impl Core {
             s.asks
                 .retain(|a| crate::protocol::reads_ask(protocol, &a.kind));
         }
-        let welcome = ToCollector::Welcome {
-            v: VERSION,
-            host: self.host.clone(),
-            web_url: self.public_url.clone(),
-            workspaces: self.workspaces.of_host(&host),
-        };
+        let welcome = self.welcome(&host);
         let snapshot = ToCollector::Snapshot {
             sessions,
             rate_limits: self.rate_limits(),
@@ -191,6 +177,16 @@ impl Core {
         self.harness_wanted(&host);
         self.run_removals(&host);
         self.hosts_changed();
+    }
+
+    /// What `host` is told first, and again when the workspaces change.
+    pub(super) fn welcome(&self, host: &str) -> ToCollector {
+        ToCollector::Welcome {
+            v: VERSION,
+            host: self.host.clone(),
+            web_url: self.public_url.clone(),
+            workspaces: self.workspaces.of_host(host),
+        }
     }
 
     pub(super) fn collector_closed(&mut self, host: &str, conn: u64) {
@@ -249,6 +245,7 @@ impl Core {
                 let _ = reply.send(Err(format!("{host} disconnected")));
             }
         }
+        self.directories_unasked(host);
         let now = now_ms();
         let waiting = self.power_waits.remove(host);
         let asleep = waiting

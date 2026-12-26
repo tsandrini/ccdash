@@ -1,5 +1,5 @@
-//! Workspaces: the configured top-level directories, the scope of history
-//! and analytics queries, and (H9, `meta/plans/ccdash-hub/h9.md`) the
+//! Workspaces: the top-level directories the projects live in, the scope of
+//! history and analytics queries, and (H9, `meta/plans/ccdash-hub/h9.md`) the
 //! workspace sync that keeps every unit of the workspace root in step
 //! across machines through bare repositories on the hub. This file holds
 //! what hub, collector and panel share: the configuration, the unit
@@ -12,7 +12,7 @@ pub mod units;
 
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
@@ -61,13 +61,22 @@ pub fn slashed(path: &str) -> Cow<'_, str> {
 
 /// `path` as directories and cwds compare: a Windows path with `/`
 /// separators and in lower case (any letter: Windows ignores case for
-/// `Účty` too); any other path unchanged. The store keeps each session's
-/// as `cwd_key`, which [`IN_SCOPE`] compares.
+/// `Účty` too); any other path unchanged.
 pub fn path_key(path: &str) -> Cow<'_, str> {
     if windows_path(path) {
         Cow::Owned(path.chars().flat_map(key_char).collect())
     } else {
         Cow::Borrowed(path)
+    }
+}
+
+/// `name`, a component, as it stands in keys under the directory of the key
+/// `dir`: a Windows directory's are in lower case.
+fn path_key_like<'a>(name: &'a str, dir: &str) -> Cow<'a, str> {
+    if windows_path(dir) {
+        Cow::Owned(name.chars().flat_map(key_char).collect())
+    } else {
+        Cow::Borrowed(name)
     }
 }
 
@@ -93,14 +102,18 @@ pub fn after_key(path: &str, key_len: usize) -> Option<&str> {
     (len == key_len).then_some("")
 }
 
-/// The workspaces: the entries the hub is configured with (`[workspaces]
-/// dirs`) and every directory they stand for. An entry is a path of its
-/// own (`/srv/work`, `C:\work`), a path under each machine's home
-/// (`~/code/work`), or a path under each machine's workspace root (`work`,
-/// `clients/acme`). A workspace is named by its entry's last component,
-/// and a machine that says where its home and its root are ([`Place`]) has
-/// its own directory of it. Clones share one table: the hub's holders all
-/// see a machine arrive.
+/// The workspaces the hub keeps (`hub::workspaces`), each by its
+/// identifier, and the directory each has on each machine. A directory is a
+/// workspace's where a record says so ([`Held`]) and nowhere else: the same
+/// path on another machine may be anything. Clones share one table: the
+/// hub's holders all see a workspace made or a directory recorded. A
+/// machine's own table (from a hub's welcome) names no machine: it is all
+/// about that one.
+///
+/// What looks a workspace up by its identifier (`names`, `dir_on`,
+/// `of_host`, …) knows the active ones; what places a path (`locate`,
+/// `below`, …) knows the archived ones too, and what a deleted one left
+/// ([`Reach`]), so that a private project's sessions stay the project's.
 #[derive(Debug, Clone, Default)]
 pub struct Workspaces {
     table: Arc<RwLock<Table>>,
@@ -108,18 +121,99 @@ pub struct Workspaces {
 
 #[derive(Debug, Default)]
 struct Table {
-    /// As configured, in their order.
-    entries: Vec<Entry>,
-    /// Where each machine keeps what is not a path of its own.
+    /// As the hub keeps them, in their order.
+    kept: Vec<Kept>,
+    /// Where each machine has its home and its root.
     places: BTreeMap<String, Place>,
-    /// Every directory, in the entries' order.
+    /// Every directory they have or had, worked out of `kept`.
     dirs: Vec<Dir>,
 }
 
-/// One entry of `[workspaces] dirs`.
+/// How far a workspace still counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// Offered, searched, served to the machines.
+    #[default]
+    Active,
+    /// Put away: found by a path, by nothing else.
+    Archived,
+    /// Deleted: these projects of it were private, and paths in them still
+    /// lead to it, so they stay out of sight.
+    Trace(BTreeSet<String>),
+}
+
+/// A workspace as the hub keeps it, for [`Workspaces::set`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// Its identifier: what everything holds it by. It never changes.
+    pub id: String,
+    /// What it is called; any text.
+    pub name: String,
+    /// Where a machine without a record is looked at first, as an entry:
+    /// `~/…` under its home, a relative path under its workspace root, or a
+    /// path of its own.
+    pub usual: String,
+    pub reach: Reach,
+    /// The directories it has, and those it had.
+    pub dirs: Vec<Held>,
+    /// The machines it is left out on, as the owner said.
+    pub left_out: Vec<String>,
+}
+
+impl Kept {
+    /// An active workspace called by its identifier, in `dirs`.
+    pub fn active(id: &str, usual: &str, dirs: Vec<Held>) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            usual: usual.to_owned(),
+            dirs,
+            ..Self::default()
+        }
+    }
+}
+
+/// A directory recorded as a workspace's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The machine it is on; none in a machine's own table.
+    pub host: Option<String>,
+    pub path: String,
+    /// Where `path` leads when a part of it is a symbolic link: Claude Code
+    /// names the directory a session runs in by this one.
+    pub real: Option<String>,
+    /// From when (ms). What ran there before is the workspace's too, unless
+    /// the directory was another's then.
+    pub since: i64,
+    /// Until when (ms); none for the directory it has now.
+    pub until: Option<i64>,
+}
+
+impl Held {
+    /// The directory `path` of `host`, from the start and still.
+    pub fn on(host: &str, path: &str) -> Self {
+        Self {
+            host: Some(host.to_owned()),
+            path: path.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A workspace as it is named to people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct WorkspaceLabel {
+    /// Its identifier.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+}
+
+/// A directory as it is written, on whatever machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Entry {
-    /// A path of its own, for every machine that has it.
+    /// A path of its own.
     Path(String),
     /// What follows `~/`: under each machine's home.
     Home(String),
@@ -128,7 +222,7 @@ enum Entry {
 }
 
 impl Entry {
-    /// An entry as configured, or why it names no workspace.
+    /// An entry as written, or why it names no directory.
     fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if let Some(rest) = text.strip_prefix("~/") {
@@ -145,12 +239,30 @@ impl Entry {
         below(text).map(Self::Root)
     }
 
-    /// The workspace's name: the last component.
+    /// The last component: what a workspace there is called unless it is
+    /// given a name.
     fn name(&self) -> String {
         let (Self::Path(path) | Self::Home(path) | Self::Root(path)) = self;
         Path::new(path)
             .file_name()
             .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// The entry as it is written and kept.
+    fn text(&self) -> String {
+        match self {
+            Self::Path(path) | Self::Root(path) => path.clone(),
+            Self::Home(rest) => format!("~/{rest}"),
+        }
+    }
+
+    /// The directory it is on a machine that keeps its own at `place`.
+    fn under(&self, place: &Place) -> Option<String> {
+        match self {
+            Self::Path(path) => Some(path.clone()),
+            Self::Home(rest) => Some(join(&Place::base(place.home.as_deref())?, rest)),
+            Self::Root(rest) => Some(join(&Place::base(place.root.as_deref())?, rest)),
+        }
     }
 }
 
@@ -172,9 +284,9 @@ fn below(text: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// Where a machine keeps its workspaces, as its collector says: its
-/// user's home, for the `~/…` entries, and its workspace root (`[workspace]
-/// root`), for the relative ones.
+/// Where a machine has its user's home, for the `~/…` entries, and its
+/// workspace root (`[workspace] root`), for the relative ones, as its
+/// collector says.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 #[serde(default)]
@@ -199,94 +311,141 @@ impl Place {
 /// One directory, with its [`path_key`] worked out once.
 #[derive(Debug, Clone)]
 struct Dir {
-    name: String,
+    /// Its workspace's identifier.
+    id: String,
     dir: String,
     key: String,
-    /// The machines whose directory it is; none for a path of its own.
-    hosts: Vec<String>,
+    /// The machine it is on; none for every machine.
+    host: Option<String>,
+    /// It is where the recorded one leads ([`Held::real`]).
+    real: bool,
+    since: i64,
+    until: Option<i64>,
+    reach: Reach,
 }
 
 impl Dir {
-    fn new(name: String, dir: String) -> Self {
-        let key = path_key(&dir).into_owned();
+    fn new(of: &Kept, held: &Held, path: &str, real: bool) -> Self {
+        let dir = trimmed(&slashed(path)).to_owned();
         Self {
-            name,
+            id: of.id.clone(),
+            key: path_key(&dir).into_owned(),
             dir,
-            key,
-            hosts: Vec::new(),
+            host: held.host.clone(),
+            real,
+            since: held.since,
+            until: held.until,
+            reach: of.reach.clone(),
         }
     }
 
-    /// Whether `host` may look for it: its own, or a path of its own.
-    fn serves(&self, host: &str) -> bool {
-        self.hosts.is_empty() || self.hosts.iter().any(|h| h == host)
+    fn trace(&self) -> bool {
+        matches!(self.reach, Reach::Trace(_))
+    }
+
+    /// Whether the workspace has it now; what a deleted one left goes on.
+    fn current(&self) -> bool {
+        self.until.is_none() || self.trace()
+    }
+
+    /// Whether the path of the key `key` leads here: it is this directory
+    /// or below it, and for a trace in one of its projects.
+    fn holds(&self, key: &str) -> bool {
+        within(key, &self.key)
+            && match &self.reach {
+                Reach::Active | Reach::Archived => true,
+                Reach::Trace(projects) => {
+                    let rest = key[self.key.len()..].trim_start_matches('/');
+                    let project = rest.split('/').next().unwrap_or_default();
+                    projects
+                        .iter()
+                        .any(|p| path_key_like(p, &self.key) == project)
+                }
+            }
+    }
+
+    fn on(&self, host: &str) -> bool {
+        self.host.as_deref().is_none_or(|own| own == host)
+    }
+
+    /// How well it explains what ran in it at `at`, the higher the better:
+    /// it was the workspace's then, it became one's later, or it is what a
+    /// deleted one left. None when it was none's any more.
+    fn at(&self, at: i64) -> Option<u8> {
+        match self.until {
+            Some(until) if until <= at => self.trace().then_some(0),
+            _ if self.since > at => Some(1),
+            _ => Some(2),
+        }
     }
 }
 
 impl Table {
-    /// Works out every directory again from the entries and the places.
+    /// Works out every directory again from what is kept.
     fn resolve(&mut self) {
-        let mut dirs: Vec<Dir> = Vec::new();
-        let mut add = |name: String, dir: String, host: Option<&str>| {
-            let new = Dir::new(name, dir);
-            let at = dirs
-                .iter()
-                .position(|d| d.name == new.name && d.key == new.key)
-                .unwrap_or_else(|| {
-                    dirs.push(new);
-                    dirs.len() - 1
-                });
-            match host {
-                Some(host) if !dirs[at].hosts.iter().any(|h| h == host) => {
-                    dirs[at].hosts.push(host.to_owned());
-                }
-                _ => {}
-            }
-        };
-        for entry in &self.entries {
-            match entry {
-                Entry::Path(path) => add(entry.name(), path.clone(), None),
-                Entry::Home(rest) | Entry::Root(rest) => {
-                    for (host, place) in &self.places {
-                        let base = match entry {
-                            Entry::Home(_) => place.home.as_deref(),
-                            _ => place.root.as_deref(),
-                        };
-                        if let Some(base) = Place::base(base) {
-                            add(entry.name(), join(&base, rest), Some(host));
-                        }
-                    }
-                }
-            }
-        }
-        // NOTE: a path of its own serves every machine, named or not
-        for dir in &mut dirs {
-            if self
-                .entries
-                .iter()
-                .any(|e| matches!(e, Entry::Path(path) if path_key(path) == dir.key))
-            {
-                dir.hosts.clear();
-            }
-        }
-        self.dirs = dirs;
+        self.dirs = self
+            .kept
+            .iter()
+            .flat_map(|of| of.dirs.iter().map(move |held| (of, held)))
+            .flat_map(|(of, held)| {
+                let own = Dir::new(of, held, &held.path, false);
+                let real = held.real.as_ref().map(|to| Dir::new(of, held, to, true));
+                let real = real.filter(|real| real.key != own.key);
+                std::iter::once(own).chain(real)
+            })
+            .collect();
     }
 
-    fn matching(&self, cwd: &str) -> Option<&Dir> {
+    /// The directory of `host` that `cwd` lies in now.
+    fn matching(&self, host: &str, cwd: &str) -> Option<&Dir> {
         let key = path_key(trimmed(&slashed(cwd))).into_owned();
         self.dirs
             .iter()
-            .filter(|d| within(&key, &d.key))
-            .max_by_key(|d| d.dir.len())
+            .filter(|d| d.current() && d.on(host) && d.holds(&key))
+            .max_by_key(|d| (d.key.len(), !d.trace()))
     }
 
-    /// `host`'s directory of the workspace `name`: its own before a path
-    /// of its own.
-    fn dir_on(&self, host: &str, name: &str) -> Option<&Dir> {
-        let named = || self.dirs.iter().filter(|d| d.name == name);
-        named()
-            .find(|d| d.hosts.iter().any(|h| h == host))
-            .or_else(|| named().find(|d| d.hosts.is_empty()))
+    /// The directory that `cwd` lay in on `host` at `at`. A transcript may
+    /// have been brought by a machine it did not run on, so a directory of
+    /// another machine counts as well, unless `host` has a place of its own
+    /// at that very path: there it is known to be none.
+    fn matching_at(&self, host: &str, cwd: &str, at: i64) -> Option<&Dir> {
+        let key = path_key(trimmed(&slashed(cwd))).into_owned();
+        let best = |own: bool| {
+            self.dirs
+                .iter()
+                .filter(|d| d.holds(&key) && (d.on(host) || (!own && !self.usual_at(host, d))))
+                .filter_map(|d| Some((d.at(at)?, d)))
+                .max_by_key(|(fits, d)| (*fits, d.key.len(), std::cmp::Reverse(d.since)))
+                .map(|(_, d)| d)
+        };
+        best(true).or_else(|| best(false))
+    }
+
+    /// Whether `dir`, another machine's, is where `host` would have the
+    /// same workspace.
+    fn usual_at(&self, host: &str, dir: &Dir) -> bool {
+        self.kept
+            .iter()
+            .filter(|k| k.id == dir.id)
+            .any(|k| self.usual_on(host, k).is_some_and(|key| key == dir.key))
+    }
+
+    /// The key of the usual place of `of` on `host`.
+    fn usual_on(&self, host: &str, of: &Kept) -> Option<String> {
+        let there = Entry::parse(&of.usual).ok()?.under(self.places.get(host)?);
+        there.map(|dir| path_key(&dir).into_owned())
+    }
+
+    /// The directories the active workspace `id` has now.
+    fn named<'a, 'n>(&'a self, id: &'n str) -> impl Iterator<Item = &'a Dir> + use<'a, 'n> {
+        self.dirs
+            .iter()
+            .filter(move |d| d.reach == Reach::Active && d.until.is_none() && !d.real && d.id == id)
+    }
+
+    fn dir_on(&self, host: &str, id: &str) -> Option<&Dir> {
+        self.named(id).find(|d| d.on(host))
     }
 }
 
@@ -331,46 +490,59 @@ fn rest_below<'a>(cwd: &'a str, found: &Dir) -> &'a str {
         .trim_start_matches('/')
 }
 
+/// The workspace of `found` and the project `cwd` lies in: the first path
+/// component below the directory (a repo clone), none at the directory
+/// itself.
+fn placed(cwd: &str, found: &Dir) -> (String, Option<String>) {
+    // NOTE: a worktree stands for its repository, the workspace root's own too
+    let cwd = crate::worktrees::base_path(&slashed(cwd));
+    // NOTE: cut from the cwd itself, so the project keeps its case
+    let project = rest_below(&cwd, found)
+        .split('/')
+        .next()
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned);
+    (found.id.clone(), project)
+}
+
 impl Workspaces {
-    /// The hub's table: `dirs` as configured. `~/…` and relative entries
-    /// stand for nothing until a machine is placed ([`Self::place`]); an
-    /// entry that names no workspace is left out, with a warning.
-    pub fn configured(dirs: &[String]) -> Self {
-        let entries = dirs
+    /// One machine's table: active workspaces in `dirs`, each named by the
+    /// last component of its directory, `~/` being `home` (tests, the
+    /// demo). One that names no directory is left out, with a warning.
+    pub fn new(dirs: &[String], home: &str) -> Self {
+        let place = Place {
+            home: Some(home.to_owned()),
+            root: None,
+        };
+        let kept: Vec<Kept> = dirs
             .iter()
             .filter_map(|text| {
-                Entry::parse(text)
+                let entry = Entry::parse(text)
                     .inspect_err(|e| tracing::warn!("workspaces: {e}, left out"))
-                    .ok()
+                    .ok()?;
+                let held = Held {
+                    path: entry.under(&place)?,
+                    ..Held::default()
+                };
+                Some(Kept::active(&entry.name(), &entry.text(), vec![held]))
             })
             .collect();
-        let mut table = Table {
-            entries,
-            ..Table::default()
-        };
-        table.resolve();
-        Self {
-            table: Arc::new(RwLock::new(table)),
-        }
+        let workspaces = Self::default();
+        workspaces.set(&kept);
+        workspaces
     }
 
-    /// One machine's table at once: `~/` is `home`, and nothing has a root
-    /// (tests, the demo).
-    pub fn new(dirs: &[String], home: &str) -> Self {
-        let workspaces = Self::configured(dirs);
-        if !home.is_empty() {
-            workspaces.place(
-                "",
-                Place {
-                    home: Some(home.to_owned()),
-                    root: None,
-                },
-            );
-            for dir in &mut workspaces.write().dirs {
-                dir.hosts.clear();
-            }
+    /// Takes `kept` as the workspaces there are, in their order, for every
+    /// holder of the table; true when something is other than before. Where
+    /// the machines have their homes stays known.
+    pub fn set(&self, kept: &[Kept]) -> bool {
+        let mut table = self.write();
+        if table.kept == kept {
+            return false;
         }
-        workspaces
+        table.kept = kept.to_vec();
+        table.resolve();
+        true
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Table> {
@@ -381,150 +553,165 @@ impl Workspaces {
         self.table.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Says where `host` keeps its workspaces; true when a directory came
-    /// or went with it.
-    pub fn place(&self, host: &str, place: Place) -> bool {
-        let mut table = self.write();
-        if table.places.get(host) == Some(&place) {
-            return false;
-        }
-        let before = table.listing();
-        table.places.insert(host.to_owned(), place);
-        table.resolve();
-        before != table.listing()
+    /// Says where `host` has its home and its root.
+    pub fn place(&self, host: &str, place: Place) {
+        self.write().places.insert(host.to_owned(), place);
     }
 
-    /// Forgets where `host` keeps its workspaces; true when a directory
-    /// went with it.
-    pub fn displace(&self, host: &str) -> bool {
-        let mut table = self.write();
-        if table.places.remove(host).is_none() {
-            return false;
-        }
-        let before = table.listing();
-        table.resolve();
-        before != table.listing()
+    /// Forgets where `host` has its home and its root.
+    pub fn displace(&self, host: &str) {
+        self.write().places.remove(host);
     }
 
-    /// Why `path` belongs to no workspace, for an error: with none
-    /// configured, also how to set one.
-    pub fn outside(&self, path: &str) -> String {
+    /// Why nothing of ccdash's reaches `path` on `host`, for an error: it
+    /// lies in no workspace, in one that is archived, or in a directory
+    /// that may be one and nobody said so yet.
+    pub fn outside(&self, host: &str, path: &str) -> String {
         let table = self.read();
-        if table.entries.is_empty() && table.dirs.is_empty() {
-            format!(
-                "{path} is outside every ccdash workspace: the hub has none yet \
-                (`[workspaces] dirs`; NixOS: `services.ccdash-hub.workspaces`)"
-            )
-        } else {
-            format!("{path} is outside every ccdash workspace")
+        let kept = |id: &str| table.kept.iter().find(|k| k.id == id);
+        if let Some(found) = table.matching(host, path)
+            && found.reach == Reach::Archived
+        {
+            let name = kept(&found.id).map_or(&*found.id, |k| &k.name);
+            return archived(name);
         }
-    }
-
-    /// Each name once, in the configured order: machines keep the same
-    /// workspace under paths of their own (`/home/me/w`, `C:\Users\me\w`),
-    /// and one no machine has a directory of yet is named too.
-    pub fn names(&self) -> Vec<String> {
-        let table = self.read();
-        let mut names: Vec<String> = Vec::new();
-        let configured = table.entries.iter().map(Entry::name);
-        for name in configured.chain(table.dirs.iter().map(|d| d.name.clone())) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        let key = path_key(trimmed(&slashed(path))).into_owned();
+        let asked = table.kept.iter().find(|k| {
+            k.reach == Reach::Active
+                && !k.left_out.iter().any(|h| h == host)
+                && table.dir_on(host, &k.id).is_none()
+                && table.usual_on(host, k).is_some_and(|at| within(&key, &at))
+        });
+        if let Some(of) = asked {
+            return format!(
+                "{path} is not known to be the workspace {} on {host}: the user says in ccdash \
+                whether it is (Workspaces › {})",
+                of.name, of.name
+            );
         }
-        names
-    }
-
-    /// Name and directory of every workspace on every machine.
-    pub fn entries(&self) -> Vec<crate::protocol::WorkspaceDir> {
-        self.read()
-            .dirs
+        if table
+            .kept
             .iter()
-            .map(|d| crate::protocol::WorkspaceDir {
-                name: d.name.clone(),
-                dir: d.dir.clone(),
+            .any(|k| !matches!(k.reach, Reach::Trace(_)))
+        {
+            format!("{path} is outside every ccdash workspace")
+        } else {
+            format!(
+                "{path} is outside every ccdash workspace: the hub has none yet. The user makes \
+                one in ccdash (Workspaces › New workspace)"
+            )
+        }
+    }
+
+    /// Whether `id` is an active workspace: neither archived nor what a
+    /// deleted one left.
+    pub fn is_active(&self, id: &str) -> bool {
+        let table = self.read();
+        let mut kept = table.kept.iter();
+        kept.any(|k| k.id == id && k.reach == Reach::Active)
+    }
+
+    /// Whether `id` is an archived workspace.
+    pub fn is_archived(&self, id: &str) -> bool {
+        let table = self.read();
+        let mut kept = table.kept.iter();
+        kept.any(|k| k.id == id && k.reach == Reach::Archived)
+    }
+
+    /// The identifiers of the active and the archived workspaces, in their
+    /// order: every one a token's limit may hold.
+    pub fn kept_names(&self) -> Vec<String> {
+        let table = self.read();
+        let kept = table.kept.iter();
+        kept.filter(|k| !matches!(k.reach, Reach::Trace(_)))
+            .map(|k| k.id.clone())
+            .collect()
+    }
+
+    /// The identifiers of the active workspaces, in their order, one no
+    /// machine has a directory of included.
+    pub fn names(&self) -> Vec<String> {
+        self.labels().into_iter().map(|label| label.id).collect()
+    }
+
+    /// The active workspaces with what they are called, in their order.
+    pub fn labels(&self) -> Vec<WorkspaceLabel> {
+        let table = self.read();
+        let kept = table.kept.iter();
+        kept.filter(|k| k.reach == Reach::Active)
+            .map(|k| WorkspaceLabel {
+                id: k.id.clone(),
+                name: k.name.clone(),
             })
             .collect()
+    }
+
+    /// The directories the active workspaces have now, on every machine.
+    pub fn entries(&self) -> Vec<crate::protocol::WorkspaceDir> {
+        self.served(|_| true)
+    }
+
+    /// `host`'s directories, each with its workspace.
+    pub fn of_host(&self, host: &str) -> Vec<crate::protocol::WorkspaceDir> {
+        self.served(|dir| dir.on(host))
+    }
+
+    fn served(&self, serves: impl Fn(&Dir) -> bool) -> Vec<crate::protocol::WorkspaceDir> {
+        let table = self.read();
+        let own = |d: &&Dir| d.reach == Reach::Active && d.until.is_none() && !d.real && serves(d);
+        let leads = |d: &Dir| {
+            let mut all = table.dirs.iter();
+            all.find(|r| r.real && r.until.is_none() && r.id == d.id && r.host == d.host)
+        };
+        let dirs = table.dirs.iter().filter(own);
+        dirs.map(|d| crate::protocol::WorkspaceDir {
+            name: d.id.clone(),
+            dir: d.dir.clone(),
+            real: leads(d).map(|r| r.dir.clone()),
+        })
+        .collect()
     }
 
     /// Rebuilt from what a hub sent.
     pub fn from_entries(entries: &[crate::protocol::WorkspaceDir]) -> Self {
-        let table = Table {
-            dirs: entries
-                .iter()
-                .map(|e| Dir::new(e.name.clone(), e.dir.clone()))
-                .collect(),
-            ..Table::default()
-        };
-        Self {
-            table: Arc::new(RwLock::new(table)),
-        }
-    }
-
-    /// The first directory of `name`.
-    pub fn dir(&self, name: &str) -> Option<String> {
-        self.read()
-            .dirs
+        let kept: Vec<Kept> = entries
             .iter()
-            .find(|d| d.name == name)
-            .map(|d| d.dir.clone())
-    }
-
-    /// Every directory of `name`.
-    pub fn dirs(&self, name: &str) -> Vec<String> {
-        self.read()
-            .dirs
-            .iter()
-            .filter(|d| d.name == name)
-            .map(|d| d.dir.clone())
-            .collect()
-    }
-
-    /// `host`'s directory of the workspace `name`: its own, else a path of
-    /// its own, which any machine may have.
-    pub fn dir_on(&self, host: &str, name: &str) -> Option<String> {
-        self.read().dir_on(host, name).map(|d| d.dir.clone())
-    }
-
-    /// `host`'s directory of the workspace `name` when there is no doubt
-    /// which: its own, else the one path of its own (of several, which one
-    /// a machine has only it can tell).
-    pub fn known_dir(&self, host: &str, name: &str) -> Option<String> {
-        let table = self.read();
-        let named = || table.dirs.iter().filter(|d| d.name == name);
-        if let Some(own) = named().find(|d| d.hosts.iter().any(|h| h == host)) {
-            return Some(own.dir.clone());
-        }
-        let mut paths = named().filter(|d| d.hosts.is_empty());
-        let only = paths.next()?;
-        paths.next().is_none().then(|| only.dir.clone())
-    }
-
-    /// `host`'s directories, each with its workspace: its own and the
-    /// paths of their own.
-    pub fn of_host(&self, host: &str) -> Vec<crate::protocol::WorkspaceDir> {
-        self.read()
-            .dirs
-            .iter()
-            .filter(|d| d.serves(host))
-            .map(|d| crate::protocol::WorkspaceDir {
-                name: d.name.clone(),
-                dir: d.dir.clone(),
+            .map(|e| {
+                let held = Held {
+                    path: e.dir.clone(),
+                    real: e.real.clone(),
+                    ..Held::default()
+                };
+                Kept::active(&e.name, &e.dir, vec![held])
             })
-            .collect()
+            .collect();
+        let workspaces = Self::default();
+        workspaces.set(&kept);
+        workspaces
     }
 
-    /// `cwd` as `host` has it: the same place below `host`'s directory of
-    /// the workspace. `cwd` itself when it is `host`'s already or `host`
-    /// has no directory of the workspace; none outside every workspace.
-    pub fn on(&self, host: &str, cwd: &str) -> Option<String> {
+    /// The first directory of `id`: a machine's own table has one.
+    pub fn dir(&self, id: &str) -> Option<String> {
+        self.read().named(id).next().map(|d| d.dir.clone())
+    }
+
+    /// `host`'s directory of the workspace `id`.
+    pub fn dir_on(&self, host: &str, id: &str) -> Option<String> {
+        self.read().dir_on(host, id).map(|d| d.dir.clone())
+    }
+
+    /// Where on `to` the work goes on that was done in `cwd` on `from` at
+    /// `at`: the same place below `to`'s directory of the workspace. `cwd`
+    /// itself when `to` has no directory of it; none outside every
+    /// workspace.
+    pub fn on(&self, (from, cwd): (&str, &str), at: i64, to: &str) -> Option<String> {
         let table = self.read();
-        let found = table.matching(cwd)?;
-        if found.serves(host) {
+        let found = table.matching_at(from, cwd, at)?;
+        if found.current() && found.on(to) {
             return Some(cwd.to_owned());
         }
         let path = slashed(cwd);
-        Some(match table.dir_on(host, &found.name) {
+        Some(match table.dir_on(to, &found.id) {
             Some(there) => match rest_below(&path, found) {
                 "" => there.dir.clone(),
                 rest => join(&there.dir, rest),
@@ -533,15 +720,16 @@ impl Workspaces {
         })
     }
 
-    /// Where `path` sits in its workspace; none outside every workspace.
-    pub fn below(&self, path: &str) -> Option<Below> {
+    /// Where `path` on `host` sits in its workspace; none outside every
+    /// workspace.
+    pub fn below(&self, host: &str, path: &str) -> Option<Below> {
         let table = self.read();
-        let found = table.matching(path)?;
+        let found = table.matching(host, path)?;
         let folds = windows_path(path);
         let path = slashed(path);
         let rest = rest_below(&path, found).trim_end_matches('/').to_owned();
         Some(Below {
-            workspace: found.name.clone(),
+            workspace: found.id.clone(),
             rest,
             folds,
         })
@@ -569,34 +757,9 @@ impl Workspaces {
         Place::base(self.read().places.get(host)?.home.as_deref())
     }
 
-    /// The workspace holding `cwd` (the longest matching directory).
-    pub fn of(&self, cwd: &str) -> Option<String> {
-        self.locate(cwd).map(|(name, _)| name)
-    }
-
-    /// `cwd` moved to each other directory of its workspace (a machine
-    /// has its own): the same place below it.
-    pub fn elsewhere(&self, cwd: &str) -> Vec<String> {
-        let table = self.read();
-        let Some(found) = table.matching(cwd) else {
-            return Vec::new();
-        };
-        let cwd = slashed(cwd);
-        let rest = rest_below(&cwd, found);
-        table
-            .dirs
-            .iter()
-            .filter(|d| d.name == found.name && d.dir != found.dir)
-            .map(|d| match rest {
-                "" => d.dir.clone(),
-                rest => join(&d.dir, rest),
-            })
-            .collect()
-    }
-
-    /// The directory holding `cwd`, of all the workspaces'.
-    pub fn dir_of(&self, cwd: &str) -> Option<String> {
-        self.read().matching(cwd).map(|d| d.dir.clone())
+    /// The directory of a workspace that holds `cwd` on `host`.
+    pub fn dir_of(&self, host: &str, cwd: &str) -> Option<String> {
+        self.read().matching(host, cwd).map(|d| d.dir.clone())
     }
 
     /// Where the workspace sync's `unit` sits (a path below a machine's
@@ -605,18 +768,17 @@ impl Workspaces {
     /// that say where their root is. None when no machine places it in a
     /// workspace, or when two of them place it in different ones.
     pub fn locate_unit(&self, unit: &str) -> Option<(String, Option<String>)> {
-        let dirs: Vec<String> = {
+        let dirs: Vec<(String, String)> = {
             let table = self.read();
-            table
-                .places
-                .values()
-                .filter_map(|place| Place::base(place.root.as_deref()))
-                .map(|root| join(&root, unit))
+            let places = table.places.iter();
+            places
+                .filter_map(|(host, p)| Some((host.clone(), Place::base(p.root.as_deref())?)))
+                .map(|(host, root)| (host, join(&root, unit)))
                 .collect()
         };
         let mut found = None;
-        for dir in dirs {
-            let Some(placed) = self.locate(&dir) else {
+        for (host, dir) in dirs {
+            let Some(placed) = self.locate(&host, &dir) else {
                 continue;
             };
             if found.as_ref().is_some_and(|known| *known != placed) {
@@ -627,31 +789,178 @@ impl Workspaces {
         found
     }
 
-    /// The workspace holding `cwd` and the project inside it: the first
-    /// path component below the workspace directory (a repo clone), None
-    /// at the workspace root itself.
-    pub fn locate(&self, cwd: &str) -> Option<(String, Option<String>)> {
+    /// The workspace that holds `cwd` on `host` now, and the project in it:
+    /// the first path component below the workspace's directory (a repo
+    /// clone), none at the directory itself.
+    pub fn locate(&self, host: &str, cwd: &str) -> Option<(String, Option<String>)> {
         let table = self.read();
-        let found = table.matching(cwd)?;
-        // NOTE: a worktree stands for its repository, the workspace root's own too
-        let cwd = crate::worktrees::base_path(&slashed(cwd));
-        // NOTE: cut from the cwd itself, so the project keeps its case
-        let project = rest_below(&cwd, found)
-            .split('/')
-            .next()
-            .filter(|p| !p.is_empty())
-            .map(str::to_owned);
-        Some((found.name.clone(), project))
+        table.matching(host, cwd).map(|found| placed(cwd, found))
+    }
+
+    /// [`Self::locate`] for what ran in `cwd` on `host` at `at` and has no
+    /// record of its own: by the directories the workspaces had then.
+    pub fn locate_at(&self, host: &str, cwd: &str, at: i64) -> Option<(String, Option<String>)> {
+        let table = self.read();
+        table
+            .matching_at(host, cwd, at)
+            .map(|found| placed(cwd, found))
     }
 }
 
-impl Table {
-    /// The directories, to tell one coming or going.
-    fn listing(&self) -> Vec<(String, String)> {
-        self.dirs
+/// What a session in the archived workspace called `name` is told.
+fn archived(name: &str) -> String {
+    format!(
+        "the workspace {name} is archived in ccdash: its notes rest, and nothing is written to \
+        it. The user can restore it (Workspaces)"
+    )
+}
+
+/// Whether the directory `path` is called `name`, as its file system
+/// compares names: a Windows one does not tell letters by their case.
+///
+/// # Examples
+///
+/// ```
+/// # use ccdash_core::workspace::is_called;
+/// assert!(is_called("/home/me/code/acme/", "acme"));
+/// assert!(is_called(r"C:\code\Acme", "acme"));
+/// assert!(!is_called("/home/me/code/Acme", "acme"));
+/// ```
+pub fn is_called(path: &str, name: &str) -> bool {
+    let key = path_key(path);
+    let last = key.trim_end_matches('/').rsplit('/').next();
+    last == Some(path_key_like(name, path).as_ref())
+}
+
+/// `text` as a workspace's directory is kept, and what the workspace is
+/// identified by: the directory's own name (its last component).
+///
+/// # Errors
+///
+/// Why `text` names no directory.
+pub fn named_dir(text: &str) -> Result<(String, String), String> {
+    let entry = Entry::parse(text)?;
+    Ok((entry.name(), entry.text()))
+}
+
+/// How a directory stands to that of a workspace there is, by its
+/// identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clash {
+    /// It is that workspace's own.
+    Same(String),
+    /// It lies in that workspace.
+    Inside(String),
+    /// That workspace lies in it.
+    Around(String),
+}
+
+impl Workspaces {
+    /// The directory `typed` on `host` as an entry that means the same on
+    /// the other machines: one under the machine's home is `~/…` there too.
+    ///
+    /// # Errors
+    ///
+    /// Why it is no directory a workspace can have: no path, the home
+    /// itself, the root of a file system.
+    pub fn entry_on(&self, host: &str, typed: &str) -> Result<String, String> {
+        let typed = typed.trim();
+        if matches!(typed, "~" | "~/") {
+            return Err("the home directory itself is no workspace: name one in it".into());
+        }
+        let entry = Entry::parse(typed)?;
+        let Entry::Path(path) = &entry else {
+            return Ok(entry.text());
+        };
+        if path == "/" || windows_root(path).is_some_and(|root| root >= path.len()) {
+            return Err(format!(
+                "{typed:?} is a whole file system: name a directory in it"
+            ));
+        }
+        let Some(home) = self.home_on(host) else {
+            return Ok(entry.text());
+        };
+        let (key, home_key) = (path_key(path), path_key(&home));
+        if within(&home_key, &key) {
+            return Err(format!(
+                "{typed:?} holds the whole home directory: name one in it"
+            ));
+        }
+        if !within(&key, &home_key) {
+            return Ok(entry.text());
+        }
+        let rest = after_key(path, home_key.len()).unwrap_or_default();
+        Ok(Entry::Home(rest.trim_matches('/').to_owned()).text())
+    }
+
+    /// Where `typed` is on `host` when it is a directory to look around in,
+    /// the ones no workspace can have ([`Self::entry_on`]) included: the
+    /// home and the root of a file system.
+    pub fn browse_on(&self, host: &str, typed: &str) -> Option<String> {
+        let typed = typed.trim();
+        if matches!(typed, "~" | "~/") {
+            return self.home_on(host);
+        }
+        match Entry::parse(typed) {
+            Ok(Entry::Path(path)) => Some(path),
+            _ => self.resolve_on(host, typed),
+        }
+    }
+
+    /// The directory the entry `dir` is on `host`; none for a machine that
+    /// did not say where its home, or its workspace root, is.
+    pub fn resolve_on(&self, host: &str, dir: &str) -> Option<String> {
+        let entry = Entry::parse(dir).ok()?;
+        match self.read().places.get(host) {
+            Some(place) => entry.under(place),
+            None => entry.under(&Place::default()),
+        }
+    }
+
+    /// The workspace, active or archived, that stands in the way of one in
+    /// the directory `path` of `host`, which leads to `real`; `own` is left
+    /// out: the one that is to have it. A workspace neither lies in another
+    /// nor holds one, on any one machine.
+    pub fn clash(
+        &self,
+        host: &str,
+        path: &str,
+        real: Option<&str>,
+        own: Option<&str>,
+    ) -> Option<Clash> {
+        let table = self.read();
+        let keys: Vec<String> = std::iter::once(path)
+            .chain(real)
+            .map(|p| path_key(trimmed(&slashed(p))).into_owned())
+            .collect();
+        let others = |d: &&Dir| d.on(host) && d.until.is_none() && !d.trace();
+        table
+            .dirs
             .iter()
-            .map(|d| (d.name.clone(), d.dir.clone()))
-            .collect()
+            .filter(others)
+            .filter(|d| Some(d.id.as_str()) != own)
+            .find_map(|d| {
+                keys.iter().find_map(|key| {
+                    if *key == d.key {
+                        Some(Clash::Same(d.id.clone()))
+                    } else if within(key, &d.key) {
+                        Some(Clash::Inside(d.id.clone()))
+                    } else if within(&d.key, key) {
+                        Some(Clash::Around(d.id.clone()))
+                    } else {
+                        None
+                    }
+                })
+            })
+    }
+
+    /// What the workspace `id` is called, active or archived; `id` itself
+    /// for one the table does not have.
+    pub fn name_of(&self, id: &str) -> String {
+        let table = self.read();
+        let mut kept = table.kept.iter();
+        kept.find(|k| k.id == id && !matches!(k.reach, Reach::Trace(_)))
+            .map_or_else(|| id.to_owned(), |k| k.name.clone())
     }
 }
 
@@ -687,88 +996,40 @@ pub struct Scope {
     pub since: i64,
     pub until: i64,
     pub now: i64,
-    /// Workspace directories; sessions outside all of them are left out.
+    /// Workspaces, by identifier: the sessions recorded in one of them.
     /// None covers everything, sessions outside every workspace included.
-    pub dirs: Option<Vec<String>>,
-    /// Directories left out even where they lie below one of `dirs`:
-    /// those of the workspaces out of the asker's sight, one of which may
-    /// sit inside a workspace in it. A session belongs to the nearest of
-    /// all these directories above it. Read only with `dirs`.
-    pub except: Vec<String>,
+    pub workspaces: Option<Vec<String>>,
     /// One machine's sessions only; None covers every host.
     pub host: Option<String>,
 }
 
 impl Scope {
-    /// What the scope covers, for one session after another: the
-    /// directories' keys worked out once.
-    pub fn matcher(&self) -> Matcher<'_> {
-        let keys = |dirs: &[String]| dirs.iter().map(|dir| path_key(dir).into_owned()).collect();
-        Matcher {
-            host: self.host.as_deref(),
-            keys: self.dirs.as_deref().map(keys),
-            except: keys(&self.except),
-        }
+    /// Whether what ran on `host` and is recorded in `workspace` is in
+    /// scope.
+    pub fn covers(&self, host: &str, workspace: Option<&str>) -> bool {
+        self.host.as_deref().is_none_or(|h| h == host)
+            && self
+                .workspaces
+                .as_ref()
+                .is_none_or(|all| workspace.is_some_and(|ws| all.iter().any(|w| w == ws)))
     }
 
-    /// The directories for [`IN_SCOPE`]'s `:dirs`.
-    pub fn dirs_param(&self) -> Option<String> {
-        self.dirs
-            .as_deref()
-            .map(|dirs| dirs_param(dirs, &self.except))
+    /// The workspaces for [`IN_SCOPE`]'s `:workspaces`.
+    pub fn workspaces_param(&self) -> Option<String> {
+        self.workspaces.as_deref().map(workspaces_param)
     }
 }
 
-/// What a [`Scope`] covers, its directories' keys at hand.
-pub struct Matcher<'a> {
-    host: Option<&'a str>,
-    keys: Option<Vec<String>>,
-    except: Vec<String>,
+/// Workspaces for [`IN_SCOPE`]'s `:workspaces`: a JSON list.
+pub fn workspaces_param(workspaces: &[String]) -> String {
+    serde_json::json!(workspaces).to_string()
 }
 
-impl Matcher<'_> {
-    /// Whether a session on `host` running in `cwd` is in scope.
-    pub fn covers(&self, host: &str, cwd: &str) -> bool {
-        let cwd = path_key(cwd);
-        let nearest = |keys: &[String]| {
-            keys.iter()
-                .filter(|key| within(&cwd, key))
-                .map(String::len)
-                .max()
-        };
-        self.host.is_none_or(|h| h == host)
-            && self.keys.as_ref().is_none_or(|keys| {
-                nearest(keys)
-                    .is_some_and(|inside| nearest(&self.except).is_none_or(|out| inside > out))
-            })
-    }
-}
-
-/// `dirs`' [`path_key`]s and those of the directories left out below them
-/// (`except`, [`Scope::except`]), for [`IN_SCOPE`]'s `:dirs`: JSON, `in`
-/// and `out`.
-pub fn dirs_param(dirs: &[String], except: &[String]) -> String {
-    let keys = |dirs: &[String]| -> Vec<String> {
-        dirs.iter().map(|d| path_key(d).into_owned()).collect()
-    };
-    serde_json::json!({ "in": keys(dirs), "out": keys(except) }).to_string()
-}
-
-/// SQL condition on a `sessions` row aliased `x`, bound to `:dirs`
-/// ([`Scope::dirs_param`]) and `:host` ([`Scope::host`]): its `cwd_key`
-/// ([`path_key`], stored once per session) against each directory's. The
-/// row is in scope when the nearest directory above it is one of `in`,
-/// none of `out`.
+/// SQL condition on a `sessions` row aliased `x`, bound to `:workspaces`
+/// ([`Scope::workspaces_param`]) and `:host` ([`Scope::host`]): the
+/// workspace it is recorded in, wherever that one's directory is now.
 pub const IN_SCOPE: &str = "((:host IS NULL OR x.host = :host)
-    AND (:dirs IS NULL OR
-        COALESCE((SELECT MAX(length(d.value)) FROM (SELECT COALESCE(x.cwd_key, x.cwd) AS k) c,
-            json_each(:dirs, '$.in') d
-        WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
-            OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value)), -1)
-        > COALESCE((SELECT MAX(length(d.value)) FROM (SELECT COALESCE(x.cwd_key, x.cwd) AS k) c,
-            json_each(:dirs, '$.out') d
-        WHERE c.k = d.value OR substr(c.k, 1, length(d.value) + 1) = d.value || '/'
-            OR (substr(d.value, -1) = '/' AND substr(c.k, 1, length(d.value)) = d.value)), -1)))";
+    AND (:workspaces IS NULL OR x.workspace IN (SELECT value FROM json_each(:workspaces))))";
 
 /// A host's chain of snapshots in a unit's repository on the hub:
 /// `<prefix>/<host>`, written only by that host. A unit's repository on a

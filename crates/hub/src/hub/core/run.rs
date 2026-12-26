@@ -425,6 +425,24 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                     }
                 }
             }
+            Cmd::DirectoryAsk {
+                host,
+                dir,
+                op,
+                reply,
+            } => core.directory_ask(&host, dir, op, reply),
+            Cmd::DirectoryAnswer {
+                host,
+                id,
+                facts,
+                done,
+                error,
+            } => core.directory_answer(&host, id, facts, done, error),
+            Cmd::WorkspacesChanged { kept, reply } => {
+                core.workspaces_changed(&kept);
+                let _ = reply.send(());
+            }
+            Cmd::WorkspacesLooked => core.workspaces_told(),
             Cmd::ProjectAsk {
                 host,
                 workspace,
