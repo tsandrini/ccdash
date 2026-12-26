@@ -26,6 +26,7 @@ use crate::{
     workspace::{
         Place, Workspaces,
         hub::{Repos, Travels},
+        slashed,
     },
 };
 
@@ -323,6 +324,11 @@ impl Drop for World {
 
 const ONE: &str = "aaaa1111-0000-4000-8000-000000000000";
 
+/// `path` as the hub tells it: with `/` on Windows too.
+fn as_told(path: &std::path::Path) -> String {
+    slashed(&path.to_string_lossy()).into_owned()
+}
+
 /// A workspace in `directory`, for which `desk` does `what`.
 fn new(directory: &str, what: &str) -> Value {
     json!({ "on": "desk", "directory": directory,
@@ -362,7 +368,7 @@ async fn a_workspace_is_made_on_a_machine_and_the_machines_are_told() {
     assert_eq!(w.hub.snapshot().await.unwrap().workspaces, ["acme"]);
     let (state, at, problem) = w.stands("acme", "desk").await;
     assert_eq!((state.as_str(), problem.as_str()), ("in_use", ""));
-    assert_eq!(at, path.to_string_lossy());
+    assert_eq!(at, as_told(&path));
 
     // what cannot be one; its directory's name is what it is identified by
     for (body, status, why) in [
@@ -634,7 +640,7 @@ async fn a_deletion_says_what_is_left_on_the_machines() {
         .post(delete, json!({ "confirm": "acme", "unsync": true }))
         .await;
     assert_eq!(status, 200, "{done}");
-    assert_eq!(done["left"][0]["path"], json!(at));
+    assert_eq!(done["left"][0]["path"], as_told(&at));
     assert_eq!(done["left"][1]["host"], "lap", "one that is off has it too");
     assert_eq!(done["left"].as_array().unwrap().len(), 2);
     assert!(
@@ -863,7 +869,7 @@ async fn a_directory_that_is_gone_is_found_again_and_no_other_taken() {
     let (state, at, _) = w.stands("acme", "desk").await;
     assert_eq!(
         (state.as_str(), at.as_str()),
-        ("in_use", &*home.join("work/acme").to_string_lossy())
+        ("in_use", &*as_told(&home.join("work/acme")))
     );
     // what ran where it was is the private project's still, and the workspace's
     past(true).await;
