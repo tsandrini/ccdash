@@ -137,7 +137,6 @@ services.ccdash = {
   enable = true;
   hub.url = "wss://ccdash.example.org/collect";
   hub.tokenFile = "\${XDG_RUNTIME_DIR}/agenix/ccdash-collector-desk";
-  # workspace.root = "/srv/src"; # where the hub's relative workspaces are here
 };
 ```
 

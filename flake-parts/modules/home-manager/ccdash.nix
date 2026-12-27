@@ -447,10 +447,11 @@ in
         default = null;
         example = "~/code";
         description = ''
-          The workspace root; `~/` and `$VAR` expand. The hub's relative
-          workspaces (`work`, `clients/acme` in its `workspaces`) are
-          directories under it on this machine, with the sync or without;
-          {option}`enable` needs it.
+          The workspace root; `~/` and `$VAR` expand: what the workspace
+          sync carries lies under it, so {option}`enable` needs it. Without
+          the sync only a workspace with a relative directory does (`work`),
+          which a hub from before workspaces were managed in its panel may
+          have.
         '';
       };
 

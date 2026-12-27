@@ -64,18 +64,18 @@ you turn it on. A switch of `ccdash win setup` adds what it needs where it is
 missing, at the first install or any later run; what `config.toml` already
 says is kept.
 
-| Feature                                      | Switch          | Sets                                                                                                  |
-| -------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
-| Replies from the panel (the channel)         | `--channel`     | `[launch] channel`; the `claude` wrapper in your profile                                              |
-| Open a background session                    | `--terminal`    | `[attach] command`: `claude attach {id}`                                                              |
-| Edit a prompt in your editor                 | `--editor nvim` | `[edit] command`: `nvim {file}`                                                                       |
-| Sessions and prompt history on every machine | `--sync`        | `[sync] enable`                                                                                       |
-| Workspaces under a directory of this machine | `--root D:\src` | `[workspace] root`: where the hub's relative workspaces are here ([the hub's side](#4-the-hubs-side)) |
-| Model, context, cost and limits per session  | `--status-line` | `ccdash tee` as Claude Code's statusline, in front of yours                                           |
-| Tokens, cache hits, commits in Analytics     | `--telemetry`   | `[telemetry] listen`; the `OTEL_*` variables in Claude's `env`                                        |
-| Lock and suspend from the panel              | —               | `[power] lock`, `suspend` in `config.toml`                                                            |
-| Dictation, the words of attached recordings  | —               | `[transcribe] command` in `config.toml` ([attachments](attachments.md#7-dictation))                   |
-| Still frames of attached videos              | —               | `[video] ffmpeg` in `config.toml` ([attachments](attachments.md#8-recordings-and-videos))             |
+| Feature                                      | Switch          | Sets                                                                                                        |
+| -------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| Replies from the panel (the channel)         | `--channel`     | `[launch] channel`; the `claude` wrapper in your profile                                                    |
+| Open a background session                    | `--terminal`    | `[attach] command`: `claude attach {id}`                                                                    |
+| Edit a prompt in your editor                 | `--editor nvim` | `[edit] command`: `nvim {file}`                                                                             |
+| Sessions and prompt history on every machine | `--sync`        | `[sync] enable`                                                                                             |
+| Workspaces under a directory of this machine | `--root D:\src` | `[workspace] root`: where a relative workspace of an older hub is here ([the hub's side](#4-the-hubs-side)) |
+| Model, context, cost and limits per session  | `--status-line` | `ccdash tee` as Claude Code's statusline, in front of yours                                                 |
+| Tokens, cache hits, commits in Analytics     | `--telemetry`   | `[telemetry] listen`; the `OTEL_*` variables in Claude's `env`                                              |
+| Lock and suspend from the panel              | —               | `[power] lock`, `suspend` in `config.toml`                                                                  |
+| Dictation, the words of attached recordings  | —               | `[transcribe] command` in `config.toml` ([attachments](attachments.md#7-dictation))                         |
+| Still frames of attached videos              | —               | `[video] ffmpeg` in `config.toml` ([attachments](attachments.md#8-recordings-and-videos))                   |
 
 To turn one off, or to change anything else, edit `config.toml` (the tray's
 menu opens it) and restart the collector from the same menu; the channel

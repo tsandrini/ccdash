@@ -12,6 +12,7 @@
 { localFlake }:
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -27,6 +28,7 @@ let
     mkOption
     optionalAttrs
     optionalString
+    showFiles
     types
     ;
 
@@ -44,6 +46,18 @@ let
       settingsFile;
   exe = getExe cfg.package;
   stateDir = "/var/lib/ccdash-hub";
+  # The files that list workspaces, by either option; not this one, which passes the one on.
+  listsWorkspaces =
+    let
+      opts = options.services.ccdash-hub;
+      own = map toString opts.workspaces.declarations;
+      inSettings = lib.filter (def: def.value ? workspaces) opts.settings.definitionsWithLocations;
+    in
+    lib.subtractLists own (
+      map toString (
+        lib.optionals (cfg.workspaces != [ ]) opts.workspaces.files ++ map (def: def.file) inSettings
+      )
+    );
   webDir = "/etc/ccdash/web";
   proxyEndpoint = "127.0.0.1:${toString cfg.port}";
   attachmentBodyMb =
@@ -112,7 +126,8 @@ in
       '';
     };
 
-    # NOTE: read once more by the hub whose database is from before 2027, then only warned about
+    # NOTE: deprecated and not `mkRemovedOptionModule`, which fails the build: a hub that is
+    # updated from before protocol 38 has to find its list once more to take it over
     workspaces = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -376,7 +391,6 @@ in
           web_dir = mkDefault webDir;
         };
         collect.tokens = cfg.collectors // optionalAttrs local.enable { ${local.host} = localTokenFile; };
-        workspaces = mkIf (cfg.workspaces != [ ]) { dirs = mkDefault cfg.workspaces; };
         store.path = mkDefault "${stateDir}/ccdash.db";
         push.key_file = mkDefault "${stateDir}/vapid.p8";
         sync.dir = mkDefault cfg.sync.directory;
@@ -394,7 +408,9 @@ in
           quota_mb = mkDefault cfg.attachments.quotaMb;
           retention_days = mkDefault cfg.attachments.retentionDays;
         };
-      };
+      }
+      # NOTE: no key at all without the option: `listsWorkspaces` goes by it
+      // optionalAttrs (cfg.workspaces != [ ]) { workspaces.dirs = mkDefault cfg.workspaces; };
 
       users.users.ccdash = {
         isSystemUser = true;
@@ -414,9 +430,19 @@ in
       };
 
       warnings = lib.optional (cfg.settings.workspaces.dirs or [ ] != [ ]) ''
-        services.ccdash-hub: `workspaces` (`settings.workspaces.dirs`) is deprecated. Workspaces are
-        managed in the panel and kept in the hub's database: a hub from before that takes the listed
-        ones over at its first start with this version. Deploy once with the list, then remove it.
+        The option `services.ccdash-hub.workspaces' (`services.ccdash-hub.settings.workspaces.dirs')
+        defined in ${showFiles (lib.unique listsWorkspaces)} is deprecated.
+
+        What changed: since protocol 38 (December 2026) the hub keeps its workspaces in its
+        database, and they are made, renamed, archived and deleted in the panel, under
+        System › Workspaces. This list no longer says which ones there are: changing it changes
+        nothing.
+
+        What to do:
+        - The hub ran an older version until now: leave the list for this one deployment. The hub
+          takes it over when it starts and says so in its log. Look at System › Workspaces, then
+          delete the option.
+        - The hub is new, or has taken the list over already: delete the option.
       '';
 
       assertions = [
