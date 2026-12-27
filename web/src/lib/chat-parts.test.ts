@@ -17,7 +17,7 @@ test('subagents that finish between two messages are one part after the steps', 
 	assert.deepEqual(
 		got.map((p) => [p.key, 'items' in p ? p.items.length : 1]),
 		[
-			['s1', 2],
+			['s', 2],
 			['a2', 2],
 			['i5', 1],
 			['s6', 1]
@@ -39,6 +39,10 @@ test('a worktree card stands between the steps and does not split the subagents'
 	const made = (i: Item) => (i.id === 3 ? 'made' : null);
 	assert.deepEqual(
 		keys([tool(1), item(2, 'subagent'), tool(3), tool(4), item(5, 'subagent')], made),
-		['s1', 'w3', 's4', 'a2']
+		['s', 'w3', 's4', 'a2']
 	);
+});
+
+test('the first steps stay the same part when their first ones are left out', () => {
+	assert.deepEqual(keys([tool(1), tool(2)]), keys([tool(2), tool(3)]));
 });

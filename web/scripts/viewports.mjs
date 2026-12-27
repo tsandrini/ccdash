@@ -285,8 +285,12 @@ async function problems(page, chat, landscape) {
 				const more = el.scrollWidth - el.clientWidth;
 				// NOTE: a field scrolls its own text; one pixel wide is for screen readers only
 				if (more <= 1 || el.clientWidth <= 1 || el.matches('input, textarea, select')) continue;
+				// NOTE: what is folded away has a width all the same
+				if (!el.checkVisibility()) continue;
 				// NOTE: a hand moves what is in it (a picture zoomed into)
 				if (el.matches('[data-pans]')) continue;
+				// NOTE: a wide table in a text scrolls by itself, as in the chat
+				if (el.matches('.prose-chat table')) continue;
 				const style = getComputedStyle(el);
 				// NOTE: what overflows visibly shows up where it is clipped, or off the edge above
 				if (style.overflowX === 'visible' || style.textOverflow === 'ellipsis') continue;
@@ -302,6 +306,8 @@ async function problems(page, chat, landscape) {
 		const footer = document.querySelector('footer');
 		const tabs = document.querySelector('[role=tablist]');
 		if (!footer || !tabs) return null;
+		// NOTE: a subagent has the page: the chat is behind it, as it was left
+		if (!tabs.checkVisibility()) return { behind: true };
 		const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 		return {
 			bar: (footer.querySelector('[data-composer-bar]')?.getBoundingClientRect().height ?? 0) / rem,
@@ -309,6 +315,7 @@ async function problems(page, chat, landscape) {
 		};
 	});
 	if (!session) return [...found, 'the session page has no composer'];
+	if (session.behind) return found;
 	if (!session.bar || session.bar > MAX_BAR_REM)
 		found.push(`the composer's buttons take ${session.bar.toFixed(1)} rem: more than one row`);
 	const least = landscape ? MIN_CHAT_SHARE_LANDSCAPE : MIN_CHAT_SHARE;

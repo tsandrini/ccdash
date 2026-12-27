@@ -9,9 +9,11 @@
 
 import type { Component } from 'svelte';
 import { browser } from '$app/env';
+import BotIcon from '@lucide/svelte/icons/bot';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import type { Session } from './api/types';
+import AgentsTab from './components/session/pane/AgentsTab.svelte';
 import ChangesTab from './components/session/pane/ChangesTab.svelte';
 import TerminalTab from './components/session/pane/TerminalTab.svelte';
 
@@ -36,6 +38,7 @@ export type PaneTab = {
 /** The kinds of tab, in the order they are offered. */
 export const PANE_TABS: PaneTab[] = [
 	{ id: 'changes', label: 'Changes', icon: FileDiffIcon, component: ChangesTab },
+	{ id: 'agents', label: 'Agents', icon: BotIcon, component: AgentsTab },
 	{ id: 'terminal', label: 'Terminal', icon: SquareTerminalIcon, component: TerminalTab }
 ];
 

@@ -5,15 +5,15 @@ hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SessionStart","s
 statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Move checkout to the new API","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":1.12,"total_lines_added":0,"total_lines_removed":0},"context_window":{"used_percentage":18}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"UserPromptSubmit","prompt":"Move the checkout to the new payments API. Look at every caller first, then change them side by side.","permission_mode":"acceptEdits"}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"MessageDisplay","message_id":"{short}-1","delta":"I'll have the callers mapped and the API's docs read while I look at the tests.","final":true}
-hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Map callers of the old client","subagent_type":"Explore"}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Map callers of the old client","subagent_type":"Explore","prompt":"Find **every caller** of `src/api/client.ts` and say for each what it sends and what it reads of the answer. Change nothing."}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStart","agent_id":"a{short}01","agent_type":"Explore"}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Read the new API's docs","subagent_type":"web-fetch"}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStart","agent_id":"a{short}02","agent_type":"web-fetch"}
-hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}01","tool_name":"Grep"}
-hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}01","tool_name":"Read"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}01","tool_name":"Grep","tool_input":{"pattern":"client\\."},"duration_ms":420}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}01","tool_name":"Read","tool_input":{"file_path":"{cwd}/src/checkout/cart.ts"},"duration_ms":90}
 sleep 2
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStop","agent_id":"a{short}01","agent_type":"Explore","last_assistant_message":"14 call sites in 6 files; the cart and the webhooks use it directly."}
-hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Change the cart's calls","subagent_type":"general-purpose"}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Change the cart's calls","subagent_type":"general-purpose","prompt":"Move the calls in `src/checkout/` to the new client, one file at a time, and run the cart's tests after each."}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStart","agent_id":"a{short}03","agent_type":"general-purpose"}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"Change the webhooks","subagent_type":"general-purpose"}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStart","agent_id":"a{short}04","agent_type":"general-purpose"}
@@ -22,7 +22,9 @@ hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStop","a
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","agent_id":"a{short}04","agent_type":"general-purpose","tool_name":"Agent","tool_input":{"description":"Check the webhook signatures","subagent_type":"Explore"}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SubagentStart","agent_id":"a{short}05","agent_type":"Explore"}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","agent_id":"a{short}05","agent_type":"Explore","tool_name":"Grep","tool_input":{"pattern":"verifySignature"}}
-hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}03","tool_name":"Edit"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","agent_id":"a{short}03","tool_name":"Edit","tool_input":{"file_path":"{cwd}/src/checkout/cart.ts"},"duration_ms":60}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"SendMessage","tool_use_id":"m{short}","tool_input":{"to":"a{short}03","message":"The new API answers **202** with a job: poll it, do not wait for the payment in the same request."}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PostToolUse","tool_name":"SendMessage","tool_use_id":"m{short}","tool_input":{"to":"a{short}03","message":"The new API answers **202** with a job: poll it, do not wait for the payment in the same request."},"tool_response":{"success":true}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","agent_id":"a{short}03","agent_type":"general-purpose","tool_name":"Edit","tool_input":{"file_path":"{cwd}/src/cart/pay.ts"}}
 hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"./scripts/compare-models.sh","description":"Compare two drafts of the migration"}}
 new child

@@ -418,6 +418,11 @@ pub(crate) fn routes() -> Routes {
         .get("/stream", P::SessionsRead, stream)
         .get("/here", P::SessionsRead, here)
         .get("/sessions/{id}", P::SessionsRead, session)
+        .get(
+            "/sessions/{id}/agents/{agent}",
+            P::SessionsRead,
+            session_agent,
+        )
         .post("/sessions/{id}/title", P::SessionsManage, rename)
         .post("/sessions/{id}/project", P::SessionsManage, set_project)
         .post("/sessions/{id}/reply", P::SessionsReply, reply)

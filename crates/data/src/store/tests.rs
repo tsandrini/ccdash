@@ -772,3 +772,53 @@ fn a_session_is_on_the_machine_it_was_opened_on_last() {
     assert_eq!(on().0, "flat");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_subagents_a_session_had_are_read_back() {
+    let conn = memory();
+    let start = |agent: &str, name: &str, by: Option<&str>| json!({"agent": agent, "agent_type": "Explore", "description": name, "by": by, "text": "t"});
+    let mut events = vec![
+        (1, "agent_start", start("old", "Old", None)),
+        (2, "end", json!({"reason": "exit"})),
+        (3, "agent_start", start("a1", "One", None)),
+        (4, "agent_tool", json!({"agent": "a1"})),
+        (5, "subagent", json!({"agent": "a1"})),
+        (6, "agent_start", start("a2", "Two", None)),
+        (
+            7,
+            "agent_told",
+            json!({"agent": "a2", "description": "Three", "by": "a1", "first": true}),
+        ),
+        (8, "agent_tool", json!({"agent": "a2"})),
+        // woken: its tool calls count anew, as they do live
+        (9, "agent_start", start("a1", "One", None)),
+    ];
+    events.extend((10..13).map(|ts| (ts, "agent_tool", json!({"agent": "a1"}))));
+    for (ts, kind, data) in events {
+        conn.execute(
+            "INSERT INTO events VALUES (?1, 'h', 's', ?2, ?3)",
+            params![ts, kind, data.to_string()],
+        )
+        .unwrap();
+    }
+    let called = restored(&conn, "h", "s").unwrap().called;
+    let read: Vec<_> = called
+        .iter()
+        .map(|c| {
+            (
+                c.id.as_str(),
+                c.description.as_deref().unwrap(),
+                c.by.as_deref(),
+                (c.started_at, c.tools, c.ended),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("old", "Old", None, (1, 0, true)),
+            ("a2", "Three", Some("a1"), (6, 1, false)),
+            ("a1", "One", None, (9, 3, false)),
+        ]
+    );
+}

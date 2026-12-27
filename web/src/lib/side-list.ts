@@ -13,6 +13,8 @@ export type Kid = {
 	title: string;
 	/** A subagent: it lives in the session, and has no page of its own. */
 	agent: boolean;
+	/** The session it is, or a subagent is of. */
+	session: string;
 	/** How many it is under, below the session: 0 for one of its own. */
 	depth: number;
 	/** `rest` once it is done. */
@@ -146,6 +148,7 @@ const asKid = (r: SideRow, depth: number): Kid[] => [
 		id: r.id,
 		title: r.title,
 		agent: false,
+		session: r.id,
 		depth,
 		turn: r.turn,
 		line: r.line,

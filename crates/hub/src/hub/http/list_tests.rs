@@ -106,6 +106,7 @@ const ONE: &[&str] = &[
     "/push",
     "/reports/{workspace}/{slug}/file",
     "/sessions/{id}",
+    "/sessions/{id}/agents/{agent}",
     "/store",
     "/stream",
     "/sync/stats",

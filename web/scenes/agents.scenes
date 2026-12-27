@@ -1,0 +1,50 @@
+# Looking into a subagent: beside its session's chat, and with the whole page
+viewports laptop
+
+# From its bar: the task folded, the work open while it goes, once more for
+# the message Claude sent it meanwhile; what is written in the chat stays.
+# From there into the one it started, and back up.
+scene beside /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
+	click [data-testid=lane]:has-text("Build our overlays on 26.05")
+	see data-testid=side-pane >> data-testid=agent-head "Build our overlays on 26.05"
+	see data-testid=agent-told >> nth=0 "Build each of our overlays"
+	see data-testid=agent-run "Told again"
+	see data-testid=agent-now
+	gone data-testid=agent-result
+	see [data-testid=lane][aria-current=true]:has-text("Build our overlays on 26.05")
+	see [data-testid=side-kid][aria-current=true]:has-text("Build our overlays on 26.05")
+	shot works
+	click data-testid=agent-run >> role=link >> text="Why does the postgres overlay fail"
+	see data-testid=agent-head "Explore"
+	see data-testid=agent-run "Searched for"
+	click data-testid=agent-head >> role=button[name="Build our overlays on 26.05"]
+	see data-testid=agent-run "Told again"
+	click data-testid=agent-out
+	see data-testid=side-pane >> data-testid=lanes "2 of 4 at work"
+	shot all
+
+# One that is done has its answer first; it can have the page, with the
+# chat behind it, and Escape goes back to both
+scene whole /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
+	click [data-testid=lane]:has-text("Find options the release removed")
+	see data-testid=agent-result "Two options we set are gone"
+	click data-testid=agent-told >> css=summary
+	see data-testid=agent-told "no style remarks, no refactoring"
+	shot done
+	click role=button[name="Give this agent the whole page"]
+	see data-testid=agent-page "Two options we set are gone"
+	gone data-testid=lanes
+	see text="Claude waits for your answer in the chat."
+	shot large
+	click role=button[name="The next agent"]
+	see data-testid=agent-page "Three packages are pinned by hand"
+	press Escape
+	gone data-testid=agent-page
+	see data-testid=side-pane >> data-testid=agent-head "List what we pin by hand"
+	see data-testid=lanes "2 of 4 at work"
+
+# Its address opens it beside the chat; of one the hub has nothing of it
+# says so
+scene unknown /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b?agent=nobody
+	see data-testid=side-pane "The hub has nothing of what this agent did"
+	see data-testid=lanes "2 of 4 at work"

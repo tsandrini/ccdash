@@ -27,6 +27,7 @@ mod tests {
         crate::model::Update::export_all(&cfg).unwrap();
         crate::ask::Answer::export_all(&cfg).unwrap();
         crate::conversation::Conversation::export_all(&cfg).unwrap();
+        crate::conversation::AgentRun::export_all(&cfg).unwrap();
         crate::conversation::Stats::export_all(&cfg).unwrap();
         crate::conversation::Prompt::export_all(&cfg).unwrap();
         crate::attachments::Attachment::export_all(&cfg).unwrap();

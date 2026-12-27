@@ -698,3 +698,258 @@ fn a_move_is_a_seam_in_the_chat_and_no_new_start() {
         }
     );
 }
+
+/// Puts events of session `s` (time, kind, data).
+fn put(conn: &Connection, events: &[(i64, &str, Value)]) {
+    for (ts, kind, data) in events {
+        event(conn, *ts, kind, data.clone());
+    }
+}
+
+/// Each round as (told, its items' names, what it came back with).
+fn rounds(run: &AgentRun) -> Vec<(&str, Vec<&str>, Option<&str>)> {
+    let name = |i: &Item| match i {
+        Item::Tool { summary, .. } => summary.clone(),
+        Item::Subagent { description, .. } => description.clone().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    run.rounds
+        .iter()
+        .map(|r| {
+            let items = r.items.iter().map(|i| name(i).leak() as &str).collect();
+            (r.told_html.as_str(), items, r.result_html.as_deref())
+        })
+        .collect()
+}
+
+#[test]
+fn a_subagents_run_is_what_it_was_told_did_and_said() {
+    use serde_json::json;
+    let conn = db();
+    let tool = |agent: &str, summary: &str| json!({"agent": agent, "name": "Read", "summary": summary, "ms": 1, "ok": true});
+    put(
+        &conn,
+        &[
+            (1, "prompt", json!({"text": "go"})),
+            (
+                2,
+                "agent_start",
+                json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Look", "text": "Look *well*"}),
+            ),
+            (3, "agent_tool", tool("a1", "x.rs")),
+            (
+                4,
+                "agent_start",
+                json!({"agent": "b1", "agent_type": "Explore", "by": "a1", "description": "Deeper", "text": "Look deeper"}),
+            ),
+            (5, "agent_tool", tool("b1", "y.rs")),
+            (
+                6,
+                "agent_told",
+                json!({"agent": "a1", "by": null, "text": "And z"}),
+            ),
+            (7, "agent_tool", tool("a1", "z.rs")),
+            (
+                8,
+                "subagent",
+                json!({"agent": "b1", "agent_type": "Explore", "by": "a1", "description": "Deeper", "ms": 4, "tools": 1, "text": "deep"}),
+            ),
+            (
+                9,
+                "subagent",
+                json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Look", "ms": 7, "tools": 2, "text": "found"}),
+            ),
+            // woken: its start knows no message, the call tells it right after
+            (
+                20,
+                "agent_start",
+                json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Look", "text": ""}),
+            ),
+            (
+                21,
+                "agent_told",
+                json!({"agent": "a1", "by": null, "text": "Once more"}),
+            ),
+            (22, "agent_tool", tool("a1", "w.rs")),
+        ],
+    );
+    let run = agent_run(&conn, "s", "a1").unwrap().unwrap();
+    assert_eq!(run.agent_type, "Explore");
+    assert_eq!(run.description.as_deref(), Some("Look"));
+    assert_eq!(run.above, []);
+    assert_eq!(
+        rounds(&run),
+        [
+            ("<p>Look <em>well</em></p>\n", vec!["x.rs"], None),
+            (
+                "<p>And z</p>\n",
+                vec!["z.rs", "Deeper"],
+                Some("<p>found</p>\n")
+            ),
+            ("<p>Once more</p>\n", vec!["w.rs"], None),
+        ]
+    );
+    assert_eq!(run.rounds[1].ended_at, Some(9));
+    assert_eq!(run.rounds[2].at, 20);
+
+    let nested = agent_run(&conn, "s", "b1").unwrap().unwrap();
+    assert_eq!(
+        rounds(&nested),
+        [("<p>Look deeper</p>\n", vec!["y.rs"], Some("<p>deep</p>\n"))]
+    );
+    let above = AgentName {
+        id: "a1".into(),
+        name: "Look".into(),
+    };
+    assert_eq!(nested.above, [above]);
+
+    assert_eq!(agent_run(&conn, "s", "nope").unwrap(), None);
+
+    let chat = conversation(&conn, "s", None, 10).unwrap();
+    assert_eq!(chat.exchanges.len(), 1);
+    let cards: Vec<_> = chat.exchanges[0]
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Subagent { agent, .. } => agent.as_deref().unwrap(),
+            other => panic!("its steps are not the session's: {other:?}"),
+        })
+        .collect();
+    assert_eq!(cards, ["b1", "a1"]);
+}
+
+#[test]
+fn a_run_goes_by_what_its_own_call_said() {
+    use serde_json::json;
+    let conn = db();
+    put(
+        &conn,
+        &[
+            // the exact word of a call can come before the start it is about
+            (
+                1,
+                "agent_told",
+                json!({"agent": "a1", "by": null, "description": "One", "text": "Do one", "first": true}),
+            ),
+            (
+                2,
+                "agent_start",
+                json!({"agent": "a1", "agent_type": "Explore", "by": "zz", "description": "Two", "text": "Do two"}),
+            ),
+            (
+                3,
+                "subagent",
+                json!({"agent": "a1", "agent_type": "Explore", "by": "zz", "description": "Two", "ms": 1, "text": ""}),
+            ),
+        ],
+    );
+    let run = agent_run(&conn, "s", "a1").unwrap().unwrap();
+    assert_eq!(run.description.as_deref(), Some("One"));
+    assert_eq!(run.above, []);
+    assert_eq!(rounds(&run), [("<p>Do one</p>\n", vec![], Some(""))]);
+    let chat = conversation(&conn, "s", None, 10).unwrap();
+    let items: Vec<_> = chat.exchanges.iter().flat_map(|e| &e.items).collect();
+    let [Item::Subagent { description, .. }] = items[..] else {
+        panic!("{items:?}")
+    };
+    assert_eq!(description.as_deref(), Some("One"), "its card too");
+}
+
+#[test]
+fn a_run_whose_start_was_not_seen_has_what_there_is() {
+    use serde_json::json;
+    let conn = db();
+    put(
+        &conn,
+        &[
+            (
+                50,
+                "agent_tool",
+                json!({"agent": "a1", "name": "Read", "summary": "x.rs", "ms": 10, "ok": true}),
+            ),
+            (
+                60,
+                "subagent",
+                json!({"agent": "b1", "agent_type": "Explore", "by": "gone", "ms": 20, "text": "ok"}),
+            ),
+        ],
+    );
+    let run = agent_run(&conn, "s", "a1").unwrap().unwrap();
+    assert_eq!(rounds(&run), [("", vec!["x.rs"], None)]);
+    assert_eq!(run.rounds[0].at, 40);
+    let run = agent_run(&conn, "s", "b1").unwrap().unwrap();
+    assert_eq!(run.rounds[0].at, 40);
+    assert_eq!(run.above[0].name, "Subagent");
+    // known only as the one that started another
+    assert_eq!(agent_run(&conn, "s", "gone").unwrap(), None);
+    // from before subagents had their id kept
+    put(
+        &conn,
+        &[(
+            70,
+            "subagent",
+            json!({"agent_type": "Explore", "text": "old"}),
+        )],
+    );
+    let chat = conversation(&conn, "s", None, 10).unwrap();
+    let last = chat.exchanges.last().unwrap().items.last().unwrap();
+    assert!(matches!(last, Item::Subagent { agent: None, .. }));
+}
+
+#[test]
+fn a_copy_finds_the_subagents_of_what_it_continues() {
+    use serde_json::json;
+    let conn = chain();
+    conn.execute(
+        "INSERT INTO events VALUES (4, 'h', 'a', 'agent_start', ?1)",
+        [json!({"agent": "a1", "agent_type": "Explore", "text": "Look"}).to_string()],
+    )
+    .unwrap();
+    assert!(agent_run(&conn, "c", "a1").unwrap().is_some());
+    assert!(agent_run(&conn, "d", "a1").unwrap().is_none());
+
+    // both go on with it: each has its own, after what they share
+    for (ts, session, text) in [(1000, "a", "There"), (1001, "c", "Here")] {
+        conn.execute(
+            "INSERT INTO events VALUES (?1, 'h', ?2, 'agent_told', ?3)",
+            params![
+                ts,
+                session,
+                json!({"agent": "a1", "text": text}).to_string()
+            ],
+        )
+        .unwrap();
+    }
+    put_tool(&conn, "a", 5);
+    let told = |session: &str| {
+        let run = agent_run(&conn, session, "a1").unwrap().unwrap();
+        run.rounds
+            .into_iter()
+            .map(|r| r.told_html.replace('\n', ""))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told("a"), ["<p>Look</p>", "<p>There</p>"]);
+    assert_eq!(told("c"), ["<p>Look</p>", "<p>Here</p>"]);
+}
+
+fn put_tool(conn: &Connection, session: &str, ts: i64) {
+    let data = serde_json::json!({"agent": "a1", "name": "Read", "summary": "x", "ok": true});
+    conn.execute(
+        "INSERT INTO events VALUES (?1, 'h', ?2, 'agent_tool', ?3)",
+        params![ts, session, data.to_string()],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_subagents_steps_are_found_by_an_index() {
+    let conn = db();
+    let plan: Vec<String> = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {AGENT_EVENTS}"))
+        .unwrap()
+        .query_map(params!["s", "a1", i64::MAX], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(plan[0].contains("events_agents"), "{plan:?}");
+}

@@ -27,7 +27,9 @@
 
 <svelte:window
 	onkeydown={(event) => {
-		if (event.key === 'Escape' && shell.peek && !event.defaultPrevented) shell.closePane();
+		if (event.key !== 'Escape' || !shell.peek || event.defaultPrevented) return;
+		event.preventDefault();
+		shell.closePane();
 	}}
 />
 

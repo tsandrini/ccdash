@@ -130,6 +130,43 @@ pub(super) async fn session(
     })))
 }
 
+/// What one subagent of the session was told, did and came back with.
+pub(super) async fn session_agent(
+    State(app): State<App>,
+    seen: Seen,
+    Path((id, agent)): Path<(String, String)>,
+) -> Result<Json<conversation::AgentRun>, ApiError> {
+    let session = match app.hub.resolve(&id).await? {
+        Some(session) => Some(session),
+        None => ended(&app, &id).await?,
+    };
+    let session = seen
+        .named(&id, session)
+        .filter(|session| seen.sees(session))
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such session".into()))?;
+    let store = app.store.clone();
+    let memory = if session.private_chat {
+        app.hub.chat(&session.id).await?
+    } else {
+        None
+    };
+    let run = tokio::task::spawn_blocking(move || -> Result<_> {
+        match &memory {
+            Some(chat) => {
+                let conn = chat
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("a chat's memory"))?;
+                conversation::agent_run(&conn, &session.id, &agent)
+            }
+            None => conversation::agent_run(&store.reader()?, &session.id, &agent),
+        }
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    run.map(Json)
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no such subagent".into()))
+}
+
 #[derive(Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub(crate) struct Rename {

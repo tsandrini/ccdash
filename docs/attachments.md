@@ -281,7 +281,8 @@ tool gives it one (a browser's screenshot), the chat has it as a
 thumbnail under the steps it belongs to. A click opens it over the page,
 and the arrows go through the chat's other pictures and videos. It is the
 picture as Claude got it: Claude Code makes a large one smaller first. A
-subagent's pictures are left out, as its steps are.
+subagent's pictures are left out; its steps are where
+[you look into it](panel.md#looking-into-a-subagent).
 
 **What it shows** is a card of its own, with Claude's words about it: a
 picture large, a video or a sound with its player, the first lines of a

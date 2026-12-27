@@ -3,9 +3,16 @@
 	// for one, and for more a single one that opens to a card each.
 	import type { Item } from '#lib/api/types.js';
 	import { fmtDuration, known, plural } from '#lib/format.js';
-	import ConvItem from './ConvItem.svelte';
+	import AgentCard from './AgentCard.svelte';
 
-	let { items }: { items: Item[] } = $props();
+	let {
+		items,
+		session
+	}: {
+		items: Item[];
+		/** The id of the session whose chat this is. */
+		session: string;
+	} = $props();
 
 	const agents = $derived(items.filter((i) => i.kind === 'subagent'));
 	const names = $derived(agents.map((a) => a.description || a.agent_type || 'Subagent'));
@@ -25,7 +32,7 @@
 </script>
 
 {#if agents.length === 1}
-	<ConvItem item={agents[0]} />
+	<AgentCard item={agents[0]} {session} />
 {:else}
 	<details class="rounded-md border bg-muted/40 text-sm" data-testid="agent-cards">
 		<summary class="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 select-none">
@@ -36,7 +43,7 @@
 			<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{facts}</span>
 		</summary>
 		<div class="flex flex-col gap-1.5 px-2.5 pt-1 pb-2.5">
-			{#each agents as a (a.id)}<ConvItem item={a} />{/each}
+			{#each agents as a (a.id)}<AgentCard item={a} {session} />{/each}
 		</div>
 	</details>
 {/if}

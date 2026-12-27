@@ -54,19 +54,26 @@ scene move /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
 	shot sheet
 
 # The agents at work are bars over time, one under the one that started it,
-# and open to what they do or said; those that are done are one card in the
-# chat with a card each inside. Settings › Composer makes a list of the bars.
+# and a tap looks into one, in a sheet on a phone: its answer first, its task
+# folded. Those that are done are one card in the chat with a card each
+# inside. Settings › Composer makes a list of the bars.
 scene agents /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
 	see data-testid=lanes "2 of 4 at work"
 	see [data-testid=lane][data-turn=working]:has-text("Why does the postgres overlay fail")
 	shot bars
 	click [data-testid=lane]:has-text("List what we pin by hand")
-	see data-testid=lanes "Only postgres still needs it"
+	see data-testid=agent-result "only postgres still needs it"
+	gone role=button[name="Give this agent the whole page"]
+	shot inside
+	click data-testid=side-pane >> role=button[name="Close the side pane"]
+	gone data-testid=agent-run
 	see data-testid=agent-cards "2 agents done"
 	click data-testid=agent-cards >> css=summary >> nth=0
 	click data-testid=agent-cards >> css=details summary >> nth=0
 	see data-testid=agent-cards "Two options we set are gone"
 	shot cards
+	click data-testid=agent-cards >> role=link[name="Its task and work"] >> nth=0
+	see data-testid=agent-head "Find options the release removed"
 
 # The same agents as a list, as Settings › Composer has it; it is a shared
 # setting, so the scene puts it back

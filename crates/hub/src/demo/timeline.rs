@@ -179,10 +179,31 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
                     call[attachments::PICTURES_KEY] = json!([picture]);
                     out.envelopes.push(hook(s, t, "PostToolUse", call));
                 }
-                Step::Agent(kind, name, by) => {
+                Step::Does(agent, tool, input_json, output, secs) => {
+                    let ms = i64::from(*secs) * 1_000;
+                    let mut call = json!({
+                        "agent_id": agent_id(s, agent),
+                        "tool_name": tool,
+                        "tool_input": input(s, input_json),
+                    });
+                    out.envelopes.push(hook(s, t, "PreToolUse", call.clone()));
+                    call["duration_ms"] = json!(ms);
+                    call["tool_response"] =
+                        json!({"stdout": output, "stderr": "", "interrupted": false});
+                    out.envelopes
+                        .push(hook(s, t + ms.min(9_000), "PostToolUse", call));
+                    // NOTE: they work side by side, so this one's time is not the session's
+                    t += 9_000;
+                    continue;
+                }
+                Step::Agent(kind, name, task, by) => {
                     let mut call = json!({
                         "tool_name": "Agent",
-                        "tool_input": {"description": name, "subagent_type": kind},
+                        "tool_input": {
+                            "description": name,
+                            "subagent_type": kind,
+                            "prompt": task,
+                        },
                     });
                     if let Some(by) = by {
                         call["agent_id"] = json!(agent_id(s, by));
@@ -194,6 +215,16 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
                         "SubagentStart",
                         json!({"agent_id": agent_id(s, name), "agent_type": kind}),
                     ));
+                }
+                Step::Tell(name, message) => {
+                    let mut call = json!({
+                        "tool_name": "SendMessage",
+                        "tool_input": {"to": agent_id(s, name), "message": message},
+                    });
+                    out.envelopes.push(hook(s, t, "PreToolUse", call.clone()));
+                    call["duration_ms"] = json!(100);
+                    call["tool_response"] = json!({"success": true});
+                    out.envelopes.push(hook(s, t + 100, "PostToolUse", call));
                 }
                 Step::Back(name, said) => {
                     out.envelopes.push(hook(

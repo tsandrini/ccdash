@@ -40,6 +40,7 @@ function agentsOf(s: Session, depth: number, by: string | null = null): Kid[] {
 				id: a.id,
 				title: a.description || a.agent_type || 'Subagent',
 				agent: true,
+				session: s.id,
 				depth,
 				turn: a.ended_at === null ? 'working' : 'rest',
 				line: a.ended_at === null ? (a.tool ? toolTitle(a.tool) : '') : plain(a.said),
@@ -48,7 +49,7 @@ function agentsOf(s: Session, depth: number, by: string | null = null): Kid[] {
 				started: a.started_at,
 				ended: a.ended_at,
 				tools: a.tools,
-				href: `/sessions/${s.id}`
+				href: `/sessions/${s.id}?agent=${encodeURIComponent(a.id)}`
 			},
 			...agentsOf(s, depth + 1, a.id)
 		]);
@@ -78,6 +79,7 @@ export function kidsOf(
 					id: c.id,
 					title: label(c),
 					agent: false,
+					session: c.id,
 					depth,
 					turn,
 					line: lineOf(c),

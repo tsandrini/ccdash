@@ -2,6 +2,7 @@
 
 import { api, del, deleteJson, getJson, patchJson, postJson, putJson, query } from './client';
 import type {
+	AgentRun,
 	HarnessDraft,
 	HarnessEntry,
 	HarnessFoundList,
@@ -115,6 +116,10 @@ export type SessionPage = {
 
 export const fetchSession = (id: string, params: { before?: number; limit?: number } = {}) =>
 	getJson<SessionPage>(`sessions/${encodeURIComponent(id)}${query(params)}`);
+
+/** What one subagent of a session was told, did and came back with. */
+export const fetchAgentRun = (id: string, agent: string) =>
+	getJson<AgentRun>(`sessions/${encodeURIComponent(id)}/agents/${encodeURIComponent(agent)}`);
 
 export const renameSession = (id: string, title: string) =>
 	postJson<{ session: Session }>(`sessions/${encodeURIComponent(id)}/title`, { title });

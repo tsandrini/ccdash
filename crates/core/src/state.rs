@@ -32,10 +32,11 @@ const SUMMARY_LEN: usize = 160;
 /// Bytes of a Bash command kept with its event, for the Shell view.
 const COMMAND_LEN: usize = 4096;
 const DEFAULT_TOOL_OUTPUT: usize = 8192;
-const SUBAGENT_TEXT_LEN: usize = 4096;
 const COMPACT_SUMMARY_LEN: usize = 8192;
 const MAX_SUBAGENTS: usize = 32;
 const MAX_PENDING_AGENTS: usize = 8;
+/// Subagents of a session whose call is remembered, for one woken later.
+const MAX_CALLED_AGENTS: usize = 64;
 const MAX_TASKS: usize = 100;
 const MAX_TASK_FORMS: usize = 64;
 /// What a finished subagent said, kept on the live session with each of
@@ -307,6 +308,27 @@ pub struct Restored {
     /// its hand-over, the time that state counts from; none when it last
     /// worked, ended or was never seen waiting.
     pub waiting: Option<(Activity, i64)>,
+    /// The subagents it had, the newest last.
+    pub called: Vec<CalledAgent>,
+}
+
+/// A subagent the session had: named again when a message wakes it, and
+/// listed again when it still works after a hub restart.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CalledAgent {
+    pub id: String,
+    /// The `tool_use_id` of the Agent call it was taken to be started by.
+    pub call: Option<String>,
+    pub agent_type: String,
+    pub description: Option<String>,
+    /// The subagent that started it; none for the main thread.
+    pub by: Option<String>,
+    /// When its last run began, and its tool calls in it as the store has
+    /// them.
+    pub started_at: i64,
+    pub tools: u32,
+    /// That run is over.
+    pub ended: bool,
 }
 
 /// How sure it is which session started one.
@@ -336,6 +358,11 @@ struct Aux {
     resolved_at: HashMap<Option<String>, i64>,
     /// Agent calls awaiting SubagentStart.
     pending_agents: Vec<AgentCall>,
+    /// The subagents it had, the newest last.
+    called: Vec<CalledAgent>,
+    /// SendMessage calls on their way: one that wakes a finished subagent
+    /// is what its next SubagentStart is about.
+    sent: Vec<AgentCall>,
     /// How sure the session's parent is.
     link: Link,
     /// The owner went on with a session Claude had started.
@@ -357,11 +384,32 @@ struct Aux {
     left: Option<(u32, i64)>,
 }
 
-/// An Agent call: what SubagentStart does not tell of the subagent.
-#[derive(Debug)]
+impl Aux {
+    /// Forgets the calls of one that is done (none: the main thread): one
+    /// refused in the terminal is told by no hook.
+    fn drop_calls_of(&mut self, by: Option<&str>) {
+        self.pending_agents.retain(|c| c.by.as_deref() != by);
+        self.sent.retain(|c| c.by.as_deref() != by);
+    }
+
+    /// Its process is gone, and what ran in it.
+    fn end_agents(&mut self) {
+        self.called.iter_mut().for_each(|c| c.ended = true);
+    }
+}
+
+/// An Agent call, or a SendMessage to a subagent: what SubagentStart does
+/// not tell of it.
+#[derive(Debug, Clone, Default)]
 struct AgentCall {
+    /// The call's `tool_use_id`.
+    call: Option<String>,
+    /// Whom a SendMessage is to: an `agent_id`, or a name.
+    to: Option<String>,
     agent_type: String,
     description: Option<String>,
+    /// What the subagent is told to do.
+    prompt: String,
     /// The subagent that made the call; none for the main thread.
     by: Option<String>,
 }
@@ -535,6 +583,30 @@ impl State {
             s.continues = s.continues.take().or(saved.continues);
             s.continued_as = s.continued_as.take().or(saved.continued_as);
             let aux = self.aux.entry(id.to_owned()).or_default();
+            let mut called = saved.called;
+            called.retain(|c| aux.called.iter().all(|own| own.id != c.id));
+            // NOTE: the hook that made the session may be a subagent's end
+            for msg in &mut fx.store {
+                if let StoreMsg::Event {
+                    ts,
+                    session,
+                    kind: "subagent",
+                    data,
+                    ..
+                } = msg
+                    && session == id
+                    && let Some(known) = called.iter_mut().find(|c| data["agent"] == *c.id)
+                    && !known.ended
+                {
+                    known.ended = true;
+                    data["description"] = json!(known.description);
+                    data["by"] = json!(known.by);
+                    data["ms"] = (*ts - known.started_at).into();
+                    data["tools"] = known.tools.into();
+                }
+            }
+            called.append(&mut aux.called);
+            aux.called = called;
             if s.parent.is_none() && saved.parent.is_some() && !aux.adopted {
                 s.parent = saved.parent;
                 if aux.link == Link::Untold {
@@ -796,6 +868,9 @@ impl State {
         s.tool = None;
         s.waiting_for = None;
         s.subagents.clear();
+        if let Some(aux) = self.aux.get_mut(id) {
+            aux.end_agents();
+        }
         s.resolved = None;
         s.claim = None;
         s.asleep = false;
@@ -1062,6 +1137,9 @@ impl State {
         let mut parent = None;
         let mut children = Vec::new();
         let mut close = false;
+        if let Some(agent) = agent_id.filter(|_| event != "SubagentStart") {
+            relist(s, &aux.called, agent);
+        }
         match event {
             "SessionStart" => {
                 let source = str_of(p, "source").unwrap_or("startup");
@@ -1152,6 +1230,7 @@ impl State {
                 s.asks.retain(|a| a.kind.held_by_hub());
                 s.interrupting = None;
                 aux.interrupted_at = None;
+                aux.drop_calls_of(None);
                 s.turn = Some(Turn {
                     started_at: ts,
                     ..Turn::default()
@@ -1205,14 +1284,34 @@ impl State {
                 }
                 if matches!(tool_name, "Agent" | "Task") {
                     aux.pending_agents.push(AgentCall {
+                        call: str_of(p, "tool_use_id").map(str::to_owned),
+                        to: None,
                         agent_type: str_of(tool_input, "subagent_type")
                             .unwrap_or_default()
                             .to_owned(),
                         description: str_of(tool_input, "description").map(str::to_owned),
+                        prompt: truncate(
+                            str_of(tool_input, "prompt").unwrap_or_default(),
+                            MESSAGE_MAX,
+                        ),
                         by: agent_id.map(str::to_owned),
                     });
                     let excess = aux.pending_agents.len().saturating_sub(MAX_PENDING_AGENTS);
                     aux.pending_agents.drain(..excess);
+                }
+                if tool_name == "SendMessage" {
+                    aux.sent.push(AgentCall {
+                        call: str_of(p, "tool_use_id").map(str::to_owned),
+                        to: str_of(tool_input, "to").map(str::to_owned),
+                        prompt: truncate(
+                            str_of(tool_input, "message").unwrap_or_default(),
+                            MESSAGE_MAX,
+                        ),
+                        by: agent_id.map(str::to_owned),
+                        ..AgentCall::default()
+                    });
+                    let excess = aux.sent.len().saturating_sub(MAX_PENDING_AGENTS);
+                    aux.sent.drain(..excess);
                 }
                 if let Some(agent) = agent_id {
                     if let Some(sub) = s.subagents.iter_mut().find(|a| a.id == agent) {
@@ -1292,68 +1391,93 @@ impl State {
                         .map(backgrounded)
                         .unwrap_or_default();
                 }
+                let call = str_of(p, "tool_use_id");
+                // NOTE: one still there was refused, or its subagent is named right below
+                drop_call(&mut aux.pending_agents, call);
                 // NOTE: SubagentStart is matched to its call by order; this one is exact
                 if matches!(tool_name, "Agent" | "Task")
-                    && let Some(sub) = str_of(response, "agentId")
-                        .and_then(|a| s.subagents.iter_mut().find(|sub| sub.id == a))
+                    && let Some(agent) = str_of(response, "agentId")
                 {
-                    sub.parent = agent_id.map(str::to_owned);
-                    if let Some(description) = str_of(tool_input, "description") {
-                        sub.description = Some(description.to_owned());
+                    let description = str_of(tool_input, "description").map(str::to_owned);
+                    if let Some(sub) = s.subagents.iter_mut().find(|sub| sub.id == agent) {
+                        sub.parent = agent_id.map(str::to_owned);
+                        if description.is_some() {
+                            sub.description.clone_from(&description);
+                        }
+                    }
+                    let known = aux.called.iter().find(|c| c.id == agent);
+                    if call.is_none() || known.is_none_or(|c| c.call.as_deref() != call) {
+                        let exact = AgentCall {
+                            call: call.map(str::to_owned),
+                            description,
+                            prompt: truncate(
+                                str_of(tool_input, "prompt").unwrap_or_default(),
+                                MESSAGE_MAX,
+                            ),
+                            by: agent_id.map(str::to_owned),
+                            ..AgentCall::default()
+                        };
+                        record(store, ts, id, "agent_told", told(agent, &exact, true));
+                        let before = known.cloned().unwrap_or(CalledAgent {
+                            id: agent.to_owned(),
+                            started_at: ts,
+                            ..CalledAgent::default()
+                        });
+                        remember(
+                            &mut aux.called,
+                            CalledAgent {
+                                call: exact.call,
+                                description: exact.description,
+                                by: exact.by,
+                                ..before
+                            },
+                        );
+                    }
+                }
+                if tool_name == "SendMessage" {
+                    let sent = aux.sent.iter().position(|m| m.call.as_deref() == call);
+                    // NOTE: gone when a SubagentStart took it: then it is told with that
+                    if let Some(message) = sent.map(|i| aux.sent.remove(i))
+                        && ok
+                        && let Some(agent) = str_of(&response["pin"], "id")
+                            .or(message.to.as_deref())
+                            .filter(|a| aux.called.iter().any(|c| c.id == *a))
+                    {
+                        record(store, ts, id, "agent_told", told(agent, &message, false));
                     }
                 }
                 if let Some(agent) = agent_id {
-                    if let Some(sub) = s.subagents.iter_mut().find(|a| a.id == agent) {
-                        sub.tools += 1;
-                        sub.tool = None;
-                    }
+                    let running = s
+                        .subagents
+                        .iter_mut()
+                        .find(|a| a.id == agent)
+                        .and_then(|sub| {
+                            sub.tools += 1;
+                            sub.tool.take_if(|t| t.name == tool_name)
+                        });
+                    let mut data = tool_data(p, ts, running, &s.cwd, self.tool_output_bytes);
+                    data["agent"] = agent.into();
+                    record(store, ts, id, "agent_tool", data);
                     if let Some(turn) = &mut s.turn {
                         turn.subagent_tools += 1;
                     }
                 } else {
                     let running = s.tool.take_if(|t| t.name == tool_name);
-                    let ms = p
-                        .get("duration_ms")
-                        .and_then(Value::as_i64)
-                        .or_else(|| running.as_ref().map(|t| ts - t.started_at));
-                    let (summary, description) = match running {
-                        Some(t) => (t.summary, t.description),
-                        None => (
-                            tool_summary(tool_name, tool_input, &s.cwd),
-                            tool_description(tool_name, tool_input),
-                        ),
-                    };
-                    let output = tool_output(ok, p, self.tool_output_bytes);
+                    let data = tool_data(p, ts, running, &s.cwd, self.tool_output_bytes);
                     if let Some(turn) = &mut s.turn {
-                        turn.note_tool(tool_name, &summary, ok);
+                        let summary = data["summary"].as_str().unwrap_or_default();
+                        turn.note_tool(tool_name, summary, ok);
                         turn.note_step(Step {
                             name: tool_name.to_owned(),
-                            summary: summary.clone(),
-                            description: description.clone(),
+                            summary: summary.to_owned(),
+                            description: data["description"].as_str().map(str::to_owned),
                             at: ts,
-                            ms,
+                            ms: data["ms"].as_i64(),
                             error: (!ok).then(|| {
-                                let text = output.as_deref().unwrap_or_default().trim();
+                                let text = data["output"].as_str().unwrap_or_default().trim();
                                 truncate(text.lines().next().unwrap_or_default(), SUMMARY_LEN)
                             }),
                         });
-                    }
-                    let mut data =
-                        json!({ "name": tool_name, "summary": summary, "ms": ms, "ok": ok });
-                    if let Some(description) = description {
-                        data["description"] = description.into();
-                    }
-                    if tool_name == "Bash"
-                        && let Some(command) = str_of(tool_input, "command")
-                    {
-                        data["command"] = truncate(command, COMMAND_LEN).into();
-                    }
-                    if let Some(output) = output {
-                        data["output"] = output.into();
-                    }
-                    let pictures = attachments::pictures(p);
-                    if !pictures.is_empty() {
-                        data["pictures"] = json!(pictures);
                     }
                     record(store, ts, id, "tool", data);
                 }
@@ -1365,6 +1489,9 @@ impl State {
             "PermissionDenied" => {
                 aux.resolved_at.insert(agent_id.map(str::to_owned), ts);
                 close_asks(s, agent_id, Some(tool_name));
+                let call = str_of(p, "tool_use_id");
+                drop_call(&mut aux.pending_agents, call);
+                drop_call(&mut aux.sent, call);
                 record(
                     store,
                     ts,
@@ -1399,6 +1526,7 @@ impl State {
                 }
                 s.tool = None;
                 s.waiting_for = None;
+                aux.drop_calls_of(None);
                 if let Some(tasks) = p.get("background_tasks").and_then(Value::as_array) {
                     end_unlisted(&mut s.subagents, tasks, ts);
                 }
@@ -1430,41 +1558,66 @@ impl State {
             "SubagentStart" => {
                 let agent_type = str_of(p, "agent_type").unwrap_or_default();
                 if let Some(agent) = agent_id {
-                    if let Some(sub) = s.subagents.iter_mut().find(|a| a.id == agent) {
+                    let listed = s.subagents.iter().position(|a| a.id == agent);
+                    let known = aux.called.iter().find(|c| c.id == agent).cloned();
+                    // NOTE: the newest: one before it that is still there was refused in the terminal
+                    let sent = aux
+                        .sent
+                        .iter()
+                        .rposition(|m| m.to.as_deref() == Some(agent))
+                        .map(|i| aux.sent.remove(i).prompt);
+                    let call = if known.is_some() || sent.is_some() {
+                        let known = known.unwrap_or_default();
+                        AgentCall {
+                            call: known.call,
+                            description: known.description,
+                            prompt: sent.clone().unwrap_or_default(),
+                            by: known.by,
+                            ..AgentCall::default()
+                        }
+                    } else {
+                        take_pending_agent(&mut aux.pending_agents, agent_type).unwrap_or_default()
+                    };
+                    remember(
+                        &mut aux.called,
+                        CalledAgent {
+                            id: agent.to_owned(),
+                            call: call.call.clone(),
+                            agent_type: agent_type.to_owned(),
+                            description: call.description.clone(),
+                            by: call.by.clone(),
+                            started_at: ts,
+                            tools: 0,
+                            ended: false,
+                        },
+                    );
+                    let runs = listed.is_some_and(|i| s.subagents[i].runs());
+                    if !runs || sent.is_some() {
+                        let mut data = told(agent, &call, false);
+                        data["agent_type"] = agent_type.into();
+                        record(store, ts, id, "agent_start", data);
+                    }
+                    if let Some(sub) = listed.map(|i| &mut s.subagents[i]) {
                         // NOTE: a finished one that got another message: a run of its own
-                        if !sub.runs() {
+                        if !runs {
                             sub.started_at = ts;
                             sub.tools = 0;
                             sub.ended_at = None;
                             sub.said = None;
                         }
                     } else {
-                        let call = take_pending_agent(&mut aux.pending_agents, agent_type);
-                        if s.subagents.len() >= MAX_SUBAGENTS
-                            && let Some(i) = s.subagents.iter().position(|a| !a.runs())
-                        {
-                            s.subagents.remove(i);
-                        }
-                        if s.subagents.len() < MAX_SUBAGENTS {
-                            let (description, by) =
-                                call.map(|c| (c.description, c.by)).unwrap_or_default();
-                            s.subagents.push(Subagent {
-                                id: agent.to_owned(),
-                                agent_type: agent_type.to_owned(),
-                                description,
-                                started_at: ts,
-                                tools: 0,
-                                tool: None,
-                                parent: by,
-                                ended_at: None,
-                                said: None,
-                            });
-                        }
+                        relist(s, &aux.called, agent);
                     }
                 }
             }
             "SubagentStop" => {
                 close_asks(s, agent_id, None);
+                if let Some(agent) = agent_id {
+                    aux.drop_calls_of(Some(agent));
+                    if let Some(called) = aux.called.iter_mut().find(|c| c.id == agent) {
+                        called.ended = true;
+                    }
+                }
                 let text = str_of(p, "last_assistant_message").unwrap_or_default();
                 let done = s
                     .subagents
@@ -1490,11 +1643,13 @@ impl State {
                         id,
                         "subagent",
                         json!({
+                            "agent": agent_id,
                             "agent_type": agent_type,
                             "description": done.as_ref().and_then(|a| a.description.as_deref()),
+                            "by": done.as_ref().and_then(|a| a.parent.as_deref()),
                             "ms": done.as_ref().map(|a| ts - a.started_at),
                             "tools": done.as_ref().map(|a| a.tools),
-                            "text": truncate(text, SUBAGENT_TEXT_LEN),
+                            "text": truncate(text, MESSAGE_MAX),
                         }),
                     );
                 }
@@ -2384,6 +2539,9 @@ impl State {
         s.asleep = true;
         s.tool = None;
         s.subagents.clear();
+        if let Some(aux) = self.aux.get_mut(id) {
+            aux.end_agents();
+        }
         sync_channel(s, &self.channel_pids);
         fx.touched.insert(id.to_owned());
     }
@@ -2398,6 +2556,9 @@ impl State {
         s.tool = None;
         s.waiting_for = None;
         s.subagents.clear();
+        if let Some(aux) = self.aux.get_mut(id) {
+            aux.end_agents();
+        }
         s.resolved = None;
         s.asleep = false;
         s.moving = None;
@@ -2683,6 +2844,60 @@ fn take_pending_agent(pending: &mut Vec<AgentCall>, agent_type: &str) -> Option<
     Some(pending.remove(i))
 }
 
+/// Forgets a call that is over: it is what no later start is about.
+fn drop_call(calls: &mut Vec<AgentCall>, call: Option<&str>) {
+    calls.retain(|c| call.is_none() || c.call.as_deref() != call);
+}
+
+/// Remembers a subagent, the newest last.
+fn remember(called: &mut Vec<CalledAgent>, agent: CalledAgent) {
+    called.retain(|c| c.id != agent.id);
+    called.push(agent);
+    let excess = called.len().saturating_sub(MAX_CALLED_AGENTS);
+    called.drain(..excess);
+}
+
+/// Lists a subagent that works and is not listed: it starts, or the hub was
+/// restarted since it did.
+fn relist(s: &mut Session, called: &[CalledAgent], agent: &str) {
+    let Some(known) = called.iter().find(|c| c.id == agent && !c.ended) else {
+        return;
+    };
+    if s.subagents.iter().any(|a| a.id == agent) {
+        return;
+    }
+    if s.subagents.len() >= MAX_SUBAGENTS {
+        let Some(i) = s.subagents.iter().position(|a| !a.runs()) else {
+            return;
+        };
+        s.subagents.remove(i);
+    }
+    s.subagents.push(Subagent {
+        id: known.id.clone(),
+        agent_type: known.agent_type.clone(),
+        description: known.description.clone(),
+        started_at: known.started_at,
+        tools: known.tools,
+        tool: None,
+        parent: known.by.clone(),
+        ended_at: None,
+        said: None,
+    });
+}
+
+/// What a subagent is told, as kept: its task, or another message.
+/// `first`: this is its task, whatever its start was taken to be about.
+fn told(agent: &str, call: &AgentCall, first: bool) -> Value {
+    let mut data = json!({ "agent": agent, "by": call.by, "text": call.prompt });
+    if let Some(description) = &call.description {
+        data["description"] = description.as_str().into();
+    }
+    if first {
+        data["first"] = true.into();
+    }
+    data
+}
+
 /// Task-list changes made by a successful TaskCreate, TaskUpdate or TodoWrite call.
 fn task_deltas(
     tasks: &[Task],
@@ -2809,6 +3024,42 @@ fn task_status(s: &str) -> Option<TaskStatus> {
 
 fn remote_url(remote_id: &str) -> String {
     format!("https://claude.ai/code/{remote_id}")
+}
+
+/// What is kept of a tool call that ended: `running` is what was told of it
+/// when it began.
+fn tool_data(p: &Value, ts: i64, running: Option<ToolRun>, cwd: &str, output_max: usize) -> Value {
+    let name = str_of(p, "tool_name").unwrap_or("?");
+    let input = p.get("tool_input").unwrap_or(&Value::Null);
+    let ok = str_of(p, "hook_event_name") == Some("PostToolUse");
+    let ms = p
+        .get("duration_ms")
+        .and_then(Value::as_i64)
+        .or_else(|| running.as_ref().map(|t| ts - t.started_at));
+    let (summary, description) = match running {
+        Some(t) => (t.summary, t.description),
+        None => (
+            tool_summary(name, input, cwd),
+            tool_description(name, input),
+        ),
+    };
+    let mut data = json!({ "name": name, "summary": summary, "ms": ms, "ok": ok });
+    if let Some(description) = description {
+        data["description"] = description.into();
+    }
+    if name == "Bash"
+        && let Some(command) = str_of(input, "command")
+    {
+        data["command"] = truncate(command, COMMAND_LEN).into();
+    }
+    if let Some(output) = tool_output(ok, p, output_max) {
+        data["output"] = output.into();
+    }
+    let pictures = attachments::pictures(p);
+    if !pictures.is_empty() {
+        data["pictures"] = json!(pictures);
+    }
+    data
 }
 
 fn record(store: &mut Vec<StoreMsg>, ts: i64, session: &str, kind: &'static str, data: Value) {

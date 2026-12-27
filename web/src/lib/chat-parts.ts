@@ -25,7 +25,8 @@ const STEPS = new Set(['tool', 'permission', 'answered', 'task']);
  * @param omitted - How many steps before them are not loaded.
  * @param eventOf - What a call did to a worktree; null when nothing.
  * @returns The parts; a key names the first item in one, so it keeps its
- *   place as items are added.
+ *   place as items are added. The first steps have a key of their own:
+ *   what they begin with is left out as more come.
  */
 export function parts<E>(
 	items: Item[],
@@ -38,7 +39,8 @@ export function parts<E>(
 	let left = omitted;
 	const flushSteps = () => {
 		if (!run.length) return;
-		out.push({ kind: 'steps', key: `s${run[0].id}`, items: run, omitted: left });
+		const first = out.every((p) => p.kind !== 'steps');
+		out.push({ kind: 'steps', key: first ? 's' : `s${run[0].id}`, items: run, omitted: left });
 		run = [];
 		left = 0;
 	};

@@ -48,6 +48,7 @@ const kid = (id: string, turn: Kid['turn']): Kid => ({
 	id,
 	title: id,
 	agent: true,
+	session: 's',
 	depth: 0,
 	turn,
 	line: '',

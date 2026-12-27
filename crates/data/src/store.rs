@@ -34,7 +34,7 @@ use crate::{
     knowledge, messages,
     model::{Activity, HostStatus, Kind, Resolved, Session, Stamped, Turn},
     paths, push,
-    state::{PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
+    state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
     task_notification, tokens,
     util::{now_ms, truncate},
     workspace::Workspaces,
@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_session_ts ON events (session, ts);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE INDEX IF NOT EXISTS events_prompts ON events (ts) WHERE kind = 'prompt';
+CREATE INDEX IF NOT EXISTS events_agents ON events (session, json_extract(data, '$.agent'), ts)
+    WHERE kind IN ('agent_start', 'agent_told', 'agent_tool');
 CREATE TABLE IF NOT EXISTS samples (
     ts INTEGER NOT NULL,
     host TEXT NOT NULL,
@@ -1132,15 +1134,40 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
         |r| r.get(0),
     )?;
     let mut tasks = Vec::new();
-    for data in conn
+    let mut called = Vec::new();
+    for row in conn
         .prepare_cached(
-            "SELECT data FROM events WHERE session = ?1 AND kind = 'task' ORDER BY ts, rowid",
+            "SELECT ts, kind, data FROM events WHERE session = ?1
+                AND kind IN ('task', 'agent_start', 'agent_told', 'subagent', 'end')
+                ORDER BY ts, rowid",
         )?
-        .query_map([session], |r| r.get::<_, String>(0))?
+        .query_map([session], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
     {
-        if let Ok(delta) = serde_json::from_str::<Value>(&data?) {
-            apply_task(&mut tasks, &delta);
+        let (ts, kind, data) = row?;
+        let Ok(data) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        if kind == "task" {
+            apply_task(&mut tasks, &data);
+        } else {
+            apply_call(&mut called, ts, &kind, &data);
         }
+    }
+    for agent in called.iter_mut().filter(|c| !c.ended) {
+        agent.tools = conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM events
+                    WHERE session = ?1 AND json_extract(data, '$.agent') = ?2 AND ts >= ?3
+                        AND kind IN ('agent_start', 'agent_told', 'agent_tool')
+                        AND kind = 'agent_tool'",
+            )?
+            .query_row(params![session, agent.id, agent.started_at], |r| r.get(0))?;
     }
     let now = now_ms();
     let restored = Restored {
@@ -1165,9 +1192,47 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
         ran_on,
         last_event_at: last_own_event(&conn, host, session)?,
         waiting: waiting_since(&conn, host, session)?,
+        called,
     };
     conn.finish()?;
     Ok(restored)
+}
+
+/// What an event says of the subagents a session had.
+fn apply_call(called: &mut Vec<CalledAgent>, ts: i64, kind: &str, data: &Value) {
+    if kind == "end" {
+        called.iter_mut().for_each(|c| c.ended = true);
+        return;
+    }
+    let owned = |key: &str| data[key].as_str().map(str::to_owned);
+    let Some(id) = owned("agent") else { return };
+    let i = called.iter().position(|c| c.id == id);
+    match kind {
+        "agent_start" => {
+            let before = i.map(|i| called.remove(i)).unwrap_or_default();
+            called.push(CalledAgent {
+                id,
+                agent_type: owned("agent_type").unwrap_or(before.agent_type),
+                description: owned("description").or(before.description),
+                by: owned("by").or(before.by),
+                started_at: ts,
+                ended: false,
+                ..CalledAgent::default()
+            });
+        }
+        "agent_told" if data["first"] == true => {
+            if let Some(agent) = i.map(|i| &mut called[i]) {
+                agent.description = owned("description").or(agent.description.take());
+                agent.by = owned("by");
+            }
+        }
+        "subagent" => {
+            if let Some(i) = i {
+                called[i].ended = true;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The kinds of event the hub writes by itself or for the owner (a state

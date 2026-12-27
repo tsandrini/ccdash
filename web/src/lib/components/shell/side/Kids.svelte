@@ -1,8 +1,11 @@
 <script lang="ts">
 	// What runs under a session, subagents and the sessions it started
-	// alike: what still goes is listed, what is done is one line to open.
+	// alike: what still goes is listed, what is done is one line to open. A
+	// subagent's link looks into it on its session's page.
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import Highlight from '#lib/components/app/Highlight.svelte';
+	import { page } from '$app/state';
+	import { follow, lookedInto } from '#lib/agent-run.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { ago, going, type Kid } from '#lib/side-list.js';
 	import Mark from './Mark.svelte';
@@ -22,18 +25,21 @@
 		full?: boolean;
 	} = $props();
 
+	const seen = $derived(page.params.id ? lookedInto(page.params.id) : null);
 	const on = $derived(going(kids));
 	const done = $derived(kids.filter((k) => !on.includes(k)));
 	let picked = $state<boolean | null>(null);
-	const all = $derived(done.some(hit) || (picked ?? full));
+	const all = $derived(done.some(hit) || (picked ?? (full || done.some((k) => k.id === seen))));
 </script>
 
 {#snippet line(k: Kid)}
 	<a
 		href={k.href}
+		onclick={(e) => k.agent && follow(e, k.session, k.id)}
 		title={k.line ? `${k.title}\n${k.line}` : k.title}
+		aria-current={seen === k.id ? 'true' : undefined}
 		style="padding-left:{0.5 + 0.875 * k.depth}rem"
-		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground pointer-coarse:py-1.5"
+		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-[current]:bg-sidebar-foreground/8 aria-[current]:text-sidebar-foreground pointer-coarse:py-1.5"
 		data-testid="side-kid"
 		data-turn={k.turn}
 	>

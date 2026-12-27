@@ -15,6 +15,9 @@ declare global {
 			lightbox?: string;
 			/** The phone's sheet of areas is open (`components/shell/MoreSheet.svelte`). */
 			more?: boolean;
+			/** A subagent has the page, and its session's chat is the entry
+			 * before (`lib/agent-run.svelte.ts`). */
+			enlarged?: boolean;
 		}
 		// interface Platform {}
 	}

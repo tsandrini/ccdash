@@ -1205,7 +1205,7 @@ up --push`, `restart --push`): the hub then makes a key pair of its
   | `turn`       | it ends its turn with a reply: the owner's turn                    |
   | `end`        | it ends, its process is gone                                       |
   | `background` | a new background session (`claude --bg`) at work                   |
-  | `subagents`  | a new session with subagents and two sessions it started           |
+  | `subagents`  | a new session with subagents, one told again, and two sessions     |
   | `worktree`   | a new session in a worktree (`.claude/worktrees/<task>`)           |
   | `media`      | it looks at two pictures and shows a file of every kind            |
 

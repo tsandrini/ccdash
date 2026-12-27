@@ -140,14 +140,24 @@ pub enum Step {
     Look(&'static str),
     /// A file Claude showed (a name of [`FILES`]), and what it said of it.
     Show(&'static str, &'static str),
-    /// A subagent starts: its type, its name, and the one that started it
-    /// when that is a subagent too.
-    Agent(&'static str, &'static str, Option<&'static str>),
+    /// A subagent starts: its type, its name, what it is told, and the one
+    /// that started it when that is a subagent too.
+    Agent(
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    ),
+    /// The session writes to the subagent of a name again.
+    Tell(&'static str, &'static str),
+    /// What the subagent of a name does: the tool, its input (JSON), its
+    /// output, seconds it ran.
+    Does(&'static str, &'static str, &'static str, &'static str, u32),
     /// The subagent of a name is done and says this.
     Back(&'static str, &'static str),
 }
 
-use Step::{Agent, Asked, Back, Bash, Look, Say, Show, Tool};
+use Step::{Agent, Asked, Back, Bash, Does, Look, Say, Show, Tell, Tool};
 
 use crate::{
     attachments::Source,
@@ -1053,21 +1063,181 @@ pub const LIVE: &[Live] = &[
                         r#"{"url":"https://nixos.org/manual/nixos/stable/release-notes"}"#,
                         4,
                     ),
-                    Agent("Explore", "Find options the release removed", None),
-                    Agent("Explore", "List what we pin by hand", None),
-                    Agent("general-purpose", "Build our overlays on 26.05", None),
+                    Agent(
+                        "Explore",
+                        "Find options the release removed",
+                        "We are moving staging from NixOS 25.11 to 26.05.\n\nGo through `hosts/staging/` and `modules/` and check **every option we set** against the 26.05 release notes. I need:\n\n1. options that are gone or renamed, with the file and line where we set them,\n2. options whose default changed in a way that matters for a web server,\n3. nothing else: no style remarks, no refactoring.\n\nDo not change any file. Report under 200 words.",
+                        None,
+                    ),
+                    Agent(
+                        "Explore",
+                        "List what we pin by hand",
+                        "List every package we pin or override by hand in this repository (overlays, `packageOverrides`, pinned inputs in `flake.nix`), with the reason if a comment or a commit says one. Say for each whether 26.05 already has that version or a newer one.",
+                        None,
+                    ),
+                    Agent(
+                        "general-purpose",
+                        "Build our overlays on 26.05",
+                        "Build each of our overlays against nixos-26.05 and fix what breaks, one at a time:\n\n- `overlays/postgres.nix`\n- `overlays/exporter.nix`\n- `overlays/grafana.nix`\n\nBuild with `nix build .#checks.x86_64-linux.overlays`. If one fails for a reason you do not see within a few minutes, hand it to an Explore agent and go on with the next. Commit nothing.",
+                        None,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Glob",
+                        r#"{"pattern": "{dir}/hosts/staging/**/*.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Read",
+                        r#"{"file_path": "{dir}/hosts/staging/default.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Read",
+                        r#"{"file_path": "{dir}/hosts/staging/network.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Read",
+                        r#"{"file_path": "{dir}/modules/nginx.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "List what we pin by hand",
+                        "Grep",
+                        r#"{"pattern": "overrideAttrs|packageOverrides", "path": "{dir}"}"#,
+                        "",
+                        2,
+                    ),
+                    Does(
+                        "List what we pin by hand",
+                        "Read",
+                        r#"{"file_path": "{dir}/overlays/postgres.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "List what we pin by hand",
+                        "Read",
+                        r#"{"file_path": "{dir}/overlays/exporter.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "WebFetch",
+                        r#"{"url": "https://nixos.org/manual/nixos/stable/release-notes", "prompt": "removed and renamed options"}"#,
+                        "",
+                        6,
+                    ),
+                    Does(
+                        "Build our overlays on 26.05",
+                        "Read",
+                        r#"{"file_path": "{dir}/overlays/postgres.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Build our overlays on 26.05",
+                        "Bash",
+                        r#"{"command": "nix build .#checks.x86_64-linux.overlays --keep-going 2>&1 | tail -20", "description": "Build all overlays against 26.05"}"#,
+                        "error: builder for '/nix/store/8a…-postgresql-17.4.drv' failed with exit code 1;\n       last 3 log lines:\n       > patching file src/port/snprintf.c\n       > Hunk #2 FAILED at 1184.\n       > 1 out of 2 hunks FAILED\nexporter: ok\ngrafana: ok",
+                        74,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Grep",
+                        r#"{"pattern": "statusPage|useDHCP|enableACME", "path": "{dir}/modules"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Find options the release removed",
+                        "Bash",
+                        r#"{"command": "nix eval .#nixosConfigurations.staging.options.services.nginx --apply builtins.attrNames", "description": "List the nginx options 26.05 knows"}"#,
+                        "[ \"additionalModules\" \"appendConfig\" \"clientMaxBodySize\" \"commonHttpConfig\" \"enable\" \"status\" \"virtualHosts\" … ]",
+                        9,
+                    ),
                     Back(
                         "Find options the release removed",
-                        "Two options we set are gone: `services.nginx.statusPage` moved, and `networking.useDHCP` is now set per interface.",
+                        "Two options we set are gone, one default changed.\n\n| Option | Where | Now |\n| --- | --- | --- |\n| `services.nginx.statusPage` | `modules/nginx.nix:14` | `services.nginx.status.enable` |\n| `networking.useDHCP` | `hosts/staging/network.nix:6` | set per interface |\n\n**Default that matters:** `services.nginx` now sends HTTP/3 by default. Our firewall opens only TCP 443, so clients fall back to HTTP/2; open UDP 443 if you want it.\n\nEverything else we set (41 options in 9 files) exists unchanged in 26.05.",
+                    ),
+                    Does(
+                        "List what we pin by hand",
+                        "Bash",
+                        r#"{"command": "git log --oneline -- overlays/ | head", "description": "See why each pin was made"}"#,
+                        "3f1c2ab pin the exporter until the label fix is released\n9be0d17 postgres: carry the snprintf patch\n77a01c4 grafana 11 for the new alerting",
+                        1,
                     ),
                     Agent(
                         "Explore",
                         "Why does the postgres overlay fail",
+                        "`overlays/postgres.nix` applies `snprintf.patch` to postgresql 17.4 and the second hunk fails on 26.05 (17.6 there). Find out whether upstream has the fix already, so that the patch can go, or what the hunk has to look like now. Read only.",
                         Some("Build our overlays on 26.05"),
+                    ),
+                    Does(
+                        "Why does the postgres overlay fail",
+                        "Read",
+                        r#"{"file_path": "{dir}/overlays/patches/snprintf.patch"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Why does the postgres overlay fail",
+                        "WebFetch",
+                        r#"{"url": "https://www.postgresql.org/docs/release/17.6/", "prompt": "snprintf fixes"}"#,
+                        "",
+                        5,
+                    ),
+                    Does(
+                        "Build our overlays on 26.05",
+                        "Read",
+                        r#"{"file_path": "{dir}/overlays/exporter.nix"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "List what we pin by hand",
+                        "Bash",
+                        r#"{"command": "nix eval nixpkgs/nixos-26.05#grafana.version", "description": "Ask 26.05 for grafana's version"}"#,
+                        "\"12.3.1\"",
+                        4,
                     ),
                     Back(
                         "List what we pin by hand",
-                        "Three packages: postgres, the exporter and grafana. Only postgres still needs it.",
+                        "Three packages are pinned by hand; only postgres still needs it.\n\n- **postgres** 17.4, `overlays/postgres.nix`: carries `snprintf.patch`. 26.05 has 17.6.\n- **exporter** 0.16.0, `overlays/exporter.nix`: pinned \"until the label fix is released\". It is, in 0.17.1, which 26.05 has. The pin can go.\n- **grafana** 11.6, `overlays/grafana.nix`: pinned for the new alerting. 26.05 has 12.3.1. The pin can go.",
+                    ),
+                    Tell(
+                        "Build our overlays on 26.05",
+                        "Another agent found that the exporter's label fix is released: 26.05 has 0.17.1. Drop our pin instead of building the old version, and check that it still builds.",
+                    ),
+                    Does(
+                        "Build our overlays on 26.05",
+                        "Edit",
+                        r#"{"file_path": "{dir}/overlays/exporter.nix", "old_string": "0.16.0", "new_string": "0.17.1"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Why does the postgres overlay fail",
+                        "Grep",
+                        r#"{"pattern": "pg_vsnprintf", "path": "{dir}/overlays"}"#,
+                        "",
+                        1,
+                    ),
+                    Does(
+                        "Build our overlays on 26.05",
+                        "Bash",
+                        r#"{"command": "nix build .#checks.x86_64-linux.overlays.exporter", "description": "Build the exporter without its pin"}"#,
+                        "",
+                        31,
                     ),
                     Tool(
                         "Edit",

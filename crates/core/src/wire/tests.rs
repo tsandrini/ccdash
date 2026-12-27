@@ -81,6 +81,32 @@ fn keeps_task_create_response() {
 }
 
 #[test]
+fn what_a_subagent_is_told_comes_whole() {
+    let task = "t".repeat(30_000);
+    let sent = |payload: Value| -> Envelope {
+        serde_json::from_slice(&encode(envelope(payload)).unwrap()).unwrap()
+    };
+    let call = sent(json!({
+        "tool_name": "Agent",
+        "tool_input": {"prompt": task, "description": "d".repeat(9000)},
+        "tool_response": {"agentId": "a1", "content": "c".repeat(50_000)},
+    }));
+    assert_eq!(call.payload["tool_input"]["prompt"], task);
+    assert_eq!(call.payload["tool_response"]["agentId"], "a1");
+    assert!(call.payload["tool_response"].get("content").is_none());
+    let message = sent(json!({
+        "tool_name": "SendMessage",
+        "tool_input": {"to": "scout", "message": task},
+        "tool_response": {"message": "Resuming", "pin": {"id": "a1", "name": "scout"}},
+    }));
+    assert_eq!(message.payload["tool_input"]["message"], task);
+    assert_eq!(message.payload["tool_response"]["pin"], json!({"id": "a1"}));
+    // yours keeps its own limit
+    let prompt = sent(json!({"prompt": task}));
+    assert_eq!(prompt.payload["prompt"].as_str().unwrap().len(), 8 * 1024);
+}
+
+#[test]
 fn oversized_payloads_still_fit() {
     let many: Vec<String> = (0..200).map(|_| "w".repeat(4096)).collect();
     let bytes = encode(envelope(json!({ "list": many }))).unwrap();

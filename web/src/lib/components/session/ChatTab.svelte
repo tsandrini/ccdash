@@ -178,7 +178,7 @@
 						/>
 						{#if files}<SeenPictures items={part.items} />{/if}
 					{:else if part.kind === 'agents'}
-						<AgentCards items={part.items} />
+						<AgentCards items={part.items} session={s.id} />
 					{:else if part.kind === 'worktree'}
 						<WorktreeCard
 							event={part.event}

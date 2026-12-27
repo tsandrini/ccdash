@@ -1,13 +1,12 @@
 <script lang="ts">
 	// One item of an exchange that is not a step: Claude's text, a reply,
-	// an error, a subagent, a file Claude showed, a published report, a
-	// compaction, a start or end divider, the seam where the conversation
-	// went on elsewhere, on something else, or as a copy of an earlier
-	// session.
+	// an error, a file Claude showed, a published report, a compaction, a
+	// start or end divider, the seam where the conversation went on
+	// elsewhere, on something else, or as a copy of an earlier session.
 	import FileChartColumnIcon from '@lucide/svelte/icons/file-chart-column';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import type { Item } from '#lib/api/types.js';
-	import { fmtDuration, fmtStamp, fmtTime, known, plural } from '#lib/format.js';
+	import { fmtStamp, fmtTime } from '#lib/format.js';
 	import { reportHref } from '#lib/notes.js';
 	import { modelName } from '#lib/models.js';
 	import Prose from './Prose.svelte';
@@ -56,26 +55,6 @@
 	<div class="rounded-md border border-current/30 p-2 text-sm text-critical">
 		<strong>Turn failed: </strong>{item.error}
 	</div>
-{:else if item.kind === 'subagent'}
-	<details class="rounded-md border bg-muted/40 text-sm">
-		<summary class="flex cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 select-none">
-			<span class="rounded bg-muted px-1.5 text-xs">{item.agent_type || 'Subagent'}</span>
-			<span>{item.description || 'finished'}</span>
-			<span class="text-xs text-muted-foreground"
-				>{[
-					known(item.tools) ? plural(item.tools, 'tool call') : null,
-					known(item.ms) ? fmtDuration(item.ms) : null
-				]
-					.filter(Boolean)
-					.join(' · ')}</span
-			>
-		</summary>
-		<div class="px-2.5 pb-2">
-			{#if item.html}<Prose html={item.html} />{:else}<p class="text-xs text-muted-foreground">
-					No final message.
-				</p>{/if}
-		</div>
-	</details>
 {:else if item.kind === 'compact'}
 	<details class="text-xs text-muted-foreground">
 		<summary class="cursor-pointer select-none"

@@ -4,7 +4,10 @@
 //! continues another as a copy (Claude Code gave the conversation a new
 //! id) shows that session's exchanges first: one chat over the chain.
 
-use std::hash::{Hash, Hasher};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
@@ -21,12 +24,15 @@ use crate::{
     model::Activity,
     store,
     task_notification::{self, TaskNotification},
+    util::truncate,
     visibility::{SQL_SESSION_SEEN, Sight},
     waits::{self, CLOSERS, Close, Edges},
     workspace::IN_SCOPE,
 };
 
 const MAX_TOOLS_PER_EXCHANGE: usize = 200;
+/// What a subagent came back with, as the chat has it: whole in its run.
+const SUBAGENT_TEXT_LEN: usize = 4096;
 /// The sessions one chat reaches back over: a chain of copies.
 const MAX_PARTS: usize = 32;
 
@@ -195,6 +201,11 @@ pub enum Item {
     Subagent {
         id: i64,
         at: i64,
+        /// Its id, to ask for its run with ([`agent_run`]); none for one
+        /// from before the hub kept what subagents do.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        agent: Option<String>,
         agent_type: String,
         description: Option<String>,
         ms: Option<i64>,
@@ -388,11 +399,220 @@ pub fn conversation(
     })
 }
 
+/// What one subagent of a session was told, did and came back with.
+#[derive(Debug, PartialEq, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct AgentRun {
+    pub id: String,
+    pub agent_type: String,
+    pub description: Option<String>,
+    /// The subagents it is under, the outermost first; none when the
+    /// session itself started it.
+    pub above: Vec<AgentName>,
+    /// One for its task and one for every further message, oldest first;
+    /// never empty.
+    pub rounds: Vec<AgentRound>,
+}
+
+#[derive(Debug, PartialEq, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct AgentName {
+    pub id: String,
+    /// Its description, else its type.
+    pub name: String,
+}
+
+/// From one message to a subagent to the next.
+#[derive(Debug, PartialEq, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct AgentRound {
+    pub at: i64,
+    /// When it was done with it; none while it works, when it was stopped,
+    /// or when the next message came before.
+    pub ended_at: Option<i64>,
+    /// What it was told, by Claude; empty when that was not seen.
+    pub told_html: String,
+    /// Its tool calls and the subagents it started that are done, oldest
+    /// first.
+    pub items: Vec<Item>,
+    /// Earlier tool calls left out of `items`.
+    pub omitted: u32,
+    /// What it came back with, empty when it said nothing; none without
+    /// `ended_at`.
+    pub result_html: Option<String>,
+}
+
+/// The steps of a subagent, by the index `events_agents`.
+const AGENT_EVENTS: &str = "SELECT rowid, ts, kind, data FROM events
+    WHERE session = ?1 AND json_extract(data, '$.agent') = ?2 AND ts < ?3
+        AND kind IN ('agent_start', 'agent_told', 'agent_tool')";
+
+/// The run of one subagent, rebuilt from its events: those of `session`,
+/// after those of the sessions it continues as a copy. None for one the
+/// store has nothing of.
+///
+/// # Errors
+///
+/// Fails when the store cannot be read.
+pub fn agent_run(conn: &Connection, session: &str, agent: &str) -> Result<Option<AgentRun>> {
+    let mut parts = parts(conn, session)?;
+    parts.reverse();
+    let mut stmt = conn.prepare_cached(&format!(
+        "{AGENT_EVENTS}
+            UNION ALL SELECT rowid, ts, kind, data FROM events
+                WHERE session = ?1 AND ts < ?3 AND kind = 'subagent'
+                    AND ?2 IN (json_extract(data, '$.agent'), json_extract(data, '$.by'))
+            ORDER BY ts, rowid",
+    ))?;
+    let mut rows = Vec::new();
+    for part in &parts {
+        let of = params![part.session, agent, part.until];
+        for row in stmt.query_map(of, |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })? {
+            rows.push(row?);
+        }
+    }
+    let mut run = AgentRun {
+        id: agent.to_owned(),
+        agent_type: String::new(),
+        description: None,
+        above: Vec::new(),
+        rounds: Vec::new(),
+    };
+    let mut by = None;
+    let mut task = None;
+    for (id, at, kind, data) in rows {
+        let data: Value = serde_json::from_str(&data).unwrap_or_default();
+        let own = data["agent"].as_str() == Some(agent);
+        if own && let Some(agent_type) = data["agent_type"].as_str() {
+            agent_type.clone_into(&mut run.agent_type);
+        }
+        if data["first"] == true {
+            task = Some(data);
+            continue;
+        }
+        if own && kind != "agent_tool" {
+            if run.description.is_none() {
+                run.description = data["description"].as_str().map(str::to_owned);
+            }
+            if by.is_none() && kind != "agent_told" {
+                by = data["by"].as_str().map(str::to_owned);
+            }
+        }
+        match kind.as_str() {
+            "agent_start" | "agent_told" => tell(&mut run.rounds, at, &text(&data, "text")),
+            _ => {
+                let began = at - data["ms"].as_i64().unwrap_or(0);
+                if run.rounds.is_empty() && own {
+                    tell(&mut run.rounds, began, "");
+                }
+                let Some(round) = run.rounds.last_mut() else {
+                    continue;
+                };
+                if own && kind == "subagent" {
+                    round.ended_at = Some(at);
+                    round.result_html = Some(markdown::render(&text(&data, "text")));
+                } else {
+                    let kind = if own { "tool" } else { "subagent" };
+                    round.items.extend(item(id, at, kind, &data));
+                }
+            }
+        }
+    }
+    let Some(first) = run.rounds.first_mut() else {
+        return Ok(None);
+    };
+    // NOTE: what its own call said, over what its start was taken to be about
+    if let Some(task) = task {
+        first.told_html = markdown::render(&text(&task, "text"));
+        if let Some(description) = task["description"].as_str() {
+            run.description = Some(description.to_owned());
+        }
+        by = task["by"].as_str().map(str::to_owned);
+    }
+    for round in &mut run.rounds {
+        round.omitted = cap_tools(&mut round.items);
+    }
+    run.above = above(conn, &parts, agent, by)?;
+    Ok(Some(run))
+}
+
+/// Begins a round with what a subagent is told. Its start and the message
+/// that woke it may be told apart: together they are one.
+fn tell(rounds: &mut Vec<AgentRound>, at: i64, told: &str) {
+    if let Some(last) = rounds.last_mut()
+        && last.items.is_empty()
+        && last.ended_at.is_none()
+        && (told.is_empty() || last.told_html.is_empty())
+    {
+        if !told.is_empty() {
+            last.told_html = markdown::render(told);
+        }
+        return;
+    }
+    rounds.push(AgentRound {
+        at,
+        ended_at: None,
+        told_html: markdown::render(told),
+        items: Vec::new(),
+        omitted: 0,
+        result_html: None,
+    });
+}
+
+/// The subagents over one that `by` started, the outermost first.
+fn above(
+    conn: &Connection,
+    parts: &[Part],
+    agent: &str,
+    mut by: Option<String>,
+) -> Result<Vec<AgentName>> {
+    let mut stmt = conn.prepare_cached(&format!("{AGENT_EVENTS} ORDER BY ts, rowid"))?;
+    let mut names: Vec<AgentName> = Vec::new();
+    while let Some(id) = by.take() {
+        if id == agent || names.len() >= MAX_PARTS || names.iter().any(|n| n.id == id) {
+            break;
+        }
+        let mut name = None;
+        let mut agent_type = None;
+        for part in parts {
+            let mut rows = stmt.query(params![part.session, id, part.until])?;
+            while let Some(row) = rows.next()? {
+                if row.get_ref(2)?.as_str()? == "agent_tool" {
+                    continue;
+                }
+                let data: Value =
+                    serde_json::from_str(row.get_ref(3)?.as_str()?).unwrap_or_default();
+                let first = data["first"] == true;
+                let owned = |key: &str| data[key].as_str().map(str::to_owned);
+                if name.is_none() || first {
+                    name = owned("description").or(name);
+                }
+                agent_type = agent_type.or(owned("agent_type"));
+                if first || (by.is_none() && data.get("agent_type").is_some()) {
+                    by = owned("by");
+                }
+            }
+        }
+        let name = name.or(agent_type).unwrap_or_else(|| "Subagent".to_owned());
+        names.push(AgentName { id, name });
+    }
+    names.reverse();
+    Ok(names)
+}
+
 fn has_events(conn: &Connection, session: &str, before: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM events WHERE session = ?1 AND ts < ?2
-                AND kind NOT IN ('activity', 'notification'))",
+                AND kind NOT IN ('activity', 'notification', 'agent_start', 'agent_told',
+                    'agent_tool'))",
         )?
         .query_row(params![session, before], |r| r.get(0))?)
 }
@@ -424,8 +644,10 @@ fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Resul
 
     let mut stmt = conn.prepare_cached(
         "SELECT rowid, ts, kind, data FROM events
-            WHERE session = ?1 AND ts >= ?2 AND ts < ?3 AND kind != 'activity'
-                AND kind != 'notification'
+            WHERE session = ?1 AND ts >= ?2 AND ts < ?3
+                AND (kind NOT IN ('activity', 'notification', 'agent_start', 'agent_told',
+                    'agent_tool')
+                    OR (kind = 'agent_told' AND json_extract(data, '$.first')))
             ORDER BY ts, rowid",
     )?;
     let rows = stmt.query_map(params![session, from, before], |r| {
@@ -437,10 +659,18 @@ fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Resul
         ))
     })?;
     let mut exchanges: Vec<Exchange> = Vec::new();
+    // NOTE: a subagent's own call tells its name after its end, when it waited for it
+    let mut names: HashMap<String, String> = HashMap::new();
     for row in rows {
         let (id, at, kind, data) = row?;
         let data: Value = serde_json::from_str(&data).unwrap_or_default();
-        if kind == "prompt" {
+        if kind == "agent_told" {
+            if let (Some(agent), Some(name)) =
+                (data["agent"].as_str(), data["description"].as_str())
+            {
+                names.insert(agent.to_owned(), name.to_owned());
+            }
+        } else if kind == "prompt" {
             let mut exchange = Exchange::new(id, at, Some(text(&data, "text")));
             exchange.via = data.get("via").and_then(Value::as_str).map(str::to_owned);
             exchanges.push(exchange);
@@ -481,7 +711,18 @@ fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Resul
         }
     }
     for exchange in &mut exchanges {
-        cap_tools(exchange);
+        for item in &mut exchange.items {
+            if let Item::Subagent {
+                agent: Some(agent),
+                description,
+                ..
+            } = item
+                && let Some(name) = names.get(agent)
+            {
+                *description = Some(name.clone());
+            }
+        }
+        exchange.omitted = cap_tools(&mut exchange.items);
     }
     Ok(Page {
         exchanges,
@@ -556,11 +797,12 @@ fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
         "subagent" => Item::Subagent {
             id,
             at,
+            agent: data["agent"].as_str().map(str::to_owned),
             agent_type: text(data, "agent_type"),
             description: data["description"].as_str().map(str::to_owned),
             ms: data["ms"].as_i64(),
             tools: data["tools"].as_u64(),
-            html: markdown::render(&text(data, "text")),
+            html: markdown::render(&truncate(&text(data, "text"), SUBAGENT_TEXT_LEN)),
         },
         "compact" => Item::Compact {
             id,
@@ -624,21 +866,21 @@ fn text(data: &Value, key: &str) -> String {
     data[key].as_str().unwrap_or_default().to_owned()
 }
 
-fn cap_tools(exchange: &mut Exchange) {
-    let tools = exchange
-        .items
+fn cap_tools(items: &mut Vec<Item>) -> u32 {
+    let tools = items
         .iter()
         .filter(|i| matches!(i, Item::Tool { .. }))
         .count();
-    let mut drop = tools.saturating_sub(MAX_TOOLS_PER_EXCHANGE);
-    exchange.omitted = u32::try_from(drop).unwrap_or(u32::MAX);
-    exchange.items.retain(|i| {
+    let over = tools.saturating_sub(MAX_TOOLS_PER_EXCHANGE);
+    let mut drop = over;
+    items.retain(|i| {
         if drop > 0 && matches!(i, Item::Tool { .. }) {
             drop -= 1;
             return false;
         }
         true
     });
+    u32::try_from(over).unwrap_or(u32::MAX)
 }
 
 /// A prompt as typed, for the composer's history.

@@ -28,6 +28,55 @@ hand_back: boolean,
  */
 html: string, };
 
+export type AgentName = { id: string, 
+/**
+ * Its description, else its type.
+ */
+name: string, };
+
+/**
+ * From one message to a subagent to the next.
+ */
+export type AgentRound = { at: number, 
+/**
+ * When it was done with it; none while it works, when it was stopped,
+ * or when the next message came before.
+ */
+ended_at: number | null, 
+/**
+ * What it was told, by Claude; empty when that was not seen.
+ */
+told_html: string, 
+/**
+ * Its tool calls and the subagents it started that are done, oldest
+ * first.
+ */
+items: Array<Item>, 
+/**
+ * Earlier tool calls left out of `items`.
+ */
+omitted: number, 
+/**
+ * What it came back with, empty when it said nothing; none without
+ * `ended_at`.
+ */
+result_html: string | null, };
+
+/**
+ * What one subagent of a session was told, did and came back with.
+ */
+export type AgentRun = { id: string, agent_type: string, description: string | null, 
+/**
+ * The subagents it is under, the outermost first; none when the
+ * session itself started it.
+ */
+above: Array<AgentName>, 
+/**
+ * One for its task and one for every further message, oldest first;
+ * never empty.
+ */
+rounds: Array<AgentRound>, };
+
 /**
  * How a machine's directory stands to the one on another machine.
  */
@@ -1790,7 +1839,12 @@ pictures?: Array<SeenPicture>, } | { "kind": "shown", id: number, at: number,
 /**
  * Its attachment.
  */
-file: string, name: string, caption: string | null, } | { "kind": "permission", id: number, at: number, tool: string, summary: string, } | { "kind": "answered", id: number, at: number, tool: string, action: string, via: string, } | { "kind": "message", id: number, at: number, html: string, } | { "kind": "reply", id: number, at: number, html: string, } | { "kind": "error", id: number, at: number, error: string, } | { "kind": "subagent", id: number, at: number, agent_type: string, description: string | null, ms: number | null, tools: number | null, html: string, } | { "kind": "compact", id: number, at: number, trigger: string | null, html: string, } | { "kind": "task", id: number, at: number, subject: string, status: string, } | { "kind": "start", id: number, at: number, source: string, } | { "kind": "end", id: number, at: number, reason: string, } | { "kind": "continued", id: number, at: number, session: string, 
+file: string, name: string, caption: string | null, } | { "kind": "permission", id: number, at: number, tool: string, summary: string, } | { "kind": "answered", id: number, at: number, tool: string, action: string, via: string, } | { "kind": "message", id: number, at: number, html: string, } | { "kind": "reply", id: number, at: number, html: string, } | { "kind": "error", id: number, at: number, error: string, } | { "kind": "subagent", id: number, at: number, 
+/**
+ * Its id, to ask for its run with ([`agent_run`]); none for one
+ * from before the hub kept what subagents do.
+ */
+agent?: string, agent_type: string, description: string | null, ms: number | null, tools: number | null, html: string, } | { "kind": "compact", id: number, at: number, trigger: string | null, html: string, } | { "kind": "task", id: number, at: number, subject: string, status: string, } | { "kind": "start", id: number, at: number, source: string, } | { "kind": "end", id: number, at: number, reason: string, } | { "kind": "continued", id: number, at: number, session: string, 
 /**
  * The earlier session's title; none without one.
  */

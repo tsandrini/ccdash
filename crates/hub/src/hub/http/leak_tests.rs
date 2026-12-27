@@ -70,6 +70,7 @@ const ROOT: &str = "/home/u/code";
 const MINE_LIVE: &str = "a1111111-1111-4111-8111-111111111111";
 const MINE_PAST: &str = "a2222222-2222-4222-8222-222222222222";
 const THEIRS_LIVE: &str = "b1111111-1111-4111-8111-111111111111";
+const AGENT: &str = "a5e1f00d5e1f00d5e";
 const THEIRS_PAST: &str = "b2222222-2222-4222-8222-222222222222";
 const NOWHERE_LIVE: &str = "c1111111-1111-4111-8111-111111111111";
 const GHOST_SESSION: &str = "d1111111-1111-4111-8111-111111111111";
@@ -257,6 +258,11 @@ impl World {
         let id = |what: &'static str| (self.id(MINE, what), self.id(THEIRS, what));
         Some(match path {
             "/sessions/{id}" => Ask::with(path, MINE_LIVE, THEIRS_LIVE, GHOST_SESSION),
+            // NOTE: every seeded session has a subagent of this id
+            "/sessions/{id}/agents/{agent}" => {
+                let path = path.replace("{agent}", AGENT);
+                Ask::with(&path, MINE_LIVE, THEIRS_LIVE, GHOST_SESSION)
+            }
             "/past/{id}" | "/past/{id}/conversation" => {
                 Ask::with(path, MINE_PAST, THEIRS_PAST, GHOST_SESSION)
             }
@@ -489,6 +495,17 @@ async fn session(hub: &Hub, id: &str, ws: &str, cwd: &str, ts: i64) {
             ts + 2,
             "UserPromptSubmit",
             json!({ "prompt": format!("{ws} prompt of a session"), "permission_mode": "default" }),
+        ),
+        hook(
+            ts + 2,
+            "PreToolUse",
+            json!({ "tool_name": "Agent", "tool_input": { "subagent_type": "Explore",
+                "description": format!("{ws} agent"), "prompt": format!("{ws} task") } }),
+        ),
+        hook(
+            ts + 2,
+            "SubagentStart",
+            json!({ "agent_id": AGENT, "agent_type": "Explore" }),
         ),
     ] {
         hub.send(Cmd::Input(HOST.into(), Input::Envelope(envelope)))

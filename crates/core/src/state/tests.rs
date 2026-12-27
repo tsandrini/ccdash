@@ -90,6 +90,16 @@ fn session(st: &State) -> &Session {
     st.session(SID).unwrap()
 }
 
+fn events(fx: &Effects) -> Vec<(&'static str, Value)> {
+    fx.store
+        .iter()
+        .filter_map(|m| match m {
+            StoreMsg::Event { kind, data, .. } => Some((*kind, data.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 fn kinds(fx: &Effects) -> Vec<&'static str> {
     fx.store
         .iter()
@@ -286,9 +296,16 @@ fn subagents_track_progress_without_moving_the_main_state() {
         &mut st,
         7,
         "PostToolUse",
-        json!({"agent_id": "a1", "tool_name": "Grep"}),
+        json!({"agent_id": "a1", "tool_name": "Grep", "tool_input": {"pattern": "parse("}, "duration_ms": 40}),
     );
-    assert!(kinds(&fx).is_empty(), "subagent tools are not recorded");
+    assert_eq!(
+        events(&fx),
+        [(
+            "agent_tool",
+            json!({"agent": "a1", "name": "Grep", "summary": "parse(", "ms": 40, "ok": true})
+        )],
+        "its own kind: it is no step of the session's"
+    );
     assert_eq!(session(&st).subagents[0].tools, 1);
     assert_eq!(session(&st).turn.as_ref().unwrap().subagent_tools, 1);
 
@@ -305,7 +322,7 @@ fn subagents_track_progress_without_moving_the_main_state() {
     assert_eq!(*kind, "subagent");
     assert_eq!(
         data,
-        &json!({"agent_type": "Explore", "description": "Find callers", "ms": 6, "tools": 1, "text": "3 callers"})
+        &json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "ms": 6, "tools": 1, "text": "3 callers"})
     );
 }
 
@@ -1825,6 +1842,283 @@ fn a_tool_event_carries_the_description_claude_gave() {
         panic!()
     };
     assert!(data.get("description").is_none());
+}
+
+/// An Agent call of the main thread, as its two hooks tell it.
+fn agent_call(id: &str, name: &str) -> Value {
+    json!({
+        "tool_name": "Agent",
+        "tool_use_id": id,
+        "tool_input": {"description": name, "subagent_type": "Explore", "prompt": format!("Do: {name}")},
+    })
+}
+
+fn with(mut payload: Value, extra: Value) -> Value {
+    let Value::Object(extra) = extra else {
+        panic!("{extra}")
+    };
+    payload.as_object_mut().unwrap().extend(extra);
+    payload
+}
+
+fn message(id: &str, to: &str, text: &str) -> Value {
+    json!({"tool_name": "SendMessage", "tool_use_id": id, "tool_input": {"to": to, "message": text}})
+}
+
+#[test]
+fn a_subagent_is_kept_with_what_it_was_told() {
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", agent_call("t1", "Find callers"));
+    let start = json!({"agent_id": "a1", "agent_type": "Explore"});
+    let fx = hook(&mut st, 3, "SubagentStart", start.clone());
+    assert_eq!(
+        events(&fx),
+        [(
+            "agent_start",
+            json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "text": "Do: Find callers"})
+        )]
+    );
+    let done = with(
+        agent_call("t1", "Find callers"),
+        json!({"tool_response": {"agentId": "a1"}}),
+    );
+    let fx = hook(&mut st, 4, "PostToolUse", done);
+    assert_eq!(
+        kinds(&fx),
+        ["tool"],
+        "its call was matched: nothing to put right"
+    );
+
+    hook(&mut st, 5, "PreToolUse", message("t2", "a1", "Tests too"));
+    let sent = with(
+        message("t2", "a1", "Tests too"),
+        json!({"tool_response": {"success": true}}),
+    );
+    let fx = hook(&mut st, 6, "PostToolUse", sent);
+    assert_eq!(
+        events(&fx)[0],
+        (
+            "agent_told",
+            json!({"agent": "a1", "by": null, "text": "Tests too"})
+        ),
+        "it still runs: no start says so"
+    );
+
+    hook(&mut st, 7, "SubagentStop", start.clone());
+    hook(&mut st, 8, "UserPromptSubmit", json!({"prompt": "and now"}));
+    assert!(session(&st).subagents.is_empty());
+    hook(&mut st, 9, "PreToolUse", message("t3", "a1", "Once more"));
+    let fx = hook(&mut st, 10, "SubagentStart", start);
+    assert_eq!(
+        events(&fx),
+        [(
+            "agent_start",
+            json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "text": "Once more"})
+        )],
+        "woken: its name from before"
+    );
+    let sub = &session(&st).subagents[0];
+    assert_eq!(sub.description.as_deref(), Some("Find callers"));
+    let sent = with(
+        message("t3", "a1", "Once more"),
+        json!({"tool_response": {"success": true}}),
+    );
+    let fx = hook(&mut st, 11, "PostToolUse", sent);
+    assert_eq!(kinds(&fx), ["tool"], "told with its start already");
+}
+
+#[test]
+fn a_message_that_was_not_sent_or_not_to_a_subagent_is_not_kept() {
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", agent_call("t1", "Find callers"));
+    let start = json!({"agent_id": "a1", "agent_type": "Explore"});
+    hook(&mut st, 3, "SubagentStart", start);
+    hook(&mut st, 4, "PreToolUse", message("t2", "a1", "lost"));
+    let fx = hook(
+        &mut st,
+        5,
+        "PostToolUseFailure",
+        message("t2", "a1", "lost"),
+    );
+    assert_eq!(kinds(&fx), ["tool"]);
+    hook(&mut st, 6, "PreToolUse", message("t3", "main", "hello"));
+    let fx = hook(&mut st, 7, "PostToolUse", message("t3", "main", "hello"));
+    assert_eq!(kinds(&fx), ["tool"]);
+}
+
+#[test]
+fn subagents_that_started_in_another_order_get_their_own_task() {
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", agent_call("t1", "One"));
+    hook(&mut st, 3, "PreToolUse", agent_call("t2", "Two"));
+    for (ts, agent) in [(4, "a2"), (5, "a1")] {
+        let start = json!({"agent_id": agent, "agent_type": "Explore"});
+        hook(&mut st, ts, "SubagentStart", start);
+    }
+    for (ts, call, name, agent) in [(6, "t1", "One", "a1"), (7, "t2", "Two", "a2")] {
+        let done = with(
+            agent_call(call, name),
+            json!({"tool_response": {"agentId": agent}}),
+        );
+        let fx = hook(&mut st, ts, "PostToolUse", done);
+        assert_eq!(
+            events(&fx)[0],
+            (
+                "agent_told",
+                json!({"agent": agent, "by": null, "description": name, "text": format!("Do: {name}"), "first": true})
+            )
+        );
+    }
+    let names: Vec<_> = session(&st)
+        .subagents
+        .iter()
+        .map(|a| (a.id.as_str(), a.description.as_deref().unwrap()))
+        .collect();
+    assert_eq!(names, [("a2", "Two"), ("a1", "One")]);
+}
+
+#[test]
+fn a_refused_agent_call_names_no_later_subagent() {
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", agent_call("t1", "Refused"));
+    hook(
+        &mut st,
+        3,
+        "PostToolUseFailure",
+        agent_call("t1", "Refused"),
+    );
+    hook(&mut st, 4, "PreToolUse", agent_call("t2", "Wanted"));
+    let start = json!({"agent_id": "a1", "agent_type": "Explore"});
+    hook(&mut st, 5, "SubagentStart", start);
+    let sub = &session(&st).subagents[0];
+    assert_eq!(sub.description.as_deref(), Some("Wanted"));
+}
+
+#[test]
+fn a_call_denied_or_refused_in_the_terminal_is_what_no_start_is_about() {
+    let start = json!({"agent_id": "a1", "agent_type": "Explore"});
+    // told: auto mode denied it; not told: a No in the terminal, the turn is over
+    for (event, refused) in [
+        ("PermissionDenied", agent_call("t1", "Refused")),
+        ("Stop", json!({})),
+        ("UserPromptSubmit", json!({"prompt": "not that"})),
+    ] {
+        let mut st = state();
+        hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+        hook(&mut st, 2, "PreToolUse", agent_call("t1", "Refused"));
+        hook(&mut st, 3, event, refused);
+        hook(&mut st, 4, "PreToolUse", agent_call("t2", "Wanted"));
+        hook(&mut st, 5, "SubagentStart", start.clone());
+        let sub = &session(&st).subagents[0];
+        assert_eq!(sub.description.as_deref(), Some("Wanted"), "{event}");
+
+        hook(&mut st, 6, "SubagentStop", start.clone());
+        hook(&mut st, 7, "PreToolUse", message("t3", "a1", "Never sent"));
+        if event == "PermissionDenied" {
+            hook(&mut st, 8, event, message("t3", "a1", "Never sent"));
+        }
+        hook(&mut st, 9, "PreToolUse", message("t4", "a1", "Sent"));
+        let fx = hook(&mut st, 10, "SubagentStart", start.clone());
+        assert_eq!(events(&fx)[0].1["text"], "Sent", "{event}");
+    }
+}
+
+#[test]
+fn a_message_to_a_name_is_kept_with_whom_it_went_to() {
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", agent_call("t1", "Scout"));
+    let start = json!({"agent_id": "a1", "agent_type": "Explore"});
+    hook(&mut st, 3, "SubagentStart", start);
+    hook(&mut st, 4, "PreToolUse", message("t2", "scout", "Further"));
+    let sent = with(
+        message("t2", "scout", "Further"),
+        json!({"tool_response": {"success": true, "pin": {"id": "a1", "name": "scout"}}}),
+    );
+    // as it comes over the wire
+    let bytes = crate::wire::encode(envelope(Source::Hook, 5, sent)).unwrap();
+    let env: Envelope = serde_json::from_slice(&bytes).unwrap();
+    let fx = hook(&mut st, 5, "PostToolUse", env.payload);
+    assert_eq!(events(&fx)[0].1["text"], "Further");
+}
+
+#[test]
+fn a_subagent_at_work_is_listed_again_after_a_hub_restart() {
+    let mut st = state();
+    let mut fx = polled(&mut st, 100, SID, "interactive");
+    let called = |id: &str, ended| CalledAgent {
+        id: id.into(),
+        agent_type: "Explore".into(),
+        description: Some(format!("About {id}")),
+        started_at: 40,
+        tools: 7,
+        ended,
+        ..CalledAgent::default()
+    };
+    let saved = Restored {
+        called: vec![
+            called("done", true),
+            called("a1", false),
+            CalledAgent {
+                by: Some("a1".into()),
+                ..called("b1", false)
+            },
+        ],
+        ..Restored::default()
+    };
+    st.restore(SID, saved, &mut fx);
+    assert!(session(&st).subagents.is_empty(), "none is known to work");
+
+    let of = |id: &str| json!({"agent_id": id, "agent_type": "Explore", "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    hook(&mut st, 101, "PreToolUse", of("done"));
+    assert!(session(&st).subagents.is_empty(), "its end was seen");
+    hook(&mut st, 102, "PreToolUse", message("t1", "a1", "Further"));
+    let fx = hook(&mut st, 103, "PostToolUse", message("t1", "a1", "Further"));
+    assert_eq!(kinds(&fx), ["agent_told", "tool"]);
+    hook(&mut st, 104, "PostToolUse", of("a1"));
+    let sub = &session(&st).subagents[0];
+    assert_eq!((sub.started_at, sub.tools), (40, 8));
+    assert_eq!(sub.description.as_deref(), Some("About a1"));
+
+    let fx = hook(&mut st, 105, "SubagentStop", of("b1"));
+    let (_, done) = &events(&fx)[0];
+    assert_eq!((&done["by"], &done["ms"]), (&json!("a1"), &json!(65)));
+    assert_eq!(session(&st).subagents[1].ended_at, Some(105));
+    // your next prompt drops the ones that are done: a late word of one brings it not back
+    hook(&mut st, 106, "UserPromptSubmit", json!({"prompt": "on"}));
+    hook(&mut st, 107, "PostToolUse", of("b1"));
+    assert_eq!(session(&st).subagents.len(), 1);
+}
+
+#[test]
+fn a_subagents_end_that_is_the_first_word_after_a_restart_has_its_name() {
+    let mut st = state();
+    let stop = json!({"agent_id": "b1", "agent_type": "Explore", "last_assistant_message": "ok"});
+    let mut fx = hook(&mut st, 100, "SubagentStop", stop);
+    let saved = Restored {
+        called: vec![CalledAgent {
+            id: "b1".into(),
+            description: Some("Deeper".into()),
+            by: Some("a1".into()),
+            started_at: 40,
+            tools: 7,
+            ..CalledAgent::default()
+        }],
+        ..Restored::default()
+    };
+    st.restore(SID, saved, &mut fx);
+    assert_eq!(
+        events(&fx),
+        [(
+            "subagent",
+            json!({"agent": "b1", "agent_type": "Explore", "description": "Deeper", "by": "a1", "ms": 60, "tools": 7, "text": "ok"})
+        )]
+    );
+    assert!(session(&st).subagents.is_empty());
 }
 
 #[test]

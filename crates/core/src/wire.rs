@@ -55,8 +55,8 @@ pub struct Envelope {
 
 /// Tools whose `tool_response` the hub reads: TaskCreate returns the task
 /// id; Bash's output is kept (reduced to its text, see [`bash_output`]), and
-/// of an Agent call which subagent it started.
-const KEPT_RESPONSES: &[&str] = &["TaskCreate", "Bash", "Agent"];
+/// of an Agent call and a SendMessage which subagent it was about.
+const KEPT_RESPONSES: &[&str] = &["TaskCreate", "Bash", "Agent", "SendMessage"];
 const LONG_KEYS: &[(&str, usize)] = &[
     ("last_assistant_message", 32 * 1024),
     ("prompt", 8 * 1024),
@@ -66,10 +66,13 @@ const LONG_KEYS: &[(&str, usize)] = &[
     ("stderr", 8 * 1024),
     ("error", 8 * 1024),
 ];
+/// What a subagent is told: its task, a further message.
+const TOLD_KEYS: &[(&str, usize)] = &[("prompt", 32 * 1024), ("message", 32 * 1024)];
 const DEFAULT_LIMIT: usize = 2048;
 
 /// Serializes `env`, shrinking the payload until it fits in one datagram.
 pub fn encode(mut env: Envelope) -> Option<Vec<u8>> {
+    let mut long = LONG_KEYS.to_vec();
     if let Value::Object(map) = &mut env.payload {
         let tool = map
             .get("tool_name")
@@ -81,16 +84,20 @@ pub fn encode(mut env: Envelope) -> Option<Vec<u8>> {
             if let Some(response) = map.get_mut("tool_response") {
                 *response = bash_output(response);
             }
-        } else if tool == "Agent" {
+        } else if matches!(tool.as_str(), "Agent" | "Task" | "SendMessage") {
+            long.splice(..0, TOLD_KEYS.iter().copied());
             if let Some(response) = map.get_mut("tool_response") {
-                *response = json!({ "agentId": response.get("agentId") });
+                *response = json!({
+                    "agentId": response.get("agentId"),
+                    "pin": { "id": response.pointer("/pin/id") },
+                });
             }
         } else if !KEPT_RESPONSES.contains(&tool.as_str()) {
             map.remove("tool_response");
         }
     }
     for divisor in [1, 4, 16] {
-        clamp(&mut env.payload, DEFAULT_LIMIT / divisor, divisor);
+        clamp(&mut env.payload, DEFAULT_LIMIT / divisor, divisor, &long);
         let bytes = serde_json::to_vec(&env).ok()?;
         if bytes.len() <= MAX_DATAGRAM {
             return Some(bytes);
@@ -119,17 +126,20 @@ fn bash_output(response: &Value) -> Value {
     Value::Object(out)
 }
 
-fn clamp(value: &mut Value, limit: usize, divisor: usize) {
+/// Cuts every text to `limit`, those under a key of `long` to its own.
+fn clamp(value: &mut Value, limit: usize, divisor: usize, long: &[(&str, usize)]) {
     match value {
         Value::String(s) if s.len() > limit => *s = truncate(s, limit),
-        Value::Array(items) => items.iter_mut().for_each(|v| clamp(v, limit, divisor)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|v| clamp(v, limit, divisor, long)),
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
-                let limit = LONG_KEYS
+                let limit = long
                     .iter()
                     .find(|(k, _)| k == key)
                     .map_or(limit, |(_, l)| l / divisor);
-                clamp(child, limit, divisor);
+                clamp(child, limit, divisor, long);
             }
         }
         _ => {}
