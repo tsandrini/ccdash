@@ -60,7 +60,15 @@
 	} = $props();
 
 	/** The picks as the form holds them; kept while the dialog closes. */
-	let form = $state<Picked[]>([]);
+	let picked = $state<Picked[]>([]);
+	/** The files of projects are imported with the others. */
+	let withProjects = $state(false);
+	const ofProjects = $derived(picked.filter((pick) => pick.item.project !== null));
+	/** Files of projects are among others: left out unless asked for. */
+	const mixed = $derived(ofProjects.length > 0 && ofProjects.length < picked.length);
+	const form = $derived(
+		mixed && !withProjects ? picked.filter((pick) => pick.item.project === null) : picked
+	);
 	let publish = $state(false);
 	let note = $state('');
 	let busy = $state(false);
@@ -75,7 +83,8 @@
 		// hub's answer, a change elsewhere), and neither a form half filled nor
 		// what came of an import is to go with that
 		untrack(() => {
-			form = (picks ?? []).map(({ item, copy }) => pickOf(item, copy, entries, found));
+			picked = (picks ?? []).map(({ item, copy }) => pickOf(item, copy, entries, found));
+			withProjects = false;
 			publish = false;
 			note = '';
 			busy = false;
@@ -128,8 +137,8 @@
 	}
 >
 	{#snippet description()}
-		The hub takes each text as it lies on its machine and keeps it as a version of an entry. Nothing
-		on a machine changes.
+		The hub takes each text as it lies on its machine and keeps it as a version of an entry. The
+		files on the machines stay as they are.
 	{/snippet}
 
 	<form
@@ -140,6 +149,29 @@
 			void send();
 		}}
 	>
+		{#if ofProjects.length && !results}
+			<div class="rounded-md border border-warning/60 bg-warning/10 p-2 text-xs">
+				<p data-testid="found-import-projects">
+					{plural(ofProjects.length, 'file')}
+					{ofProjects.length === 1 ? 'lies' : 'lie'} in a project ({[
+						...new Set(ofProjects.map((pick) => pick.item.project))
+					].join(', ')}). A project keeps its own: with a copy in the hub Claude reads the text
+					twice, and the copy does not follow what changes there.
+				</p>
+				{#if mixed}
+					<label class="mt-1.5 flex w-fit cursor-pointer items-center gap-2 font-medium">
+						<input
+							type="checkbox"
+							class="accent-primary"
+							bind:checked={withProjects}
+							disabled={busy}
+							data-testid="found-import-with-projects"
+						/>
+						Import {ofProjects.length === 1 ? 'it' : 'them'} all the same
+					</label>
+				{/if}
+			</div>
+		{/if}
 		<ul class="flex flex-col divide-y divide-border/60">
 			{#each form as pick, at (pick.copy.id)}
 				{@const result = results?.get(pick.copy.id)}
@@ -227,6 +259,13 @@
 						{#if problems[at]}
 							<p class="text-xs text-critical" role="alert" data-testid="found-import-problem">
 								{problems[at]}
+							</p>
+						{/if}
+						{#if pick.item.kind === 'file' && pick.item.project === null && standing.is === 'absent'}
+							<p class="text-xs text-warning" data-testid="found-import-twice">
+								Once published it is written beside this one, as
+								<span class="font-mono">rules/{pick.name || '<name>'}.md</span>: Claude reads the
+								text twice until you delete the <span class="font-mono">CLAUDE.md</span>.
 							</p>
 						{/if}
 						{#if pathsNote(pick.item, pick.copy)}

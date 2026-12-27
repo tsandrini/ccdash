@@ -2202,6 +2202,42 @@ const MONEY_IN_CENTS: &str = concat!(
     "  on one side is a change on both.\n",
 );
 
+const DOTFILES_LINKS: &str = concat!(
+    "---\n",
+    "paths: \"dotfiles/**\"\n",
+    "---\n",
+    "\n",
+    "# Dotfiles\n",
+    "\n",
+    "- Every file is a link into this repository, never a copy.\n",
+    "- Try a change in a container first: `make try`.\n",
+    "- A new tool gets a line in `tools.md`: why it is here.\n",
+);
+
+const DOTFILES_LINKS_TOOL: &str = concat!(
+    "---\n",
+    "paths: \"dotfiles/**\"\n",
+    "---\n",
+    "\n",
+    "# Dotfiles\n",
+    "\n",
+    "- Every file is a link into this repository, never a copy.\n",
+    "- Try a change in a container first: `make try`.\n",
+    "- A new tool gets a line in `tools.md`: why it is here, and what it replaces.\n",
+);
+
+const DOTFILES_LINKS_STOW: &str = concat!(
+    "---\n",
+    "paths: \"dotfiles/**\"\n",
+    "---\n",
+    "\n",
+    "# Dotfiles\n",
+    "\n",
+    "- Every file is a link into this repository (`make links`), never a copy.\n",
+    "- Try a change in a container first: `make try`.\n",
+    "- A new tool gets a line in `tools.md`: why it is here.\n",
+);
+
 /// What the harness holds: an instruction for everywhere with a history
 /// and a draft that is stale by now, one for a workspace's paths with a
 /// rejected draft, a skill of several files (a picture among them), one
@@ -2210,7 +2246,8 @@ const MONEY_IN_CENTS: &str = concat!(
 /// and one never published whose first draft was withdrawn. Then, for a
 /// project's page, a skill for the paths of one project of `acme` (as the
 /// second entry is an instruction for them) and an instruction for the
-/// paths of two.
+/// paths of two. Last, one whose waiting draft was merged with a version
+/// that was published after it was made.
 ///
 /// An entry's id is its place here, counted from 1, and the panel's
 /// scenes open entries by it: a new one goes to the end.
@@ -2431,6 +2468,40 @@ pub const HARNESS: &[Harness] = &[
                 },
             ),
             (3_290, Publish(1)),
+        ],
+    },
+    Harness {
+        kind: Kind::Instruction,
+        workspace: Some("personal"),
+        name: "dotfiles-links",
+        steps: &[
+            (
+                3_600,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "how the dotfiles are kept",
+                    files: &[("dotfiles-links.md", DOTFILES_LINKS.as_bytes(), false)],
+                },
+            ),
+            (3_590, Publish(1)),
+            // NOTE: made from version 1, and merged once version 3 is published
+            (
+                700,
+                Draft {
+                    from: (OriginKind::Session, "3c0e6a4b-8d2f-4b5c-d9e3-1a7f4c0b8e2a"),
+                    note: "say what a new tool replaces",
+                    files: &[("dotfiles-links.md", DOTFILES_LINKS_TOOL.as_bytes(), false)],
+                },
+            ),
+            (
+                420,
+                Draft {
+                    from: FROM_PANEL,
+                    note: "name what makes the links",
+                    files: &[("dotfiles-links.md", DOTFILES_LINKS_STOW.as_bytes(), false)],
+                },
+            ),
+            (410, Publish(3)),
         ],
     },
 ];

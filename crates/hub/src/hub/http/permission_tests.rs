@@ -1687,6 +1687,30 @@ async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
         json!({ "error": "`many` has 20 drafts waiting, and an entry keeps no more: \
             some have to be published, rejected or withdrawn first" })
     );
+
+    // harness:publish: several removed at once, all of them or none
+    let mut ids = Vec::new();
+    for name in ["reviews", "releases"] {
+        let entry = json!({
+            "kind": "instruction",
+            "scope": { "at": "everywhere" },
+            "name": name,
+            "files": [{ "path": format!("{name}.md"), "content": "Ask first.\n" }],
+        });
+        let (status, made) = harness_call(addr, M::POST, "", &writes, Some(entry)).await;
+        assert_eq!(status, 200, "{made}");
+        ids.push(made["entry"]["id"].as_i64().unwrap());
+    }
+    let all = Some(json!({ "ids": ids }));
+    let answer = harness_call(addr, M::POST, "/remove", &writes, all.clone()).await;
+    assert_eq!(answer, (403, lacking("harness:publish")));
+    let one_too_many = Some(json!({ "ids": [ids[0], 987_654] }));
+    let (status, _) = harness_call(addr, M::POST, "/remove", &publishes, one_too_many).await;
+    assert_eq!(status, 404, "one of them is not there: none is removed");
+    let answer = harness_call(addr, M::POST, "/remove", &publishes, all.clone()).await;
+    assert_eq!(answer, (200, json!({ "removed": ids })));
+    let answer = harness_call(addr, M::POST, "/remove", &publishes, all).await;
+    assert_eq!(answer, (200, json!({ "removed": [] })), "removed already");
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1709,6 +1733,7 @@ async fn a_write_to_the_harness_that_the_core_cannot_be_told_of_is_answered_as_l
         scope: crate::harness::Scope::Everywhere,
         machines: false,
         decided: None,
+        stuck: Vec::new(),
     };
     assert!(hub.harness_changed(change).await.is_err());
 

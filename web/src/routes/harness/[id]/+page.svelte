@@ -268,12 +268,13 @@
 				})),
 				note: editing.note
 			});
-			loaded[written.version.version] = {
-				files: editing.files,
-				warnings: written.warnings
-			};
+			// NOTE: a text the hub merged is not the one that was typed: it is read like any other
+			const { version, merged } = written.version;
+			if (merged === null) loaded[version] = { files: editing.files, warnings: written.warnings };
 			editing = null;
-			notice = `Saved as version ${written.version.version}, a draft: it waits here until it is published.`;
+			notice = merged
+				? `Saved as version ${version}, a draft, merged with version ${merged} that was published meanwhile: read it before you publish it.`
+				: `Saved as version ${version}, a draft: it waits here until it is published.`;
 			await load(null);
 			await setTab('drafts', written.version.version);
 		} catch (e) {
@@ -510,6 +511,7 @@
 						{draft}
 						own={loaded[draft.version]}
 						against={published === null ? null : loaded[published]}
+						behind={view.behind.find((one) => one.version === draft.version)}
 						mine={mine(draft)}
 						marked={asked === draft.version && entry.drafts.length > 1}
 						{busy}

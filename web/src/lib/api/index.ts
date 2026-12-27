@@ -10,6 +10,8 @@ import type {
 	HarnessImported,
 	HarnessList,
 	HarnessMachines,
+	HarnessRemoval,
+	HarnessRemovedAll,
 	HarnessPublish,
 	HarnessView,
 	HarnessWritten,
@@ -766,6 +768,11 @@ export const withdrawHarness = (id: number, version: number) =>
 
 /** Removes an entry: its history stays. */
 export const removeHarness = (id: number) => del<HarnessEntry>(`harness/${id}`);
+
+/** Removes several entries, all of them or none; the answer names the ones
+ * it removed, not one that was removed already. */
+export const removeHarnessAll = (ids: number[]) =>
+	postJson<HarnessRemovedAll>('harness/remove', { ids } satisfies HarnessRemoval);
 
 /** How each entry stands on each machine: written there, or why not. */
 export const fetchHarnessMachines = () => getJson<HarnessMachines>('harness/machines');

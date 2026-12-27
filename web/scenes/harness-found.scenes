@@ -71,6 +71,13 @@ scene picked /harness?tab=disk&dstate=absent&dkind=file
 	click data-testid=found-import-picked
 	see data-testid=found-import-dialog "~/.claude/CLAUDE.md"
 	see data-testid=found-import-dialog "acme/CLAUDE.md"
+	see data-testid=found-import-twice >> nth=0 "Claude reads the text twice"
+	# files of projects are left out unless they are asked for
+	see data-testid=found-import-projects "A project keeps its own"
+	see data-testid=found-import-send "Import 2 as drafts"
+	click data-testid=found-import-with-projects
+	see data-testid=found-import-dialog "acme/storefront/CLAUDE.md"
+	click data-testid=found-import-with-projects
 	see data-testid=found-import-send "as drafts"
 	shot dialog
 	click data-testid=found-import-dialog >> role=button[name="Cancel"]

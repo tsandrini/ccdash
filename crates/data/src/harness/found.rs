@@ -1057,6 +1057,8 @@ pub struct Imported {
     pub refused: Option<Refused>,
     /// The scope of the entry, when something was made.
     pub scope: Option<Scope>,
+    /// The sessions whose drafts could not be merged with what it published.
+    pub stuck: Vec<super::machines::Stuck>,
 }
 
 impl Imported {
@@ -1066,6 +1068,7 @@ impl Imported {
             made: None,
             refused: Some(refused),
             scope: None,
+            stuck: Vec::new(),
         }
     }
 }
@@ -1232,11 +1235,15 @@ fn import_one(
         made: Some((id, version, false)),
         refused: None,
         scope: Some(scope),
+        stuck: Vec::new(),
     };
     if import.publish {
         let how = Publish::default();
         match super::publish(conn, id, version, how, &import.origin, sight, now)? {
-            Ok(_) => imported.made = Some((id, version, true)),
+            Ok(written) => {
+                imported.made = Some((id, version, true));
+                imported.stuck = super::machines::stuck(conn, &written)?;
+            }
             Err(refused) => imported.refused = Some(refused),
         }
     }

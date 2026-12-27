@@ -10,6 +10,7 @@
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
 	import FacetFilter, { type Facet } from '#lib/components/data-table/FacetFilter.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { fmtBytes, fmtDuration, plural } from '#lib/format.js';
 	import {
@@ -33,6 +34,7 @@
 	import { ON_LABEL, onSummary } from '#lib/harness-machines.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
+	import RemoveDialog from './RemoveDialog.svelte';
 	import StateBadge from './StateBadge.svelte';
 
 	let {
@@ -74,6 +76,7 @@
 	/** What the standing filter offers beyond how an entry stands. */
 	const WAITING = 'waiting';
 	const HELD = 'held';
+	const COPIED = 'copied';
 
 	type Row = {
 		e: HarnessEntry;
@@ -90,6 +93,8 @@
 		where: string;
 	};
 	const REACH_ORDER: Reach[] = ['project', 'workspace', 'everywhere'];
+	let selected = $state<string[]>([]);
+	let removing = $state.raw<HarnessEntry[] | null>(null);
 	const onOf = $derived(Map.groupBy(machines, (on) => on.entry));
 	const all = $derived<Row[]>(
 		entries.flatMap((e) => {
@@ -101,7 +106,12 @@
 			return {
 				e,
 				stands,
-				under: [stands, ...(e.drafts.length ? [WAITING] : []), ...(on?.held.length ? [HELD] : [])],
+				under: [
+					stands,
+					...(e.drafts.length ? [WAITING] : []),
+					...(on?.held.length ? [HELD] : []),
+					...(e.published?.found?.project ? [COPIED] : [])
+				],
 				on,
 				project,
 				reach,
@@ -154,6 +164,7 @@
 		[
 			{ value: WAITING, label: 'Drafts waiting' },
 			{ value: HELD, label: 'Held back on a machine' },
+			{ value: COPIED, label: 'Copied from a project' },
 			...(['published', 'unpublished', 'removed'] as const).map((value) => ({
 				value,
 				label: STANDING_LABEL[value]
@@ -397,6 +408,22 @@
 	/>
 {/snippet}
 
+{#snippet bulk(ticked: Row[])}
+	{@const there = ticked.filter((r) => r.stands !== 'removed')}
+	<Button
+		size="sm"
+		variant="outline"
+		disabled={!there.length}
+		needs="harness:publish"
+		data-testid="harness-remove-picked"
+		onclick={() => (removing = there.map((r) => r.e))}
+	>
+		Remove {there.length}…
+	</Button>
+{/snippet}
+
+<RemoveDialog entries={removing} onclose={() => (removing = null)} ondone={() => (selected = [])} />
+
 <DataTable
 	name="harness"
 	{columns}
@@ -408,6 +435,8 @@
 	bind:page
 	bind:size
 	bind:hidden
+	bind:selected
+	selectable
 	{loading}
 	label="Instructions and skills"
 	noun="entry"
@@ -418,5 +447,6 @@
 		: (emptyText ?? 'The hub keeps no instruction and no skill yet. Make the first one with New.')}
 	rowClass={(r) => r.stands === 'removed' && 'opacity-60'}
 	{filters}
+	{bulk}
 	{card}
 />

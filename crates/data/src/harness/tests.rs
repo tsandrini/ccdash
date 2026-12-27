@@ -1637,13 +1637,25 @@ fn the_drafts_that_wait_hold_so_many_bytes_in_the_whole_hub_and_no_more() {
         waiting_bytes: 100,
         ..Bounds::HUB
     };
-    let text = |bytes: usize| "x".repeat(bytes - 1) + "\n";
+    // NOTE: another text each time: one that several drafts hold counts once
+    let text = |bytes: usize, at: i64| {
+        let letter = char::from(b'a' + u8::try_from(at % 26).unwrap());
+        letter.to_string().repeat(bytes - 1) + "\n"
+    };
     let new = |scope: Scope, name: &str, bytes: usize, at: i64| {
-        let new = instruction(scope, name, &text(bytes));
+        let new = instruction(scope, name, &text(bytes, at));
         create(&conn, &new, &bounds, &all(), at).unwrap()
     };
     let add = |id: i64, name: &str, bytes: usize, at: i64| {
-        super::draft(&conn, id, &change(name, &text(bytes)), &bounds, &all(), at).unwrap()
+        super::draft(
+            &conn,
+            id,
+            &change(name, &text(bytes, at)),
+            &bounds,
+            &all(),
+            at,
+        )
+        .unwrap()
     };
     let commits = new(Scope::Everywhere, "commits", 40, 100).unwrap().entry.id;
     let reviews = new(Scope::workspace("acme"), "reviews", 40, 101)
@@ -2775,7 +2787,7 @@ fn added(conn: &Connection) -> Vec<String> {
     let late = |name: &String| ADDED_COLUMNS.iter().any(|(_, column, _)| column == name);
     assert_eq!(
         ADDED_COLUMNS.len(),
-        2,
+        3,
         "a column more: this test is to know it"
     );
     names.into_iter().filter(late).collect()
@@ -2793,7 +2805,8 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
         // the tables as their first release made them, and rows as it wrote them
         let first = SCHEMA
             .replace("    applies TEXT,\n", "")
-            .replace("    found TEXT,\n", "");
+            .replace("    found TEXT,\n", "")
+            .replace("    merged TEXT,\n", "");
         let old = Connection::open(&path).unwrap();
         old.execute_batch(&first).unwrap();
         assert_eq!(added(&old), [] as [&str; 0], "the schema it starts from");
@@ -2830,7 +2843,7 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
     let both = to_paths(&["storefront/**", "billing/**"]);
     {
         let conn = crate::store::open_writer(&path).unwrap();
-        assert_eq!(added(&conn), ["applies", "found"]);
+        assert_eq!(added(&conn), ["applies", "found", "merged"]);
         // where a version came from is kept and read in the column it got
         let from = found::FoundFrom {
             machines: vec!["desk".into()],

@@ -16,10 +16,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::{
-    Body, Bounds, Draft, Entry, File, FoundFile, Gone, Installed, Kept, Kind, MAX_ON, MAX_ON_WHY,
-    NewEntry, On, OnState, Origin, OriginKind, Proposal, Refused, Scope, State, Version, Wanted,
-    WantedFile, Written, create, draft, entries, files_of, installed, known, nested, place_of,
-    published, tree, tree_of, written,
+    Body, Bounds, Draft, Entry, Event, File, FoundFile, Gone, Installed, Kept, Kind, MAX_ON,
+    MAX_ON_WHY, NewEntry, On, OnState, Origin, OriginKind, Proposal, Refused, Scope, State,
+    Version, Wanted, WantedFile, What, Written, create, decide, draft, entries, files_of,
+    installed, known, log, merging, nested, place_of, published, tree, tree_of, written,
 };
 use crate::{TS, util::truncate, visibility::Sight};
 
@@ -110,6 +110,52 @@ impl Decided {
     }
 }
 
+/// A draft of a session's that could not be merged with the version
+/// published now, for that session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stuck {
+    /// The session's id.
+    pub session: String,
+    pub kind: Kind,
+    pub name: String,
+    /// The draft, and why.
+    pub why: merging::Behind,
+    /// The version that is published.
+    pub published: u32,
+}
+
+/// The drafts of sessions that are behind once `written` published a
+/// version: what could be merged with it was ([`merging`]).
+///
+/// # Errors
+///
+/// The database's own.
+pub fn stuck(conn: &Connection, written: &Written) -> Result<Vec<Stuck>> {
+    let Written { entry, version, .. } = written;
+    if version.state != State::Published {
+        return Ok(Vec::new());
+    }
+    let mut all = Vec::new();
+    for why in merging::behind(conn, entry)? {
+        let mut drafts = entry.drafts.iter();
+        let draft = drafts.find(|draft| draft.version == why.version);
+        let origin = draft.map(|draft| &draft.origin);
+        if let Some(session) = origin
+            .filter(|origin| origin.kind == OriginKind::Session)
+            .and_then(|origin| origin.detail.clone())
+        {
+            all.push(Stuck {
+                session,
+                kind: entry.kind,
+                name: entry.name.clone(),
+                why,
+                published: version.version,
+            });
+        }
+    }
+    Ok(all)
+}
+
 /// What a machine with `workspaces` is told: every entry it is to have,
 /// and the ones that were removed.
 ///
@@ -189,7 +235,7 @@ fn refused(conn: &Connection, id: i64) -> Result<Vec<String>> {
         let (version, path, digest) = row?;
         versions.entry(version).or_default().push((path, digest));
     }
-    let trees: BTreeSet<String> = versions
+    let mut trees: BTreeSet<String> = versions
         .values()
         .map(|files| {
             tree(
@@ -199,6 +245,25 @@ fn refused(conn: &Connection, id: i64) -> Result<Vec<String>> {
             )
         })
         .collect();
+    // NOTE: a change that was merged is on its machine as it was before that
+    let since: Option<i64> = conn
+        .query_row(
+            "SELECT decided_at FROM harness_versions WHERE entry = ?1 AND state = 'published'",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    for (state, at, tree) in merging::trees(conn, id)? {
+        let settled = match state {
+            State::Published | State::Replaced => true,
+            State::Rejected => at >= since,
+            _ => false,
+        };
+        if settled {
+            trees.insert(tree);
+        }
+    }
     Ok(trees.into_iter().collect())
 }
 
@@ -460,7 +525,7 @@ fn full(conn: &Connection, id: Option<i64>, replacing: bool) -> Result<Result<()
 /// made in its place. The number `old` is given to no other version, so
 /// whoever still looks at it publishes nothing else under it; the log's
 /// line of it goes on as the line of `new`.
-fn supersede(conn: &Connection, id: i64, old: u32, new: u32) -> Result<()> {
+pub(super) fn supersede(conn: &Connection, id: i64, old: u32, new: u32) -> Result<()> {
     conn.execute(
         "DELETE FROM harness_log WHERE entry = ?1 AND version = ?2 AND what = 'draft'",
         params![id, new],
@@ -468,6 +533,10 @@ fn supersede(conn: &Connection, id: i64, old: u32, new: u32) -> Result<()> {
     conn.execute(
         "UPDATE harness_log SET version = ?3, at = (SELECT created_at FROM harness_versions
             WHERE entry = ?1 AND version = ?3) WHERE entry = ?1 AND version = ?2",
+        params![id, old, new],
+    )?;
+    conn.execute(
+        "UPDATE harness_log SET from_version = ?3 WHERE entry = ?1 AND from_version = ?2",
         params![id, old, new],
     )?;
     conn.execute(
@@ -517,7 +586,8 @@ fn add_for(
 
 /// Makes a draft of what `host` has in the place of files ccdash wrote
 /// there. None where it says nothing new: the published version reads so,
-/// a draft with it waits, or the owner turned it down.
+/// a draft with it waits (also one it was merged into), or the owner
+/// turned it down.
 ///
 /// # Errors
 ///
@@ -563,7 +633,9 @@ pub fn changed(
             return Ok(Ok(None));
         }
     }
-    if refused(&tx, entry.id)?.contains(&tree) {
+    let merged = merging::trees(&tx, entry.id)?;
+    let waits = |(state, _, of): &(State, _, String)| *state == State::Draft && *of == tree;
+    if merged.iter().any(waits) || refused(&tx, entry.id)?.contains(&tree) {
         return Ok(Ok(None));
     }
     let made = Draft {
@@ -582,7 +654,9 @@ pub fn changed(
 
 /// Makes a draft of what the session `session` of `workspace` proposes: a
 /// new entry, or a change to one. A change is made to the session's own
-/// draft where one waits, else to the published version.
+/// draft where one waits, else to the published version. A draft of its own
+/// that is behind the published version is withdrawn for it, which the
+/// answer's warnings say.
 ///
 /// # Errors
 ///
@@ -663,12 +737,19 @@ pub fn propose(
             "the owner removed the {what} `{name}` {place}: ask them before you propose it again"
         ))));
     }
-    let own = entry.drafts.iter().find(|draft| draft.origin.same(&origin));
+    let now_there = published(&tx, entry.id)?;
+    let mut own = entry.drafts.iter().find(|draft| draft.origin.same(&origin));
+    // NOTE: one that is behind could not be merged with what was published since: the session
+    // starts again from what its machine has now, and that one stays in the history
+    let given_up = own.filter(|own| now_there.is_some() && own.base != now_there);
+    if given_up.is_some() {
+        own = None;
+    }
     // NOTE: without either, only drafts of others wait: a change to the newest of them
     let from = own.or(entry.published.as_ref()).or(entry.drafts.first());
     let base = match own {
         Some(own) => own.base,
-        None => published(&tx, entry.id)?,
+        None => now_there,
     };
     let files: Vec<File> = match from {
         Some(from) => files_of(&tx, entry.id, from.version)?
@@ -687,11 +768,43 @@ pub fn propose(
         note: proposal.why.clone(),
         origin,
     };
-    let made = add_for(&tx, &entry, &made, now)?;
-    if made.is_ok() {
-        tx.commit()?;
+    let Some(old) = given_up else {
+        let made = add_for(&tx, &entry, &made, now)?;
+        if made.is_ok() {
+            tx.commit()?;
+        }
+        return Ok(made);
+    };
+    let nothing_new = merging::behind(&tx, &entry)?
+        .iter()
+        .any(|why| why.version == old.version && why.nothing_new);
+    decide(
+        &tx,
+        entry.id,
+        old.version,
+        State::Withdrawn,
+        &made.origin,
+        now,
+    )?;
+    let event = Event::new(What::Withdrawn, Some(old.version), &made.origin, now);
+    log(&tx, entry.id, &event)?;
+    let mut entry = entry.clone();
+    entry.drafts.retain(|draft| draft.version != old.version);
+    let mut written = match add_for(&tx, &entry, &made, now)? {
+        Ok(written) => written,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    if !nothing_new {
+        written.warnings.push(format!(
+            "your version {} waited, and could not be merged with version {} that was published \
+            since: it is withdrawn, and what it changed is NOT in this one. If it is still wanted, \
+            propose it again on what the file says now",
+            old.version,
+            now_there.unwrap_or_default()
+        ));
     }
-    Ok(made)
+    tx.commit()?;
+    Ok(Ok(written))
 }
 
 #[cfg(test)]

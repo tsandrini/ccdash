@@ -4,6 +4,7 @@ import type { HarnessEntry, HarnessEvent, HarnessOrigin, HarnessVersion } from '
 import {
 	appliesOf,
 	baseOf,
+	behindText,
 	bytesOf,
 	eventText,
 	fromBeforeRemoval,
@@ -48,6 +49,7 @@ const version = (n: number, over: Partial<HarnessVersion> = {}): HarnessVersion 
 	files: 1,
 	applies: { when: 'always' },
 	found: null,
+	merged: null,
 	created_at: 1000 * n,
 	decided_at: null,
 	decided_by: null,
@@ -359,4 +361,13 @@ test('when Claude has a text is said in words, and a new entry\u2019s form takes
 		'/harness/new?kind=skill&at=acme&project=storefront'
 	);
 	assert.equal(newHref({ ws: 'acme', project: null }), '/harness/new?at=acme');
+});
+
+test('a draft that was not merged says where it clashes, or that it says nothing new', () => {
+	const why = { version: 3, clashes: ['SKILL.md', 'a.sh'], nothing_new: false, refused: null };
+	assert.match(behindText(why), /the same lines of SKILL\.md, a\.sh/);
+	assert.match(behindText({ ...why, clashes: [], nothing_new: true }), /already: reject it/);
+	assert.match(behindText({ ...why, clashes: [], refused: 'too many files' }), /too many files\./);
+	assert.equal(behindText({ ...why, clashes: [] }), '');
+	assert.equal(behindText(undefined), '');
 });

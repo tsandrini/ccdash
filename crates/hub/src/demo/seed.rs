@@ -634,6 +634,12 @@ mod tests {
         let removed = entry("dotfiles-shell");
         assert_eq!(waiting("dotfiles-shell"), [2]);
         assert!(removed.drafts[0].created_at < removed.removed_at.unwrap());
+        let merged = &entry("dotfiles-links").drafts[0];
+        assert_eq!(
+            (merged.version, merged.base, merged.merged),
+            (4, Some(3), Some(3)),
+            "made from version 1, and merged with what was published since"
+        );
         let never = entry("weekly-review");
         assert_eq!(
             (never.published.as_ref(), waiting("weekly-review")),

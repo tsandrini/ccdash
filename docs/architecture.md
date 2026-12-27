@@ -210,9 +210,11 @@ of it, and holds to this whatever the hub says:
   moved or deleted, also when its text is the same: the name is
   **taken**, and the entry waits until the file is gone.
 - A file of the record that somebody changed is left as it is and goes
-  up as a proposal (`harness_changed`), a draft of that machine. Only
-  when the owner rejects that very text is the published one written
-  over it.
+  up as a proposal (`harness_changed`), a draft of that machine. The
+  published text is written over it only once the owner decided on that
+  very text: rejected it, or published a version it was merged into. It
+  stays decided for the entry, so somebody who saves exactly it there
+  once more gets the published version back without a proposal.
 - Nothing is read or written through a symbolic link below the Claude
   directory or the workspace's root.
 - Files are taken away only for an entry the hub names as removed, and

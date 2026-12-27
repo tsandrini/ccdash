@@ -3,10 +3,10 @@
 	// the hub says of its files, and its difference from the version that
 	// is published, with the buttons that decide it. Publishing and
 	// rejecting are the publisher's; whoever made a draft may take it back.
-	import type { HarnessEntry, HarnessVersion } from '#lib/api/types.js';
+	import type { HarnessBehind, HarnessEntry, HarnessVersion } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { fmtDuration, fmtStamp } from '#lib/format.js';
-	import { fromBeforeRemoval, isStale, type Loaded } from '#lib/harness.js';
+	import { behindText, fromBeforeRemoval, isStale, type Loaded } from '#lib/harness.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import VersionDiff from './VersionDiff.svelte';
@@ -19,6 +19,7 @@
 		draft,
 		own,
 		against,
+		behind,
 		mine = false,
 		marked = false,
 		busy = false,
@@ -33,6 +34,8 @@
 		own: Loaded | undefined;
 		/** The published version's files, once read; null when there is none. */
 		against: Loaded | null | undefined;
+		/** Why it could not be merged with the published version. */
+		behind?: HarnessBehind;
 		/** This device made it: it may take it back. */
 		mine?: boolean;
 		/** The draft the address names. */
@@ -81,6 +84,13 @@
 		</p>
 	{/if}
 
+	{#if draft.merged !== null && !stale}
+		<p class="text-xs text-muted-foreground" data-testid="harness-merged">
+			Version {draft.merged} was published after this was made: ccdash merged the two, and the difference
+			below is what this one changes of it.
+		</p>
+	{/if}
+
 	{#if stale && published !== null}
 		<p
 			class="rounded-md border border-warning/60 bg-warning/10 p-2 text-xs"
@@ -92,6 +102,7 @@
 			{:else}
 				Made from version {draft.base}, and version {published} was published since.
 			{/if}
+			{behindText(behind)}
 			The difference below is against version {published}: what it removes of that version is lost
 			if this is published.
 		</p>

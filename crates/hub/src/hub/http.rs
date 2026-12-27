@@ -566,6 +566,7 @@ pub(crate) fn routes() -> Routes {
             harness_reject,
         )
         .delete("/harness/{id}", P::HarnessPublish, harness_remove)
+        .post("/harness/remove", P::HarnessPublish, harness_remove_all)
         .get("/sync", P::SyncRead, sync_view)
         .get("/sync/stats", P::SyncRead, sync_stats)
         .post("/sync/{host}/resync", P::SyncManage, sync_resync)

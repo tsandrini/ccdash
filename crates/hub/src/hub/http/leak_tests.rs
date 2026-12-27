@@ -2180,6 +2180,23 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
             ask.theirs
         );
     }
+    // several at once: one out of its sight, and none of them is removed
+    let mine = world.id(MINE, "harness");
+    for theirs in [
+        world.id(THEIRS, "harness"),
+        world.id(NOWHERE, "harness"),
+        GHOST_ENTRY,
+    ] {
+        let ids = json!({ "ids": [mine.parse::<i64>().unwrap(), theirs.parse::<i64>().unwrap()] });
+        let (status, answer) = world
+            .send(&world.limited, post.clone(), "/harness/remove", ids)
+            .await;
+        assert_eq!(status, 404, "{answer}");
+        assert_eq!(world.leak(&answer), None);
+    }
+    let (_, still) = world.get(&world.limited, &format!("/harness/{mine}")).await;
+    let still: Value = serde_json::from_str(&still).unwrap();
+    assert_eq!(still["entry"]["removed_at"], Value::Null, "{still}");
     let (status, refused) = world
         .send(
             &world.limited,

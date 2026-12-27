@@ -1,4 +1,4 @@
-# Harness: what publishing a draft asks first, what the machines have of an entry, removing an entry, a new entry's two steps, the editor, what a project's and a workspace's page list, and what a key that only reads or is held to a workspace is offered
+# Harness: what publishing a draft asks first, a draft the hub merged, what the machines have of an entry, removing an entry and several, a new entry's two steps, the editor, what a project's and a workspace's page list, and what a key that only reads or is held to a workspace is offered
 viewports phone,laptop
 
 # A draft made from an older version than the one published: the card says
@@ -7,6 +7,7 @@ viewports phone,laptop
 scene stale /harness
 	click data-testid=harness-waiting >> role=link[name=/commit-messages/]
 	see data-testid=harness-stale "version 4 was published since"
+	see data-testid=harness-stale "Both change the same lines of commit-messages.md"
 	see data-testid=harness-diff "+1"
 	click data-testid=harness-publish
 	see data-testid=harness-publish-dialog "what changed in between is lost"
@@ -14,6 +15,33 @@ scene stale /harness
 	shot open
 	press Escape
 	gone data-testid=harness-publish-dialog
+
+# A draft made before the version that is published, where the two lie
+# apart: the hub merged them, the card says so, and publishing it asks
+# nothing more than of any other.
+scene merged /harness
+	click data-testid=harness-waiting >> role=link[name=/say what a new tool replaces/]
+	see data-testid=harness-merged "Version 3 was published after this was made"
+	see data-testid=harness-diff "+1"
+	gone data-testid=harness-stale
+	shot card
+	click data-testid=harness-publish
+	see data-testid=harness-publish-confirm "Publish"
+	press Escape
+	gone data-testid=harness-publish-dialog
+
+# Ticked entries are removed together: the dialog names each, and Cancel
+# leaves them. A removed one among them is not counted.
+scene remove-several /harness?q=dotfiles
+	click role=checkbox[name="Pick every entry found"]
+	see data-testid=harness-remove-picked "Remove 1"
+	click data-testid=harness-remove-picked
+	see data-testid=harness-remove-all-dialog "Remove 1 entry?"
+	see data-testid=harness-remove-all-entry "dotfiles-links"
+	see data-testid=harness-remove-all-confirm "Remove 1"
+	shot open
+	click data-testid=harness-remove-all-dialog >> role=button[name="Cancel"]
+	gone data-testid=harness-remove-all-dialog
 
 # A draft whose new lines hold a character that draws nothing: the hub's
 # warning names the file and the line, and the difference writes it out.
