@@ -1205,18 +1205,19 @@ up --push`, `restart --push`): the hub then makes a key pair of its
   | `turn`       | it ends its turn with a reply: the owner's turn                    |
   | `end`        | it ends, its process is gone                                       |
   | `background` | a new background session (`claude --bg`) at work                   |
+  | `subagents`  | a new session with subagents and two sessions it started           |
   | `worktree`   | a new session in a worktree (`.claude/worktrees/<task>`)           |
   | `media`      | it looks at two pictures and shows a file of every kind            |
 
-  `start`, `background` and `worktree` make a session; the others go on
-  in the last one made, or in the one named. A scenario is a text file, a
-  line a step: `hook`, `statusline` or `ask` with a payload, `tool` with a
-  tool of the plugin and its arguments, `agent` with
-  the session's entry in `claude agents`, `new`, `cwd`, `sleep`, `gone`;
+  `start`, `background`, `subagents` and `worktree` make a session; the
+  others go on in the last one made, or in the one named. A scenario is a
+  text file, a line a step: `hook`, `statusline` or `ask` with a payload,
+  `tool` with a tool of the plugin and its arguments, `agent` with the
+  session's entry in `claude agents`, `new`, `cwd`, `sleep`, `gone`, and
+  `new child` for a session the current one started, with `back` to return;
   `{session}`, `{short}`, `{pid}`, `{cwd}`, `{now}` and `{base64:<file>}`
-  (one of the demo's files) are filled in. For
-  a payload of your own, `just rig status` prints the environment a hook
-  needs.
+  (one of the demo's files) are filled in. For a payload of your own,
+  `just rig status` prints the environment a hook needs.
 
 - **`just rig shot [route…]`** is the [viewport sweep](#viewports) on the
   rig: with routes, those pages; without, the main ones (they name the

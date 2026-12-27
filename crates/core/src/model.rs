@@ -152,11 +152,27 @@ pub struct Task {
 pub struct Subagent {
     pub id: String,
     pub agent_type: String,
-    /// The `description` the main thread gave the Agent tool.
+    /// The `description` the Agent call that started it gave.
     pub description: Option<String>,
     pub started_at: i64,
     pub tools: u32,
     pub tool: Option<ToolRun>,
+    /// The subagent that started it; none for one of the main thread.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// When it finished: it stays listed until your next prompt.
+    #[serde(default)]
+    pub ended_at: Option<i64>,
+    /// The start of what it came back with.
+    #[serde(default)]
+    pub said: Option<String>,
+}
+
+impl Subagent {
+    /// Whether it still works.
+    pub fn runs(&self) -> bool {
+        self.ended_at.is_none()
+    }
 }
 
 /// CPU and memory of a session's process tree (Claude, its MCP servers and
@@ -460,11 +476,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// Claude started it (`claude --bg` in a tool call, a fork), so it
-    /// answers to that session. One the owner started, from the panel or a
-    /// terminal, is theirs like any other.
+    /// Claude started it (a `claude` command of a tool call, a script it
+    /// ran, a fork), so it answers to that session. One the owner started,
+    /// from the panel or a terminal, is theirs like any other.
     pub fn is_agent(&self) -> bool {
-        self.kind == Kind::Background && self.parent.is_some() && !self.launched
+        self.parent.is_some() && !self.launched
     }
 
     /// Whether this copy of the session keeps other machines from opening

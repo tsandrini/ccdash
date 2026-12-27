@@ -11,10 +11,23 @@ export type Turn = 'permission' | 'your_turn' | 'working' | 'rest';
 export type Kid = {
 	id: string;
 	title: string;
+	/** A subagent: it lives in the session, and has no page of its own. */
+	agent: boolean;
+	/** How many it is under, below the session: 0 for one of its own. */
+	depth: number;
+	/** `rest` once it is done. */
 	turn: Turn;
-	/** What it does right now. */
+	/** What it does right now, or came back with. */
 	line: string;
+	/** It is there: a session has a process, a subagent works. */
+	running: boolean;
+	/** Since when it is in its state. */
 	since: number;
+	started: number;
+	/** When it was done; null while it goes. */
+	ended: number | null;
+	/** Tools it has used. */
+	tools: number;
 	href: string;
 };
 
@@ -38,7 +51,25 @@ export type SideRow = {
 	ctx: number | null;
 	private: boolean;
 	kids: Kid[];
+	/** The session that started it, when that has no row of its own here. */
+	parent: string | null;
 };
+
+/**
+ * What still goes of what runs under a session.
+ *
+ * @param kids - The tree, each before what is under it.
+ * @returns Those at work or waiting for you, and the ones that are done but
+ *   have such a one under them.
+ */
+export function going(kids: Kid[]): Kid[] {
+	return kids.filter((k, i) => {
+		if (k.turn !== 'rest') return true;
+		for (let j = i + 1; j < kids.length && kids[j].depth > k.depth; j++)
+			if (kids[j].turn !== 'rest') return true;
+		return false;
+	});
+}
 
 /**
  * Sorts sessions into those with a row of their own and what is under them.
@@ -73,6 +104,86 @@ export function nest<T extends { id: string }>(
 	return { tops, under };
 }
 
+/**
+ * What runs under a session without the sessions that were done before a
+ * time: they are of an earlier prompt. The hub forgets subagents by itself.
+ *
+ * @param kids - What runs under the session, each before what is under it.
+ * @param at - The time, that of the last prompt.
+ * @param idle - Keep one a process still runs.
+ * @returns The rest, and whatever has such a one under it.
+ */
+export function since(kids: Kid[], at: number, idle = false): Kid[] {
+	const kept = (k: Kid) =>
+		k.agent || k.turn !== 'rest' || (idle && k.running) || (k.ended ?? k.since) >= at;
+	return kids.filter((k, i) => {
+		if (kept(k)) return true;
+		for (let j = i + 1; j < kids.length && kids[j].depth > k.depth; j++)
+			if (kept(kids[j])) return true;
+		return false;
+	});
+}
+
+/**
+ * Follows a chain to its end.
+ *
+ * @param s - Where it starts.
+ * @param next - The one after, if there is one.
+ * @returns The last one; of a circle, the one before it closes.
+ */
+export function last<T extends { id: string }>(s: T, next: (s: T) => T | undefined): T {
+	const passed = new Set([s.id]);
+	for (let to = next(s); to && !passed.has(to.id); to = next(to)) {
+		passed.add(to.id);
+		s = to;
+	}
+	return s;
+}
+
+/** A row as something under another one. */
+const asKid = (r: SideRow, depth: number): Kid[] => [
+	{
+		id: r.id,
+		title: r.title,
+		agent: false,
+		depth,
+		turn: r.turn,
+		line: r.line,
+		since: r.since,
+		running: r.running,
+		started: r.touched,
+		ended: r.turn === 'rest' ? r.since : null,
+		tools: 0,
+		href: r.href
+	},
+	...r.kids.map((k) => ({ ...k, depth: k.depth + depth + 1 }))
+];
+
+/**
+ * Puts what still runs under an earlier session: the one that started it
+ * ended before it.
+ *
+ * @param rows - The rows of the open sessions.
+ * @param past - Those of the earlier ones.
+ * @returns All rows, without the ones that are now under another.
+ */
+export function adopt(rows: SideRow[], past: SideRow[]): SideRow[] {
+	const ids = new Set(past.map((r) => r.id));
+	const orphans = new Map<string, SideRow[]>();
+	const own = rows.filter((r) => {
+		if (!r.parent || !ids.has(r.parent)) return true;
+		orphans.set(r.parent, [...(orphans.get(r.parent) ?? []), r]);
+		return false;
+	});
+	return [
+		...own,
+		...past.map((r) => {
+			const kids = orphans.get(r.id);
+			return kids ? { ...r, kids: kids.flatMap((k) => asKid(k, 0)) } : r;
+		})
+	];
+}
+
 type Placed = { workspace: string | null; project: string | null };
 
 /** `workspace/project` as the hub counts them, `-` outside of all. A dot
@@ -83,7 +194,7 @@ export const projectKey = ({ workspace, project }: Placed): string =>
 /** A row with weight: a process runs it or something under it, or it has
  * something for you. */
 export const active = (r: SideRow): boolean =>
-	r.running || r.turn !== 'rest' || r.kids.some((k) => k.turn !== 'rest');
+	r.running || r.turn !== 'rest' || r.kids.some((k) => k.running || k.turn !== 'rest');
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 

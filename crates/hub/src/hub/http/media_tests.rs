@@ -44,6 +44,7 @@ fn envelope(session: &str, event: &str, private: bool) -> Envelope {
         applied_title: None,
         launch: None,
         project: None,
+        started_by: None,
         branch: None,
         private,
         payload: json!({ "session_id": session, "cwd": "/tmp/x", "hook_event_name": event,

@@ -38,6 +38,9 @@ const MAX_SUBAGENTS: usize = 32;
 const MAX_PENDING_AGENTS: usize = 8;
 const MAX_TASKS: usize = 100;
 const MAX_TASK_FORMS: usize = 64;
+/// What a finished subagent said, kept on the live session with each of
+/// them; the full text lives in events.
+const SAID_LEN: usize = 300;
 /// Prompt and reply text kept on the live session; full text lives in events.
 pub const PREVIEW_LEN: usize = 1200;
 const MESSAGE_TAIL: usize = 800;
@@ -144,6 +147,10 @@ pub enum StoreMsg {
         mem_bytes: u64,
         procs: u32,
     },
+    /// The owner went on with a session Claude had started: it is theirs.
+    Adopted {
+        session: String,
+    },
     Session {
         id: String,
         cwd: String,
@@ -165,6 +172,9 @@ pub enum StoreMsg {
         place: Option<String>,
         /// The session it continues as a copy (None leaves a stored one alone).
         continues: Option<String>,
+        /// The session that started it (None leaves a stored one alone; only
+        /// `Adopted` takes it away).
+        parent: Option<String>,
         /// What it runs on (None leaves a stored one alone).
         model: Option<String>,
         model_id: Option<String>,
@@ -286,6 +296,8 @@ pub struct Restored {
     /// The session it continues as a copy, and the newest that continues it.
     pub continues: Option<String>,
     pub continued_as: Option<String>,
+    /// The session that started it.
+    pub parent: Option<String>,
     /// What it last ran on: a hub restart keeps it until the next hook.
     pub ran_on: RanOn,
     /// When the session itself last did something the store kept: the
@@ -295,6 +307,19 @@ pub struct Restored {
     /// its hand-over, the time that state counts from; none when it last
     /// worked, ended or was never seen waiting.
     pub waiting: Option<(Activity, i64)>,
+}
+
+/// How sure it is which session started one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// Nothing told yet.
+    #[default]
+    Untold,
+    /// Guessed by the time, or gone on with by somebody: not its parent any
+    /// more once the poll finds it in a terminal.
+    Guessed,
+    /// Told by the process, by what its start printed, or by the store.
+    Known,
 }
 
 #[derive(Debug, Default)]
@@ -309,8 +334,12 @@ struct Aux {
     /// When each agent (None = main thread) last got a tool result: a
     /// permission prompt from before then is already answered.
     resolved_at: HashMap<Option<String>, i64>,
-    /// `(subagent_type, description)` of Agent calls awaiting SubagentStart.
-    pending_agents: Vec<(String, Option<String>)>,
+    /// Agent calls awaiting SubagentStart.
+    pending_agents: Vec<AgentCall>,
+    /// How sure the session's parent is.
+    link: Link,
+    /// The owner went on with a session Claude had started.
+    adopted: bool,
     /// TaskCreate `activeForm` by subject, until the task id is known.
     task_forms: HashMap<String, String>,
     /// Text of assistant messages still streaming, by `message_id`.
@@ -326,6 +355,15 @@ struct Aux {
     /// The process that left this session, and when: `/clear` goes on in
     /// it under a new id.
     left: Option<(u32, i64)>,
+}
+
+/// An Agent call: what SubagentStart does not tell of the subagent.
+#[derive(Debug)]
+struct AgentCall {
+    agent_type: String,
+    description: Option<String>,
+    /// The subagent that made the call; none for the main thread.
+    by: Option<String>,
 }
 
 /// Process samples collected since the last stored one.
@@ -363,6 +401,9 @@ pub struct State {
     focused: Option<u64>,
     /// `(session, ts)` of Bash calls that started a background session.
     spawns: Vec<(String, i64)>,
+    /// Background sessions Claude Code told a session it started, by their
+    /// short id, until they turn up: `(short id, parent, at)`.
+    backgrounded: Vec<(String, String, i64)>,
     /// Claude processes connected through `ccdash channel`.
     channel_pids: HashSet<u32>,
     /// Pids the collector reported as no longer running.
@@ -385,6 +426,7 @@ impl State {
             windows: HashMap::new(),
             focused: None,
             spawns: Vec::new(),
+            backgrounded: Vec::new(),
             channel_pids: HashSet::new(),
             dead: HashSet::new(),
             open_jobs: HashSet::new(),
@@ -492,6 +534,13 @@ impl State {
             s.resolved = s.resolved.or(saved.resolved);
             s.continues = s.continues.take().or(saved.continues);
             s.continued_as = s.continued_as.take().or(saved.continued_as);
+            let aux = self.aux.entry(id.to_owned()).or_default();
+            if s.parent.is_none() && saved.parent.is_some() && !aux.adopted {
+                s.parent = saved.parent;
+                if aux.link == Link::Untold {
+                    aux.link = Link::Known;
+                }
+            }
             s.model = s.model.take().or(saved.ran_on.model);
             s.model_id = s.model_id.take().or(saved.ran_on.model_id);
             s.effort = s.effort.take().or(saved.ran_on.effort);
@@ -1010,6 +1059,8 @@ impl State {
         let agent_id = str_of(p, "agent_id");
         let mut focus_candidate = false;
         let mut spawned = false;
+        let mut parent = None;
+        let mut children = Vec::new();
         let mut close = false;
         match event {
             "SessionStart" => {
@@ -1023,14 +1074,45 @@ impl State {
                 if source == "clear" {
                     s.turn = None;
                     s.tasks.clear();
+                    s.subagents.retain(Subagent::runs);
                 }
-                if s.parent.is_none() && matches!(source, "startup" | "fork") {
-                    self.spawns.retain(|(_, at)| ts - at <= SPAWN_LINK_MS);
-                    if let Some(i) = self.spawns.iter().position(|(parent, _)| parent != id) {
-                        s.parent = Some(self.spawns.remove(i).0);
-                        spawned = true;
+                self.spawns.retain(|(_, at)| ts - at <= SPAWN_LINK_MS);
+                self.backgrounded
+                    .retain(|(_, _, at)| ts - at <= SPAWN_LINK_MS);
+                // NOTE: `env.launch` says nothing: what a launched session starts inherits it too
+                let told = env
+                    .started_by
+                    .clone()
+                    .filter(|by| by != id && !s.launched)
+                    .or_else(|| {
+                        let named = |(short, ..): &(String, _, _)| id.starts_with(short.as_str());
+                        let i = self.backgrounded.iter().position(named)?;
+                        Some(self.backgrounded.remove(i).1)
+                    });
+                if let Some(by) = told {
+                    // NOTE: one of yours that Claude goes on with stays yours
+                    if source != "resume" || s.parent.is_some() {
+                        aux.link = Link::Known;
+                        if let Some(i) = self.spawns.iter().position(|(from, _)| *from == by) {
+                            self.spawns.remove(i);
+                        }
+                        parent = Some(by);
                     }
+                } else if source == "resume" {
+                    // NOTE: yours now if a terminal has it; for one last seen in the
+                    // background the poll says whether that is so
+                    aux.link = Link::Guessed;
+                    if s.kind == Kind::Interactive {
+                        adopt(s, aux, store);
+                    }
+                } else if s.parent.is_none()
+                    && matches!(source, "startup" | "fork")
+                    && let Some(i) = self.spawns.iter().position(|(by, _)| by != id)
+                {
+                    aux.link = Link::Guessed;
+                    parent = Some(self.spawns.remove(i).0);
                 }
+                spawned = parent.is_some();
                 record(store, ts, id, "start", json!({ "source": source }));
                 focus_candidate = matches!(source, "startup" | "resume");
             }
@@ -1062,6 +1144,7 @@ impl State {
                         at: ts,
                         text: truncate(text, PREVIEW_LEN),
                     });
+                    s.subagents.retain(Subagent::runs);
                 }
                 s.message = None;
                 s.tool = None;
@@ -1120,8 +1203,21 @@ impl State {
                 {
                     aux.task_forms.insert(subject.to_owned(), form.to_owned());
                 }
+                if matches!(tool_name, "Agent" | "Task") {
+                    aux.pending_agents.push(AgentCall {
+                        agent_type: str_of(tool_input, "subagent_type")
+                            .unwrap_or_default()
+                            .to_owned(),
+                        description: str_of(tool_input, "description").map(str::to_owned),
+                        by: agent_id.map(str::to_owned),
+                    });
+                    let excess = aux.pending_agents.len().saturating_sub(MAX_PENDING_AGENTS);
+                    aux.pending_agents.drain(..excess);
+                }
                 if let Some(agent) = agent_id {
                     if let Some(sub) = s.subagents.iter_mut().find(|a| a.id == agent) {
+                        // NOTE: it works, whatever a Stop left out of its list
+                        sub.ended_at.take_if(|at| ts > *at);
                         sub.tool = Some(run);
                     }
                 } else if aux.interrupted_at.is_none_or(|at| ts > at) {
@@ -1129,16 +1225,6 @@ impl State {
                         && str_of(tool_input, "command").is_some_and(starts_background_session)
                     {
                         self.spawns.push((id.to_owned(), ts));
-                    }
-                    if matches!(tool_name, "Agent" | "Task") {
-                        aux.pending_agents.push((
-                            str_of(tool_input, "subagent_type")
-                                .unwrap_or_default()
-                                .to_owned(),
-                            str_of(tool_input, "description").map(str::to_owned),
-                        ));
-                        let excess = aux.pending_agents.len().saturating_sub(MAX_PENDING_AGENTS);
-                        aux.pending_agents.drain(..excess);
                     }
                     s.tool = Some(run);
                     if s.activity != Activity::Permission {
@@ -1198,6 +1284,22 @@ impl State {
                 if ok {
                     for delta in task_deltas(&s.tasks, tool_name, tool_input, p, aux) {
                         apply_and_record_task(s, &delta, ts, store);
+                    }
+                }
+                let response = p.get("tool_response").unwrap_or(&Value::Null);
+                if tool_name == "Bash" {
+                    children = str_of(response, "stdout")
+                        .map(backgrounded)
+                        .unwrap_or_default();
+                }
+                // NOTE: SubagentStart is matched to its call by order; this one is exact
+                if matches!(tool_name, "Agent" | "Task")
+                    && let Some(sub) = str_of(response, "agentId")
+                        .and_then(|a| s.subagents.iter_mut().find(|sub| sub.id == a))
+                {
+                    sub.parent = agent_id.map(str::to_owned);
+                    if let Some(description) = str_of(tool_input, "description") {
+                        sub.description = Some(description.to_owned());
                     }
                 }
                 if let Some(agent) = agent_id {
@@ -1297,6 +1399,9 @@ impl State {
                 }
                 s.tool = None;
                 s.waiting_for = None;
+                if let Some(tasks) = p.get("background_tasks").and_then(Value::as_array) {
+                    end_unlisted(&mut s.subagents, tasks, ts);
+                }
                 if let Some(turn) = &mut s.turn {
                     turn.ended_at = Some(ts);
                 }
@@ -1324,29 +1429,53 @@ impl State {
             }
             "SubagentStart" => {
                 let agent_type = str_of(p, "agent_type").unwrap_or_default();
-                let description = take_pending_agent(&mut aux.pending_agents, agent_type);
-                if let Some(agent) = agent_id
-                    && s.subagents.len() < MAX_SUBAGENTS
-                    && !s.subagents.iter().any(|a| a.id == agent)
-                {
-                    s.subagents.push(Subagent {
-                        id: agent.to_owned(),
-                        agent_type: agent_type.to_owned(),
-                        description,
-                        started_at: ts,
-                        tools: 0,
-                        tool: None,
-                    });
+                if let Some(agent) = agent_id {
+                    if let Some(sub) = s.subagents.iter_mut().find(|a| a.id == agent) {
+                        // NOTE: a finished one that got another message: a run of its own
+                        if !sub.runs() {
+                            sub.started_at = ts;
+                            sub.tools = 0;
+                            sub.ended_at = None;
+                            sub.said = None;
+                        }
+                    } else {
+                        let call = take_pending_agent(&mut aux.pending_agents, agent_type);
+                        if s.subagents.len() >= MAX_SUBAGENTS
+                            && let Some(i) = s.subagents.iter().position(|a| !a.runs())
+                        {
+                            s.subagents.remove(i);
+                        }
+                        if s.subagents.len() < MAX_SUBAGENTS {
+                            let (description, by) =
+                                call.map(|c| (c.description, c.by)).unwrap_or_default();
+                            s.subagents.push(Subagent {
+                                id: agent.to_owned(),
+                                agent_type: agent_type.to_owned(),
+                                description,
+                                started_at: ts,
+                                tools: 0,
+                                tool: None,
+                                parent: by,
+                                ended_at: None,
+                                said: None,
+                            });
+                        }
+                    }
                 }
             }
             "SubagentStop" => {
                 close_asks(s, agent_id, None);
+                let text = str_of(p, "last_assistant_message").unwrap_or_default();
                 let done = s
                     .subagents
-                    .iter()
-                    .position(|a| Some(a.id.as_str()) == agent_id)
-                    .map(|i| s.subagents.remove(i));
-                let text = str_of(p, "last_assistant_message").unwrap_or_default();
+                    .iter_mut()
+                    .find(|a| Some(a.id.as_str()) == agent_id)
+                    .map(|a| {
+                        a.tool = None;
+                        a.ended_at = Some(ts);
+                        a.said = Some(truncate(text.trim(), SAID_LEN)).filter(|t| !t.is_empty());
+                        a.clone()
+                    });
                 let agent_type = done.as_ref().map_or_else(
                     || str_of(p, "agent_type").unwrap_or_default(),
                     |a| a.agent_type.as_str(),
@@ -1442,11 +1571,55 @@ impl State {
         if title_changed {
             self.match_titles(fx);
         }
+        if let Some(parent) = parent {
+            self.link(id, &parent, fx);
+        }
+        for short in children {
+            if let Some(i) = self.spawns.iter().position(|(from, _)| from == id) {
+                self.spawns.remove(i);
+            }
+            match self.started(&short, ts) {
+                Some(child) => {
+                    self.aux.entry(child.clone()).or_default().link = Link::Known;
+                    self.link(&child, id, fx);
+                    self.inherit(&child, fx);
+                }
+                None => self.backgrounded.push((short, id.to_owned(), ts)),
+            }
+        }
         if spawned {
             self.inherit(id, fx);
         }
         if focus_candidate {
             self.note_focus_candidate(id, ts, fx);
+        }
+    }
+
+    /// The session of a short id that started just before `ts`.
+    fn started(&self, short: &str, ts: i64) -> Option<String> {
+        self.sessions
+            .values()
+            .find(|s| s.id.starts_with(short) && !s.launched && ts - s.started_at <= SPAWN_LINK_MS)
+            .map(|s| s.id.clone())
+    }
+
+    /// Puts session `id` under the one that started it, unless that one is
+    /// itself under `id`.
+    fn link(&mut self, id: &str, parent: &str, fx: &mut Effects) {
+        let mut above = Some(parent);
+        for _ in 0..=self.sessions.len() {
+            match above {
+                Some(a) if a == id => return,
+                Some(a) => above = self.sessions.get(a).and_then(|s| s.parent.as_deref()),
+                None => break,
+            }
+        }
+        if let Some(s) = self.sessions.get_mut(id)
+            && s.parent.as_deref() != Some(parent)
+        {
+            s.parent = Some(parent.to_owned());
+            fx.store.push(session_row(s, None));
+            fx.touched.insert(id.to_owned());
         }
     }
 
@@ -1585,6 +1758,10 @@ impl State {
                 fx.touched.insert(poll.session.clone());
             }
             if s.kind == Kind::Background
+                && self
+                    .aux
+                    .get(&poll.session)
+                    .is_none_or(|a| a.link != Link::Known)
                 && poll.forked_from.is_some()
                 && s.parent != poll.forked_from
             {
@@ -1913,8 +2090,8 @@ impl State {
                 s.kind = kind;
                 fx.store.push(session_row(s, None));
             }
-            if kind == Kind::Interactive {
-                s.parent = None;
+            if kind == Kind::Interactive && aux.link != Link::Known && s.parent.is_some() {
+                adopt(s, aux, &mut fx.store);
             }
             s.short_id = e.id.clone();
             if e.cwd.is_some() {
@@ -2449,15 +2626,61 @@ fn id_of(v: &Value) -> Option<String> {
     }
 }
 
-/// Description of the Agent call that started a subagent of `agent_type`.
-fn take_pending_agent(
-    pending: &mut Vec<(String, Option<String>)>,
-    agent_type: &str,
-) -> Option<String> {
-    let i = pending
+/// Makes a session the owner's: no other one started it.
+fn adopt(s: &mut Session, aux: &mut Aux, store: &mut Vec<StoreMsg>) {
+    aux.adopted = true;
+    s.parent = None;
+    store.push(StoreMsg::Adopted {
+        session: s.id.clone(),
+    });
+}
+
+/// The short ids of the background sessions a command's output tells of:
+/// `backgrounded · 1e8d8b06 · name`, as `claude --bg` prints it.
+fn backgrounded(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().split(" · ");
+            let id = (parts.next()? == "backgrounded").then(|| parts.next())??;
+            (id.len() == 8 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_owned())
+        })
+        .collect()
+}
+
+/// Ends the subagents that stopped without a word: Claude Code tells no
+/// SubagentStop of one that was stopped. A Stop lists what still runs
+/// (`background_tasks`); one under a listed one is not named there, nor are
+/// those of a task of another kind (a workflow).
+fn end_unlisted(subagents: &mut [Subagent], tasks: &[Value], ts: i64) {
+    let plain = |t: &Value| matches!(str_of(t, "type"), Some("subagent" | "shell" | "monitor"));
+    if !tasks.iter().all(plain) {
+        return;
+    }
+    let mut runs: HashSet<String> = tasks
         .iter()
-        .position(|(t, _)| t == agent_type || (t.is_empty() && agent_type == "general-purpose"))?;
-    pending.remove(i).1
+        .filter_map(|t| str_of(t, "id").map(str::to_owned))
+        .collect();
+    // NOTE: a subagent starts after the one it is under
+    for a in subagents.iter() {
+        if a.parent.as_ref().is_some_and(|by| runs.contains(by)) {
+            runs.insert(a.id.clone());
+        }
+    }
+    for a in subagents.iter_mut().filter(|a| a.runs()) {
+        if !runs.contains(&a.id) {
+            a.tool = None;
+            a.ended_at = Some(ts);
+        }
+    }
+}
+
+/// The Agent call that started a subagent of `agent_type`.
+fn take_pending_agent(pending: &mut Vec<AgentCall>, agent_type: &str) -> Option<AgentCall> {
+    let i = pending.iter().position(|c| {
+        c.agent_type == agent_type || (c.agent_type.is_empty() && agent_type == "general-purpose")
+    })?;
+    Some(pending.remove(i))
 }
 
 /// Task-list changes made by a successful TaskCreate, TaskUpdate or TodoWrite call.
@@ -2631,6 +2854,7 @@ fn session_row(s: &Session, ended_at: Option<i64>) -> StoreMsg {
         workspace: s.workspace.clone(),
         place: s.project.clone(),
         continues: s.continues.clone(),
+        parent: s.parent.clone(),
         model: s.model.clone(),
         model_id: s.model_id.clone(),
         effort: s.effort.clone(),
@@ -2674,7 +2898,7 @@ fn agent_activity(e: &AgentEntry, s: &Session) -> Option<Activity> {
         .is_some_and(|w| w.contains("permission"));
     let turn_over = matches!(s.activity, Activity::YourTurn | Activity::Parked);
     match e.status.as_deref()? {
-        "busy" if s.hooked && turn_over && s.subagents.is_empty() => None,
+        "busy" if s.hooked && turn_over && !s.subagents.iter().any(Subagent::runs) => None,
         "busy" => Some(Activity::Working),
         "waiting" if waiting_permission => Some(Activity::Permission),
         "waiting" if turn_over => None,

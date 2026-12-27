@@ -11,6 +11,7 @@ fn envelope(payload: Value) -> Envelope {
         applied_title: None,
         launch: None,
         project: None,
+        started_by: None,
         branch: None,
         private: false,
         payload,

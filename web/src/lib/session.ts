@@ -24,7 +24,7 @@ export const label = (s: Session) => s.title || s.name || s.id.slice(0, 8);
 export const isBackground = (s: Session) => s.kind === 'background';
 /** Started by Claude, so it answers to that session. One you started, from
  * the panel or a terminal, is yours like any other. */
-export const isAgent = (s: Session) => isBackground(s) && Boolean(s.parent) && !s.launched;
+export const isAgent = (s: Session) => Boolean(s.parent) && !s.launched;
 
 /** Agents answer to their parent, so a done turn is "finished". */
 export const shown = (s: Session): Shown =>
@@ -209,7 +209,7 @@ export const signature = (s: Session) =>
 		s.reply?.at,
 		s.turn?.tools,
 		s.turn?.ended_at,
-		s.subagents.length,
+		s.subagents.map((a) => a.ended_at).join(),
 		s.tasks.map((t) => t.status).join(),
 		s.inbox?.length,
 		s.claim?.since,

@@ -4,32 +4,36 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import { live } from '#lib/live/store.svelte.js';
-	import { ago, type Kid } from '#lib/side-list.js';
+	import { ago, going, type Kid } from '#lib/side-list.js';
 	import Mark from './Mark.svelte';
 	import Said, { type Find } from './Said.svelte';
 
 	let {
 		kids,
 		find,
-		hit
+		hit,
+		full = false
 	}: {
 		kids: Kid[];
 		find: Find;
 		/** The search found this one itself. */
 		hit: (kid: Kid) => boolean;
+		/** With what is done, unfolded. */
+		full?: boolean;
 	} = $props();
 
-	const going = $derived(kids.filter((k) => k.turn !== 'rest'));
-	const done = $derived(kids.filter((k) => k.turn === 'rest'));
-	let opened = $state(false);
-	const all = $derived(opened || done.some(hit));
+	const on = $derived(going(kids));
+	const done = $derived(kids.filter((k) => !on.includes(k)));
+	let picked = $state<boolean | null>(null);
+	const all = $derived(done.some(hit) || (picked ?? full));
 </script>
 
 {#snippet line(k: Kid)}
 	<a
 		href={k.href}
 		title={k.line ? `${k.title}\n${k.line}` : k.title}
-		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 pl-2 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground pointer-coarse:py-1.5"
+		style="padding-left:{0.5 + 0.875 * k.depth}rem"
+		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground pointer-coarse:py-1.5"
 		data-testid="side-kid"
 		data-turn={k.turn}
 	>
@@ -48,13 +52,13 @@
 	class="mb-1 ml-[1.0625rem] flex flex-col border-l border-sidebar-border pl-1.5"
 	data-testid="side-kids"
 >
-	{#each going as k (k.id)}{@render line(k)}{/each}
+	{#each on as k (k.id)}{@render line(k)}{/each}
 	{#if done.length}
 		<button
 			type="button"
 			class="flex items-center gap-1.5 rounded-sm py-0.5 pr-2.5 pl-2 text-left text-xs text-muted-foreground hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground pointer-coarse:py-1.5"
 			aria-expanded={all}
-			onclick={() => (opened = !opened)}
+			onclick={() => (picked = !all)}
 		>
 			<ChevronRightIcon class="size-3 transition-transform {all ? 'rotate-90' : ''}" />
 			{done.length} finished

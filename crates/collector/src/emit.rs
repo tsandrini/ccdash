@@ -206,14 +206,16 @@ pub fn hook_output(payload: &Value, title: Option<&str>, answer: &Answer) -> Opt
 /// Wraps a hook or statusline payload with what Claude Code's environment
 /// tells about the session.
 pub fn envelope(source: Source, payload: Value, applied_title: Option<String>) -> Envelope {
+    let pid = std::env::var("CLAUDE_PID")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .or_else(crate::procs::parent_id);
+    let starts = payload["hook_event_name"] == "SessionStart";
     Envelope {
         v: wire::VERSION,
         source,
         ts: now_ms(),
-        pid: std::env::var("CLAUDE_PID")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .or_else(crate::procs::parent_id),
+        pid,
         remote_id: std::env::var("CLAUDE_CODE_BRIDGE_SESSION_ID")
             .ok()
             .filter(|id| !id.is_empty()),
@@ -224,6 +226,10 @@ pub fn envelope(source: Source, payload: Value, applied_title: Option<String>) -
         project: std::env::var("CCDASH_PROJECT")
             .ok()
             .filter(|p| !p.trim().is_empty()),
+        started_by: pid
+            .filter(|_| starts)
+            .and_then(crate::procs::inherited_session)
+            .filter(|id| payload["session_id"] != id.as_str()),
         branch: None,
         private: std::env::var("CCDASH_PRIVATE").is_ok_and(|v| v == "1"),
         payload,

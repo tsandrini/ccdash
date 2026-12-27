@@ -51,6 +51,7 @@ fn envelope(source: Source, ts: i64, payload: Value) -> Envelope {
         applied_title: None,
         launch: None,
         project: None,
+        started_by: None,
         branch: Some("main".into()),
         private: false,
         payload,
@@ -94,6 +95,14 @@ fn statusline(s: &Session, ts: i64, m: &Meter) -> Envelope {
             "context_window": {"used_percentage": m.context.round()},
         }),
     )
+}
+
+/// The id of the session's subagent of that name.
+fn agent_id(s: &Session, name: &str) -> String {
+    let n = name
+        .bytes()
+        .fold(7_u64, |a, c| a.wrapping_mul(31) + u64::from(c));
+    format!("a{}{n:08x}", &s.id[..4])
 }
 
 fn input(s: &Session, json: &str) -> Value {
@@ -169,6 +178,30 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
                     });
                     call[attachments::PICTURES_KEY] = json!([picture]);
                     out.envelopes.push(hook(s, t, "PostToolUse", call));
+                }
+                Step::Agent(kind, name, by) => {
+                    let mut call = json!({
+                        "tool_name": "Agent",
+                        "tool_input": {"description": name, "subagent_type": kind},
+                    });
+                    if let Some(by) = by {
+                        call["agent_id"] = json!(agent_id(s, by));
+                    }
+                    out.envelopes.push(hook(s, t, "PreToolUse", call));
+                    out.envelopes.push(hook(
+                        s,
+                        t + 200,
+                        "SubagentStart",
+                        json!({"agent_id": agent_id(s, name), "agent_type": kind}),
+                    ));
+                }
+                Step::Back(name, said) => {
+                    out.envelopes.push(hook(
+                        s,
+                        t,
+                        "SubagentStop",
+                        json!({"agent_id": agent_id(s, name), "last_assistant_message": said}),
+                    ));
                 }
                 Step::Show(name, caption) => {
                     let Some(file) = script::file(name) else {

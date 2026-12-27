@@ -13,6 +13,9 @@
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
 	import Attachments from './Attachments.svelte';
 	import PlainText from './PlainText.svelte';
+	import { under } from '#lib/side-rows.js';
+	import { shared } from '#lib/settings.svelte.js';
+	import Lanes from './Lanes.svelte';
 	import SubagentList from './SubagentList.svelte';
 	import TaskList from './TaskList.svelte';
 
@@ -35,6 +38,11 @@
 			t.failures ? `${t.failures} failed` : null,
 			t.files.length ? plural(t.files.length, 'file') : null
 		].filter(Boolean);
+	});
+	// NOTE: once all is over the exchange has their cards
+	const kids = $derived.by(() => {
+		const all = under(s, live.list);
+		return busy || all.some((k) => k.turn !== 'rest') ? all : [];
 	});
 	const tasksDone = $derived(s.tasks.filter((t) => t.status === 'completed').length);
 </script>
@@ -60,7 +68,7 @@
 		</div>
 	{/each}
 {/if}
-{#if s.activity !== 'gone' && s.hooked && ((busy && !(s.activity === 'permission' && s.asks.length)) || said || s.subagents.length || s.tasks.length)}
+{#if s.activity !== 'gone' && s.hooked && ((busy && !(s.activity === 'permission' && s.asks.length)) || said || kids.length || s.tasks.length)}
 	<div
 		class="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm"
 		data-activity={s.activity}
@@ -105,7 +113,10 @@
 			</p>
 		{/if}
 		{#if facts.length}<p class="text-xs text-muted-foreground">{facts.join(' · ')}</p>{/if}
-		{#if s.subagents.length}<SubagentList subagents={s.subagents} />{/if}
+		{#if kids.length}
+			{#if shared.get<'bars' | 'list'>('agents.chat') === 'bars'}<Lanes {kids} />
+			{:else}<SubagentList {kids} />{/if}
+		{/if}
 		{#if s.tasks.length}
 			<details>
 				<summary class="flex cursor-pointer items-center gap-2 text-xs select-none">

@@ -72,9 +72,17 @@ Each session has a mark: the **colour** says whose turn it is, the
 | a hollow grey ring  | is an earlier one, no process runs          |
 
 A running session has a second line with what it does, asks or said last,
-and a bar of how full its context is; what runs under it, subagents and the
-sessions it started, hangs below it. The order is **when you last wrote**,
+and a bar of how full its context is. The order is **when you last wrote**,
 so no session moves while Claude works.
+
+**What runs under a session** never has a row of its own: its subagents, and
+the sessions it started ([how ccdash tells](sessions.md#7-background-sessions)).
+Each is a small square, a session a dot, in the order they started: blue at
+work, orange when it asks, grey once it is done. A click opens their names,
+one under the one that started it. The session on the page has the names by
+itself, and one that asks for permission is named everywhere. Settings ›
+Composer picks squares or names for all. What is done stays until your next
+prompt, a session as long as a process runs it.
 
 The foot of the pane picks the layout, and whether running sessions have
 their second line. Each browser keeps its own choice:
@@ -93,9 +101,9 @@ titles and also finds what was said in a conversation, with the place it
 was said. `/` goes into the page's own search where it has one, else into
 this one.
 
-The earlier sessions leave out what a script ran (`claude -p`) and a session
-that goes on in a copy: [Past](sessions.md#finding-it-sessions--past) has all
-of them.
+The earlier sessions leave out what a script or another session started and
+a session that goes on in a copy:
+[Past](sessions.md#finding-it-sessions--past) has all of them.
 
 ## 1. Now and Sessions
 
@@ -165,10 +173,19 @@ with the error's first line. Tap a step for the command, its output and
 when it ran; the Shell tab has every command in full. The run of the
 exchange Claude is working on stays open, older ones are folded.
 
+**Agents** that finish between two of Claude's messages are one line ("6
+agents done", their names, how long they took together), with a card each
+inside: its type, its tool calls, how long it ran and what it came back with.
+
 The block under the newest exchange shows what is happening now: the
 state, the running tool (what it does, the call below), the text Claude
-is writing, the turn's tools and files, subagents and tasks, and a pending
-**Stop** ([sessions](sessions.md#4-interrupt)).
+is writing, the turn's tools and files, the agents and the tasks, and a
+pending **Stop** ([sessions](sessions.md#4-interrupt)). The agents, its
+subagents and the sessions it started, are bars over time: one from when it
+started to when it was done, or to now, with what it does right now, so what
+ran side by side and what takes long shows without reading. A click shows
+what one does or came back with. Of more than eight, the ones that are done
+are folded. Settings › Composer makes a plain list of the bars.
 
 **Worktrees** the session works in are listed in the header, and a call
 that made or removed one is a card in the chat that stays live. Both open
@@ -923,8 +940,9 @@ The sections:
   numbers, markdown, wrapping, completing file paths), vim mode (off by
   default; Auto is on with a mouse and off on touch) with the clipboard,
   what a bare `p` pastes, hop and its label keys and the vimrc, quick
-  replies (up to 20, in an order), templates (up to 50), and whether
-  photos are made smaller before upload. This device's own: which machine
+  replies (up to 20, in an order), templates (up to 50), whether photos
+  are made smaller before upload, and how agents are drawn in the list of
+  sessions and in the chat. This device's own: which machine
   puts dictation into words and which opens the external editor.
 - **Appearance**: this device's theme, colours, size and whether code
   wraps. Shared: the grid behind the project pages and how the knowledge

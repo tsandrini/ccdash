@@ -99,8 +99,9 @@ struct Row {
     workspace: Option<String>,
     name: Option<String>,
     title: Option<String>,
-    kind: String,
     launched: bool,
+    /// Another session started it.
+    started: bool,
     started_at: i64,
     ended_at: Option<i64>,
 }
@@ -212,8 +213,7 @@ pub fn lanes(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<Vec<L
                 .is_some_and(|ended| ended - row.started_at < TRIVIAL_MS)
             && initial != Activity::Working
             && !events.iter().any(|(_, t)| t.to == Activity::Working);
-        let background =
-            current.map_or(row.kind == "background" && !row.launched, Session::is_agent);
+        let background = current.map_or(row.started && !row.launched, Session::is_agent);
         let mut segments = segments(row.started_at.max(since), end, initial, &events);
         if segments.is_empty() || trivial {
             continue;
@@ -315,8 +315,8 @@ fn finished_is_idle(segments: &mut Vec<(i64, i64, Activity)>) {
 
 fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, host, cwd, name, title, kind, started_at, ended_at, COALESCE(launched, 0),
-                workspace
+        "SELECT id, host, cwd, name, title, started_at, ended_at, COALESCE(launched, 0),
+                parent IS NOT NULL OR kind = 'background', workspace
             FROM sessions
             WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)",
     )?;
@@ -328,10 +328,11 @@ fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
             workspace: r.get(9)?,
             name: r.get(3)?,
             title: r.get(4)?,
-            kind: r.get(5)?,
-            launched: r.get(8)?,
-            started_at: r.get(6)?,
-            ended_at: r.get(7)?,
+            launched: r.get(7)?,
+            // NOTE: rows from before the parent was kept go by the kind
+            started: r.get(8)?,
+            started_at: r.get(5)?,
+            ended_at: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

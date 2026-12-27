@@ -3731,9 +3731,21 @@ error: string | null, };
 
 export type Subagent = { id: string, agent_type: string, 
 /**
- * The `description` the main thread gave the Agent tool.
+ * The `description` the Agent call that started it gave.
  */
-description: string | null, started_at: number, tools: number, tool: ToolRun | null, };
+description: string | null, started_at: number, tools: number, tool: ToolRun | null, 
+/**
+ * The subagent that started it; none for one of the main thread.
+ */
+parent: string | null, 
+/**
+ * When it finished: it stays listed until your next prompt.
+ */
+ended_at: number | null, 
+/**
+ * The start of what it came back with.
+ */
+said: string | null, };
 
 /**
  * What the browser's `PushSubscription.toJSON()` gives.

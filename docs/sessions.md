@@ -294,9 +294,20 @@ brings it back.
 
 A session you started, from the panel or with `claude --bg` in a terminal,
 is yours like any other: it shows in Working, Needs you and Parked, and a
-finished turn notifies. **Background agents** are only the sessions Claude
-started; they report to the session that started them, and end with their
-job.
+finished turn notifies. The sessions **Claude started** answer to the
+session that started them and are under that one wherever sessions are
+listed: they do not wait for you, and end with their job. That goes for a
+`claude -p` in a command, for one a script runs, however many and however
+deep, for `claude --bg`, and for a session a subagent started. Going on
+with one in a terminal (`claude --resume`) makes it yours.
+
+ccdash tells by what Claude Code leaves: a process started by a session's
+command has inherited that session's id, which can be read on Linux only,
+and `claude --bg` prints the id of the session it made, on every system. One
+you open in a terminal is yours even where that terminal was started by
+Claude (a tmux server), and a session of yours stays yours when Claude goes
+on with it. A subagent names the one that started it. The hub keeps a
+session's parent, so the list is the same after a restart.
 
 At each turn's end Claude Code labels the job from Claude's closing words
 ([`claude agents --json`](https://code.claude.com/docs/en/agent-view#read-session-state-from-a-script)).

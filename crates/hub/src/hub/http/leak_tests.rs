@@ -452,6 +452,7 @@ fn envelope(source: Source, ts: i64, payload: Value) -> Envelope {
         applied_title: None,
         launch: None,
         project: None,
+        started_by: None,
         branch: Some("main".into()),
         private: false,
         payload,

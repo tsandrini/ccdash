@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ProjectCount } from './api/types';
 import {
+	adopt,
 	active,
 	ago,
 	byAttention,
@@ -9,10 +10,13 @@ import {
 	byTime,
 	countTurn,
 	fromMatch,
+	going,
 	inTurn,
+	last,
 	matches,
 	nest,
 	projectKey,
+	since,
 	when,
 	type Kid,
 	type SideRow
@@ -37,14 +41,21 @@ const row = (id: string, more: Partial<SideRow> = {}): SideRow => ({
 	ctx: null,
 	private: false,
 	kids: [],
+	parent: null,
 	...more
 });
 const kid = (id: string, turn: Kid['turn']): Kid => ({
 	id,
 	title: id,
+	agent: true,
+	depth: 0,
 	turn,
 	line: '',
+	running: turn !== 'rest',
 	since: NOW,
+	started: NOW,
+	ended: turn === 'rest' ? NOW : null,
+	tools: 0,
 	href: ''
 });
 const count = (project: string | null, n: number, prompted_at = NOW): ProjectCount => ({
@@ -210,4 +221,81 @@ test('a match far into a line is cut to where it is', () => {
 	assert.deepEqual(fromMatch(['short ', 'hit', '']), ['short ', 'hit', '']);
 	assert.deepEqual(fromMatch(['a b c pre', 'hit']), ['…c pre', 'hit']);
 	assert.deepEqual(fromMatch(['', 'hit']), ['', 'hit']);
+});
+
+test('one that is done stays with those at work while one under it goes', () => {
+	const at = (id: string, turn: Kid['turn'], depth: number) => ({ ...kid(id, turn), depth });
+	const kids = [
+		at('done', 'rest', 0),
+		at('holds', 'rest', 0),
+		at('holds too', 'rest', 1),
+		at('goes', 'working', 2),
+		at('done as well', 'rest', 1),
+		at('asks', 'permission', 0)
+	];
+	assert.deepEqual(
+		going(kids).map((k) => k.id),
+		['holds', 'holds too', 'goes', 'asks']
+	);
+});
+
+test('what outlives the session that started it is under that one', () => {
+	const child = row('child', {
+		running: true,
+		turn: 'working',
+		parent: 'over',
+		kids: [kid('sub', 'working')]
+	});
+	const stray = row('stray', { running: true, parent: 'unknown' });
+	const got = adopt([child, stray], [row('over'), row('other')]);
+	assert.deepEqual(
+		got.map((r) => r.id),
+		['stray', 'over', 'other']
+	);
+	assert.deepEqual(
+		got[1].kids.map((k) => [k.id, k.depth, k.agent]),
+		[
+			['child', 0, false],
+			['sub', 1, true]
+		]
+	);
+	assert.ok(active(got[1]));
+	assert.deepEqual(got[2].kids, []);
+});
+
+test('an idle one that still runs keeps the earlier session it is under in sight', () => {
+	const idle = row('idle', { running: true, parent: 'over' });
+	const [over] = adopt([idle], [row('over')]);
+	assert.equal(over.kids[0].turn, 'rest');
+	assert.ok(active(over));
+	assert.ok(!active(row('quiet', { kids: [kid('done', 'rest')] })));
+});
+
+test('a session that was done before your last prompt is not under it any more', () => {
+	const session = (id: string, ended: number | null, depth = 0, running = false): Kid => ({
+		...kid(id, ended === null ? 'working' : 'rest'),
+		agent: false,
+		depth,
+		ended,
+		running
+	});
+	const kids = [
+		{ ...kid('sub', 'rest'), ended: NOW - DAY },
+		session('old', NOW - DAY),
+		session('above', NOW - DAY),
+		session('works', null, 1, true),
+		session('idle', NOW - DAY, 0, true),
+		session('new', NOW)
+	];
+	const names = (list: Kid[]) => list.map((k) => k.id);
+	assert.deepEqual(names(since(kids, NOW - HOUR)), ['sub', 'above', 'works', 'new']);
+	assert.deepEqual(names(since(kids, NOW - HOUR, true)), ['sub', 'above', 'works', 'idle', 'new']);
+});
+
+test('a chain is followed to its end, and a circle is not followed for ever', () => {
+	const to: Record<string, string> = { a: 'b', b: 'c', x: 'y', y: 'x' };
+	const next = (s: { id: string }) => (to[s.id] ? { id: to[s.id] } : undefined);
+	assert.equal(last({ id: 'a' }, next).id, 'c');
+	assert.equal(last({ id: 'c' }, next).id, 'c');
+	assert.equal(last({ id: 'x' }, next).id, 'y');
 });

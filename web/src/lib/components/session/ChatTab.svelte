@@ -9,17 +9,19 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { parse } from '#lib/attachments.svelte.js';
 	import { access } from '#lib/access.svelte.js';
+	import { parts } from '#lib/chat-parts.js';
 	import { fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { provideMedia } from '#lib/media.svelte.js';
 	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
-	import { isShowing, seenIn } from '#lib/seen.js';
+	import { seenIn } from '#lib/seen.js';
 	import { busy, label, notice } from '#lib/session.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
-	import { eventName, eventWorktree, worktreeEvent, type WorktreeEvent } from '#lib/worktrees.js';
+	import { eventName, eventWorktree, worktreeEvent } from '#lib/worktrees.js';
 	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import WorktreeCard from '#lib/components/worktrees/WorktreeCard.svelte';
+	import AgentCards from './AgentCards.svelte';
 	import Attachments from './Attachments.svelte';
 	import ConvItem from './ConvItem.svelte';
 	import LiveBlock from './LiveBlock.svelte';
@@ -31,7 +33,6 @@
 	import type { Convo } from './convo.svelte.js';
 
 	const MESSAGE_SLACK_MS = 3000;
-	const GROUPED = new Set(['tool', 'permission', 'answered', 'task']);
 
 	let { convo, session: s }: { convo: Convo; session: Session } = $props();
 
@@ -54,42 +55,8 @@
 		)
 	);
 
-	type Part =
-		| { kind: 'steps'; key: string; items: Item[]; omitted: number }
-		| { kind: 'worktree'; key: string; item: Item; event: WorktreeEvent }
-		| { kind: 'item'; key: string; item: Item };
-
-	/** Steps grouped into runs between Claude's messages; a call that made
-	 * or removed a worktree stands between them as a card, and one that
-	 * showed a file is left to the file's own. */
-	function parts(items: Item[], omitted: number): Part[] {
-		const out: Part[] = [];
-		let run: Item[] = [];
-		let left = omitted;
-		const flush = () => {
-			if (!run.length) return;
-			out.push({ kind: 'steps', key: `s${run[0].id}`, items: run, omitted: left });
-			run = [];
-			left = 0;
-		};
-		for (const item of items) {
-			if (isShowing(item)) continue;
-			const event = item.kind === 'tool' ? worktreeEvent(item) : null;
-			if (event) {
-				flush();
-				out.push({ kind: 'worktree', key: `w${item.id}`, item, event });
-				continue;
-			}
-			if (GROUPED.has(item.kind)) {
-				run.push(item);
-				continue;
-			}
-			flush();
-			out.push({ kind: 'item', key: `i${item.id}`, item });
-		}
-		flush();
-		return out;
-	}
+	/** What a call did to a worktree. */
+	const eventOf = (item: Item) => (item.kind === 'tool' ? worktreeEvent(item) : null);
 
 	/** Loaded messages in timeline order: sent ones when sent, received ones when delivered. */
 	const queue = $derived(
@@ -178,6 +145,8 @@
 			<MessageItem message={row.m} session={s} />
 		{:else}
 			{@const ex = row.ex}
+			{@const shownParts = parts(ex.items, ex.omitted, eventOf)}
+			{@const newest = shownParts.findLastIndex((p) => p.kind !== 'agents')}
 			<section class="flex flex-col gap-2">
 				{#if ex.prompt !== null}
 					{@const said = parse(ex.prompt)}
@@ -200,16 +169,16 @@
 					{@const n = notice(ex)}
 					{#if n}<TaskNote notice={n} at={ex.at} />{/if}
 				{/if}
-				{#each parts(ex.items, ex.omitted) as part, i (part.key)}
+				{#each shownParts as part, i (part.key)}
 					{#if part.kind === 'steps'}
 						<Steps
 							items={part.items}
 							omitted={part.omitted}
-							open={ex.id === lastExchange &&
-								busy(s) &&
-								i === parts(ex.items, ex.omitted).length - 1}
+							open={ex.id === lastExchange && busy(s) && i === newest}
 						/>
 						{#if files}<SeenPictures items={part.items} />{/if}
+					{:else if part.kind === 'agents'}
+						<AgentCards items={part.items} />
 					{:else if part.kind === 'worktree'}
 						<WorktreeCard
 							event={part.event}

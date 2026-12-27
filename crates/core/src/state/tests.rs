@@ -22,6 +22,7 @@ fn envelope(source: Source, ts: i64, payload: Value) -> Envelope {
         applied_title: None,
         launch: None,
         project: None,
+        started_by: None,
         branch: None,
         private: false,
         payload,
@@ -297,7 +298,7 @@ fn subagents_track_progress_without_moving_the_main_state() {
         "SubagentStop",
         json!({"agent_id": "a1", "agent_type": "Explore", "last_assistant_message": "3 callers"}),
     );
-    assert!(session(&st).subagents.is_empty());
+    assert!(!session(&st).subagents[0].runs());
     let StoreMsg::Event { kind, data, .. } = &fx.store[0] else {
         panic!()
     };
@@ -1176,6 +1177,256 @@ fn background_sessions_link_to_the_session_that_started_them() {
     assert_eq!(st.session("child").unwrap().parent.as_deref(), Some(SID));
     assert!(starts_background_session("/nix/store/x/bin/claude --bg hi"));
     assert!(!starts_background_session("claude agents --json"));
+}
+
+/// A session's first hook, with the session its process inherited.
+fn starts(st: &mut State, ts: i64, id: &str, source: &str, by: Option<&str>) -> Effects {
+    let mut fx = Effects::default();
+    let payload = json!({"session_id": id, "cwd": "/tmp/x", "hook_event_name": "SessionStart", "source": source});
+    let mut env = envelope(Source::Hook, ts, payload);
+    env.started_by = by.map(str::to_owned);
+    st.apply(&env, &mut fx);
+    fx
+}
+
+fn parent_of(st: &State, id: &str) -> Option<String> {
+    st.session(id).unwrap().parent.clone()
+}
+
+#[test]
+fn a_scripted_session_links_to_the_one_whose_command_started_it() {
+    let mut st = state();
+    statusline(&mut st, 1, "Mine");
+    let fx = starts(&mut st, 2, "child", "startup", Some(SID));
+    assert_eq!(parent_of(&st, "child").as_deref(), Some(SID));
+    assert!(
+        fx.store
+            .iter()
+            .any(|m| matches!(m, StoreMsg::Session { parent: Some(p), .. } if p.as_str() == SID)),
+        "the store keeps it"
+    );
+    // it inherits the launch of a parent the panel started, and is not launched by that
+    let payload = json!({"session_id": "grandchild", "cwd": "/tmp/x", "hook_event_name": "SessionStart", "source": "startup"});
+    let mut env = envelope(Source::Hook, 3, payload);
+    env.started_by = Some("child".into());
+    env.launch = Some("11111111-2222-4333-8444-555555555555".into());
+    st.apply(&env, &mut Effects::default());
+    assert_eq!(parent_of(&st, "grandchild").as_deref(), Some("child"));
+    assert!(st.session("grandchild").unwrap().is_agent());
+
+    // the poll calls it interactive: it is no less Claude's
+    let entry = AgentEntry {
+        session_id: "child".into(),
+        kind: Some("interactive".into()),
+        pid: Some(std::process::id()),
+        ..Default::default()
+    };
+    st.agents(&[entry], 4, &mut Effects::default());
+    assert_eq!(parent_of(&st, "child").as_deref(), Some(SID));
+
+    // going back up starts no circle, and a session is not its own parent
+    starts(&mut st, 5, SID, "resume", Some("grandchild"));
+    assert_eq!(parent_of(&st, SID), None);
+    starts(&mut st, 6, "alone", "startup", Some("alone"));
+    assert_eq!(parent_of(&st, "alone"), None);
+}
+
+#[test]
+fn a_session_claude_started_is_yours_once_you_go_on_with_it() {
+    let mut st = state();
+    statusline(&mut st, 1, "Mine");
+    starts(&mut st, 2, "child", "startup", Some(SID));
+    let mut fx = starts(&mut st, 3, "child", "resume", None);
+    assert_eq!(parent_of(&st, "child"), None);
+    assert!(
+        fx.store
+            .iter()
+            .any(|m| matches!(m, StoreMsg::Adopted { session } if session == "child"))
+    );
+    let saved = Restored {
+        parent: Some(SID.into()),
+        ..Restored::default()
+    };
+    st.restore("child", saved, &mut fx);
+    assert_eq!(parent_of(&st, "child"), None, "the store's word is older");
+}
+
+/// The poll's word on a session: how it runs.
+fn polled(st: &mut State, ts: i64, id: &str, kind: &str) -> Effects {
+    let mut fx = Effects::default();
+    let entry = AgentEntry {
+        session_id: id.into(),
+        kind: Some(kind.into()),
+        pid: Some(std::process::id()),
+        ..Default::default()
+    };
+    st.agents(&[entry], ts, &mut fx);
+    fx
+}
+
+fn adopted(fx: &Effects, id: &str) -> bool {
+    fx.store
+        .iter()
+        .any(|m| matches!(m, StoreMsg::Adopted { session } if session == id))
+}
+
+#[test]
+fn a_restarted_hub_keeps_who_started_a_session() {
+    let mut st = state();
+    let mut fx = polled(&mut st, 1, "child", "interactive");
+    let saved = Restored {
+        parent: Some(SID.into()),
+        ..Restored::default()
+    };
+    st.restore("child", saved, &mut fx);
+    let fx = polled(&mut st, 2, "child", "interactive");
+    assert_eq!(parent_of(&st, "child").as_deref(), Some(SID));
+    assert!(!adopted(&fx, "child"));
+}
+
+#[test]
+fn a_background_session_gone_on_with_in_a_terminal_is_yours() {
+    let mut st = state();
+    statusline(&mut st, 1, "Mine");
+    starts(&mut st, 2, "child", "startup", Some(SID));
+    polled(&mut st, 3, "child", "background");
+    // its service may have opened it again: the poll says who did
+    starts(&mut st, 4, "child", "resume", None);
+    polled(&mut st, 5, "child", "background");
+    assert_eq!(parent_of(&st, "child").as_deref(), Some(SID));
+    let fx = polled(&mut st, 6, "child", "interactive");
+    assert_eq!(parent_of(&st, "child"), None);
+    assert!(adopted(&fx, "child"), "the store forgets it too");
+}
+
+#[test]
+fn a_session_of_yours_stays_yours_when_claude_goes_on_with_it() {
+    let mut st = state();
+    statusline(&mut st, 1, "Mine");
+    starts(&mut st, 2, "yours", "startup", None);
+    starts(&mut st, 3, "yours", "resume", Some(SID));
+    assert_eq!(parent_of(&st, "yours"), None);
+}
+
+#[test]
+fn a_link_guessed_by_the_time_goes_everywhere_when_it_was_wrong() {
+    let start = json!({"tool_name": "Bash", "tool_input": {"command": "claude --bg go"}});
+    let mut st = state();
+    hook(&mut st, 1, "PreToolUse", start.clone());
+    starts(&mut st, 2, "yours", "startup", None);
+    assert_eq!(parent_of(&st, "yours").as_deref(), Some(SID));
+    let fx = polled(&mut st, 3, "yours", "interactive");
+    assert_eq!(parent_of(&st, "yours"), None);
+    assert!(adopted(&fx, "yours"), "the store forgets it too");
+
+    // a child that was told leaves no guess behind for the next session
+    hook(&mut st, 4, "PreToolUse", start);
+    starts(&mut st, 5, "child", "startup", Some(SID));
+    starts(&mut st, 6, "next", "startup", None);
+    assert_eq!(parent_of(&st, "next"), None);
+}
+
+#[test]
+fn a_background_session_links_by_what_its_start_printed() {
+    const CHILD: &str = "1e8d8b06-eadb-4100-9109-7d2445c95f49";
+    const LATER: &str = "b5c17f8e-0000-4100-9109-7d2445c95f49";
+    let printed = |id: &str| {
+        json!({"tool_name": "Bash", "tool_input": {"command": "./start.sh"},
+            "tool_response": {"stdout": format!("backgrounded · {id} · go\n  claude agents   list sessions")}})
+    };
+    let mut st = state();
+    // the session is there before the command is done, and the other way round
+    starts(&mut st, 1, CHILD, "startup", None);
+    hook(&mut st, 2, "PostToolUse", printed("1e8d8b06"));
+    assert_eq!(parent_of(&st, CHILD).as_deref(), Some(SID));
+    hook(&mut st, 3, "PostToolUse", printed("b5c17f8e"));
+    starts(&mut st, 4, LATER, "startup", None);
+    assert_eq!(parent_of(&st, LATER).as_deref(), Some(SID));
+    assert!(backgrounded("backgrounded · not-an-id · x\nbackgrounded").is_empty());
+}
+
+#[test]
+fn subagents_know_the_one_that_started_them_and_stay_until_your_next_prompt() {
+    let call = |by: Option<&str>, name: &str| {
+        let mut p = json!({"tool_name": "Agent", "tool_input": {"description": name, "subagent_type": "general-purpose"}});
+        if let Some(by) = by {
+            p["agent_id"] = json!(by);
+        }
+        p
+    };
+    let start = |id: &str| json!({"agent_id": id, "agent_type": "general-purpose"});
+    let mut st = state();
+    hook(&mut st, 1, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(&mut st, 2, "PreToolUse", call(None, "outer"));
+    hook(&mut st, 3, "SubagentStart", start("a1"));
+    hook(&mut st, 4, "PreToolUse", call(Some("a1"), "inner"));
+    hook(&mut st, 5, "SubagentStart", start("a2"));
+    let subs = &session(&st).subagents;
+    assert_eq!(subs[0].parent, None);
+    assert_eq!(subs[1].parent.as_deref(), Some("a1"));
+    assert_eq!(subs[1].description.as_deref(), Some("inner"));
+
+    hook(
+        &mut st,
+        6,
+        "SubagentStop",
+        json!({"agent_id": "a2", "agent_type": "general-purpose", "last_assistant_message": "found it"}),
+    );
+    let sub = &session(&st).subagents[1];
+    assert_eq!(
+        (sub.ended_at, sub.said.as_deref()),
+        (Some(6), Some("found it"))
+    );
+    // another message sets a finished one to work again
+    hook(&mut st, 7, "SubagentStart", start("a2"));
+    let sub = &session(&st).subagents[1];
+    assert!(sub.runs());
+    assert_eq!((sub.started_at, sub.said.as_deref()), (7, None));
+    assert_eq!(session(&st).subagents.len(), 2);
+
+    // one under a listed one still works; a stopped one sends no SubagentStop
+    let listed = json!([{"id": "a1", "type": "subagent", "status": "running"}]);
+    hook(&mut st, 8, "Stop", json!({"background_tasks": listed}));
+    assert!(session(&st).subagents.iter().all(Subagent::runs));
+    // those of a workflow are not named, only it is
+    let workflow = json!([{"id": "w1", "type": "workflow", "status": "running"}]);
+    hook(&mut st, 8, "Stop", json!({"background_tasks": workflow}));
+    assert!(session(&st).subagents.iter().all(Subagent::runs));
+    hook(&mut st, 9, "Stop", json!({"background_tasks": []}));
+    assert!(session(&st).subagents.iter().all(|a| a.ended_at == Some(9)));
+
+    // one that uses a tool is at work, whatever a Stop left out
+    let read = json!({"tool_name": "Read", "tool_input": {"file_path": "/x"}, "agent_id": "a1"});
+    hook(&mut st, 10, "PreToolUse", read);
+    assert!(session(&st).subagents[0].runs());
+    hook(&mut st, 10, "Stop", json!({"background_tasks": []}));
+
+    let report = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent \"outer\" finished</summary>\n</task-notification>";
+    hook(&mut st, 10, "UserPromptSubmit", json!({"prompt": report}));
+    assert_eq!(session(&st).subagents.len(), 2);
+    hook(&mut st, 11, "UserPromptSubmit", json!({"prompt": "next"}));
+    assert!(session(&st).subagents.is_empty());
+}
+
+#[test]
+fn an_agent_call_that_names_its_subagent_puts_a_mixed_up_one_right() {
+    let mut st = state();
+    let call = |name: &str| json!({"tool_name": "Agent", "tool_input": {"description": name, "subagent_type": "Explore"}});
+    hook(&mut st, 1, "PreToolUse", call("first"));
+    hook(&mut st, 2, "PreToolUse", call("second"));
+    hook(
+        &mut st,
+        3,
+        "SubagentStart",
+        json!({"agent_id": "b", "agent_type": "Explore"}),
+    );
+    let mut done = call("second");
+    done["tool_response"] = json!({"agentId": "b"});
+    hook(&mut st, 4, "PostToolUse", done);
+    assert_eq!(
+        session(&st).subagents[0].description.as_deref(),
+        Some("second")
+    );
 }
 
 #[test]

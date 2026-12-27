@@ -165,6 +165,7 @@ fn fresh_to_hub() -> Vec<ToHub> {
             done: None,
             error: None,
         },
+        started_by_another(),
         ToHub::HarnessNeed { id: 1, version: 1 },
         ToHub::HarnessOn {
             entries: vec![On {
@@ -344,6 +345,7 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             session: "2a5eb028-386b-4530-b2f1-48a9ae208f0c".into(),
         },
         session_on_its_way(),
+        session_with_subagents(),
         ToCollector::DirectoryAsk {
             id: "directory-1".into(),
             dir: "/home/demo/code/acme".into(),
@@ -388,6 +390,57 @@ fn session_on_its_way() -> ToCollector {
     session["moving"] = json!({ "to": "rig-2", "step": "syncing", "since": 1_797_428_016_260_i64 });
     session["started_in"] = json!("/home/demo/code/acme");
     session["model_id"] = json!("claude-opus-5-6");
+    serde_json::from_value(msg).unwrap()
+}
+
+/// The first hook of a session that another one's command started (40).
+fn started_by_another() -> ToHub {
+    serde_json::from_value(json!({
+        "type": "envelope",
+        "envelope": {
+            "v": 1,
+            "source": "hook",
+            "ts": 1_797_428_016_260_i64,
+            "pid": 3_283_901,
+            "started_by": "9136f50c-95ce-4cab-a11e-d74b0204e781",
+            "payload": {
+                "session_id": "5b1f0c9e-4a27-4c55-9a53-0d3c1f6e7a21",
+                "cwd": "/home/demo/code/acme/storefront",
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+            },
+        },
+    }))
+    .unwrap()
+}
+
+/// A session with a subagent that is done and one under it at work (40).
+fn session_with_subagents() -> ToCollector {
+    let mut msg = a_recorded_session();
+    msg["update"]["session"]["subagents"] = json!([
+        {
+            "id": "a1f3",
+            "agent_type": "Explore",
+            "description": "Find the callers",
+            "started_at": 1_797_428_016_260_i64,
+            "tools": 4,
+            "tool": null,
+            "parent": null,
+            "ended_at": 1_797_428_046_260_i64,
+            "said": "Three call it, all in the checkout.",
+        },
+        {
+            "id": "a2c7",
+            "agent_type": "general-purpose",
+            "description": "Try the retry",
+            "started_at": 1_797_428_026_260_i64,
+            "tools": 1,
+            "tool": null,
+            "parent": "a1f3",
+            "ended_at": null,
+            "said": null,
+        },
+    ]);
     serde_json::from_value(msg).unwrap()
 }
 

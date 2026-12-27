@@ -62,3 +62,35 @@ scene fold /
 	click role=navigation[name="Areas"] >> role=link[name="Projects"]
 	gone [data-project="acme/storefront"] >> data-testid=side-row
 	shot folded
+
+# What runs under a session is a square each, opened to its names; under the
+# session on the page the names are there by themselves
+scene agents /
+	see [data-testid=side-squares]:has-text("2 of 4 at work")
+	shot squares
+	click data-testid=side-squares >> nth=0
+	see data-testid=side-kids "Build our overlays on 26.05"
+	see data-testid=side-kids "List what we pin by hand"
+	click data-testid=side-squares >> nth=0
+	gone data-testid=side-kids
+	click [data-testid=side-row]:has-text("Staging: NixOS 26.05")
+	see data-testid=side-kids "Why does the postgres overlay fail"
+	gone data-testid=side-squares
+	shot names
+
+# Settings › Composer has names for every session, or squares for all of
+# them; it is a shared setting, so the scene puts it back (in the dark theme)
+scene agents-setting /settings/appearance
+	click role=button[name="Dark"]
+	click data-testid=shell-pane >> role=link[name="Composer"]
+	click [data-setting="agents.pane"] >> role=button[name="Names"]
+	see [data-setting="agents.pane"] >> role=button[name="Names"][pressed]
+	shot setting
+	click role=navigation[name="Areas"] >> role=link[name="Sessions"]
+	see data-testid=side-kids "Build our overlays on 26.05"
+	gone data-testid=side-squares
+	shot names
+	click role=navigation[name="Areas"] >> role=link[name="Settings"]
+	click data-testid=shell-pane >> role=link[name="Composer"]
+	click [data-setting="agents.pane"] >> data-testid=setting-reset
+	see [data-setting="agents.pane"] >> role=button[name="Auto"][pressed]

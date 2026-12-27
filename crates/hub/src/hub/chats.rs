@@ -73,6 +73,7 @@ pub fn session_of(msg: &StoreMsg) -> Option<&str> {
         | StoreMsg::ProcSample { session, .. }
         | StoreMsg::Claim { session, .. }
         | StoreMsg::Placed { session, .. }
+        | StoreMsg::Adopted { session }
         | StoreMsg::Telemetry { session, .. } => Some(session),
         StoreMsg::Session { id, .. } => Some(id),
         StoreMsg::Draft { key, .. } | StoreMsg::DraftRemove { key } => key
@@ -93,6 +94,7 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
         StoreMsg::Sample { .. }
         | StoreMsg::ProcSample { .. }
         | StoreMsg::Telemetry { .. }
+        | StoreMsg::Adopted { .. }
         | StoreMsg::Placed { .. } => Some(msg.clone()),
         StoreMsg::Session {
             id,
@@ -104,6 +106,7 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             project,
             workspace,
             place,
+            parent,
             model,
             model_id,
             effort,
@@ -122,6 +125,7 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             workspace: workspace.clone(),
             place: place.clone(),
             continues: None,
+            parent: parent.clone(),
             model: model.clone(),
             model_id: model_id.clone(),
             effort: effort.clone(),
@@ -137,7 +141,8 @@ pub fn purge_rows(conn: &Connection, id: &str) -> Result<()> {
     tx.execute("DELETE FROM events WHERE session = ?1", [id])?;
     tx.execute("DELETE FROM event_facts WHERE session = ?1", [id])?;
     tx.execute(
-        "UPDATE sessions SET title = NULL, name = NULL, branch = NULL, continues = NULL
+        "UPDATE sessions SET title = NULL, name = NULL, branch = NULL, continues = NULL,
+                parent = NULL
             WHERE id = ?1",
         [id],
     )?;
@@ -176,6 +181,7 @@ mod tests {
             workspace: Some("w".into()),
             place: Some("secret".into()),
             continues: None,
+            parent: None,
             model: Some("Opus".into()),
             model_id: None,
             effort: None,

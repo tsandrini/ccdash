@@ -52,3 +52,33 @@ scene move /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
 	see [data-slot=switch-warning] "goes on in the background on desk"
 	see role=dialog >> role=button[name="Move to desk"]
 	shot sheet
+
+# The agents at work are bars over time, one under the one that started it,
+# and open to what they do or said; those that are done are one card in the
+# chat with a card each inside. Settings › Composer makes a list of the bars.
+scene agents /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
+	see data-testid=lanes "2 of 4 at work"
+	see [data-testid=lane][data-turn=working]:has-text("Why does the postgres overlay fail")
+	shot bars
+	click [data-testid=lane]:has-text("List what we pin by hand")
+	see data-testid=lanes "Only postgres still needs it"
+	see data-testid=agent-cards "2 agents done"
+	click data-testid=agent-cards >> css=summary >> nth=0
+	click data-testid=agent-cards >> css=details summary >> nth=0
+	see data-testid=agent-cards "Two options we set are gone"
+	shot cards
+
+# The same agents as a list, as Settings › Composer has it; it is a shared
+# setting, so the scene puts it back
+scene agents-list /settings/composer
+	click [data-setting="agents.chat"] >> role=button[name="List"]
+	see [data-setting="agents.chat"] >> role=button[name="List"][pressed]
+	click role=link[name="Sessions"]
+	click role=link >> text="Staging: NixOS 26.05"
+	see data-testid=agent-cards "2 agents done"
+	gone data-testid=lanes
+	shot list
+	back
+	back
+	click [data-setting="agents.chat"] >> data-testid=setting-reset
+	see [data-setting="agents.chat"] >> role=button[name="Bars over time"][pressed]

@@ -56,8 +56,9 @@
 			if (t.failures) out.push(`${t.failures} failed`);
 			if (t.files.length) out.push(plural(t.files.length, 'file'));
 		}
-		if (s.subagents.length) out.push(plural(s.subagents.length, 'subagent'));
-		if (agents) out.push(plural(agents, 'background agent'));
+		const subs = s.subagents.filter((a) => a.ended_at === null).length;
+		if (subs) out.push(plural(subs, 'subagent'));
+		if (agents) out.push(`started ${plural(agents, 'session')}`);
 		return out;
 	});
 	const claim = $derived.by(() => {

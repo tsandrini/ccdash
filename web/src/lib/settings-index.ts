@@ -22,6 +22,7 @@ export type Found = {
 const SHARED_IN: Record<string, Section> = {
 	composer: 'composer',
 	attachments: 'composer',
+	agents: 'composer',
 	appearance: 'appearance',
 	graph: 'appearance',
 	notify: 'notifications',

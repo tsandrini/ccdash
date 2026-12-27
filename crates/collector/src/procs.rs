@@ -1,12 +1,12 @@
 //! CPU and memory of every session's process tree, read from `/proc`; on
 //! Windows from a Toolhelp snapshot and per-process queries.
 
-#[cfg(unix)]
-use std::fs;
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+#[cfg(unix)]
+use std::{fs, path::Path};
 
 use crate::{
     collector::{Local, LocalCmd},
@@ -643,6 +643,40 @@ fn args(pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// The session whose command started process `pid`: Claude Code hands its
+/// commands its session id, and a `claude` one of them starts inherits it.
+/// So does what the owner opens in a terminal that such a command left
+/// behind (a tmux server, an editor): one in a terminal is told of nobody.
+/// Not told outside Linux.
+#[cfg(unix)]
+pub fn inherited_session(pid: u32) -> Option<String> {
+    if fs::read_link(format!("/proc/{pid}/fd/0")).is_ok_and(|f| is_terminal(&f)) {
+        return None;
+    }
+    session_in(&fs::read(format!("/proc/{pid}/environ")).ok()?)
+}
+
+/// Windows does not tell another process's environment.
+#[cfg(windows)]
+pub fn inherited_session(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+fn is_terminal(file: &Path) -> bool {
+    file.starts_with("/dev/pts") || file.to_string_lossy().starts_with("/dev/tty")
+}
+
+#[cfg(unix)]
+fn session_in(environ: &[u8]) -> Option<String> {
+    environ
+        .split(|b| *b == 0)
+        .find_map(|var| var.strip_prefix(b"CLAUDE_CODE_SESSION_ID="))
+        .and_then(|id| std::str::from_utf8(id).ok())
+        .filter(|id| crate::paths::plain_session_id(id))
+        .map(str::to_owned)
+}
+
 /// The session a `claude --fork-session --resume <id or transcript>` process
 /// continues from.
 fn fork_parent(args: &[String]) -> Option<String> {
@@ -834,6 +868,21 @@ mod tests {
         );
         assert_eq!(display_name("cargo", &args(&["cargo", "build"])), "cargo");
         assert_eq!(display_name(".foo-wrapped", &[]), "foo");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_tells_which_session_started_it() {
+        let id = "4211a51e-f472-440c-9c10-64aa63099b3c";
+        let environ = format!("HOME=/h\0CLAUDE_CODE_SESSION_ID={id}\0X=1\0");
+        assert_eq!(session_in(environ.as_bytes()).as_deref(), Some(id));
+        assert_eq!(session_in(b"HOME=/h\0NOT_CLAUDE_CODE_SESSION_ID=x\0"), None);
+        assert_eq!(session_in(b"CLAUDE_CODE_SESSION_ID=../x\0"), None);
+        // one in a terminal is the owner's, whatever that terminal inherited
+        assert!(is_terminal(Path::new("/dev/pts/5")));
+        assert!(is_terminal(Path::new("/dev/tty1")));
+        assert!(!is_terminal(Path::new("/dev/null")));
+        assert!(!is_terminal(Path::new("socket:[1012]")));
     }
 
     #[test]

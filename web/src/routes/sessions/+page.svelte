@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Every session in scope, grouped: needs you, working, parked, idle,
-	// background agents, ended. Within a group the latest activity comes
+	// started by Claude, ended. Within a group the latest activity comes
 	// first, or what the Sort menu says.
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import { background, Unauthorized } from '#lib/api/client.js';
@@ -58,7 +58,7 @@
 		],
 		['Idle', groups.idle, null, false],
 		[
-			'Background agents',
+			'Started by Claude',
 			groups.agents,
 			'Started by Claude; they report to the session that started them.',
 			false

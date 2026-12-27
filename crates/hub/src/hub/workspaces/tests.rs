@@ -285,6 +285,7 @@ impl World {
             applied_title: None,
             launch: None,
             project: None,
+            started_by: None,
             branch: None,
             private: false,
             payload: json!({ "session_id": id, "cwd": cwd, "hook_event_name": event,

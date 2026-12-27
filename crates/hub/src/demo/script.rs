@@ -140,9 +140,14 @@ pub enum Step {
     Look(&'static str),
     /// A file Claude showed (a name of [`FILES`]), and what it said of it.
     Show(&'static str, &'static str),
+    /// A subagent starts: its type, its name, and the one that started it
+    /// when that is a subagent too.
+    Agent(&'static str, &'static str, Option<&'static str>),
+    /// The subagent of a name is done and says this.
+    Back(&'static str, &'static str),
 }
 
-use Step::{Asked, Bash, Look, Say, Show, Tool};
+use Step::{Agent, Asked, Back, Bash, Look, Say, Show, Tool};
 
 use crate::{
     attachments::Source,
@@ -1047,6 +1052,22 @@ pub const LIVE: &[Live] = &[
                         "WebFetch",
                         r#"{"url":"https://nixos.org/manual/nixos/stable/release-notes"}"#,
                         4,
+                    ),
+                    Agent("Explore", "Find options the release removed", None),
+                    Agent("Explore", "List what we pin by hand", None),
+                    Agent("general-purpose", "Build our overlays on 26.05", None),
+                    Back(
+                        "Find options the release removed",
+                        "Two options we set are gone: `services.nginx.statusPage` moved, and `networking.useDHCP` is now set per interface.",
+                    ),
+                    Agent(
+                        "Explore",
+                        "Why does the postgres overlay fail",
+                        Some("Build our overlays on 26.05"),
+                    ),
+                    Back(
+                        "List what we pin by hand",
+                        "Three packages: postgres, the exporter and grafana. Only postgres still needs it.",
                     ),
                     Tool(
                         "Edit",

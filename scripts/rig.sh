@@ -482,7 +482,7 @@ call_tool() {
 }
 
 emit() {
-	local name=${1:-} file verb rest session cwd=/home/demo/code/acme/storefront pid
+	local name=${1:-} file verb rest session cwd=/home/demo/code/acme/storefront pid parent='' above=()
 	if [ -z "$name" ]; then
 		echo "Scenarios (just rig emit <scenario> [session]):"
 		for file in "$scenarios"/*.scenario; do
@@ -503,19 +503,27 @@ emit() {
 		[ "$verb" = "$line" ] || rest=${line#* }
 		case $verb in
 		new)
-			[ -n "${2:-}" ] || session=$(</proc/sys/kernel/random/uuid)
+			parent=
+			[ "$rest" != child ] || parent=$session above+=("$session")
+			[ -n "${2:-}" ] && [ -z "$parent" ] || session=$(</proc/sys/kernel/random/uuid)
+			;;
+		back)
+			session=${above[-1]}
+			unset 'above[-1]'
 			;;
 		cwd) cwd=$rest ;;
 		esac
 		[ -n "$session" ] || die "'$name' goes on in a session: just rig emit start first, or name one"
 		# NOTE: the collector ends a session whose process is gone; a sleep stands in for Claude Code
 		if [ ! -f "$dir/procs/$session" ]; then
-			setsid sleep infinity >/dev/null 2>&1 &
+			# NOTE: and it is asked which session's command started it, which is not the one that runs the rig
+			env -u CLAUDE_CODE_SESSION_ID ${parent:+"CLAUDE_CODE_SESSION_ID=$parent"} \
+				setsid sleep infinity >/dev/null 2>&1 &
 			echo $! >"$dir/procs/$session"
 		fi
 		pid=$(<"$dir/procs/$session")
 		case $verb in
-		new | cwd) ;;
+		new | back | cwd) ;;
 		hook) fill "$rest" | CLAUDE_PID=$pid ccdash emit >/dev/null ;;
 		statusline) fill "$rest" | CLAUDE_PID=$pid ccdash tee >/dev/null ;;
 		ask)

@@ -1,21 +1,24 @@
 <script lang="ts">
-	import type { Subagent } from '#lib/api/types.js';
-	import { plural, toolLabel } from '#lib/format.js';
-	import Clock from '#lib/components/app/Clock.svelte';
+	import { fmtDuration, plural } from '#lib/format.js';
+	import { live } from '#lib/live/store.svelte.js';
+	import Mark from '#lib/components/shell/side/Mark.svelte';
+	import type { Kid } from '#lib/side-list.js';
 
-	let { subagents }: { subagents: Subagent[] } = $props();
+	let { kids }: { kids: Kid[] } = $props();
 </script>
 
 <ul class="flex flex-col gap-1 text-xs">
-	{#each subagents as a (a.id)}
-		<li class="flex flex-wrap items-center gap-2">
-			<i class="inline-block size-2 animate-pulse rounded-full bg-working" aria-hidden="true"></i>
-			<span class="rounded bg-muted px-1.5">{a.agent_type || 'Subagent'}</span>
-			<span>{a.description ?? ''}</span>
-			<span class="text-muted-foreground">
-				{#if a.tool}<span class="font-mono">{toolLabel(a.tool)}</span> ·
-				{/if}{#if a.tools}{plural(a.tools, 'tool')} ·
-				{/if}<Clock since={a.started_at} />
+	{#each kids as k (k.id)}
+		<li class="flex items-center gap-2" style="padding-left:{k.depth * 1.125}rem">
+			<Mark turn={k.turn} running={k.turn !== 'rest'} small />
+			{#if k.agent}<span class="max-w-[60%] shrink-0 truncate" title={k.title}>{k.title}</span>
+			{:else}<a class="max-w-[60%] shrink-0 truncate hover:underline" title={k.title} href={k.href}
+					>{k.title}</a
+				>{/if}
+			<span class="min-w-0 flex-1 truncate text-muted-foreground">{k.line}</span>
+			<span class="shrink-0 text-muted-foreground tabular-nums">
+				{#if k.tools}{plural(k.tools, 'tool')} ·
+				{/if}{fmtDuration((k.ended ?? live.now) - k.started)}
 			</span>
 		</li>
 	{/each}

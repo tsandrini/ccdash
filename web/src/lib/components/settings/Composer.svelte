@@ -1,8 +1,8 @@
 <script lang="ts">
 	// Settings › Composer: how the field behaves (line numbers, markdown,
 	// wrapping, completing paths), vim mode with what goes with it, the
-	// quick replies, the templates and how photos are attached. These are
-	// shared: the same on every device.
+	// quick replies, the templates, how photos are attached and how agents
+	// are drawn. These are shared: the same on every device.
 	// Which machine puts a recording into words and which one opens the
 	// editor are this device's.
 	import { access } from '#lib/access.svelte.js';
@@ -137,6 +137,14 @@
 			Attachments are off on this hub (<code class="font-mono">[attachments] enable</code>).
 		</p>
 	{/if}
+</SettingsGroup>
+
+<SettingsGroup id="composer-agents" title="Agents" where="shared">
+	{#snippet description()}
+		How what runs under a session is drawn: its subagents and the sessions it started.
+	{/snippet}
+	<SharedSetting key="agents.pane" />
+	<SharedSetting key="agents.chat" />
 </SettingsGroup>
 
 <SettingsGroup id="composer-machines" title="Dictation and external editor" where="device">

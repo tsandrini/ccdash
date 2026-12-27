@@ -11,9 +11,11 @@
 	import { active, ago, type Kid, type SideRow } from '#lib/side-list.js';
 	import { side } from '#lib/side.svelte.js';
 	import { cn } from '#lib/utils.js';
+	import { shared } from '#lib/settings.svelte.js';
 	import Kids from './Kids.svelte';
 	import Mark from './Mark.svelte';
 	import Said, { type Find } from './Said.svelte';
+	import Squares from './Squares.svelte';
 
 	let {
 		row,
@@ -40,6 +42,21 @@
 		find.words.length > 0 && (find.said.has(k.id) || hasWords(folded(k.title), find.words));
 	const under = $derived(
 		row.kids.filter((k) => hit(k) || (strong && (side.lines === 2 || k.turn === 'permission')))
+	);
+	/** Its squares were opened. */
+	let open = $state(false);
+	const drawn = $derived(shared.get<'auto' | 'squares' | 'names'>('agents.pane'));
+	const squares = $derived(
+		strong &&
+			side.lines === 2 &&
+			row.kids.length > 0 &&
+			!find.words.length &&
+			!(drawn === 'names' || (drawn === 'auto' && here))
+	);
+	const named = $derived(
+		squares && !open
+			? under.filter((k) => k.turn === 'permission').map((k) => ({ ...k, depth: 0 }))
+			: under
 	);
 	const going = $derived(row.kids.filter((k) => k.turn !== 'rest').length);
 	const METER = {
@@ -114,4 +131,5 @@
 		<Said {find} id={row.id} title={row.title} />
 	</span>
 </a>
-{#if under.length}<Kids kids={under} {find} {hit} />{/if}
+{#if squares}<Squares kids={row.kids} {open} toggle={() => (open = !open)} />{/if}
+{#if named.length}<Kids kids={named} {find} {hit} full={squares && open} />{/if}

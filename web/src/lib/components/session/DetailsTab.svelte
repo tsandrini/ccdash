@@ -1,23 +1,22 @@
 <script lang="ts">
-	// Facts, the current turn and its files, tasks, subagents, processes
+	// Facts, the current turn and its files, tasks, agents, processes
 	// (with the last hour's CPU and memory), the claim, the messages sent
 	// and received, and the session's totals.
 	import type { Session } from '#lib/api/types.js';
 	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, known } from '#lib/format.js';
 	import ProjectPick from './ProjectPick.svelte';
 	import { live } from '#lib/live/store.svelte.js';
-	import { children, claimPaths, label, shown } from '#lib/session.js';
-	import StateBadge from '#lib/components/app/StateBadge.svelte';
-	import Clock from '#lib/components/app/Clock.svelte';
+	import { claimPaths, shown } from '#lib/session.js';
 	import MessageItem from './MessageItem.svelte';
 	import ResourceChart from './ResourceChart.svelte';
+	import { under } from '#lib/side-rows.js';
 	import SubagentList from './SubagentList.svelte';
 	import TaskList from './TaskList.svelte';
 	import type { Convo } from './convo.svelte.js';
 
 	let { session: s, convo }: { session: Session; convo: Convo } = $props();
 
-	const agents = $derived(children(live.sessions.values(), s));
+	const kids = $derived(under(s, live.list));
 	const tasksDone = $derived(s.tasks.filter((t) => t.status === 'completed').length);
 	const stats = $derived(convo.stats);
 	const messages = $derived([...convo.messages].sort((a, b) => b.sent_at - a.sent_at));
@@ -103,24 +102,10 @@
 			])}
 		</section>
 	{/if}
-	{#if agents.length}
+	{#if kids.length}
 		<section>
-			<h3 class="mb-1 text-sm font-semibold">Background agents ({agents.length})</h3>
-			<ul class="flex flex-col gap-1 text-sm">
-				{#each agents as c (c.id)}
-					<li class="flex items-center gap-2">
-						<a class="underline" href="/sessions/{c.id}">{label(c)}</a>
-						<StateBadge activity={shown(c)} />
-						<Clock since={c.activity_since} class="text-xs" />
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
-	{#if s.subagents.length}
-		<section>
-			<h3 class="mb-1 text-sm font-semibold">Running subagents ({s.subagents.length})</h3>
-			<SubagentList subagents={s.subagents} />
+			<h3 class="mb-1 text-sm font-semibold">Agents ({kids.length})</h3>
+			<SubagentList {kids} />
 		</section>
 	{/if}
 	{#if s.tasks.length}

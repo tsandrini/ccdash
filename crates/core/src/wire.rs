@@ -1,7 +1,7 @@
 //! Datagram format between `ccdash emit`/`ccdash tee` and the daemon.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::util::truncate;
 
@@ -38,6 +38,10 @@ pub struct Envelope {
     /// `claude --project` sets).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The session whose command started this one's process, told when it
+    /// starts: the process inherited that session's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
     /// The git branch of the session's directory, read by the collector
     /// for statusline readings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,8 +54,9 @@ pub struct Envelope {
 }
 
 /// Tools whose `tool_response` the hub reads: TaskCreate returns the task
-/// id; Bash's output is kept (reduced to its text, see [`bash_output`]).
-const KEPT_RESPONSES: &[&str] = &["TaskCreate", "Bash"];
+/// id; Bash's output is kept (reduced to its text, see [`bash_output`]), and
+/// of an Agent call which subagent it started.
+const KEPT_RESPONSES: &[&str] = &["TaskCreate", "Bash", "Agent"];
 const LONG_KEYS: &[(&str, usize)] = &[
     ("last_assistant_message", 32 * 1024),
     ("prompt", 8 * 1024),
@@ -75,6 +80,10 @@ pub fn encode(mut env: Envelope) -> Option<Vec<u8>> {
         if tool == "Bash" {
             if let Some(response) = map.get_mut("tool_response") {
                 *response = bash_output(response);
+            }
+        } else if tool == "Agent" {
+            if let Some(response) = map.get_mut("tool_response") {
+                *response = json!({ "agentId": response.get("agentId") });
             }
         } else if !KEPT_RESPONSES.contains(&tool.as_str()) {
             map.remove("tool_response");

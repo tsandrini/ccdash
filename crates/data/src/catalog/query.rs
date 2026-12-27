@@ -248,7 +248,7 @@ struct Light {
     workspace: Option<String>,
     project: Option<String>,
     key: String,
-    /// Claude Code ran without a terminal.
+    /// Claude Code ran without a terminal, or another session started it.
     scripted: bool,
     continued_in: Option<String>,
 }
@@ -348,7 +348,8 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             c.size, c.prompts, c.cost_usd, c.host, s.project,
             (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
             s.workspace, s.place, c.entrypoint, c.continued_in,
-            (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you')
+            (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you'),
+            s.parent IS NOT NULL AND COALESCE(s.launched, 0) = 0
         FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id
         WHERE c.prompts > 0
         ORDER BY c.last_at DESC",
@@ -373,6 +374,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             r.get::<_, Option<String>>(13)?,
             r.get::<_, Option<String>>(14)?,
             r.get::<_, Option<i64>>(15)?,
+            r.get::<_, bool>(16)?,
         ))
     })?;
     let aliases = aliases(conn);
@@ -394,6 +396,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             entrypoint,
             continued_in,
             prompted_at,
+            started,
         ) = row?;
         // NOTE: a copy of a transcript in another directory (same id) is one session: the newest row wins (ordered by last_at)
         if !seen.insert(id.clone()) {
@@ -421,7 +424,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             workspace,
             project,
             key,
-            scripted: entrypoint.is_some_and(|e| !TERMINAL.contains(&e.as_str())),
+            scripted: started || entrypoint.is_some_and(|e| !TERMINAL.contains(&e.as_str())),
             continued_in,
         });
     }

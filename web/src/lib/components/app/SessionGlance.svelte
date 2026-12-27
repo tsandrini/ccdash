@@ -18,7 +18,8 @@
 		toolTitle
 	} from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { children as agentsOf, label, quietFor, shown } from '#lib/session.js';
+	import { under } from '#lib/side-rows.js';
+	import { label, quietFor, shown } from '#lib/session.js';
 	import { base, family, ICONS, tellStep } from '#lib/steps.js';
 	import Clock from './Clock.svelte';
 	import Meter from './Meter.svelte';
@@ -29,6 +30,7 @@
 
 	const STEPS = 4;
 	const FILES = 3;
+	const AGENTS = 5;
 
 	let {
 		session: s,
@@ -50,7 +52,9 @@
 	const Running = $derived(s.tool ? ICONS[family(s.tool.name)] : null);
 	const tasksDone = $derived(s.tasks.filter((t) => t.status === 'completed').length);
 	const activeTask = $derived(s.tasks.find((t) => t.status === 'in_progress'));
-	const agents = $derived(agentsOf(live.sessions.values(), s).length);
+	const kids = $derived(under(s, live.list));
+	/** What goes, and no more than fits a glance. */
+	const agents = $derived(kids.filter((k) => k.turn !== 'rest').slice(0, AGENTS));
 	const files = $derived(s.turn?.files ?? []);
 	const turnMs = $derived.by(() => {
 		const t = s.turn;
@@ -61,7 +65,6 @@
 			known(turnMs) ? `turn ${fmtDuration(turnMs)}` : null,
 			s.turn?.tools ? plural(s.turn.tools, 'tool') : null,
 			s.turn?.failures ? `${s.turn.failures} failed` : null,
-			agents ? plural(agents, 'background agent') : null,
 			s.lines_added || s.lines_removed ? `+${s.lines_added ?? 0} −${s.lines_removed ?? 0}` : null,
 			s.cost_usd ? fmtUsd(s.cost_usd) : null,
 			s.resources ? `${s.resources.cpu_pct}% CPU · ${fmtBytes(s.resources.mem_bytes)}` : null
@@ -170,7 +173,7 @@
 					>{/if}
 			</p>
 		{/if}
-		{#if s.subagents.length}<SubagentList subagents={s.subagents} />{/if}
+		{#if agents.length}<SubagentList kids={agents} />{/if}
 		{#if files.length}
 			<p class="truncate text-xs text-muted-foreground" title={files.join('\n')}>
 				Edited <span class="font-mono">{files.slice(-FILES).map(base).join(', ')}</span

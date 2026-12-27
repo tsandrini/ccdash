@@ -485,6 +485,25 @@ pub fn all() -> Vec<Definition> {
             Kind::Switch,
         )
         .with_default(json!(false)),
+        // --- What runs under a session: its subagents and the sessions it started.
+        setting(
+            "agents.pane",
+            "Agents in the list of sessions",
+            "Auto is a square for each, and their names under the session you have open.",
+            choice(&[
+                (json!("auto"), "Auto"),
+                (json!("squares"), "Squares"),
+                (json!("names"), "Names"),
+            ]),
+        )
+        .with_default(json!("auto")),
+        setting(
+            "agents.chat",
+            "Agents at work in the chat",
+            "Bars show who ran when and side by side with whom; the list, what each one does.",
+            choice(&[(json!("bars"), "Bars over time"), (json!("list"), "List")]),
+        )
+        .with_default(json!("bars")),
         // --- The knowledge graph: how it is drawn, not what it is filtered to.
         setting(
             "graph.view",

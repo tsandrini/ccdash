@@ -28,6 +28,7 @@ pub(super) fn envelope(source: Source, launch: Option<&str>, payload: Value) -> 
         applied_title: None,
         launch: launch.map(str::to_owned),
         project: None,
+        started_by: None,
         branch: Some("main".into()),
         private: false,
         payload,

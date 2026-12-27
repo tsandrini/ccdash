@@ -132,7 +132,11 @@ use crate::{
 ///
 /// 39: a directory that is a git repository says which one it is
 /// (`DirectoryFacts::repo`).
-pub const VERSION: u32 = 39;
+///
+/// 40: a hook says which session's command started its process
+/// (`Envelope::started_by`); a session's subagents say which one started
+/// them, when they were done and with what (`Subagent`).
+pub const VERSION: u32 = 40;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

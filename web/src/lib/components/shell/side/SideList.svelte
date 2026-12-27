@@ -12,6 +12,7 @@
 	import { marks } from '#lib/past.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import {
+		adopt,
 		byAttention,
 		byProject,
 		byTime,
@@ -110,7 +111,7 @@
 	});
 	const rows = $derived.by(() => {
 		const past = new Map([...earlier.items, ...hits].map((s) => [s.id, s] as const));
-		return [...now.rows, ...[...past.values()].filter((s) => !now.ids.has(s.id)).map(pastRow)];
+		return adopt(now.rows, [...past.values()].filter((s) => !now.ids.has(s.id)).map(pastRow));
 	});
 	const find: Find = $derived({
 		words,

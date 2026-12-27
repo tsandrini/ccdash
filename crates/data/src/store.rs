@@ -143,7 +143,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     launched INTEGER,
     cwd_key TEXT,
     workspace TEXT,
-    place TEXT
+    place TEXT,
+    parent TEXT
 );
 ",
     "
@@ -208,12 +209,13 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("ui_tokens", "workspaces", "TEXT"),
     ("push_subscriptions", "desk", "INTEGER"),
     ("sessions", "model_id", "TEXT"),
+    ("sessions", "parent", "TEXT"),
 ];
 
 const UPSERT_SESSION: &str = "
 INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at, branch, launched,
-    project, continues, model, effort, cwd_key, workspace, place, model_id)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+    project, continues, model, effort, cwd_key, workspace, place, model_id, parent)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
 ON CONFLICT (id) DO UPDATE SET
     cwd = excluded.cwd,
     cwd_key = excluded.cwd_key,
@@ -229,6 +231,7 @@ ON CONFLICT (id) DO UPDATE SET
     model = COALESCE(excluded.model, model),
     effort = COALESCE(excluded.effort, effort),
     model_id = COALESCE(excluded.model_id, model_id),
+    parent = COALESCE(excluded.parent, parent),
     workspace = COALESCE(NULLIF(workspace, ''), excluded.workspace, workspace),
     place = CASE WHEN excluded.project IS NULL AND NULLIF(workspace, '') IS NOT NULL
         THEN place ELSE excluded.place END
@@ -629,6 +632,7 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                 workspace,
                 place,
                 continues,
+                parent,
                 model,
                 model_id,
                 effort,
@@ -653,9 +657,14 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                         crate::workspace::path_key(cwd),
                         workspace,
                         place,
-                        model_id
+                        model_id,
+                        parent
                     ],
                 )?;
+            }
+            StoreMsg::Adopted { session } => {
+                tx.prepare_cached("UPDATE sessions SET parent = NULL WHERE id = ?1")?
+                    .execute([session])?;
             }
             StoreMsg::Placed {
                 session,
@@ -1080,10 +1089,10 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
             })
         }))
     };
-    let (title, started_at, branch, launched, project, place, continues, ran_on, on) = conn
+    let (title, started_at, branch, launched, project, place, continues, ran_on, on, parent) = conn
         .query_row(
             "SELECT title, started_at, branch, COALESCE(launched, 0), project, continues,
-                    model, effort, NULLIF(workspace, ''), place, model_id, host
+                    model, effort, NULLIF(workspace, ''), place, model_id, host, parent
                 FROM sessions WHERE id = ?1",
             [session],
             |r| {
@@ -1103,6 +1112,7 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
                         effort: r.get(7)?,
                     },
                     r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
                 ))
             },
         )
@@ -1143,6 +1153,7 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
         place,
         continues,
         continued_as: continued_as(&conn, session)?,
+        parent,
         ran_on,
         last_event_at: last_own_event(&conn, host, session)?,
         waiting: waiting_since(&conn, host, session)?,
@@ -1395,6 +1406,7 @@ pub fn ended_session(
     session.launched = saved.launched;
     session.continues = saved.continues;
     session.continued_as = saved.continued_as;
+    session.parent = saved.parent;
     session.model = saved.ran_on.model;
     session.model_id = saved.ran_on.model_id;
     session.effort = saved.ran_on.effort;

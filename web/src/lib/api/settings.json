@@ -551,6 +551,58 @@
 			"workspaces": false
 		},
 		{
+			"default": "auto",
+			"help": "Auto is a square for each, and their names under the session you have open.",
+			"key": "agents.pane",
+			"kind": {
+				"options": [
+					{
+						"label": "Auto",
+						"value": "auto"
+					},
+					{
+						"label": "Squares",
+						"value": "squares"
+					},
+					{
+						"label": "Names",
+						"value": "names"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Agents in the list of sessions",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "agents",
+			"workspaces": false
+		},
+		{
+			"default": "bars",
+			"help": "Bars show who ran when and side by side with whom; the list, what each one does.",
+			"key": "agents.chat",
+			"kind": {
+				"options": [
+					{
+						"label": "Bars over time",
+						"value": "bars"
+					},
+					{
+						"label": "List",
+						"value": "list"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Agents at work in the chat",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "agents",
+			"workspaces": false
+		},
+		{
 			"default": "2d",
 			"help": "",
 			"key": "graph.view",
