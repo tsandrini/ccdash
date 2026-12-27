@@ -62,6 +62,9 @@ pub(super) struct PastQuery {
     /// Facet keys, comma-separated: `workspace/project`, `workspace/`, `-`
     /// (outside).
     project: Option<String>,
+    /// Only the conversations to go on with (`catalog::Query::own`).
+    #[serde(default)]
+    own: bool,
 }
 
 /// The past sessions, filtered, counted, searched (`q`: words in prompts,
@@ -88,6 +91,7 @@ pub(super) async fn past(
         projects: values(query.project.as_deref()),
         from: range.from,
         to: range.to,
+        own: query.own,
     };
     let open = open_ids(&app).await?;
     let (catalog, workspaces) = (app.catalog.clone(), app.workspaces.clone());

@@ -306,6 +306,7 @@ dependencies = [
  "ccdash-core",
  "ccdash-data",
  "futures-util",
+ "jiff",
  "libc",
  "ring",
  "rusqlite",

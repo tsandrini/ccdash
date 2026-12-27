@@ -4,11 +4,11 @@ viewports laptop
 # The arrows move the edge and the size is there after the page is left;
 # Enter, as a double click, brings the usual one back
 scene pane /
-	see [data-column=pane][aria-valuenow="240"]
+	see [data-column=pane][aria-valuenow="288"]
 	click [data-column=pane]
 	press ArrowRight
 	press Shift+ArrowRight
-	see [data-column=pane][aria-valuenow="320"]
+	see [data-column=pane][aria-valuenow="368"]
 	shot wider
 	press Home
 	see [data-column=pane][aria-valuenow="176"]
@@ -16,7 +16,7 @@ scene pane /
 	see [data-column=pane][aria-valuenow="176"]
 	click [data-column=pane]
 	press Enter
-	see [data-column=pane][aria-valuenow="240"]
+	see [data-column=pane][aria-valuenow="288"]
 
 # A table: the others stay as wide as they were, and the column picker has
 # the way back for all of them

@@ -88,7 +88,7 @@
 
 {#if shell.docked}
 	<div
-		class="relative flex h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar/60 text-sidebar-foreground"
+		class="@container/pane relative flex h-full w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
 		data-testid="shell-pane"
 	>
 		<Pane />
@@ -104,7 +104,7 @@
 		onclick={() => shell.closePane()}
 	></button>
 	<div
-		class="fixed inset-y-0 left-[4.5rem] z-20 flex w-72 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl outline-none"
+		class="@container/pane fixed inset-y-0 left-[4.5rem] z-20 flex w-72 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl outline-none"
 		role="dialog"
 		aria-label={view?.label ?? 'Sessions'}
 		tabindex="-1"

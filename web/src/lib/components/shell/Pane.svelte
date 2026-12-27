@@ -8,17 +8,15 @@
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import SideLink from './SideLink.svelte';
-	import SideSessions from './SideSessions.svelte';
+	import SideList from './side/SideList.svelte';
 
 	const path = $derived(page.url.pathname);
 	const view = $derived(viewOf(path));
 </script>
 
-<h2 class="flex h-12 shrink-0 items-center px-4 text-base font-semibold">
-	{view?.label ?? 'Sessions'}
-</h2>
-<nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={view?.label ?? 'Sessions'}>
-	{#if view}
+{#if view}
+	<h2 class="flex h-12 shrink-0 items-center px-4 text-base font-semibold">{view.label}</h2>
+	<nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={view.label}>
 		{#if view.id === 'settings' && shell.docked}
 			<SearchBox bind:value={settingsSearch.query} hint="Find a setting" class="mb-1 w-full" />
 		{/if}
@@ -39,7 +37,7 @@
 				/>
 			{/each}
 		{/each}
-	{:else}
-		<SideSessions />
-	{/if}
-</nav>
+	</nav>
+{:else}
+	<SideList />
+{/if}

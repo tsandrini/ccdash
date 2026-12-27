@@ -46,9 +46,9 @@
 	/** Projects grouped by workspace, the workspace itself first. */
 	const groups = $derived.by(() => {
 		const out: { ws: string; items: { key: string; label: string; count: number }[] }[] = [];
-		const projects = [...(facets?.projects ?? [])];
+		const projects: { key: string; count: number }[] = [...(facets?.projects ?? [])];
 		if (filters.project && !projects.some((p) => p.key === filters.project))
-			projects.push({ key: filters.project, workspace: null, project: null, count: 0 });
+			projects.push({ key: filters.project, count: 0 });
 		for (const p of projects) {
 			const ws = p.key === '-' ? '' : p.key.split('/')[0];
 			let group = out.find((g) => g.ws === ws);

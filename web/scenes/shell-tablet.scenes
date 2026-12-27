@@ -5,7 +5,7 @@ viewports tablet
 # going somewhere
 scene pane /
 	click data-testid=pane-button
-	see data-testid=shell-pane "Needs you"
+	see data-testid=shell-pane >> data-testid=side-row >> nth=0
 	shot open
 	press Escape
 	gone data-testid=shell-pane

@@ -24,9 +24,10 @@ Workspaces, Workspace sync, Claude state, Harness) and **Settings**, and
 at the end the round **?** with every key. An orange number is what waits
 for you there.
 
-The **pane** beside it lists the open sessions, those that need you first.
-In Insights, System and Settings it lists that view's pages instead. The
-button at the top left puts it away and brings it back.
+The **pane** beside it lists the sessions, open and earlier ones as one list
+([below](#the-session-list)). In Insights, System and Settings it lists that
+view's pages instead. The button at the top left puts it away and brings it
+back.
 
 **+** makes something new, from anywhere: a session, a terminal, an issue,
 a document, a project, an instruction or a skill. On a project's or a
@@ -55,6 +56,46 @@ pages, and the arrow in the sheet leads to the other areas. The phone's
 own back closes the sheet. The filter button at the top picks the
 workspaces and the machine, and a session's page has an arrow back in
 place of the tab bar.
+
+### The session list
+
+Each session has a mark: the **colour** says whose turn it is, the
+**filling** whether a process runs it.
+
+| Mark                | The session                                 |
+| ------------------- | ------------------------------------------- |
+| orange with a **!** | asks for permission, or asks you a question |
+| a filled green dot  | is on your turn                             |
+| a hollow green ring | is on your turn, no process runs            |
+| a turning blue ring | is working                                  |
+| a filled grey dot   | is open, nothing to do                      |
+| a hollow grey ring  | is an earlier one, no process runs          |
+
+A running session has a second line with what it does, asks or said last,
+and a bar of how full its context is; what runs under it, subagents and the
+sessions it started, hangs below it. The order is **when you last wrote**,
+so no session moves while Claude works.
+
+The foot of the pane picks the layout, and whether running sessions have
+their second line. Each browser keeps its own choice:
+
+- **Projects**: a heading per project, the one you wrote to last on top. A
+  click folds it, its **+** starts a session there, and **N earlier** shows
+  more of its earlier sessions. A project you have not touched for four days
+  is folded.
+- **Recent**: what runs, then today, yesterday, this week and the months.
+- **Attention**: what needs you, a permission first and then who waits the
+  longest, then what works, then the rest.
+
+The numbers on top count the sessions that ask for permission, wait for you
+and work; a click shows only those. The search marks its words in the
+titles and also finds what was said in a conversation, with the place it
+was said. `/` goes into the page's own search where it has one, else into
+this one.
+
+The earlier sessions leave out what a script ran (`claude -p`) and a session
+that goes on in a copy: [Past](sessions.md#finding-it-sessions--past) has all
+of them.
 
 ## 1. Now and Sessions
 

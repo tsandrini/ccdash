@@ -167,6 +167,8 @@ export type PastQuery = ListQuery &
 		workspace?: string;
 		/** Facet keys (`ProjectCount.key`), comma-separated. */
 		project?: string;
+		/** Only conversations to go on with: none a script ran, none that goes on in a copy. */
+		own?: 'true';
 	};
 /** The past sessions: every transcript on the hub, those that ran at some time in the range. */
 export const fetchPast = (params: PastQuery) => getJson<PastPage>(`past${query(params)}`);

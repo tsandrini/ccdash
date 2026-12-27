@@ -103,8 +103,14 @@ What is decided once and then the same everywhere:
   closes it. A session's side pane goes beside the chat, under it on a
   vertical monitor, or over it (`lib/shell-aside.ts`).
 - **What a page has decides its columns, not the window**: the pane takes
-  240 px of it, so a grid goes by the page's own width (`@container` on
+  288 px of it, so a grid goes by the page's own width (`@container` on
   the page's root and `@xl:`, `@5xl:` …), never by `sm:` or `lg:`.
+- **The session list of the pane** is `shell/side/`: `lib/side-rows.ts` makes
+  a row of an open session or an earlier one, `lib/side-list.ts` (plain, with
+  the tests) counts and lays them out, `lib/side.svelte.ts` keeps the choice
+  of the layout. The colour of a mark is whose turn it is, its filling whether
+  a process runs, and the order is when the owner last wrote: a new kind of
+  row keeps to all three.
 - **Columns side by side are resizable** (`app/ResizeHandle.svelte`). A
   column takes the handle as its child and says how little it may have and
   how much the rest of the row keeps, in rem; its usual size stays in its

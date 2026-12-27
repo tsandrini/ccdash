@@ -2631,6 +2631,10 @@ title: string | null,
  */
 recap: string | null, first_prompt: string | null, last_prompt: string | null, last_reply: string | null, first_at: number, last_at: number, 
 /**
+ * When you last wrote in it.
+ */
+prompted_at: number, 
+/**
  * Bytes of the transcript.
  */
 size: number, prompts: number, replies: number, tools: number, 
@@ -2824,7 +2828,11 @@ export type ProjectCount = {
  * `workspace/project`, `workspace/` for the workspace itself, `-` for
  * sessions outside every workspace.
  */
-key: string, workspace: string | null, project: string | null, count: number, };
+key: string, workspace: string | null, project: string | null, count: number, 
+/**
+ * When you last wrote in one of them.
+ */
+prompted_at: number, };
 
 /**
  * What a machine does about a new project.

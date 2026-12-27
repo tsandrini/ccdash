@@ -13,6 +13,7 @@
 		value = $bindable(''),
 		hint = 'Search',
 		onchange,
+		yields = false,
 		class: className = ''
 	}: {
 		/** The search in effect. */
@@ -21,6 +22,8 @@
 		hint?: string;
 		/** Called after the search in effect changed from here. */
 		onchange?: (value: string) => void;
+		/** It stands beside the page: "/" goes into the page's own search, if it has one. */
+		yields?: boolean;
 		class?: string;
 	} = $props();
 
@@ -34,6 +37,11 @@
 		value = typed;
 		onchange?.(typed);
 	}
+
+	const ofPage = () =>
+		[...document.querySelectorAll<HTMLInputElement>('main input[type=search]')].find(
+			(e) => e.checkVisibility() && !e.closest('[inert]')
+		);
 
 	// a search changed from outside (a reset, a link)
 	$effect(() => {
@@ -49,10 +57,15 @@
 		// NOTE: "/" goes to the search box, as on Sessions › Past; the first one on a page takes it
 		if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || !field) return;
 		if (event.defaultPrevented) return;
-		if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]'))
-			return;
+		const at = event.target as HTMLElement | null;
+		if (at?.closest('input, textarea, select, [contenteditable]')) return;
+		// NOTE: what is open over the page keeps its keys, and its own search
+		const over = at?.closest('[role=dialog], [role=alertdialog], [role=menu], [role=listbox]');
+		if (over && !over.contains(field)) return;
 		event.preventDefault();
-		field.focus();
+		const to = (yields && ofPage()) || field;
+		to.focus();
+		to.select();
 	}}
 />
 

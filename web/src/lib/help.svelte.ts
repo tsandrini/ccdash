@@ -10,6 +10,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 		keys: [
 			['Ctrl k', 'Search everything: sessions, notes, pages'],
 			['c', 'Make something: a session, a project, a note; then the letter beside it'],
+			['/', "Into the page's search, or the one of the sessions beside it"],
 			['?', 'This help'],
 			['Shift p', 'Show private projects for a few minutes, or hide them again'],
 			['Esc', 'Close a dialog, a menu or a sheet'],
@@ -19,7 +20,6 @@ export const KEY_GROUPS: KeyGroup[] = [
 	{
 		title: 'A table',
 		keys: [
-			['/', 'Into its search'],
 			['Esc', 'In the search: empty it'],
 			['Shift click', 'On a column header: sort by it as a second key']
 		]

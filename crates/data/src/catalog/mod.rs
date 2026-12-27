@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS catalog_texts (
     text TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS catalog_texts_session ON catalog_texts (session, id);
+CREATE INDEX IF NOT EXISTS catalog_texts_yours ON catalog_texts (session, at) WHERE role = 'you';
 CREATE VIRTUAL TABLE IF NOT EXISTS catalog_fts USING fts5(
     text,
     content = 'catalog_texts',

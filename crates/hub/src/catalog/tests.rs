@@ -313,6 +313,107 @@ fn builds_lists_and_searches() {
 }
 
 #[test]
+fn own_leaves_out_scripts_and_what_goes_on_in_a_copy() {
+    const SCRIPT: &str = "3ee78b00-59c7-4bf5-b462-ef39161f7d8d";
+    const IN_ROOT: &str = "4ee78b00-59c7-4bf5-b462-ef39161f7d8d";
+    let mut f = Fixture::new("own");
+    seed(&mut f);
+    let mut scripted = prompt("2026-10-22T08:00:00Z", "/home/me/w/proj", "Check it");
+    scripted["entrypoint"] = json!("sdk-cli");
+    f.write("navi", "-home-me-w-proj", SCRIPT, &[scripted], true);
+    let tree = "/home/me/w/.claude/worktrees/x";
+    let line = prompt(
+        "2026-10-23T08:00:00Z",
+        tree,
+        "In a worktree of the workspace",
+    );
+    f.write(
+        "navi",
+        "-home-me-w--claude-worktrees-x",
+        IN_ROOT,
+        &[line],
+        true,
+    );
+    f.pass();
+    let ids = |own: bool| {
+        let page = f.list(
+            "",
+            Query {
+                own,
+                ..Query::default()
+            },
+        );
+        let counted: usize = page.facets.projects.iter().map(|p| p.count).sum();
+        assert_eq!((counted, page.indexed), (page.page.total, 4));
+        for p in &page.facets.projects {
+            let of = page.page.items.iter().filter(|s| s.project == p.project);
+            let latest = of.map(|s| s.prompted_at).max();
+            assert_eq!(Some(p.prompted_at), latest, "{}", p.key);
+        }
+        let mut ids: Vec<String> = page.page.items.into_iter().map(|s| s.id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(false), [A, B, SCRIPT, IN_ROOT]);
+    assert_eq!(ids(true), [A, B, IN_ROOT]);
+
+    let page = f.list("", Query::default());
+    let root = page.page.items.iter().find(|s| s.id == IN_ROOT).unwrap();
+    assert_eq!(
+        (root.workspace.as_deref(), root.project.as_deref()),
+        (Some("w"), None),
+        "a dot directory is no project"
+    );
+
+    // a copy that is not listed itself leaves the old one in its place
+    let link = "INSERT INTO sessions (id, host, cwd, kind, started_at, continues)
+        VALUES (?1, 'navi', '/home/me/w/proj', 'background', 9, ?2)";
+    f.store.execute(link, params!["unread", A]).unwrap();
+    assert_eq!(ids(true), [A, B, IN_ROOT]);
+    f.store.execute("DELETE FROM sessions", []).unwrap();
+    f.store.execute(link, params![B, A]).unwrap();
+    assert_eq!(ids(true), [B, IN_ROOT]);
+    // the newest copy counts, and one a script ran stands for nothing
+    f.store
+        .execute("UPDATE sessions SET continues = NULL", [])
+        .unwrap();
+    f.store.execute(link, params![SCRIPT, A]).unwrap();
+    assert_eq!(ids(true), [A, B, IN_ROOT]);
+}
+
+#[test]
+fn prompted_is_when_you_last_wrote() {
+    let mut f = Fixture::new("prompted");
+    let at = "/home/me/w/proj";
+    let early = [
+        prompt("2026-10-20T09:00:00Z", at, "First"),
+        reply("2026-10-20T12:00:00Z", "Three hours later"),
+    ];
+    let late = [
+        prompt("2026-10-20T11:00:00Z", at, "Second"),
+        reply("2026-10-20T11:01:00Z", "At once"),
+    ];
+    f.write("navi", "-home-me-w-proj", A, &early, true);
+    f.write("navi", "-home-me-w-proj", B, &late, true);
+    f.pass();
+    let by = |order: &str| {
+        let page = f.asked(&[("order_by", order)], Query::default());
+        assert_eq!(
+            page.facets.projects[0].prompted_at,
+            ms("2026-10-20T11:00:00Z")
+        );
+        let items = page.page.items.into_iter();
+        items.map(|s| (s.id, s.prompted_at)).collect::<Vec<_>>()
+    };
+    let (a, b) = (
+        (A.to_owned(), ms("2026-10-20T09:00:00Z")),
+        (B.to_owned(), ms("2026-10-20T11:00:00Z")),
+    );
+    assert_eq!(by("recent"), [a.clone(), b.clone()]);
+    assert_eq!(by("prompted"), [b, a]);
+}
+
+#[test]
 fn follows_appends_and_replacements() {
     let mut f = Fixture::new("follow");
     seed(&mut f);

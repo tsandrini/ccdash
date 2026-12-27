@@ -38,6 +38,7 @@ pub const OUTSIDE: &str = "-";
 pub static PAST: Spec = Spec {
     orders: &[
         Order::desc("recent", ""),
+        Order::desc("prompted", ""),
         Order::desc("started", ""),
         Order::desc("prompts", ""),
         Order::desc("size", ""),
@@ -71,6 +72,9 @@ pub struct Query {
     pub from: Option<i64>,
     /// Sessions that ran at some time until then (ms).
     pub to: Option<i64>,
+    /// Only the conversations to go on with: none that a script ran
+    /// (`claude -p`, the SDK), none that goes on in a copy listed too.
+    pub own: bool,
 }
 
 /// A past session as the list shows it.
@@ -94,6 +98,8 @@ pub struct PastSession {
     pub last_reply: Option<String>,
     pub first_at: i64,
     pub last_at: i64,
+    /// When you last wrote in it.
+    pub prompted_at: i64,
     /// Bytes of the transcript.
     pub size: i64,
     pub prompts: i64,
@@ -152,6 +158,8 @@ pub struct ProjectCount {
     pub workspace: Option<String>,
     pub project: Option<String>,
     pub count: usize,
+    /// When you last wrote in one of them.
+    pub prompted_at: i64,
 }
 
 /// Counts for the filters, each under every other filter.
@@ -232,6 +240,7 @@ struct Light {
     id: String,
     first_at: i64,
     last_at: i64,
+    prompted_at: i64,
     size: i64,
     prompts: i64,
     cost: Option<f64>,
@@ -239,6 +248,9 @@ struct Light {
     workspace: Option<String>,
     project: Option<String>,
     key: String,
+    /// Claude Code ran without a terminal.
+    scripted: bool,
+    continued_in: Option<String>,
 }
 
 fn key_of(workspace: Option<&str>, project: Option<&str>) -> String {
@@ -278,6 +290,8 @@ fn place(
     };
     match found {
         Some((ws, dir)) => {
+            // NOTE: a dot directory (`.claude/worktrees/…`) is the workspace itself
+            let dir = dir.filter(|d| !d.starts_with('.'));
             // NOTE: a renamed project's old sessions are placed by their old directory
             let project = label
                 .or(dir)
@@ -301,12 +315,40 @@ fn aliases(conn: &Connection) -> Aliases {
         .unwrap_or_default()
 }
 
+/// What Claude Code calls itself where a person sits in front of it.
+const TERMINAL: [&str; 2] = ["cli", "claude-desktop"];
+
+/// The copies the hub's resumes made: the session → the newest that
+/// continues it.
+fn copies(conn: &Connection) -> Result<HashMap<String, String>> {
+    // NOTE: one scan; asked per row of the catalog it is quadratic, there is no index on it
+    let mut stmt = conn.prepare_cached(
+        "SELECT continues, id FROM store.sessions WHERE continues IS NOT NULL
+        ORDER BY started_at, id DESC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Leaves only the conversations to go on with ([`Query::own`]).
+fn keep_own(conn: &Connection, all: &mut Vec<Light>) -> Result<()> {
+    all.retain(|l| !l.scripted);
+    let copies = copies(conn)?;
+    let listed: HashSet<String> = all.iter().map(|l| l.id.clone()).collect();
+    all.retain(|l| {
+        let copy = l.continued_in.as_ref().or_else(|| copies.get(&l.id));
+        copy.is_none_or(|id| !listed.contains(id))
+    });
+    Ok(())
+}
+
 fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
     let mut stmt = conn.prepare_cached(
         "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_at, 0), COALESCE(c.last_at, 0),
             c.size, c.prompts, c.cost_usd, c.host, s.project,
             (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
-            s.workspace, s.place
+            s.workspace, s.place, c.entrypoint, c.continued_in,
+            (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you')
         FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id
         WHERE c.prompts > 0
         ORDER BY c.last_at DESC",
@@ -328,13 +370,31 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
                 workspace: r.get(11)?,
                 place: r.get(12)?,
             },
+            r.get::<_, Option<String>>(13)?,
+            r.get::<_, Option<String>>(14)?,
+            r.get::<_, Option<i64>>(15)?,
         ))
     })?;
     let aliases = aliases(conn);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for row in rows {
-        let (n, id, cwd, first_at, last_at, size, prompts, cost, host, hosts, recorded) = row?;
+        let (
+            n,
+            id,
+            cwd,
+            first_at,
+            last_at,
+            size,
+            prompts,
+            cost,
+            host,
+            hosts,
+            recorded,
+            entrypoint,
+            continued_in,
+            prompted_at,
+        ) = row?;
         // NOTE: a copy of a transcript in another directory (same id) is one session: the newest row wins (ordered by last_at)
         if !seen.insert(id.clone()) {
             continue;
@@ -353,6 +413,7 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             id,
             first_at,
             last_at,
+            prompted_at: prompted_at.unwrap_or(last_at),
             size,
             prompts,
             cost,
@@ -360,6 +421,8 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             workspace,
             project,
             key,
+            scripted: entrypoint.is_some_and(|e| !TERMINAL.contains(&e.as_str())),
+            continued_in,
         });
     }
     Ok(out)
@@ -462,6 +525,9 @@ pub fn list(
         sight.sees_placed(placed)
     });
     let indexed = all.len();
+    if q.own {
+        keep_own(conn, &mut all)?;
+    }
     let terms = list.q.as_deref().map(terms).unwrap_or_default();
     let (scores, matched) = if terms.is_empty() {
         (None, None)
@@ -489,7 +555,7 @@ pub fn list(
     let project_ok = |l: &Light| q.projects.is_empty() || q.projects.contains(&l.key);
     let mut facets = Facets::default();
     let mut hosts: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut projects: BTreeMap<&str, (&Light, usize)> = BTreeMap::new();
+    let mut projects: BTreeMap<&str, (&Light, usize, i64)> = BTreeMap::new();
     let mut shown: Vec<&Light> = Vec::new();
     for l in all.iter().filter(|l| in_scope(l)) {
         let (h, p) = (host_ok(l), project_ok(l));
@@ -499,7 +565,9 @@ pub fn list(
             }
         }
         if h {
-            projects.entry(&l.key).or_insert((l, 0)).1 += 1;
+            let (_, count, prompted_at) = projects.entry(&l.key).or_insert((l, 0, 0));
+            *count += 1;
+            *prompted_at = l.prompted_at.max(*prompted_at);
         }
         if h && p {
             shown.push(l);
@@ -514,11 +582,12 @@ pub fn list(
         .collect();
     facets.projects = projects
         .into_iter()
-        .map(|(key, (l, count))| ProjectCount {
+        .map(|(key, (l, count, prompted_at))| ProjectCount {
             key: key.to_owned(),
             workspace: l.workspace.clone(),
             project: l.project.clone(),
             count,
+            prompted_at,
         })
         .collect();
     let rank_of = |l: &Light| {
@@ -531,6 +600,7 @@ pub fn list(
         let by = match list.order.name {
             "relevance" if scores.is_some() => rank_of(a).total_cmp(&rank_of(b)),
             "started" => a.first_at.cmp(&b.first_at),
+            "prompted" => a.prompted_at.cmp(&b.prompted_at),
             "prompts" => a.prompts.cmp(&b.prompts),
             "size" => a.size.cmp(&b.size),
             "cost" => a.cost.unwrap_or(0.0).total_cmp(&b.cost.unwrap_or(0.0)),
@@ -661,7 +731,8 @@ const SESSION: &str = "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_a
         ORDER BY k.started_at DESC, k.id LIMIT 1)),
     COALESCE(c.host, ''), s.project, s.title, s.id IS NOT NULL,
     (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
-    s.workspace, s.place
+    s.workspace, s.place,
+    (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you')
     FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id";
 
 fn session(
@@ -715,6 +786,7 @@ fn session(
                 last_reply: card(12)?,
                 first_at: r.get(3)?,
                 last_at: r.get(4)?,
+                prompted_at: r.get::<_, Option<i64>>(33)?.map_or_else(|| r.get(4), Ok)?,
                 size: r.get(5)?,
                 prompts: r.get(13)?,
                 replies: r.get(14)?,

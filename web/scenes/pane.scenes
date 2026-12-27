@@ -1,0 +1,64 @@
+# The session list of the pane: its three layouts, the counters, the search, the earlier sessions
+viewports laptop
+
+# By project as it comes; the picker at the foot lays it out by time and by
+# what needs you, and the choice is there after the page is left
+scene layouts /
+	see data-testid=shell-pane >> [data-project="acme/storefront"] >> [data-testid=side-row][data-running=true] >> nth=0
+	shot projects
+	click data-testid=side-view >> role=button[name="Recent"]
+	see data-testid=side-sessions "Running"
+	shot recent
+	click data-testid=side-view >> role=button[name="Attention"]
+	see data-testid=side-sessions "Needs you"
+	click role=navigation[name="Areas"] >> role=link[name="Projects"]
+	see data-testid=side-sessions "Needs you"
+	shot attention
+
+# One line for every session, and two again
+scene lines /
+	see data-testid=side-row >> css=[title^=Context] >> nth=0
+	click data-testid=side-view >> role=button[name="Show what running sessions do"]
+	gone data-testid=side-row >> css=[title^=Context]
+	shot one
+	click data-testid=side-view >> role=button[name="Show what running sessions do"]
+	see data-testid=side-row >> css=[title^=Context] >> nth=0
+
+# The search marks its words in the titles and finds what was said in an
+# earlier session; "/" goes into it where the page has no search
+scene search /
+	press /
+	fill data-testid=shell-pane >> role=searchbox "cart"
+	see data-testid=side-row >> css=mark >> nth=0 "art"
+	see [data-testid=side-row]:has-text("Flaky cart e2e test")
+	shot found
+	fill data-testid=shell-pane >> role=searchbox "quokka"
+	wait data-testid=side-sessions >> text=No session matches.
+	gone data-testid=side-row
+	press Escape
+	see data-testid=side-row >> nth=0
+
+# A counter shows only its sessions, and all of them again
+scene counter /
+	click data-testid=side-count-permission
+	see [data-testid=side-row][data-turn=permission]
+	gone [data-testid=side-row][data-running=false]
+	shot permission
+	click data-testid=side-count-permission
+	see [data-testid=side-row][data-running=false] >> nth=0
+
+# An earlier session is a row like any other and opens its whole chat
+scene earlier /
+	wait [data-testid=side-row][data-running=false] >> nth=0
+	click [data-testid=side-row]:has-text("Alert on slow checkouts")
+	see main "Alert on slow checkouts"
+	see [data-testid=side-row][aria-current=page] "Alert on slow checkouts"
+	shot open
+
+# A project folds to its heading, and stays so
+scene fold /
+	click data-testid=shell-pane >> [data-project="acme/storefront"] >> css=h3 button >> nth=0
+	gone [data-project="acme/storefront"] >> data-testid=side-row
+	click role=navigation[name="Areas"] >> role=link[name="Projects"]
+	gone [data-project="acme/storefront"] >> data-testid=side-row
+	shot folded

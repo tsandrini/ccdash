@@ -8,6 +8,7 @@ mod live;
 mod script;
 mod seed;
 mod timeline;
+mod transcripts;
 mod usage;
 
 use std::{
@@ -66,6 +67,7 @@ pub fn run(
                 )
                 .await?;
             }
+            transcripts::write(&cfg.store_path(), &cfg.sync_dir(), now)?;
             info!("demo history written to {}", cfg.store_path().display());
             println!("ccdash demo: http://{listen}/#token={TOKEN}");
             crate::hub::serve(
