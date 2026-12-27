@@ -70,6 +70,8 @@ mod tests {
         crate::hub::reports::ReportList::export_all(&cfg).unwrap();
         crate::hub::http::PrivateView::export_all(&cfg).unwrap();
         crate::hub::manage::NewProject::export_all(&cfg).unwrap();
+        crate::hub::manage::MadeProject::export_all(&cfg).unwrap();
+        crate::hub::manage::ProjectCheck::export_all(&cfg).unwrap();
         crate::hub::manage::RemovalView::export_all(&cfg).unwrap();
         crate::hub::manage::RemoveProject::export_all(&cfg).unwrap();
         crate::hub::manage::Removed::export_all(&cfg).unwrap();

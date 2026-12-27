@@ -29,23 +29,25 @@ scene request-to-make /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
 	see role=button[name="Make as private"]
 	shot prompt-to-make
 
-# New project: a directory a machine has, added as it is
-scene existing /projects
+# New project: every machine is asked about the name, one makes it, and the
+# form says how the files get to the others
+scene new /projects
 	click role=button[name="New project"]
 	see data-testid=new-project "empty git repository"
-	shot new-directory
-	click data-testid=new-project-mode >> text=Existing directory
-	see data-testid=new-project "becomes a project as it is"
-	click data-testid=new-project >> role=combobox[name="Directory"]
-	see role=option[name=/design-system/]
-	see role=option[name=/old-checkout/]
-	shot directories
-	click role=option[name=/playground/]
-	see data-testid=new-project >> role=button[name="Add it"]
-	shot picked
+	see data-testid=new-project-blocked "Give it a name."
+	shot empty
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "brand-new"
+	see data-testid=new-on-desk "will be made, with an empty git repository"
+	see data-testid=new-on-laptop "clone it there later"
+	see data-testid=new-project-machines-files "The workspace sync is off"
+	see data-testid=new-project-without "is not on"
+	see data-testid=new-project >> role=button[name="Make it"]
+	shot named
+	click data-testid=new-on-laptop >> role=checkbox
+	see data-testid=new-on-laptop "a repository of its own, apart from desk"
+	shot two
 
-# New project: the name is checked as it is typed against the workspace's
-# names, and a directory a machine has is one click from being added
+# New project: a name that is taken, and one another machine has a directory of
 scene name-taken /projects
 	click role=button[name="New project"]
 	fill data-testid=new-project >> role=textbox[name=/^Name/] "billing"
@@ -57,18 +59,33 @@ scene name-taken /projects
 	click data-testid=new-project-name >> role=button[name="Restore it"]
 	see data-testid=new-project "it is restored, not added anew"
 	click data-testid=new-project-mode >> text=New directory
-	fill data-testid=new-project >> role=textbox[name=/^Name/] "playground"
-	see data-testid=new-project-name "a directory playground already, which is no project yet"
+	fill data-testid=new-project >> role=textbox[name=/^Name/] "prototype"
+	see data-testid=new-on-laptop "there is already a git repository, github.com/someone-else/prototype"
+	see data-testid=new-project-blocked "Say whether what laptop has is this project."
 	shot a-directory
-	click data-testid=new-project-name >> role=button[name="Add that directory"]
-	see data-testid=new-project "becomes a project as it is"
-	see data-testid=new-project >> role=button[name="Add it"]
-	shot added-as-existing
-	click data-testid=new-project-mode >> text=New directory
-	fill data-testid=new-project >> role=textbox[name=/^Name/] "brand-new"
-	see data-testid=new-project-name "/brand-new"
+	click data-testid=new-on-laptop >> role=button[name="Yes, it is"]
+	see data-testid=new-on-desk "clone it there later"
 	see data-testid=new-project >> role=button[name="Make it"]
-	shot free
+	shot it-is
+
+# New project: a directory a machine has, added as it is; the same
+# repository on another machine is it too, another one waits for a word
+scene existing /projects
+	click role=button[name="New project"]
+	click data-testid=new-project-mode >> text=Existing directory
+	see data-testid=new-project "becomes a project as it is"
+	click data-testid=new-project >> role=combobox[name="Directory"]
+	see role=option[name=/design-system/]
+	see role=option[name=/old-checkout/]
+	shot directories
+	click role=option[name=/design-system/]
+	see data-testid=new-on-laptop "the same repository as on desk"
+	see data-testid=new-project >> role=button[name="Add it"]
+	shot picked
+	click data-testid=new-project >> role=combobox[name="Directory"]
+	click role=option[name=/playground/]
+	see data-testid=new-on-laptop "not the one on desk"
+	shot another
 
 # A removed project's directory is restored, not added anew
 scene existing-removed /projects
@@ -108,3 +125,9 @@ scene unlisted-removed /projects/acme/old-checkout
 scene setting /settings/knowledge
 	see text=Claude adds projects without asking
 	shot knowledge
+
+# The machines a project is on, in its Settings
+scene machines /projects/acme/storefront?tab=settings
+	see data-testid=project-on-desk "a git repository, github.com/acme/storefront"
+	hover data-testid=project-machines
+	shot machines

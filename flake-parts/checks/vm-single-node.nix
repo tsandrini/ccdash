@@ -248,7 +248,7 @@ in
         note = {"title": "VM test", "body": "From the VM."}
         out = mcp("/home/alice/code/proj", "remember", note)
         assert out["isError"] and "project_request" in out["content"][0]["text"], out
-        add = {"workspace": "code", "name": "proj", "host": "solo", "existing": True}
+        add = {"workspace": "code", "name": "proj", "machines": {"solo": "use"}}
         solo.succeed(f"{call} -f -d '{json.dumps(add)}' {manage}/projects")
         out = mcp("/home/alice/code/proj", "remember", note)
         assert not out["isError"], out

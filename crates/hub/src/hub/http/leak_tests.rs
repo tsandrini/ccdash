@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     completion::{Listed, PathEntry},
+    directory::{Below, DirectoryFacts},
     fsx::Scratch,
     harness,
     hub::{
@@ -291,6 +292,9 @@ impl World {
             }
             "/manage/projects/{workspace}/{name}" => Ask::named("/manage/projects/{ws}/{ws}-app").refused(404),
             "/manage/directories/{workspace}" => Ask::named("/manage/directories/{ws}").refused(404),
+            "/manage/project-check" => {
+                Ask::named("/manage/project-check?workspace={ws}&name={ws}-app").refused(404)
+            }
             // NOTE: the hub's repository of the unit is empty: git has nothing to bundle
             "/manage/projects/{workspace}/{name}/bundle" => {
                 Ask::named("/manage/projects/{ws}/{ws}-app/bundle").answers(409).refused(404)
@@ -522,6 +526,25 @@ fn path_names(dir: &str) -> Vec<String> {
     }
 }
 
+/// What the machine has at `dir` when it is asked about a directory: in
+/// each workspace its project and one that is none yet.
+fn directory_at(dir: &str) -> DirectoryFacts {
+    let rest = dir.strip_prefix(ROOT).unwrap_or(dir).trim_matches('/');
+    let (ws, name) = rest.split_once('/').unwrap_or((rest, ""));
+    let names = [app(ws), format!("{ws}-extra")];
+    if !name.is_empty() {
+        return DirectoryFacts {
+            exists: names.iter().any(|n| n == name),
+            ..DirectoryFacts::default()
+        };
+    }
+    DirectoryFacts {
+        exists: true,
+        directories: names.map(|name| Below { name, git: false }).to_vec(),
+        ..DirectoryFacts::default()
+    }
+}
+
 /// What a machine's collector is asked while the test runs: answered
 /// with an error at once, so no request waits for its timeout.
 fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
@@ -542,6 +565,13 @@ fn stand_in(hub: Hub, mut rx: tokio::sync::mpsc::Receiver<ToCollector>) {
                     changes: None,
                     done: None,
                     error,
+                },
+                ToCollector::DirectoryAsk { id, dir, .. } => Cmd::DirectoryAnswer {
+                    host: HOST.into(),
+                    id,
+                    facts: Some(directory_at(&dir)),
+                    done: None,
+                    error: None,
                 },
                 ToCollector::PathAsk { id, dir, .. } => {
                     let names = path_names(&dir);
@@ -2025,7 +2055,7 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
         (
             post.clone(),
             "/manage/projects",
-            Box::new(|ws| json!({ "workspace": ws, "name": "new", "host": HOST })),
+            Box::new(|ws| json!({ "workspace": ws, "name": "new", "machines": { HOST: "make" } })),
             422,
         ),
         // NOTE: a workspace out of sight is one the hub does not have: 400, as a filter's
@@ -3049,20 +3079,22 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
     assert_eq!(
         listed["directories"],
         json!([
-            { "name": app(MINE), "standing": "listed" },
-            { "name": format!("{MINE}-extra"), "standing": "none" },
+            { "name": app(MINE), "standing": "listed", "git": false },
+            { "name": format!("{MINE}-extra"), "standing": "none", "git": false },
         ])
     );
-    // the names a new project cannot take: the workspace's own, a project no
-    // machine reports a directory of among them, and nothing of the other workspace
+    // a name on the machines: only of a workspace in sight, and nothing of the other
+    let check = |ws: &str| format!("/manage/project-check?workspace={ws}&name={}", app(MINE));
+    let (status, body) = world.get(&world.limited, &check(MINE)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(world.leak(&body).is_none(), "{body}");
+    let said: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
-        listed["taken"],
-        json!([
-            { "name": app(MINE), "standing": "listed", "hosts": [HOST] },
-            { "name": format!("{MINE}-extra"), "standing": "none", "hosts": [HOST] },
-            { "name": format!("{MINE}-secret"), "standing": "listed", "hosts": [] },
-        ])
+        (&said["standing"], &said["machines"][0]["state"]),
+        (&json!("listed"), &json!("there"))
     );
+    let (status, _) = world.get(&world.limited, &check(THEIRS)).await;
+    assert_eq!(status, 404);
     let (status, _) = world
         .get(
             &world.limited,
@@ -3154,7 +3186,9 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
         .await;
     assert_eq!(status, 200);
     assert!(
-        body.contains(&format!(r#"{{"name":"{MINE}-extra","standing":"listed"}}"#)),
+        body.contains(&format!(
+            r#"{{"name":"{MINE}-extra","standing":"listed","git":false}}"#
+        )),
         "{body}"
     );
 }
@@ -3163,7 +3197,8 @@ async fn a_project_request_is_seen_and_answered_only_within_sight() {
 async fn a_project_is_added_from_its_directory_removed_and_restored() {
     let world = world("registry").await;
     let extra = format!("{MINE}-extra");
-    let add = json!({ "workspace": MINE, "name": extra, "host": HOST, "existing": true });
+    let body = |name: &str, part: &str| json!({ "workspace": MINE, "name": name, "machines": { HOST: part } });
+    let add = body(&extra, "use");
     let post = |path: String, body: Value| {
         let world = &world;
         async move { world.send(&world.owner, Method::POST, &path, body).await }
@@ -3192,10 +3227,10 @@ async fn a_project_is_added_from_its_directory_removed_and_restored() {
         )
     };
 
-    // only a directory the machine reports is added
-    let (status, body) = post("/manage/projects".into(), add.clone()).await;
-    assert_eq!(status, 409, "{body}");
-    assert!(body.contains("reports no directory"), "{body}");
+    // only a directory the machine has is added
+    let (status, said) = post("/manage/projects".into(), body("nowhere", "use")).await;
+    assert_eq!(status, 409, "{said}");
+    assert!(said.contains("has no directory nowhere"), "{said}");
     world
         .hub
         .send(Cmd::Dirs {
@@ -3208,10 +3243,9 @@ async fn a_project_is_added_from_its_directory_removed_and_restored() {
         .await
         .unwrap();
     // a new directory of that name is refused: the machine has one
-    let fresh = json!({ "workspace": MINE, "name": extra, "host": HOST });
-    let (status, body) = post("/manage/projects".into(), fresh).await;
-    assert_eq!(status, 409, "{body}");
-    assert!(body.contains("existing directory"), "{body}");
+    let (status, said) = post("/manage/projects".into(), body(&extra, "make")).await;
+    assert_eq!(status, 409, "{said}");
+    assert!(said.contains("already"), "{said}");
     assert!(!projects().await.0.contains(&extra));
 
     let (status, body) = post("/manage/projects".into(), add.clone()).await;
@@ -3256,22 +3290,12 @@ async fn a_project_is_added_from_its_directory_removed_and_restored() {
     )
     .await;
     assert_eq!(status, 404);
-    // its name is taken, and New project is told so with the workspace's names
-    let (status, body) = world
-        .get(&world.owner, &format!("/manage/directories/{MINE}"))
-        .await;
-    assert_eq!(status, 200, "{body}");
-    let names: Value = serde_json::from_str(&body).unwrap();
-    let taken = names["taken"].as_array().unwrap();
-    let of = |name: &str| taken.iter().find(|t| t["name"] == name).cloned();
-    assert_eq!(
-        of(&extra),
-        Some(json!({ "name": extra, "standing": "removed", "hosts": [HOST] }))
-    );
-    assert_eq!(
-        of(&app(MINE)),
-        Some(json!({ "name": app(MINE), "standing": "listed", "hosts": [HOST] }))
-    );
+    // its name is taken, and New project is told so
+    let path = format!("/manage/project-check?workspace={MINE}&name={extra}");
+    let (status, said) = world.get(&world.owner, &path).await;
+    assert_eq!(status, 200, "{said}");
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["standing"], "removed");
     // not made again, not renamed onto, no note filed under it
     let (status, body) = post("/manage/projects".into(), add).await;
     assert_eq!(status, 409, "{body}");

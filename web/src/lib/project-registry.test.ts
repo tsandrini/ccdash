@@ -4,9 +4,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
 	candidates,
-	checkName,
-	hostWith,
-	machinesText,
 	removalText,
 	removedOn,
 	requestAnswers,
@@ -90,16 +87,18 @@ test('the answers are the hub’s: allow, the project answer, deny', () => {
 test('New project offers the directories that are no project', () => {
 	const offered = candidates(
 		[
-			{ name: 'billing', standing: 'listed' },
-			{ name: 'cv', standing: 'none' },
-			{ name: 'old', standing: 'removed' },
-			{ name: 'older', standing: 'removed' }
+			{ name: 'billing', standing: 'listed', git: true },
+			{ name: 'cv', standing: 'none', git: true },
+			{ name: 'drafts', standing: 'none', git: false },
+			{ name: 'old', standing: 'removed', git: true },
+			{ name: 'older', standing: 'removed', git: null }
 		],
 		[{ name: 'old', removed_at: at(2026, 12, 12), notes: 2 }],
 		now
 	);
 	assert.deepEqual(offered, [
 		{ value: 'cv', label: 'cv', hint: undefined },
+		{ value: 'drafts', label: 'drafts', hint: 'without git' },
 		{ value: 'old', label: 'old', hint: 'removed on 12 Dec (2 notes archived then): restore' },
 		// NOTE: removed, yet out of what the page loaded (another scope)
 		{ value: 'older', label: 'older', hint: 'removed: restore' }
@@ -111,39 +110,4 @@ test('a name stands as the loaded projects say', () => {
 	assert.equal(standingOf('billing', [null, 'billing'], removed), 'listed');
 	assert.equal(standingOf('old', [null, 'billing'], removed), 'removed');
 	assert.equal(standingOf('cv', [null, 'billing'], removed), 'none');
-});
-
-test('a new project takes no name the workspace has', () => {
-	const taken = [
-		{ name: 'billing', standing: 'listed' as const, hosts: ['navi', 'desk'] },
-		// NOTE: a project no connected machine has a directory of
-		{ name: 'archive', standing: 'listed' as const, hosts: [] },
-		{ name: 'old', standing: 'removed' as const, hosts: ['desk'] },
-		{ name: 'gone', standing: 'removed' as const, hosts: [] },
-		{ name: 'cv', standing: 'none' as const, hosts: ['navi', 'desk'] }
-	];
-	assert.deepEqual(checkName('', taken), { kind: 'empty' });
-	assert.deepEqual(checkName('   ', taken), { kind: 'empty' });
-	for (const odd of ['.git', '-x', 'a b', 'a/b', 'x'.repeat(101)]) {
-		assert.deepEqual(checkName(odd, taken), { kind: 'invalid' }, odd);
-	}
-	assert.deepEqual(checkName('billing', taken), { kind: 'listed' });
-	assert.deepEqual(checkName(' archive ', taken), { kind: 'listed' });
-	assert.deepEqual(checkName('old', taken), { kind: 'removed', hosts: ['desk'] });
-	assert.deepEqual(checkName('gone', taken), { kind: 'removed', hosts: [] });
-	assert.deepEqual(checkName('cv', taken), { kind: 'directory', hosts: ['navi', 'desk'] });
-	assert.deepEqual(checkName('fresh', taken), { kind: 'free' });
-	// NOTE: names are the directories': another case is another name
-	assert.deepEqual(checkName('Billing', taken), { kind: 'free' });
-	// the names not known yet: the hub has the last word on making it
-	assert.deepEqual(checkName('billing', []), { kind: 'free' });
-});
-
-test('an existing directory is opened on a machine that has it', () => {
-	assert.equal(hostWith(['navi', 'desk'], 'desk'), 'desk');
-	assert.equal(hostWith(['navi', 'desk'], 'pupi'), 'navi');
-	assert.equal(hostWith([], 'pupi'), 'pupi');
-	assert.equal(machinesText(['navi']), 'navi');
-	assert.equal(machinesText(['navi', 'desk']), 'navi and desk');
-	assert.equal(machinesText(['navi', 'desk', 'pupi']), 'navi, desk and pupi');
 });

@@ -63,6 +63,12 @@ your word, since its sessions would share the workspace's notes. The one
 exception is the [workspace sync](workspace.md): what it keeps the same
 on two machines is the same workspace on both, so nothing is asked.
 
+A project lies in its workspace on every machine, under its own name. New
+project asks the machines the same way ([panel](panel.md#3-projects)):
+one makes it, and it comes to the others with the workspace sync, or with
+your `git clone` where the sync is off. Notes, issues and sessions are
+shared either way; only the files differ.
+
 - Workspaces neither overlap nor lie in one another.
 - Memories, issues, progress, documents and reports belong to a workspace,
   and to a project of it or to the whole workspace. Every session of the

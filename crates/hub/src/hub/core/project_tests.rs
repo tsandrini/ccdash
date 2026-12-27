@@ -921,6 +921,53 @@ async fn a_project_the_machine_does_not_make_stays_asked_for() {
 }
 
 #[tokio::test]
+async fn a_project_asked_for_is_not_made_beside_another_machine_s_directory() {
+    let (hub, mut rx, dir) = hub_with("registry-create-elsewhere", &[ONE]).await;
+    let (tx, mut lap) = mpsc::channel(64);
+    hub.send(Cmd::CollectorOpen {
+        protocol: crate::protocol::VERSION,
+        unknown_keys: Vec::new(),
+        host: "lap".into(),
+        conn: 8,
+        terminals: Vec::new(),
+        features: HostFeatures::default(),
+        place: Place::default(),
+        addr: None,
+        tx,
+    })
+    .await
+    .unwrap();
+    held(&hub, &mut rx, 1, ONE, "fresh").await;
+    let (ask, _) = prompt(&hub, ONE).await.unwrap();
+    let said = answering(&hub, &ask, Answer::Allow);
+    looks(&hub, &mut rx, "fresh", false).await;
+    // no report of lap names it: it is asked, and has one
+    let (id, about, op) = asked(&mut lap).await;
+    assert_eq!((about.as_str(), op), ("fresh", ProjectOp::Inspect));
+    hub.send(Cmd::ProjectAnswer {
+        host: "lap".into(),
+        id,
+        facts: Some(ProjectFacts {
+            exists: true,
+            ..ProjectFacts::default()
+        }),
+        done: None,
+        error: None,
+    })
+    .await
+    .unwrap();
+    let why = said.await.unwrap().unwrap_err();
+    assert!(why.contains("lap has a directory fresh in w"), "{why}");
+    assert_eq!(standing(&dir, "fresh"), Standing::None);
+    assert_eq!(
+        prompt(&hub, ONE).await.unwrap().0,
+        ask,
+        "it stays asked for"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_collector_from_before_is_sent_its_session_without_the_prompt_to_make() {
     let (hub, mut first, dir) = hub_with("registry-create-old", &[ONE]).await;
     held(&hub, &mut first, 1, ONE, "fresh").await;

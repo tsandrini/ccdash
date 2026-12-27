@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     completion::{Listed, PathEntry},
-    directory::{Below, DirectoryFacts, DirectoryOp},
+    directory::{Below, DirectoryFacts, DirectoryOp, RepoFacts},
     harness::{
         Body, Edit, Encoding, Found, FoundFile, FoundKind, FoundPart, Gone, Kind, On, OnState,
         Place, Proposal, Scope, Wanted, WantedFile, digest,
@@ -150,7 +150,12 @@ fn fresh_to_hub() -> Vec<ToHub> {
                 real: Some("/srv/code/acme".into()),
                 exists: true,
                 other: false,
-                git: false,
+                git: true,
+                repo: Some(RepoFacts {
+                    remotes: vec!["github.com/acme/meta".into()],
+                    first: None,
+                    empty: false,
+                }),
                 directories: vec![Below {
                     name: "storefront".into(),
                     git: true,

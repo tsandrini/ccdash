@@ -17,6 +17,7 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Result, bail};
+use futures_util::future::join_all;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
@@ -968,14 +969,15 @@ fn ask_of(view: &ProjectRequest) -> Ask {
 /// # Returns
 ///
 /// What the machine said it made; none when the name stands differently
-/// by now (a project, or a directory some machine has: the session's own
-/// is asked, since its last report can be a minute old), which the
+/// by now (a project, or a directory the session's machine has), which the
 /// decision's own write then settles.
 ///
 /// # Errors
 ///
 /// Why the machine did not make it, in words for the owner: not connected,
-/// no answer in time, `git init` failed.
+/// no answer in time, `git init` failed; or another machine has a directory
+/// of the name, which may be anything. Every machine is asked, since its
+/// last report can be a minute old.
 async fn make_asked(
     cmds: &mpsc::Sender<Cmd>,
     store: &Store,
@@ -1002,42 +1004,62 @@ async fn make_asked(
     .await
     .map_err(|_| stopped())?;
     let places = places.await.map_err(|_| stopped())?;
-    if places.hosts.iter().any(|h| h.has_dir == Some(true)) {
+    // NOTE: what a machine last reported can be a minute old
+    let looks = places.hosts.iter().filter(|h| h.connected).map(|h| {
+        let (reply, facts) = oneshot::channel();
+        let ask = Cmd::ProjectAsk {
+            host: h.host.clone(),
+            workspace: request.workspace.clone(),
+            name: request.name.clone(),
+            op: ProjectOp::Inspect,
+            reply,
+        };
+        async move {
+            let sent = cmds.send(ask).await.is_ok();
+            let said = tokio::time::timeout(LOOK_WAIT, facts).await;
+            (h.host.as_str(), sent.then_some(said))
+        }
+    });
+    let mut elsewhere: Option<&str> = None;
+    let mut own = places
+        .hosts
+        .iter()
+        .any(|h| h.host == request.host && h.has_dir == Some(true));
+    for (host, said) in join_all(looks).await {
+        let said = match said.ok_or_else(stopped)? {
+            Ok(said) => said.map_err(|_| stopped())?,
+            Err(_) => Err(format!(
+                "{host} did not answer in {} s: nothing was made",
+                LOOK_WAIT.as_secs()
+            )),
+        };
+        match said {
+            Ok(ProjectReply::Facts(facts)) if facts.exists && host == request.host => own = true,
+            Ok(ProjectReply::Facts(facts)) if facts.exists => elsewhere = Some(host),
+            Err(why) if host == request.host => return Err(why),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    if own {
         return Ok(None);
     }
-    let (reply, facts) = oneshot::channel();
-    cmds.send(Cmd::ProjectAsk {
-        host: request.host.clone(),
-        workspace: request.workspace.clone(),
-        name: request.name.clone(),
-        op: ProjectOp::Inspect,
-        reply,
-    })
-    .await
-    .map_err(|_| stopped())?;
-    match tokio::time::timeout(LOOK_WAIT, facts).await {
-        Ok(facts) => match facts.map_err(|_| stopped())?? {
-            ProjectReply::Facts(facts) if facts.exists => return Ok(None),
-            ProjectReply::Facts(_) | ProjectReply::Done(_) => {}
-        },
-        Err(_) => {
-            return Err(format!(
-                "{} did not answer in {} s: nothing was made",
-                request.host,
-                LOOK_WAIT.as_secs()
-            ));
-        }
+    if let Some(host) = elsewhere {
+        let (ws, name) = (&request.workspace, &request.name);
+        return Err(format!(
+            "{host} has a directory {name} in {ws} already. If it is the same project, add it \
+            under Projects › New project; if not, refuse and let Claude take another name"
+        ));
     }
     let new = NewDir {
         workspace: request.workspace.clone(),
         name: request.name.clone(),
-        host: request.host.clone(),
+        hosts: vec![request.host.clone()],
         private,
         by: format!("session:{}", request.session),
         unit: places.unit,
     };
-    make::make(cmds, store, &new)
+    let made = make::make(cmds, store, &new)
         .await
-        .map(Some)
-        .map_err(|unmade| unmade.to_string())
+        .map_err(|unmade| unmade.to_string())?;
+    Ok(made.into_iter().find_map(|(_, said)| said.ok()))
 }

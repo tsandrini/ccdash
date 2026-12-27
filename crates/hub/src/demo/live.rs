@@ -9,14 +9,14 @@ use tokio::sync::mpsc;
 use super::{
     script::{
         ARCHIVED, ARCHIVED_PROJECTS, DIRECTORIES, HOME, LIVE, LOOSE, MODELS, Now, PROJECTS,
-        REMOVED, REQUESTS, ROOT, TREE, WORKSHOP, WORKSHOP_HAS, WORKSPACES,
+        REMOVED, REQUESTS, ROOT, SECOND_HAS, TREE, WORKSHOP, WORKSHOP_HAS, WORKSPACES,
     },
     timeline::{self, Built, Limits, POLL_MS},
 };
 use crate::{
     actions::EFFORTS,
     completion::{Listed, Pick},
-    directory::{Below, DirectoryFacts, DirectoryOp},
+    directory::{Below, DirectoryFacts, DirectoryOp, RepoFacts},
     hub::core::{Cmd, Dirs, Hub, Input},
     machine::{Battery, Cpu, Disk, MachineReport, Memory, Nic},
     model::{HostFeatures, HostModel, ScopedLimit},
@@ -37,6 +37,8 @@ struct FakeDisk {
     /// The directories it has by their whole paths, and whether each is a
     /// git repository; the ones above them are there too.
     dirs: BTreeMap<String, bool>,
+    /// The owner of a repository's remote, where it is not the workspace.
+    owners: BTreeMap<String, &'static str>,
     workspaces: Vec<WorkspaceDir>,
 }
 
@@ -64,7 +66,34 @@ impl FakeDisk {
                 real: None,
             })
             .collect();
-        Self { dirs, workspaces }
+        Self {
+            dirs,
+            owners: BTreeMap::new(),
+            workspaces,
+        }
+    }
+
+    /// The disk of the second machine: the same, and [`SECOND_HAS`].
+    fn second() -> Self {
+        let mut disk = Self::new();
+        for (ws, name, owner) in SECOND_HAS {
+            let at = format!("{ROOT}/{ws}/{name}");
+            disk.dirs.insert(at.clone(), true);
+            disk.owners.insert(at, owner);
+        }
+        disk
+    }
+
+    /// Which repository is at `dir`.
+    fn repo(&self, dir: &str) -> Option<RepoFacts> {
+        self.dirs.get(dir).filter(|git| **git)?;
+        let (above, name) = dir.rsplit_once('/')?;
+        let own = above.rsplit('/').next()?;
+        let owner = self.owners.get(dir).copied().unwrap_or(own);
+        Some(RepoFacts {
+            remotes: vec![format!("github.com/{owner}/{name}")],
+            ..RepoFacts::default()
+        })
     }
 
     /// The disk of [`WORKSHOP`]: a directory that may be a workspace, and
@@ -74,6 +103,7 @@ impl FakeDisk {
         let dirs = WORKSHOP_HAS.iter().map(|&(name, git)| (at(name), git));
         Self {
             dirs: dirs.chain([(format!("{HOME}/Documents"), false)]).collect(),
+            owners: BTreeMap::new(),
             workspaces: Vec::new(),
         }
     }
@@ -102,6 +132,7 @@ impl FakeDisk {
         DirectoryFacts {
             exists: self.dirs.contains_key(dir) || !below.is_empty(),
             git: self.dirs.get(dir).copied().unwrap_or_default(),
+            repo: self.repo(dir),
             directories: below
                 .into_iter()
                 .map(|(name, git)| Below { name, git })
@@ -281,6 +312,7 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         let (link, rx) = mpsc::channel(256);
         let disk = match *host {
             WORKSHOP => FakeDisk::workshop(),
+            second if second == HOSTS[1] => FakeDisk::second(),
             _ => FakeDisk::new(),
         };
         let dirs = disk.report();

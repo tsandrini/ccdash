@@ -114,7 +114,8 @@ pub fn dir_of(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(root.join(name))
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+/// What git says in `dir`; none when it fails.
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)

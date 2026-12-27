@@ -1120,7 +1120,8 @@ is. The settings that were set on the rig come along onto the new data
   one, and fails when it is taken. `CCDASH_RIG_DIR` moves the files.
 - **Two machines.** `just rig up --pair` starts the hub on an empty
   database with two collectors, `rig` and `rig-2`, which start sessions,
-  sync Claude Code's state and sync the workspace `acme`: for what goes on
+  sync Claude Code's state and sync the workspace `acme`, which `up` makes
+  of the directory each has: for what goes on
   between machines (a move, a conflict, one session on one machine).
   Neither runs Claude Code: `scripts/rig-claude.mjs` stands in for it, with
   no model and no cost, and answers each prompt with the machine, the model

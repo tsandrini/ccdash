@@ -36,6 +36,48 @@ fn a_directory_is_looked_at_and_made() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_repository_says_which_one_it_is() {
+    use crate::workspace::git::tests::fixture;
+    let (dir, _, repo) = fixture("which-repository");
+    let at = &repo.work_tree;
+    let of = |at: &Path| look(at).unwrap().repo.unwrap();
+
+    // without a remote: by its first commit
+    let own = of(at);
+    assert!(own.remotes.is_empty() && !own.empty, "{own:?}");
+    assert_eq!(own.first.as_ref().map(String::len), Some(40));
+    assert_eq!(own.same(&own.clone()), Some(true));
+    let fresh = dir.join("fresh");
+    fs::create_dir_all(&fresh).unwrap();
+    assert_eq!(look(&fresh).unwrap().repo, None, "no repository");
+    projects::git(&fresh, &["init", "-q"]).unwrap();
+    let empty = of(&fresh);
+    assert!(empty.empty && empty.first.is_none());
+    assert_eq!(empty.same(&own), None, "one without a commit may be any");
+
+    // with one: by its address, whichever way it is reached
+    let remote = |at: &Path, name: &str, url: &str| {
+        projects::git(at, &["config", &format!("remote.{name}.url"), url]).unwrap();
+    };
+    remote(at, "fork", "https://github.com/you/shop");
+    remote(at, "origin", "git@github.com:me/Shop.git");
+    let cloned = of(at);
+    assert_eq!(
+        cloned.remotes,
+        ["github.com/me/Shop", "github.com/you/shop"]
+    );
+    assert_eq!(cloned.first, None, "not looked for");
+    remote(&fresh, "origin", "https://me:secret@github.com/me/shop.git");
+    let other = of(&fresh);
+    assert_eq!(other.remotes, ["github.com/me/shop"], "no password travels");
+    assert_eq!(cloned.same(&other), Some(true));
+    assert_eq!(other.same(&own), None);
+    remote(&fresh, "origin", "https://github.com/me/other");
+    assert_eq!(cloned.same(&of(&fresh)), Some(false));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_says_where_it_leads() {

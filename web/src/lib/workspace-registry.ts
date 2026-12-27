@@ -11,6 +11,7 @@ import type {
 	WorkspaceStakes
 } from './api/types';
 import { plural } from './format.ts';
+import { filesLabel, type FilesLabel } from './machine-files.ts';
 import { PROJECT_NAME } from './project-registry.ts';
 
 /** `name` in the directory `dir`, both as they are typed. */
@@ -323,6 +324,8 @@ export type NewRow = {
 	/** Another directory of it can be picked. */
 	connected: boolean;
 	text: string;
+	/** Whether the workspace sync carries its files. */
+	files: FilesLabel | null;
 	/** What the hub is told; none where nothing is said of it. */
 	body: MachineChoice | null;
 	/** What ticking the row says, and what unticking does. */
@@ -356,6 +359,7 @@ export function newRows(
 			asks: false,
 			connected: m.connected,
 			text,
+			files: filesLabel(m),
 			body: null,
 			tick: { do: 'use' },
 			untick: 'skip',

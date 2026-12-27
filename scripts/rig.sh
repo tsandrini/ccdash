@@ -202,9 +202,32 @@ write_pair() {
 		key_file = "$dir/hub/vapid.p8"
 		[workspace]
 		enable = true
-		[workspaces]
-		dirs = ["acme"]
 	EOF
+}
+
+# Makes the workspace `acme` of the pair out of the directory each machine
+# has: a new hub starts with none.
+pair_workspace() {
+	# shellcheck disable=SC2016 # the `${…}` are JavaScript's
+	node -e '
+		const [url, token, code] = process.argv.slice(1);
+		const at = (m) => `${code}/${m}/code/acme`;
+		const body = {
+			on: "rig",
+			directory: at("rig"),
+			machines: { rig: { do: "use" }, "rig-2": { do: "use", path: at("rig-2") } },
+			projects: ["storefront"]
+		};
+		fetch(`${url}/api/v1/manage/workspaces`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+			body: JSON.stringify(body)
+		}).then(async (r) => {
+			const said = await r.json();
+			const wrong = said.error ?? said.machines.find((m) => m.problem)?.problem;
+			if (wrong) throw new Error(wrong);
+		}).catch((e) => { console.error(e.message); process.exit(1); });
+	' "$url" "$(cat "$dir/token")" "$dir/pair" || die "the workspace of the pair was not made"
 }
 
 # Starts the collector of machine $1 of the pair as the process $2.
@@ -349,6 +372,7 @@ up() {
 	if [ "$pair" = true ]; then
 		start_machine rig collector
 		start_machine rig-2 collector-2
+		pair_workspace
 	else
 		# NOTE: the developer's own ~/.claude is not the rig's: what the collector finds there goes to the hub
 		mkdir -p "$dir/claude"

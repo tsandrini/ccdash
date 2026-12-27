@@ -4,7 +4,7 @@
 	// restored), or neither.
 	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchDirectories } from '#lib/api/index.js';
+	import { checkProject } from '#lib/api/index.js';
 	import type { Tombstone } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -34,15 +34,12 @@
 		holders = null;
 		// NOTE: which directories there are is said to a token that manages projects
 		if (stone || !access.can('projects:manage')) return;
-		fetchDirectories(w)
-			.then(async (first) => {
-				const rest = await Promise.all(
-					first.hosts.filter((h) => h !== first.host).map((h) => fetchDirectories(w, h))
-				);
+		checkProject(w, n)
+			.then((found) => {
 				if (w !== ws || n !== name) return;
-				holders = [first, ...rest]
-					.filter((d) => d.directories.some((x) => x.name === n && x.standing === 'none'))
-					.flatMap((d) => (d.host ? [d.host] : []));
+				holders = found.machines
+					.filter((m) => m.state === 'there' && m.connected && found.standing === 'none')
+					.map((m) => m.host);
 			})
 			.catch((e) => {
 				if (e instanceof Unauthorized) live.needToken = true;

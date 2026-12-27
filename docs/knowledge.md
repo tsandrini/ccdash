@@ -69,7 +69,8 @@ what you had before with `ccdash import` ([below](#6-import-and-export)).
   project you **removed** never comes back by a write: the session asks
   to restore it, and that always waits for you.
 - A session asks for a **new project** the same way: `project_request`
-  with a name that is no project and no directory on any machine. You
+  with a name that is no project and no directory on any machine (each
+  connected one is asked again when you answer). You
   answer **Make**, **Make as private** or **Refuse**. On Make the
   session's own machine makes the directory with an empty git repository
   (what New project › New directory does), and only then is it a project;

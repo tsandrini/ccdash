@@ -50,7 +50,8 @@ const has = (...names: string[]): DirectoryFacts => ({
 	directories: names.map((name) => ({ name, git: true })),
 	more: false,
 	unfit: 0,
-	real: null
+	real: null,
+	repo: null
 });
 
 const card = (id: string, usual: string, hosts: string[], archived = false): WorkspaceCard => ({

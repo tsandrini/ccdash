@@ -15,6 +15,8 @@ import type {
 	HarnessWritten,
 	NewHarnessEntry,
 	NewProject,
+	MadeProject,
+	ProjectCheck,
 	Directories,
 	RestoreProject,
 	Restored,
@@ -614,8 +616,12 @@ export const setPushPrefs = (
 
 /** Makes a project: its directory with an empty git repository on `host`,
  * or with `existing` the directory `host` has already, as it is. */
-export const createProject = (body: NewProject) =>
-	postJson<{ done: string; workspace: string; name: string }>('manage/projects', body);
+export const createProject = (body: NewProject) => postJson<MadeProject>('manage/projects', body);
+
+/** How a name stands in a workspace and what every machine has there, each
+ * asked now; compared with what `on` has. */
+export const checkProject = (workspace: string, name: string, on?: string) =>
+	getJson<ProjectCheck>(`manage/project-check${query({ workspace, name, on })}`);
 
 /** The directories `host` has under a workspace (without `host`: the first
  * connected machine that has it), each a project, a removed one or neither. */

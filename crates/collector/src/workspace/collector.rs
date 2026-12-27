@@ -2456,7 +2456,7 @@ fn worker(shared: &Shared, rx: &Arc<Mutex<Receiver<Job>>>, tx: &Sender<Msg>) {
                 }
                 Done::Size {
                     unit,
-                    kind,
+                    kind: kind_now(&dir, kind),
                     size: m.bytes,
                     excluded: m.excluded,
                     selected,
@@ -3236,6 +3236,15 @@ fn ignored_dirs(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> V
     dirs
 }
 
+/// What the directory `dir`, first seen as a `seen`, is once it was
+/// measured: `git init` right after the `mkdir` made it a repository.
+fn kind_now(dir: &Path, seen: UnitKind) -> UnitKind {
+    match seen {
+        UnitKind::Plain if dir.join(".git").exists() => UnitKind::Git,
+        seen => seen,
+    }
+}
+
 /// Creates a unit the hub has: an empty repository fast-forwarded to the
 /// newest snapshot, then pushed as this host's.
 fn create(shared: &Shared, unit: &str, kind: UnitKind, rules: &Rules) -> Result<Made> {
@@ -3683,6 +3692,18 @@ mod tests {
             busy.covers(Path::new("/w/meteopress/radar"), 1000 + TOOL_STALE_MS + 1)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_directory_that_became_a_repository_while_it_was_measured_is_one() {
+        let dir = std::env::temp_dir().join(format!("ccdash-kind-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(kind_now(&dir, UnitKind::Plain), UnitKind::Plain);
+        fs::create_dir(dir.join(".git")).unwrap();
+        assert_eq!(kind_now(&dir, UnitKind::Plain), UnitKind::Git);
+        assert_eq!(kind_now(&dir, UnitKind::Worktree), UnitKind::Worktree);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Two machines and a hub between them, for what ccdash writes itself.

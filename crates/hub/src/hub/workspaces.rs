@@ -47,7 +47,7 @@ use crate::{
 mod machines;
 mod sync;
 
-pub(crate) use machines::{Keeper, Looks};
+pub(crate) use machines::{Keeper, Looks, ProjectMachine, ProjectMachines, ProjectState};
 use machines::{MachineState, Taken, WorkspaceMachine};
 pub(crate) use sync::Carried;
 

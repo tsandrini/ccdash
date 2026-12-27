@@ -61,6 +61,7 @@ scene new /workspaces
 	see data-testid=new-workspace-directory "The workspace is ~/code/moji-klienti"
 	see data-testid=new-on-desk "will be made"
 	see data-testid=new-on-old-laptop "made when it is, unless something is there"
+	see data-testid=new-workspace-machines-files "The workspace sync is off"
 	shot named
 	fill data-testid=new-workspace >> role=textbox[name=/^Name/] "Acme"
 	see data-testid=new-workspace-name "There is a workspace acme already."

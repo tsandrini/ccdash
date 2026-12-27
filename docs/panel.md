@@ -347,15 +347,35 @@ one.
 **Making or adding a project.** **New project** (on Projects, or a
 workspace's **New** menu) offers two ways:
 
-- **New directory** makes the directory on the machine you pick and runs
-  `git init` in it (no commit); with the workspace sync on, it reaches the
-  other machines by itself. The name is checked as you type: one a project
-  has is refused, a removed project's offers **Restore it**, and one a
-  machine has a directory of already offers **Add that directory**, which
-  turns the dialog to Existing directory with it picked.
-- **Existing directory** lists the directories that machine has under the
+- **New directory** makes the directory and runs `git init` in it (no
+  commit). A name a project has is refused, and a removed project's offers
+  **Restore it**.
+- **Existing directory** lists the directories a machine has under the
   workspace and that are no project yet; the one you pick becomes a
   project under its own name, as it is (nothing is made or changed in it).
+  A name with a space in it can be no project's: the dialog says how many
+  it left out for that.
+
+**On your machines**, below, asks every machine that has the workspace
+while you type, and says what each has in the project's place and how its
+files get there:
+
+- **With the workspace sync**, one machine makes the project and it comes
+  to the others by itself.
+- **Without it**, each machine has files of its own. One machine makes the
+  project: this device's, or the first that is connected. The others say
+  "clone it there later". You can tick them too, but then each gets an
+  empty repository of its own, with no history in common.
+- **A directory of that name is there already.** The same repository (the
+  same remote address, or the same first commit) is the project without a
+  question. Anything else is shown, and you say **Yes, it is** or take
+  another name: within a workspace a name is one project on every machine.
+- **A machine that is not connected** is not waited for. What it last
+  reported counts; a directory of the name it has besides is the project
+  once it connects.
+
+The project's **Settings › On your machines** shows the same list later,
+with a repository that is not the one the other machines have marked.
 
 Either can be private from the start ([private projects](private.md)).
 Opening a project's page for a directory that is none says so ("cv is a

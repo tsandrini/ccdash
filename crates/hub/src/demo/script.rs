@@ -20,6 +20,13 @@ pub const DIRECTORIES: &[(&str, &[&str])] = &[
     ("acme", &["design-system", "playground"]),
     ("personal", &["recipes"]),
 ];
+/// What the second machine has beside [`DIRECTORIES`], and the owner of the
+/// repository each is of: one of another name's, one of a name the first
+/// machine does not have.
+pub const SECOND_HAS: &[(&str, &str, &str)] = &[
+    ("acme", "playground", "someone-else"),
+    ("acme", "prototype", "someone-else"),
+];
 /// The workspace the owner archived (its name, days ago), with its
 /// projects and the titles of its notes.
 pub const ARCHIVED: (&str, i64) = ("freelance", 40);

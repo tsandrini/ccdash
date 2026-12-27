@@ -19,7 +19,8 @@ use crate::{
     knowledge::NoteOp,
     model::{HostFeatures, Update},
     permissions::Grant,
-    protocol::{Call, Injection, Reply, ToCollector, VERSION, Who},
+    projects::ProjectOp,
+    protocol::{Call, Injection, Reply, ToCollector, VERSION, Who, WorkspaceDir},
     store::Store,
     sync,
     wire::{self, Envelope, Source},
@@ -29,6 +30,8 @@ use crate::{
         slashed,
     },
 };
+
+mod new_project;
 
 struct World {
     addr: SocketAddr,
@@ -122,11 +125,31 @@ impl World {
         let (answered, answers) = mpsc::unbounded_channel();
         let (hub, host) = (self.hub.clone(), host.to_owned());
         tokio::spawn(async move {
+            let mut has: Vec<WorkspaceDir> = Vec::new();
             while let Some(message) = rx.recv().await {
                 match message {
                     ToCollector::Welcome { workspaces, .. } => {
+                        has.clone_from(&workspaces);
                         let names = workspaces.into_iter().map(|w| w.name).collect();
                         let _ = told.send(names);
+                    }
+                    ToCollector::ProjectAsk {
+                        id,
+                        workspace,
+                        name,
+                        op: ProjectOp::Create,
+                    } => {
+                        let root = has.iter().find(|w| w.name == workspace).unwrap();
+                        let made = projects::create(std::path::Path::new(&root.dir), &name);
+                        hub.send(Cmd::ProjectAnswer {
+                            host: host.clone(),
+                            id,
+                            facts: None,
+                            error: made.as_ref().err().cloned(),
+                            done: made.ok(),
+                        })
+                        .await
+                        .unwrap();
                     }
                     ToCollector::DirectoryAsk { id, dir, op } => {
                         let at = std::path::Path::new(&dir);

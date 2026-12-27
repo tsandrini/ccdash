@@ -13,6 +13,7 @@
 	import SettingsGroup from '#lib/components/settings/kit/SettingsGroup.svelte';
 	import SharedSetting from '#lib/components/settings/kit/SharedSetting.svelte';
 	import SettingRow from '#lib/components/settings/kit/SettingRow.svelte';
+	import ProjectMachines from './ProjectMachines.svelte';
 	import RemoveProjectDialog from './RemoveProjectDialog.svelte';
 	import RenameProjectDialog from './RenameProjectDialog.svelte';
 	import SettingsPart from '#lib/components/settings/kit/SettingsPart.svelte';
@@ -87,6 +88,9 @@
 						>
 					</span>
 				</SettingRow>
+			</SettingsGroup>
+			<SettingsGroup id="place-machines" title="On your machines">
+				<ProjectMachines {ws} {project} />
 			</SettingsGroup>
 			<SettingsGroup id="place-private" title="Private" where="shared">
 				{#snippet description()}

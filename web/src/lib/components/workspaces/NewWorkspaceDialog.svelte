@@ -280,20 +280,14 @@
 				{@render nameField()}
 				{#if mode === 'new'}{@render directoryField()}{/if}
 				{#if wanted && !wrongPlace && !wrongId}
-					<section class="flex flex-col gap-1.5">
-						<h3 class="text-sm">On your machines</h3>
-						{#if rows.length}
-							<NewWorkspaceMachines
-								{id}
-								start={parentDir(place) ?? '~'}
-								{rows}
-								bind:said
-								stale={!asked}
-							/>
-						{:else}
-							<p class="text-xs text-muted-foreground">Asking the machines…</p>
-						{/if}
-					</section>
+					<NewWorkspaceMachines
+						{id}
+						start={parentDir(place) ?? '~'}
+						machines={check?.machines ?? []}
+						{rows}
+						bind:said
+						stale={!asked}
+					/>
 				{/if}
 				{#if error}<p class="text-sm text-destructive" role="alert">{sentence(error)}</p>{/if}
 				<Dialog.Footer

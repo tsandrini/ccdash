@@ -129,7 +129,10 @@ use crate::{
 /// (`DirectoryAsk` down, `DirectoryAnswer` up; [`DIRECTORY_ASKS`]). The
 /// welcome may come again on a link that is up: the workspaces changed. A
 /// workspace's directory says where it leads (`WorkspaceDir::real`).
-pub const VERSION: u32 = 38;
+///
+/// 39: a directory that is a git repository says which one it is
+/// (`DirectoryFacts::repo`).
+pub const VERSION: u32 = 39;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

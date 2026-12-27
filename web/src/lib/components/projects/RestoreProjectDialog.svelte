@@ -5,7 +5,7 @@
 	// it anew.
 	import { goto } from '$app/navigation';
 	import { Unauthorized } from '#lib/api/client.js';
-	import { fetchDirectories, restoreProject } from '#lib/api/index.js';
+	import { checkProject, restoreProject } from '#lib/api/index.js';
 	import type { Tombstone } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -14,6 +14,7 @@
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
+	import { makerOf } from '#lib/project-machines.js';
 	import { removedOn } from '#lib/project-registry.js';
 	import { projects } from '#lib/projects.svelte.js';
 
@@ -47,17 +48,13 @@
 		holders = [];
 		makeOn = NOWHERE;
 		error = '';
-		fetchDirectories(ws)
-			.then(async (first) => {
-				const rest = await Promise.all(
-					first.hosts.filter((h) => h !== first.host).map((h) => fetchDirectories(ws, h))
-				);
-				const has = [first, ...rest].filter((d) => d.directories.some((x) => x.name === name));
-				holders = has.flatMap((d) => (d.host ? [d.host] : []));
-				machines = first.hosts;
-				if (!holders.length) {
-					makeOn = first.hosts.find((h) => h === live.here) ?? first.hosts[0] ?? NOWHERE;
-				}
+		checkProject(ws, name)
+			.then((found) => {
+				holders = found.machines.filter((m) => m.state === 'there').map((m) => m.host);
+				machines = found.machines
+					.filter((m) => m.state === 'not_there' && !m.problem)
+					.map((m) => m.host);
+				if (!holders.length) makeOn = makerOf(found.machines, live.here);
 			})
 			.catch((e) => {
 				if (e instanceof Unauthorized) live.needToken = true;
@@ -98,9 +95,10 @@
 			<Dialog.Header>
 				<Dialog.Title>Restore {stone.name}</Dialog.Title>
 				<Dialog.Description>
-					Removed on {removedOn(stone.removed_at, live.now)}. Restored, it is a project of {ws} again:
-					sessions start in it and file their notes under it. What its removal moved to another project
-					or deleted does not come back.
+					Removed on {removedOn(stone.removed_at, live.now)}. Restored, it is a project of {live.wsName(
+						ws
+					)} again: sessions start in it and file their notes under it. What its removal moved to another
+					project or deleted does not come back.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form
@@ -140,7 +138,7 @@
 						</span>
 					{:else}
 						<span class="text-xs text-muted-foreground">
-							No machine of {ws} is connected: the project comes back without a directory.
+							No machine of {live.wsName(ws)} is connected: the project comes back without a directory.
 						</span>
 					{/if}
 				</div>

@@ -15,7 +15,7 @@ use axum::{
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tracing::{info, warn};
 
 use super::{
@@ -25,6 +25,7 @@ use super::{
     projects::{self as registry, Origin, Standing},
     removals,
     routes::Routes,
+    workspaces::{Keeper, ProjectMachine, ProjectMachines, ProjectState},
 };
 use crate::{
     TS,
@@ -45,6 +46,7 @@ pub(crate) fn api() -> Routes {
     use Permission::ProjectsManage;
     Routes::new()
         .post("/manage/projects", ProjectsManage, create)
+        .get("/manage/project-check", ProjectsManage, check)
         .get(
             "/manage/directories/{workspace}",
             ProjectsManage,
@@ -108,19 +110,46 @@ fn checked(app: &App, seen: &Seen, workspace: &str, name: &str) -> Result<(), Ap
 pub(crate) struct NewProject {
     workspace: String,
     name: String,
-    /// The machine that makes the directory; with the workspace sync on,
-    /// it travels to the others.
-    host: String,
+    /// What the machines do about it, one at least. One that is not named
+    /// has no directory of the name, or the workspace sync has it as the
+    /// same one.
+    machines: BTreeMap<String, ProjectDo>,
     /// Private from the start: marked before the directory exists.
     #[serde(default)]
     #[ts(optional)]
     private: Option<bool>,
-    /// The directory is there on `host` already: nothing is made, it
-    /// becomes a project as it is (a git repository or not), and the
-    /// workspace sync carries it or not as before.
-    #[serde(default)]
-    #[ts(optional)]
-    existing: Option<bool>,
+}
+
+/// What a machine does about a new project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProjectDo {
+    /// The directory of the name that is there is the project, as it is (a
+    /// git repository or not): the owner says so.
+    Use,
+    /// Make the directory, with an empty git repository of its own.
+    Make,
+}
+
+/// A machine's part in a new project.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct ProjectResult {
+    host: String,
+    /// What it made, in its words; none where it had the directory.
+    done: Option<String>,
+    /// Why it did not make it; another machine did.
+    problem: Option<String>,
+}
+
+/// What making a project did.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct MadeProject {
+    workspace: String,
+    name: String,
+    machines: Vec<ProjectResult>,
 }
 
 /// How `name` stands in `workspace`.
@@ -142,33 +171,168 @@ async fn listed(app: &App, workspace: &str, name: &str) -> Result<(), ApiError> 
     }
 }
 
-/// Makes a project: its directory with an empty git repository on one
-/// machine, or (`existing`) the directory a machine has already, as it is.
-/// Either way the name becomes a row of the registry, and only then a
-/// project. A name that is a project is refused, and so is a removed one
-/// (it is restored); a new directory also where some machine has one of
-/// that name; a workspace out of the caller's sight as one the hub does
-/// not have.
+#[derive(Debug, Deserialize)]
+struct CheckQuery {
+    workspace: String,
+    name: String,
+    /// The machine the others' directories are compared with.
+    on: Option<String>,
+}
+
+/// How a name stands in a workspace, and what every machine has there.
+#[derive(Debug, Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct ProjectCheck {
+    /// A project, a removed one, or neither yet.
+    standing: Standing,
+    /// Why nothing can be a project of that name; the machines are not
+    /// asked then.
+    problem: Option<String>,
+    /// The machines that have the workspace, each as it says now.
+    machines: Vec<ProjectMachine>,
+    /// Those that do not have it.
+    without: Vec<String>,
+}
+
+/// Asks every machine about a project of a workspace, one there is or one
+/// that is being typed. Nothing is made.
+///
+/// # Errors
+///
+/// 404 for a workspace the hub lacks or the caller does not see.
+async fn check(
+    State(app): State<App>,
+    seen: Seen,
+    Query(q): Query<CheckQuery>,
+) -> Result<Json<ProjectCheck>, ApiError> {
+    in_sight(&app, &seen, &q.workspace)?;
+    let name = q.name.trim();
+    let refused = |problem: String| {
+        Ok(Json(ProjectCheck {
+            standing: Standing::None,
+            problem: Some(problem),
+            machines: Vec::new(),
+            without: Vec::new(),
+        }))
+    };
+    if let Err(why) = projects::dir_of(std::path::Path::new("/"), name) {
+        return refused(why);
+    }
+    if !seen.sight.sees(&q.workspace, Some(name)) {
+        // NOTE: no more than `create` says of it
+        return refused(format!("{} has a project {name} already", q.workspace));
+    }
+    let standing = standing_of(&app, &q.workspace, name).await?;
+    let ProjectMachines { on, without } = Keeper::from(&app)
+        .project(&q.workspace, name, q.on.as_deref())
+        .await?;
+    Ok(Json(ProjectCheck {
+        standing,
+        problem: None,
+        machines: on,
+        without,
+    }))
+}
+
+/// Refuses a workspace the hub does not have, or the caller does not see.
+fn in_sight(app: &App, seen: &Seen, workspace: &str) -> Result<(), ApiError> {
+    if app.workspaces.is_active(workspace) && seen.sight.sees_workspace(workspace) {
+        return Ok(());
+    }
+    Err(refuse(
+        StatusCode::NOT_FOUND,
+        format!("unknown workspace {workspace:?}"),
+    ))
+}
+
+/// Why the machines cannot do what `parts` says about the project `name`,
+/// as they are (`all`): each named one has to have the directory or to have
+/// nothing there, and one that has a directory nobody spoke of may have
+/// anything.
+fn unfit(
+    all: &ProjectMachines,
+    parts: &BTreeMap<String, ProjectDo>,
+    workspace: &str,
+    name: &str,
+) -> Option<(StatusCode, String)> {
+    let conflict = |why: String| Some((StatusCode::CONFLICT, why));
+    if parts.is_empty() {
+        let why = "a project needs a machine that has it or makes it";
+        return Some((StatusCode::UNPROCESSABLE_ENTITY, why.into()));
+    }
+    let mut named: Vec<(&ProjectMachine, ProjectDo)> = Vec::new();
+    for (host, part) in parts {
+        let Some(m) = all.get(host) else {
+            return conflict(format!("{workspace} is not on {host}"));
+        };
+        if let (ProjectState::Waiting, why) | (_, why @ Some(_)) = (m.state, &m.problem) {
+            let why = why.as_deref().unwrap_or("it cannot be asked");
+            return conflict(format!("{host}: {why}"));
+        }
+        match (part, m.state) {
+            (ProjectDo::Use, ProjectState::NotThere) => {
+                return conflict(format!("{host} has no directory {name} in {workspace}"));
+            }
+            (ProjectDo::Make, ProjectState::There) => {
+                return conflict(format!(
+                    "{host} has a directory {name} in {workspace} already"
+                ));
+            }
+            _ => named.push((m, *part)),
+        }
+    }
+    let by_sync = |m: &ProjectMachine| {
+        let mut others = named.iter().filter(|(n, _)| n.host != m.host);
+        others.any(|(n, _)| ProjectMachines::synced(n, m))
+    };
+    if let Some((m, _)) = named
+        .iter()
+        .find(|(m, part)| *part == ProjectDo::Make && by_sync(m))
+    {
+        let why = format!(
+            "the workspace sync brings it to {}: a repository made there would be another one",
+            m.host
+        );
+        return Some((StatusCode::UNPROCESSABLE_ENTITY, why));
+    }
+    let unsaid = all
+        .having()
+        .find(|m| !parts.contains_key(&m.host) && !by_sync(m))?;
+    conflict(format!(
+        "{} has a directory {name} in {workspace} already: say that it is the same project, or \
+        take another name",
+        unsaid.host
+    ))
+}
+
+/// Makes a project of the workspace: from the directories the machines
+/// have, as they are, or by making one with an empty git repository. Either
+/// way the name becomes a row of the registry, and only then a project.
+/// Every machine is asked first, so that no directory becomes a part of it
+/// that the owner did not speak of; one that is off cannot be.
+///
+/// A machine that fails does not keep the others from having it: the answer
+/// says why.
+///
+/// # Errors
+///
+/// 422 for a workspace the hub lacks or the caller does not see, for a name
+/// that can be none and without a machine; 409 for a project there is, for
+/// a removed one (it is restored), and where the machines are not as the
+/// request has them.
 async fn create(
     State(app): State<App>,
     seen: Seen,
     Extension(caller): Extension<Caller>,
     Json(body): Json<NewProject>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
+) -> Result<(StatusCode, Json<MadeProject>), ApiError> {
     let NewProject {
         workspace,
         name,
-        host,
+        machines,
         private,
-        existing,
     } = body;
-    let existing = existing == Some(true);
-    if !app.workspaces.is_active(&workspace) || !seen.sight.sees_workspace(&workspace) {
-        return Err(refuse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("unknown workspace {workspace:?}"),
-        ));
-    }
+    in_sight(&app, &seen, &workspace).map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, e.1))?;
     projects::dir_of(std::path::Path::new("/"), &name)
         .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     // NOTE: a private project out of sight is taken as any name is: by its directory
@@ -187,31 +351,28 @@ async fn create(
             ));
         }
     }
-    let places = app.hub.project_places(&workspace, &name).await?;
-    let there = places.hosts.iter().find(|h| h.has_dir == Some(true));
-    if existing {
-        if !places
-            .hosts
-            .iter()
-            .any(|h| h.host == host && h.has_dir == Some(true))
-        {
-            return Err(refuse(
-                StatusCode::CONFLICT,
-                format!("{host} reports no directory {name} in {workspace}"),
-            ));
-        }
-    } else if let Some(there) = there {
-        return Err(refuse(
-            StatusCode::CONFLICT,
-            format!(
-                "{} has a directory {name} in {workspace} already: add it as an existing directory",
-                there.host
-            ),
-        ));
+    let all = Keeper::from(&app).project(&workspace, &name, None).await?;
+    if let Some((status, why)) = unfit(&all, &machines, &workspace, &name) {
+        return Err(refuse(status, why));
     }
     let private = private == Some(true);
     let by = caller.signed();
-    if existing {
+    let making: Vec<String> = machines
+        .iter()
+        .filter(|(_, part)| **part == ProjectDo::Make)
+        .map(|(host, _)| host.clone())
+        .collect();
+    let having = machines
+        .iter()
+        .filter(|(_, part)| **part == ProjectDo::Use)
+        .map(|(host, _)| ProjectResult {
+            host: host.clone(),
+            done: None,
+            problem: None,
+        });
+    let mut results: Vec<ProjectResult> = having.collect();
+    // NOTE: a directory that is there makes it a project whatever the others do
+    if !results.is_empty() {
         // NOTE: private before it is a project, so no device or session sees it for a moment
         if private {
             let scope = Scope::project(&workspace, &name);
@@ -231,39 +392,62 @@ async fn create(
             app.hub.settings_changed().await?;
         }
         list(&app, &workspace, &name, &by, Origin::Existing).await?;
-        info!("project {workspace}/{name} added from its directory on {host}");
-        return Ok((
-            StatusCode::CREATED,
-            Json(json!({ "done": "added", "workspace": workspace, "name": name })),
-        ));
     }
-    let new = NewDir {
-        workspace,
-        name,
-        host,
-        private,
-        by,
-        unit: places.unit,
-    };
-    match make::make(app.hub.cmds(), &app.store, &new).await {
-        Ok(done) => {
-            let NewDir {
-                workspace,
-                name,
+    if !making.is_empty() {
+        let unit = making
+            .iter()
+            .find_map(|host| all.get(host)?.unit().map(str::to_owned));
+        let new = NewDir {
+            workspace: workspace.clone(),
+            name: name.clone(),
+            hosts: making.clone(),
+            private: private && results.is_empty(),
+            by,
+            unit,
+        };
+        match make::make(app.hub.cmds(), &app.store, &new).await {
+            Ok(made) => results.extend(made.into_iter().map(|(host, said)| ProjectResult {
                 host,
-                ..
-            } = new;
-            info!("project {workspace}/{name} made on {host}");
-            Ok((
-                StatusCode::CREATED,
-                Json(json!({ "done": done, "workspace": workspace, "name": name })),
-            ))
+                done: said.as_ref().ok().cloned(),
+                problem: said.err(),
+            })),
+            Err(why) if !results.is_empty() => {
+                results.extend(making.into_iter().map(|host| ProjectResult {
+                    host,
+                    done: None,
+                    problem: Some(why.to_string()),
+                }));
+            }
+            Err(Unmade::Machine(why)) => return Err(refuse(StatusCode::CONFLICT, why)),
+            Err(Unmade::Setting(why)) => {
+                return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, why));
+            }
+            Err(Unmade::Odd) => {
+                return Err(refuse(StatusCode::BAD_GATEWAY, "an odd answer came back"));
+            }
+            Err(Unmade::Hub(e)) => return Err(e.into()),
         }
-        Err(Unmade::Machine(why)) => Err(refuse(StatusCode::CONFLICT, why)),
-        Err(Unmade::Setting(why)) => Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, why)),
-        Err(Unmade::Odd) => Err(refuse(StatusCode::BAD_GATEWAY, "an odd answer came back")),
-        Err(Unmade::Hub(e)) => Err(e.into()),
     }
+    results.sort_by(|a, b| a.host.cmp(&b.host));
+    info!(
+        "project {workspace}/{name} listed: {}",
+        results
+            .iter()
+            .map(|r| {
+                let said = r.problem.as_deref().or(r.done.as_deref());
+                format!("{}: {}", r.host, said.unwrap_or("had it"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    Ok((
+        StatusCode::CREATED,
+        Json(MadeProject {
+            workspace,
+            name,
+            machines: results,
+        }),
+    ))
 }
 
 /// Lists `name` as a project of `workspace` and tells the open panels.
@@ -300,21 +484,12 @@ struct DirectoriesQuery {
 pub(crate) struct Directory {
     name: String,
     standing: Standing,
+    /// It is a git repository; none where the machine cannot be asked and
+    /// its last report is all there is.
+    git: Option<bool>,
 }
 
-/// A name that is taken under a workspace: by a project, a removed one, or
-/// a directory on some machine.
-#[derive(Debug, Serialize, TS)]
-#[ts(export_to = "types.ts")]
-pub(crate) struct TakenName {
-    name: String,
-    standing: Standing,
-    /// The connected machines that have a directory of this name.
-    hosts: Vec<String>,
-}
-
-/// `GET /manage/directories/{workspace}`: what New project offers to add,
-/// and the names a new project cannot take.
+/// `GET /manage/directories/{workspace}`: what New project offers to add.
 #[derive(Debug, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub(crate) struct Directories {
@@ -327,16 +502,16 @@ pub(crate) struct Directories {
     /// The machine's directories directly under the workspace, by name:
     /// each a project, a removed one, or neither yet.
     directories: Vec<Directory>,
-    /// Every name taken in the workspace, on whichever machine, by name:
-    /// its projects, the removed ones, and the directories that are neither.
-    taken: Vec<TakenName>,
+    /// How many more it has that can be no project for their names (a space
+    /// in one).
+    unfit: u32,
 }
 
 /// The directories a machine has under a workspace, each with how it stands
-/// in ccdash: what New project's "Existing directory" picks from, and with
-/// them every name of the workspace a new project cannot have (`taken`). A
-/// private project is left out of both for a device that hides them, whether
-/// it is listed or removed; a workspace out of sight is one the hub lacks.
+/// in ccdash: what New project's "Existing directory" picks from. The
+/// machine is asked now; one that cannot be counts by its last report. A
+/// private project is left out for a device that hides them, whether it is
+/// listed or removed; a workspace out of sight is one the hub lacks.
 ///
 /// # Errors
 ///
@@ -348,20 +523,15 @@ async fn directories(
     Path(workspace): Path<String>,
     Query(query): Query<DirectoriesQuery>,
 ) -> Result<Json<Directories>, ApiError> {
-    if !app.workspaces.is_active(&workspace) || !seen.sight.sees_workspace(&workspace) {
-        return Err(refuse(
-            StatusCode::NOT_FOUND,
-            format!("unknown workspace {workspace:?}"),
-        ));
-    }
-    let having: Vec<(String, Vec<String>)> = app
+    in_sight(&app, &seen, &workspace)?;
+    let mut having: BTreeMap<String, Vec<String>> = app
         .hub
         .host_dirs()
         .await?
         .into_iter()
         .filter_map(|(host, mut dirs)| Some((host, dirs.remove(&workspace)?)))
         .collect();
-    let hosts: Vec<String> = having.iter().map(|(host, _)| host.clone()).collect();
+    let hosts: Vec<String> = having.keys().cloned().collect();
     let host = match query.host {
         Some(host) if hosts.contains(&host) => Some(host),
         Some(host) => {
@@ -372,43 +542,44 @@ async fn directories(
         }
         None => hosts.first().cloned(),
     };
-    let sees = |name: &str| projects::valid_name(name) && seen.sight.sees(&workspace, Some(name));
-    let mut on: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (host, names) in having {
-        for name in names.into_iter().filter(|name| sees(name)) {
-            on.entry(name).or_default().push(host.clone());
+    let mut names: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    let mut unfit = 0;
+    if let Some(host) = &host {
+        let now = Keeper::from(&app).below(&workspace, host).await?;
+        // NOTE: a list that was cut short says less than the report
+        if now.as_ref().is_none_or(|facts| facts.more) {
+            let reported = having.remove(host).unwrap_or_default();
+            names.extend(reported.into_iter().map(|name| (name, None)));
+        }
+        if let Some(facts) = now {
+            unfit = facts.unfit;
+            names.extend(facts.directories.into_iter().map(|d| (d.name, Some(d.git))));
         }
     }
     let (store, ws) = (app.store.clone(), workspace.clone());
-    let rows = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let (listed, removed) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let conn = store.reader()?;
         let removed = registry::removed(&conn, &ws)?;
         Ok((registry::listed(&conn, &ws)?, removed))
     })
     .await
     .map_err(anyhow::Error::from)??;
-    let (listed, removed) = rows;
-    let mut standing: BTreeMap<String, Standing> = BTreeMap::new();
-    standing.extend(listed.into_iter().map(|name| (name, Standing::Listed)));
-    standing.extend(removed.into_iter().map(|t| (t.name, Standing::Removed)));
-    // NOTE: a project no connected machine has a directory of is taken all the same
-    for name in standing.keys().filter(|name| sees(name)) {
-        on.entry(name.clone()).or_default();
-    }
-    let taken: Vec<TakenName> = on
+    let standing = |name: &str| {
+        if listed.iter().any(|n| n == name) {
+            Standing::Listed
+        } else if removed.iter().any(|t| t.name == name) {
+            Standing::Removed
+        } else {
+            Standing::None
+        }
+    };
+    let directories = names
         .into_iter()
-        .map(|(name, hosts)| TakenName {
-            standing: standing.get(&name).copied().unwrap_or(Standing::None),
+        .filter(|(name, _)| projects::valid_name(name) && seen.sight.sees(&workspace, Some(name)))
+        .map(|(name, git)| Directory {
+            standing: standing(&name),
             name,
-            hosts,
-        })
-        .collect();
-    let directories = taken
-        .iter()
-        .filter(|t| host.as_ref().is_some_and(|host| t.hosts.contains(host)))
-        .map(|t| Directory {
-            name: t.name.clone(),
-            standing: t.standing,
+            git,
         })
         .collect();
     Ok(Json(Directories {
@@ -416,7 +587,7 @@ async fn directories(
         host,
         hosts,
         directories,
-        taken,
+        unfit,
     }))
 }
 
@@ -466,11 +637,11 @@ async fn restore(
     app.store
         .exec(move |conn| removals::cancel(conn, &ws, &n))
         .await??;
-    let places = app.hub.project_places(&workspace, &name).await?;
-    let held = places.hosts.iter().any(|h| h.has_dir == Some(true));
+    let all = Keeper::from(&app).project(&workspace, &name, None).await?;
+    let held = all.having().next().is_some();
     let mut directory = None;
     if let Some(host) = body.host.as_deref().filter(|_| !held) {
-        include_unit(&app, places.unit.as_deref()).await?;
+        include_unit(&app, all.get(host).and_then(ProjectMachine::unit)).await?;
         match app
             .hub
             .project_ask(host, &workspace, &name, ProjectOp::Create)

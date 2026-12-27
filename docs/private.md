@@ -104,4 +104,4 @@ that goes looking. The hub keeps its data unencrypted, as before.
 A private project's name is still a taken name. A session of another
 project that asks for a project of that name (`project_request`) hears
 that the name is taken in the workspace, and nothing else; New project
-says the same of its directory.
+says the same of the name.

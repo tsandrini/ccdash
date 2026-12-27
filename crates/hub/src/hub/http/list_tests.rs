@@ -49,6 +49,10 @@ const WHOLE: &[(&str, &str)] = &[
         "/manage/directories/{workspace}",
         "a menu: one workspace's directories",
     ),
+    (
+        "/manage/project-check",
+        "one project on the machines there are",
+    ),
     ("/manage/workspaces", "the owner's workspaces: a handful"),
     (
         "/manage/workspaces/{id}/notes",

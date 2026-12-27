@@ -28,6 +28,20 @@ hand_back: boolean,
  */
 html: string, };
 
+/**
+ * How a machine's directory stands to the one on another machine.
+ */
+export type Alike = { 
+/**
+ * The other machine.
+ */
+host: string, 
+/**
+ * Whether both are one repository, by their remotes or their first
+ * commit; none where that cannot be told.
+ */
+same: boolean | null, };
+
 export type Analytics = { since: number, until: number, now: number, 
 /**
  * An hour, a day or a week in ms; a week starts on Monday.
@@ -593,8 +607,7 @@ left: Array<WorkspaceMachine>, };
 export type Denied = { message: string, required: Array<Permission>, missing: Array<Permission>, };
 
 /**
- * `GET /manage/directories/{workspace}`: what New project offers to add,
- * and the names a new project cannot take.
+ * `GET /manage/directories/{workspace}`: what New project offers to add.
  */
 export type Directories = { workspace: string, 
 /**
@@ -612,15 +625,20 @@ hosts: Array<string>,
  */
 directories: Array<Directory>, 
 /**
- * Every name taken in the workspace, on whichever machine, by name:
- * its projects, the removed ones, and the directories that are neither.
+ * How many more it has that can be no project for their names (a space
+ * in one).
  */
-taken: Array<TakenName>, };
+unfit: number, };
 
 /**
  * A directory under a workspace on one machine.
  */
-export type Directory = { name: string, standing: Standing, };
+export type Directory = { name: string, standing: Standing, 
+/**
+ * It is a git repository; none where the machine cannot be asked and
+ * its last report is all there is.
+ */
+git: boolean | null, };
 
 /**
  * Where the directory goes.
@@ -659,7 +677,11 @@ unfit: number,
 /**
  * Where the path leads, when a part of it is a symbolic link.
  */
-real: string | null, };
+real: string | null, 
+/**
+ * Of a git repository; none from a collector before protocol 39.
+ */
+repo: RepoFacts | null, };
 
 /**
  * One file system, in bytes.
@@ -2133,6 +2155,11 @@ unit: string | null,
 why: string | null, };
 
 /**
+ * What making a project did.
+ */
+export type MadeProject = { workspace: string, name: string, machines: Array<ProjectResult>, };
+
+/**
  * What making a workspace did.
  */
 export type MadeWorkspace = { machines: Array<MachineResult>, 
@@ -2288,20 +2315,15 @@ note: string, };
 
 export type NewProject = { workspace: string, name: string, 
 /**
- * The machine that makes the directory; with the workspace sync on,
- * it travels to the others.
+ * What the machines do about it, one at least. One that is not named
+ * has no directory of the name, or the workspace sync has it as the
+ * same one.
  */
-host: string, 
+machines: { [key in string]: ProjectDo }, 
 /**
  * Private from the start: marked before the directory exists.
  */
-private?: boolean, 
-/**
- * The directory is there on `host` already: nothing is made, it
- * becomes a project as it is (a git repository or not), and the
- * workspace sync carries it or not as before.
- */
-existing?: boolean, };
+private?: boolean, };
 
 /**
  * `POST /tokens`: a new device or a new key, and what it may do.
@@ -2775,12 +2797,39 @@ memories: Array<Card>, };
  */
 export type ProjectAsk = "add" | "restore" | "create";
 
+/**
+ * How a name stands in a workspace, and what every machine has there.
+ */
+export type ProjectCheck = { 
+/**
+ * A project, a removed one, or neither yet.
+ */
+standing: Standing, 
+/**
+ * Why nothing can be a project of that name; the machines are not
+ * asked then.
+ */
+problem: string | null, 
+/**
+ * The machines that have the workspace, each as it says now.
+ */
+machines: Array<ProjectMachine>, 
+/**
+ * Those that do not have it.
+ */
+without: Array<string>, };
+
 export type ProjectCount = { 
 /**
  * `workspace/project`, `workspace/` for the workspace itself, `-` for
  * sessions outside every workspace.
  */
 key: string, workspace: string | null, project: string | null, count: number, };
+
+/**
+ * What a machine does about a new project.
+ */
+export type ProjectDo = "use" | "make";
 
 /**
  * A project's directory on one machine, as `Inspect` finds it.
@@ -2807,6 +2856,29 @@ outside_worktrees: Array<string>,
  * Live sessions working in it.
  */
 sessions: number, };
+
+/**
+ * A project on one machine that has its workspace.
+ */
+export type ProjectMachine = { host: string, connected: boolean, state: ProjectState, 
+/**
+ * Where it is there, or would be.
+ */
+path: string, 
+/**
+ * What is there, as the machine says now; none where it cannot be
+ * asked and its last report is all there is.
+ */
+facts: DirectoryFacts | null, 
+/**
+ * Why the machine cannot be asked, or why the project cannot be there.
+ */
+problem: string | null, 
+/**
+ * Whether the workspace sync carries it; none where the hub does not
+ * sync.
+ */
+sync: MachineSync | null, alike: Alike | null, };
 
 /**
  * What happens to a project's notes when the project is removed.
@@ -2836,6 +2908,24 @@ removed_at: number | null,
  * The notes a restore brings back.
  */
 notes: number, };
+
+/**
+ * A machine's part in a new project.
+ */
+export type ProjectResult = { host: string, 
+/**
+ * What it made, in its words; none where it had the directory.
+ */
+done: string | null, 
+/**
+ * Why it did not make it; another machine did.
+ */
+problem: string | null, };
+
+/**
+ * Whether a machine has a project's directory.
+ */
+export type ProjectState = "there" | "not_there" | "waiting";
 
 export type ProjectUse = { cwd: string, sessions: number, working_ms: number, permission_ms: number, 
 /**
@@ -3020,6 +3110,25 @@ export type Renew = {
 expires_in_days?: number, };
 
 export type Reply = { text: string, };
+
+/**
+ * What tells whether two machines' repositories are the same one.
+ */
+export type RepoFacts = { 
+/**
+ * The addresses of its remotes, `origin`'s first, as [`address`] has
+ * them: without who signs in there.
+ */
+remotes: Array<string>, 
+/**
+ * Its first commit, where it has no remote to go by and that is found
+ * in time.
+ */
+first: string | null, 
+/**
+ * It has no commit yet.
+ */
+empty: boolean, };
 
 /**
  * A unit's repository on the hub and its size.
@@ -3753,16 +3862,6 @@ export type TableSize = { name: string,
  * `harness` or `other`.
  */
 part: string, bytes: number, };
-
-/**
- * A name that is taken under a workspace: by a project, a removed one, or
- * a directory on some machine.
- */
-export type TakenName = { name: string, standing: Standing, 
-/**
- * The connected machines that have a directory of this name.
- */
-hosts: Array<string>, };
 
 export type TargetWorkspace = { name: string, projects: Array<string>, 
 /**

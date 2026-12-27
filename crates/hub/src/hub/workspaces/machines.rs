@@ -34,6 +34,10 @@ use crate::{
     workspace::{Clash, WorkspaceConfig, Workspaces, hub::load_config},
 };
 
+mod projects;
+
+pub(crate) use projects::{ProjectMachine, ProjectMachines, ProjectState};
+
 /// A machine answers about a directory within this, or it counts as not
 /// answering.
 const ANSWER_WAIT: Duration = Duration::from_secs(8);
