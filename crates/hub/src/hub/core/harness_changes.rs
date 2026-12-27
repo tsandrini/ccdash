@@ -235,6 +235,9 @@ impl Core {
         });
         self.harness_proposals();
         self.harness_decided(change.machines, change.decided);
+        for stuck in change.stuck {
+            self.harness_stuck(stuck);
+        }
     }
 
     /// Takes a part of what `host` found. With its last part the report

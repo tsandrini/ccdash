@@ -4,6 +4,7 @@
 
 import type {
 	HarnessApplies,
+	HarnessBehind,
 	HarnessEntry,
 	HarnessEvent,
 	HarnessFile,
@@ -106,6 +107,20 @@ export const sessionOf = (origin: HarnessOrigin): string | null =>
 /** Whether a draft was made from another version than the one published now. */
 export const isStale = (draft: HarnessVersion, entry: HarnessEntry): boolean =>
 	draft.state === 'draft' && draft.base !== (entry.published?.version ?? null);
+
+/**
+ * Why a draft that is behind was not merged with the published version.
+ *
+ * @param why - What the hub says of it (`HarnessView.behind`).
+ * @returns A sentence; empty where there is nothing to add.
+ */
+export function behindText(why: HarnessBehind | undefined): string {
+	if (why?.nothing_new)
+		return 'Everything it changes is in the published version already: reject it.';
+	if (why?.refused) return `ccdash could not merge the two: ${why.refused}.`;
+	if (!why?.clashes.length) return '';
+	return `Both change the same lines of ${why.clashes.join(', ')}, so ccdash could not merge them.`;
+}
 
 /** Whether the entry was removed after a draft was made: publishing it
  * brings the entry back, and the hub wants that said. */

@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS harness_versions (
     decided_by_id INTEGER,
     applies TEXT,
     found TEXT,
+    merged TEXT,
     PRIMARY KEY (entry, version)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS harness_versions_published
@@ -103,10 +104,13 @@ CREATE INDEX IF NOT EXISTS harness_log_entry ON harness_log (entry, id);
 /// Columns `harness_versions` gained after its first release (see
 /// `store::ADDED_COLUMNS`): `applies`, an [`Applies`] as JSON, filled
 /// at every open where it is missing ([`fill_applies`]); `found`, where
-/// an imported version came from ([`found::FoundFrom`] as JSON).
+/// an imported version came from ([`found::FoundFrom`] as JSON);
+/// `merged`, what a draft was brought onto a later version from
+/// ([`merging`]).
 pub const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("harness_versions", "applies", "TEXT"),
     ("harness_versions", "found", "TEXT"),
+    ("harness_versions", "merged", "TEXT"),
 ];
 
 /// The most lines of an entry's log that are read, the newest.
@@ -218,6 +222,11 @@ pub struct Version {
     pub applies: Applies,
     /// Where it came from, when it was imported from a machine's disk.
     pub found: Option<found::FoundFrom>,
+    /// The version the hub merged it onto, for a draft made from an
+    /// earlier one: its files hold what its maker changed and what was
+    /// published since. Null for the files as their maker wrote them.
+    pub merged: Option<u32>,
+    /// When its maker made it; a merge leaves that.
     pub created_at: i64,
     /// When it was published, rejected or withdrawn (ms); a replaced
     /// version keeps when it was published.
@@ -360,6 +369,9 @@ pub struct View {
     /// reads it before, not after. Of a version the rules of today
     /// refuse, the refusal.
     pub warnings: Vec<String>,
+    /// The drafts made from an earlier version than the published one
+    /// that could not be merged with it, and why.
+    pub behind: Vec<merging::Behind>,
     /// What happened to the entry, the newest first; of a long history
     /// the newest [`MAX_LOG`] lines.
     pub log: Vec<Event>,
@@ -438,7 +450,13 @@ pub struct Change {
     pub machines: bool,
     /// What it decided of a session's draft: that session is told.
     pub decided: Option<machines::Decided>,
+    /// The sessions whose drafts clash with what it published: they are
+    /// told as well.
+    pub stuck: Vec<machines::Stuck>,
 }
+
+/// The most entries that are removed in one request.
+pub const MAX_REMOVED: usize = 500;
 
 /// A new entry, with what its first draft is made of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -539,7 +557,8 @@ macro_rules! accept {
 const VERSION_COLUMNS: &str = "v.version, v.state, v.base,
     v.origin, v.origin_detail, v.origin_token, v.note, v.bytes, v.lines,
     (SELECT count(*) FROM harness_files f WHERE f.entry = v.entry AND f.version = v.version),
-    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies, v.found";
+    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies, v.found,
+    v.merged";
 
 /// What a stored name stands for. None for one this version of the code
 /// does not know, as a later one may have written: the row is then left
@@ -597,6 +616,7 @@ fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
         files: row.get(at + 9)?,
         applies: kept_applies(row.get(at + 15)?),
         found: found::kept_from(row.get(at + 16)?),
+        merged: merging::onto(row.get(at + 17)?),
         created_at: row.get(at + 10)?,
         decided_at: row.get(at + 11)?,
         decided_by,
@@ -863,7 +883,10 @@ fn add(
     let bytes: usize = files.iter().map(|file| file.content.len()).sum();
     let (drafts, waiting): (i64, i64) = conn.query_row(
         "SELECT (SELECT count(*) FROM harness_versions WHERE entry = ?1 AND state = 'draft'),
-            (SELECT coalesce(sum(bytes), 0) FROM harness_versions WHERE state = 'draft')",
+            (SELECT coalesce(sum(bytes), 0) FROM (SELECT DISTINCT f.digest,
+                length(c.content) AS bytes FROM harness_versions v
+                JOIN harness_files f ON f.entry = v.entry AND f.version = v.version
+                JOIN harness_contents c ON c.digest = f.digest WHERE v.state = 'draft'))",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -1114,9 +1137,16 @@ pub fn draft(
         note: &draft.note,
         origin: &draft.origin,
     };
-    let (number, warnings) = accept!(add(&tx, &adding, bounds, now)?);
+    let (mut number, mut warnings) = accept!(add(&tx, &adding, bounds, now)?);
     let event = Event::new(What::Draft, Some(number), &draft.origin, now);
     log(&tx, id, &event)?;
+    if let Some(published) = published(&tx, id)?.filter(|_| draft.base.is_some()) {
+        let of = (entry.kind, entry.name.as_str());
+        let brought = merging::catch_up(&tx, id, of, published, Some(number), now)?;
+        if let Some(brought) = brought.into_iter().next() {
+            (number, warnings) = (brought.new, brought.warnings);
+        }
+    }
     let written = written(&tx, id, number, warnings)?;
     tx.commit()?;
     Ok(Ok(written))
@@ -1176,8 +1206,9 @@ pub fn restore(
 }
 
 /// Publishes a draft: from now on it is what the machines are to have.
-/// The version published before is replaced, the other drafts stay
-/// drafts, and a removed entry is there again.
+/// The version published before is replaced, a removed entry is there
+/// again, and the other drafts are merged with what is published now
+/// ([`merging`]) as far as they do not clash with it.
 ///
 /// Without `how.over`, the draft must have been made from the version
 /// that is published now (from none, when none is). With it, the caller
@@ -1267,6 +1298,7 @@ pub fn publish(
         ..Event::new(What::Published, Some(number), by, now)
     };
     log(&tx, id, &event)?;
+    merging::catch_up(&tx, id, (entry.kind, &entry.name), number, None, now)?;
     let written = written(&tx, id, number, warnings)?;
     tx.commit()?;
     Ok(Ok(written))
@@ -1381,7 +1413,7 @@ pub fn remove(
     sight: &Sight,
     now: i64,
 ) -> Result<Result<Entry, Refused>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = nested::begin(conn)?;
     let entry = accept!(seen_entry(&tx, id, sight)?);
     if entry.removed_at.is_some() {
         return Ok(Err(Refused::Conflict(format!(
@@ -1402,6 +1434,40 @@ pub fn remove(
     )?;
     log(&tx, id, &Event::new(What::Removed, None, by, now))?;
     let removed = accept!(seen_entry(&tx, id, sight)?);
+    tx.commit()?;
+    Ok(Ok(removed))
+}
+
+/// Removes several entries ([`remove`]), all of them or none; one that is
+/// removed already is passed over. The ones it removed.
+///
+/// # Errors
+///
+/// As a refusal: an entry that is not in `sight` ([`Refused::Missing`]);
+/// more than [`MAX_REMOVED`] ([`Refused::Invalid`]). As an error: the
+/// database's own.
+pub fn remove_all(
+    conn: &Connection,
+    ids: &[i64],
+    by: &Origin,
+    sight: &Sight,
+    now: i64,
+) -> Result<Result<Vec<Entry>, Refused>> {
+    if ids.len() > MAX_REMOVED {
+        return Ok(Err(Refused::Invalid(format!(
+            "{} entries at once: at most {MAX_REMOVED} are removed in one request",
+            ids.len()
+        ))));
+    }
+    let tx = nested::begin(conn)?;
+    let mut removed = Vec::new();
+    for id in ids {
+        match remove(&tx, *id, by, sight, now)? {
+            Ok(entry) => removed.push(entry),
+            Err(Refused::Conflict(_)) => {}
+            Err(refused) => return Ok(Err(refused)),
+        }
+    }
     tx.commit()?;
     Ok(Ok(removed))
 }
@@ -1450,6 +1516,7 @@ pub fn view(
         vec![format!("the rules of today refuse this version: {refused}")]
     });
     Ok(Ok(View {
+        behind: merging::behind(&tx, &entry)?,
         entry,
         log: log_of(&tx, id)?,
         versions,
@@ -1507,6 +1574,7 @@ fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
 
 pub mod found;
 pub mod machines;
+pub mod merging;
 mod nested;
 #[cfg(test)]
 mod tests;

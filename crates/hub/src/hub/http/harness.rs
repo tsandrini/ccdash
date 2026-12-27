@@ -154,6 +154,23 @@ pub(crate) struct HarnessRemoved {
     removed_at: i64,
 }
 
+/// The entries to remove in one go (`POST /harness/remove`).
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HarnessRemoval {
+    ids: Vec<i64>,
+}
+
+/// What `POST /harness/remove` answers.
+#[derive(Serialize, TS)]
+#[ts(export_to = "types.ts")]
+pub(crate) struct HarnessRemovedAll {
+    /// The ids of the entries it removed: not of one that was removed
+    /// already.
+    removed: Vec<i64>,
+}
+
 /// The caller as what it makes and decides is noted with: its token's id
 /// and label.
 pub(super) fn origin(caller: &Caller) -> Origin {
@@ -224,15 +241,20 @@ where
 {
     let labels = seen.may(Permission::DevicesRead);
     let written = app.store.exec(move |conn| {
-        let written = run(conn, &seen);
-        written.map(|written| written.map(|written| written.hide_unseen(&seen.sight)))
+        let written = match run(conn, &seen)? {
+            Ok(written) => written,
+            Err(why) => return Ok(Err(why)),
+        };
+        let stuck = machines::stuck(conn, &written)?;
+        anyhow::Ok(Ok((written.hide_unseen(&seen.sight), stuck)))
     });
     match written.await?? {
-        Ok(mut written) => {
+        Ok((mut written, stuck)) => {
             let change = Change {
                 scope: written.entry.scope.clone(),
                 machines,
                 decided: Decided::of(&written),
+                stuck,
             };
             tell(app, change).await;
             if !labels {
@@ -490,6 +512,7 @@ pub(super) async fn harness_remove(
                 scope,
                 machines,
                 decided: None,
+                stuck: Vec::new(),
             };
             tell(&app, change).await;
             if !labels {
@@ -499,4 +522,45 @@ pub(super) async fn harness_remove(
         }
         Err(why) => Ok(refused(why)),
     }
+}
+
+/// Removes several entries ([`HarnessRemovedAll`]), all of them or none:
+/// 404 when one of them is not there or out of sight. One that is removed
+/// already is passed over.
+pub(super) async fn harness_remove_all(
+    State(app): State<App>,
+    seen: Seen,
+    Extension(caller): Extension<Caller>,
+    Json(body): Json<HarnessRemoval>,
+) -> Result<Response, ApiError> {
+    let by = origin(&caller);
+    let now = now_ms();
+    let removed = app
+        .store
+        .exec(move |conn| harness::remove_all(conn, &body.ids, &by, &seen.sight, now))
+        .await??;
+    let entries = match removed {
+        Ok(entries) => entries,
+        Err(why) => return Ok(refused(why)),
+    };
+    let mut scopes: Vec<Scope> = Vec::new();
+    for entry in &entries {
+        if !scopes.contains(&entry.scope) {
+            scopes.push(entry.scope.clone());
+        }
+    }
+    // NOTE: the machines are told once, with the last scope: they hear of all entries at a time
+    let had = entries.iter().any(|entry| entry.published.is_some());
+    let last = scopes.len();
+    for (at, scope) in scopes.into_iter().enumerate() {
+        let change = Change {
+            scope,
+            machines: had && at + 1 == last,
+            decided: None,
+            stuck: Vec::new(),
+        };
+        tell(&app, change).await;
+    }
+    let removed = entries.into_iter().map(|entry| entry.id).collect();
+    Ok(Json(HarnessRemovedAll { removed }).into_response())
 }

@@ -195,6 +195,9 @@ token is not ended there (409): it is the one in `http.token_file`.
   everywhere or its own workspace. Each has one draft waiting on an entry
   at most, 10 wait on one entry and 60 in the hub, below the bounds a
   token's drafts have, so they never keep you from drafting.
+- A publish merges the drafts that wait with what it published, and
+  publishes none of them. A merged draft is a version of its own with a
+  new number: a dialog that was open on the old one publishes nothing.
 - What is published is written to the machines by their collectors, and
   a skill can hold a script: whoever holds `harness:publish` decides what
   runs there. A collector writes only names and paths that stay under

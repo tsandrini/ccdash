@@ -247,11 +247,13 @@ pub(super) async fn harness_found_import(
             *changed.entry(scope.clone()).or_default() |= published;
         }
     }
+    let mut stuck: Vec<_> = done.iter().flat_map(|done| done.stuck.clone()).collect();
     for (scope, machines) in changed {
         let change = Change {
             scope,
             machines,
             decided: None,
+            stuck: std::mem::take(&mut stuck),
         };
         tell(&app, change).await;
     }

@@ -495,6 +495,7 @@ async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
         scope: written.entry.scope.clone(),
         machines: true,
         decided: harness::machines::Decided::of(&written),
+        stuck: Vec::new(),
     };
     hub.hub.harness_changed(change).await.unwrap();
     let told = until(&mut collector, |m| m["type"] == "harness_wanted").await;
@@ -529,20 +530,69 @@ async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
         ("rig", Some(1))
     );
 
-    // NOTE: the message is stored beside the answer: asked until it is there
+    let heard = hears(&mut collector, &who, 10).await;
+    assert!(heard.contains("The owner published it"), "{heard}");
+
+    // it proposes a change, the owner publishes another to the same line: the session is told
+    // that its own waits behind it, and what to do
+    let edit = json!({ "type": "call", "id": 3, "call": { "call": "harness_propose", "who": who,
+        "proposal": { "kind": "instruction", "name": "money", "everywhere": false,
+            "why": "say which", "edits": [{ "old": "amounts", "new": "prices" }] } } });
+    say(&mut collector, edit).await;
+    let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 3).await;
+    assert!(answer["result"]["Ok"].is_object(), "{answer}");
+    let decided = hub.store.exec(|conn| {
+        let all = crate::visibility::Sight::everything();
+        let owner = harness::Origin::panel(Some(1), "owner");
+        let draft = harness::Draft {
+            base: Some(1),
+            files: vec![harness::File::text("money.md", "Write amounts in euros.\n")],
+            note: String::new(),
+            origin: owner.clone(),
+        };
+        let made = harness::draft(conn, 1, &draft, &harness::Bounds::HUB, &all, 30)?.unwrap();
+        let how = harness::Publish::default();
+        let written = harness::publish(conn, 1, made.version.version, how, &owner, &all, 31)?;
+        let written = written.unwrap();
+        let stuck = harness::machines::stuck(conn, &written)?;
+        anyhow::Ok((written, stuck))
+    });
+    let (written, stuck) = decided.await.unwrap().unwrap();
+    let change = harness::Change {
+        scope: written.entry.scope.clone(),
+        machines: true,
+        decided: harness::machines::Decided::of(&written),
+        stuck,
+    };
+    hub.hub.harness_changed(change).await.unwrap();
+    let heard = hears(&mut collector, &who, 300).await;
+    assert!(
+        heard.contains("published version 3 meanwhile") && heard.contains("lines of `money.md`"),
+        "{heard}"
+    );
+}
+
+/// What the session `who` is told of its proposal with its next prompt.
+// NOTE: a message is stored beside the answer: asked until it is there, with ids from `from` on
+async fn hears<S>(collector: &mut S, who: &Value, from: u64) -> String
+where
+    S: Stream<Item = Result<Message, tungstenite::Error>>
+        + Sink<Message, Error = tungstenite::Error>
+        + Unpin,
+{
     let mut heard = String::new();
-    for id in 10..200_u64 {
+    for id in from..from + 200 {
         let ask = json!({ "type": "call", "id": id, "call": { "call": "inject", "who": who,
             "what": { "what": "prompt", "since": null } } });
-        say(&mut collector, ask).await;
-        let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == id).await;
+        say(collector, ask).await;
+        let answer = until(collector, |m| m["type"] == "result" && m["id"] == id).await;
         heard = answer.to_string();
         if heard.contains("harness_propose") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(heard.contains("The owner published it"), "{heard}");
+    heard
 }
 
 #[tokio::test]

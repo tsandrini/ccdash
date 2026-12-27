@@ -939,6 +939,14 @@ fn rewrite(conn: &Connection) -> Result<()> {
     if read > 0 {
         info!("store: {read} versions of the harness read for when Claude Code has them");
     }
+    // NOTE: a draft that stays behind is no reason not to open
+    match crate::harness::merging::catch_up_all(&tx, now_ms()) {
+        Ok(0) => {}
+        Ok(brought) => {
+            info!("store: {brought} drafts of the harness merged with what is published")
+        }
+        Err(e) => warn!("store: the drafts of the harness are not merged: {e:#}"),
+    }
     tx.commit()?;
     Ok(())
 }

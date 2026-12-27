@@ -39,7 +39,8 @@ Sessions reach the notes through tools of the ccdash plugin's MCP server
 `project_request`
 (asks you to make a directory a project, to restore a removed one, or to
 make a new one), `harness_propose` (a change to an instruction or a skill
-the hub keeps, or a new one, as a draft for you: [Harness](panel.md#5-machines-workspaces-and-the-syncs)),
+the hub keeps, or a new one, as a draft for you, merged with what others
+changed meanwhile: [Harness](panel.md#5-machines-workspaces-and-the-syncs)),
 and between sessions `claim`, `release` and `tell_session`. The plugin
 also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
 skills.

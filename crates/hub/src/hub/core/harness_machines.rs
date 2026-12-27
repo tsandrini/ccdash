@@ -21,7 +21,7 @@ use super::{Caller, Cmd, Core};
 use crate::{
     harness::{
         self, Body, Change, Kind, On, OriginKind, Proposal, Refused, Scope, WANTED_SINCE,
-        machines::{self, Decided, Proposed},
+        machines::{self, Decided, Proposed, Stuck},
     },
     model::Update,
     notify::{self, Category, Note},
@@ -127,6 +127,7 @@ async fn work(store: &Store, cmds: &mpsc::Sender<Cmd>, job: Job) -> anyhow::Resu
                         scope: made.entry.scope,
                         machines: false,
                         decided: None,
+                        stuck: Vec::new(),
                     };
                     let _ = cmds.send(Cmd::HarnessChanged(change)).await;
                 }
@@ -204,18 +205,24 @@ impl Core {
                 scope: made.entry.scope,
                 machines: false,
                 decided: None,
+                stuck: Vec::new(),
             };
             let _ = cmds.send(Cmd::HarnessChanged(change)).await;
         });
     }
 }
 
-/// An entry as a sentence names it.
-fn named(kind: Kind, scope: &Scope, name: &str) -> String {
-    let kind = match kind {
+/// A kind as a sentence names it.
+fn kind_of(kind: Kind) -> &'static str {
+    match kind {
         Kind::Instruction => "instruction",
         Kind::Skill => "skill",
-    };
+    }
+}
+
+/// An entry as a sentence names it.
+fn named(kind: Kind, scope: &Scope, name: &str) -> String {
+    let kind = kind_of(kind);
     match scope {
         Scope::Everywhere => format!("the {kind} `{name}` (everywhere)"),
         Scope::Workspace { workspace } => format!("the {kind} `{name}` ({workspace})"),
@@ -288,14 +295,7 @@ impl Core {
             }
         }
         let Some(decided) = decided else { return };
-        let Some((host, session)) = self.resolve(&decided.session) else {
-            return;
-        };
-        let (host, workspace) = (host.to_owned(), session.workspace.clone());
-        let kind = match decided.kind {
-            Kind::Instruction => "instruction",
-            Kind::Skill => "skill",
-        };
+        let kind = kind_of(decided.kind);
         let became = if decided.published {
             "The owner published it: the machines have it within seconds. Read the file again \
                 before you use it or propose another change"
@@ -306,8 +306,46 @@ impl Core {
             "About your harness_propose, version {} of the {kind} `{}`: {became}.",
             decided.version, decided.name
         );
+        self.harness_tell(&decided.session, &text);
+    }
+
+    /// Tells a session that its draft could not be merged with what was
+    /// published: one that fits is merged without a word.
+    pub(super) fn harness_stuck(&mut self, stuck: Stuck) {
+        let Stuck {
+            session,
+            kind,
+            name,
+            why,
+            published,
+        } = stuck;
+        let (kind, version) = (kind_of(kind), why.version);
+        let again = "Read the file again and propose your change on what it says now, if it is \
+            still wanted: this one is withdrawn with that";
+        let what = if why.nothing_new {
+            "has your change in it already. There is nothing more to propose".to_owned()
+        } else if why.clashes.is_empty() {
+            let why = why.refused.unwrap_or_default();
+            format!("could not be merged with yours: {why}. {again}")
+        } else {
+            let files = why.clashes.join("`, `");
+            format!("changes the same lines of `{files}`, so yours waits behind it. {again}")
+        };
+        let text = format!(
+            "About your harness_propose, version {version} of the {kind} `{name}`: the owner \
+            published version {published} meanwhile, which {what}."
+        );
+        self.harness_tell(&session, &text);
+    }
+
+    /// Hands `text` to a session that runs, with its next prompt.
+    fn harness_tell(&mut self, session: &str, text: &str) {
+        let Some((host, found)) = self.resolve(session) else {
+            return;
+        };
+        let (host, workspace) = (host.to_owned(), found.workspace.clone());
         if let Some(workspace) = workspace {
-            self.tell_from_hub(&workspace, &decided.session, &host, &text);
+            self.tell_from_hub(&workspace, session, &host, text);
         }
     }
 
@@ -330,7 +368,14 @@ impl Core {
                 };
                 let workspace = one.scope.of_workspace().map(|name| (name.to_owned(), None));
                 Note {
-                    seq: format!("harness-{}-{}", one.entry, one.version),
+                    // NOTE: by its maker and when it was made, not by its number: a merge gives
+                    // it another, and is no reason to notify again
+                    seq: format!(
+                        "harness-{}-{}-{}",
+                        one.entry,
+                        one.origin.detail.as_deref().unwrap_or_default(),
+                        one.at
+                    ),
                     opened_at: one.at,
                     focused: false,
                     place: workspace,

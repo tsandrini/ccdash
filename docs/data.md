@@ -118,7 +118,11 @@ write failed). It is what each machine said last, replaced as a whole.
 A draft of a session or of a machine is a version like any other, but
 the next one its maker drafts for the entry takes its place: its row goes,
 and its number is given to no other version. 60 of them wait at most in
-the whole hub, 10 on one entry.
+the whole hub, 10 on one entry. The same happens to every draft that is
+merged with a version published after it was made:
+`harness_versions.merged` says onto which, and for a machine's draft
+which text that machine has on its disk, so that this text counts as
+decided together with the merged one.
 
 Which entry a found item belongs to is read from these tables each time
 and kept nowhere. An item that lies where an entry is written (in a

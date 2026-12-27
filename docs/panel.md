@@ -669,14 +669,20 @@ Every change is a version, and a new version is a draft:
   sure, a character that draws nothing on a screen. The difference writes
   such a character out (`⟨U+200B⟩`), and one that passes for a space or a
   carriage return too.
-- **Publish** asks first and says what the version replaces. A draft made
-  from an older version than the published one says so on its card, and
-  its button names the version it goes over.
+- **Publish** asks first and says what the version replaces. The other
+  drafts that wait are merged with it: each becomes a version made from
+  the new one, with both changes in it, and its card says so, since its
+  text is another now. Where two changed the same lines, or lines next to
+  each other, nothing is merged: that draft says in which files, and its
+  button names the version it goes over. The session it came from is told;
+  when it proposes again, that draft is withdrawn and stays in the history.
 - **Reject** and **Withdraw** (by whoever made the draft) keep it in the
   history; **Restore** there makes a draft of any older version again.
 - **Remove** takes an entry away with its history kept, and its files off
   the machines (but for a copy that was changed there); publishing a
-  draft of it brings it back.
+  draft of it brings it back. Ticked rows of the list are removed
+  together, after a dialog that names them; the state filter **Copied
+  from a project** finds what an import took from a project's directory.
 - **Edit** opens the published text in the composer's field, as a text
   that is no prompt: its Vim keys, wrapping, line numbers and the other
   choices of Settings › Composer, the formatting bar with its preview,
@@ -754,12 +760,15 @@ with what lies there and what reaches it from further out: a rule of the
 workspace's root whose `paths` lie in another project is not on this
 project's tab, as an entry would not be.
 
-**Import** takes one file or the ticked ones together, and lists each
-with what it becomes: a draft of the entry it belongs to, or a new entry
-under a name. What lies where the hub's entries are written (a rule
-directly under `rules` and a skill, in a Claude directory or a
-workspace's root) belongs to the entry of its name; a `CLAUDE.md`, a
-project's own files and a rule in a directory under `rules` belong to
+**Import** takes one file or the ticked ones together. Files of projects
+among them are left out unless you say otherwise: a project keeps its
+own, so Claude would read the text twice, and the copy would not follow
+it. The dialog lists each file with what it becomes: a draft of the entry
+it belongs to, or a new entry under a name. What lies where the hub's
+entries are written (a rule directly under `rules` and a skill, in a
+Claude directory or a workspace's root) belongs to the entry of its
+name; a `CLAUDE.md`, a project's own files and a rule in a directory
+under `rules` belong to
 the entry they were imported into before, and to none until then. An
 import binds such a file to its entry, also when its draft was rejected:
 the next import of it is a draft of that entry again, and removing the

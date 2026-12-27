@@ -855,6 +855,28 @@ export type GraphNode = { id: number, slug: string, kind: NoteKind, title: strin
 export type HarnessApplies = { "when": "always" } | { "when": "paths", globs: Array<string>, } | { "when": "unread" };
 
 /**
+ * A draft that waits, made from an earlier version than the published
+ * one, and why it could not be brought onto that one.
+ */
+export type HarnessBehind = { 
+/**
+ * The draft's number.
+ */
+version: number, 
+/**
+ * The files in which both changed the same lines, by path.
+ */
+clashes: Array<string>, 
+/**
+ * Everything it changes is in the published version already.
+ */
+nothing_new: boolean, 
+/**
+ * Why else, in a sentence; null where the two above say it.
+ */
+refused: string | null, };
+
+/**
  * A change to an entry (`POST /harness/{id}/versions`): all the files
  * of the new version, not only those that differ.
  */
@@ -1243,6 +1265,11 @@ over: number | null,
 back: boolean, };
 
 /**
+ * The entries to remove in one go (`POST /harness/remove`).
+ */
+export type HarnessRemoval = { ids: Array<number>, };
+
+/**
  * The 409 of a publish of a draft made before its entry was removed;
  * told from the other 409s by its `removed_at`. The same request with
  * `back` brings the entry back.
@@ -1252,6 +1279,16 @@ export type HarnessRemoved = { error: string,
  * When the entry was removed (ms).
  */
 removed_at: number, };
+
+/**
+ * What `POST /harness/remove` answers.
+ */
+export type HarnessRemovedAll = { 
+/**
+ * The ids of the entries it removed: not of one that was removed
+ * already.
+ */
+removed: Array<number>, };
 
 /**
  * What a restore may say (`POST /harness/{id}/versions/{version}/restore`);
@@ -1336,7 +1373,17 @@ applies: HarnessApplies,
 /**
  * Where it came from, when it was imported from a machine's disk.
  */
-found: HarnessFoundFrom | null, created_at: number, 
+found: HarnessFoundFrom | null, 
+/**
+ * The version the hub merged it onto, for a draft made from an
+ * earlier one: its files hold what its maker changed and what was
+ * published since. Null for the files as their maker wrote them.
+ */
+merged: number | null, 
+/**
+ * When its maker made it; a merge leaves that.
+ */
+created_at: number, 
 /**
  * When it was published, rejected or withdrawn (ms); a replaced
  * version keeps when it was published.
@@ -1367,6 +1414,11 @@ shown: number, files: Array<HarnessFile>,
  * refuse, the refusal.
  */
 warnings: Array<string>, 
+/**
+ * The drafts made from an earlier version than the published one
+ * that could not be merged with it, and why.
+ */
+behind: Array<HarnessBehind>, 
 /**
  * What happened to the entry, the newest first; of a long history
  * the newest [`MAX_LOG`] lines.
