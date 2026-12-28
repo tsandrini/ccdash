@@ -309,7 +309,8 @@ enum Worktree {
         json: bool,
     },
     /// Remove a task's worktree and its branch. One that holds uncommitted
-    /// files, or commits the repository's checkout lacks, stays.
+    /// files, or commits the repository's checkout lacks, stays; so does
+    /// one a process runs in, or with files that cannot be deleted.
     Remove {
         repo: PathBuf,
         task: String,
@@ -317,6 +318,10 @@ enum Worktree {
         /// person discards work.
         #[arg(long)]
         discard: bool,
+        /// Ask the processes that run in it to end first. Not for a
+        /// session, which ends what it started itself.
+        #[arg(long)]
+        stop: bool,
     },
     /// Bring a task's changes into the repository's own checkout, as
     /// uncommitted changes that follow the worktree: for the dev server
@@ -914,16 +919,29 @@ fn worktree(what: Worktree) -> Result<()> {
             repo,
             task,
             discard,
+            stop,
         } => {
             // NOTE: `CLAUDECODE` is set in everything a Claude Code session runs
-            if discard && std::env::var_os("CLAUDECODE").is_some() {
+            let in_session = std::env::var_os("CLAUDECODE").is_some();
+            if discard && in_session {
                 bail!(
                     "a session does not discard work: remove the worktree without --discard \
                         once its work has landed, or leave it to its owner"
                 );
             }
+            if stop && in_session {
+                bail!(
+                    "a session does not end what others may have started: end what it started \
+                        itself by pid, and leave the rest to the worktree's owner"
+                );
+            }
             let repo = here.join(repo);
-            runtime.block_on(worktrees::front::remove(&repo, None, &task, discard))?
+            runtime.block_on(worktrees::front::remove(
+                &repo,
+                None,
+                &task,
+                worktrees::door::How { discard, stop },
+            ))?
         }
         Worktree::Try { .. } | Worktree::Back { .. }
             if std::env::var_os("CLAUDECODE").is_some() =>

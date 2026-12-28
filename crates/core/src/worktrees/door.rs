@@ -3,7 +3,8 @@
 //! script. A worktree is made at `<repository>/.claude/worktrees/<task>`
 //! on the branch `<task>`, gets the ignored files a checkout needs to
 //! run, and remembers which session made it. One with work that exists
-//! nowhere else is never removed unless told to discard it.
+//! nowhere else is never removed unless told to discard it, one a process
+//! runs in only once that has ended.
 
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +16,13 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::{DIR, parse_list, parse_status};
+#[cfg(unix)]
+use super::deletable;
+use super::{
+    DIR,
+    holders::{self, Holder},
+    parse_list, parse_status,
+};
 use crate::util::now_ms;
 
 /// The file in a worktree's git directory that says who made it.
@@ -353,17 +360,29 @@ async fn direnv(repo: &Path, path: &Path) -> Option<String> {
     }
 }
 
+/// What a removal may do beyond the plain one, which loses nothing and
+/// ends nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct How {
+    /// Uncommitted files and commits the base checkout lacks go too.
+    pub discard: bool,
+    /// The processes that run in the worktree are asked to end first.
+    pub stop: bool,
+}
+
 /// Removes the worktree of `task` from the repository at `repo`, and its
 /// branch when that is the task's own and nothing is lost with it.
 /// Without `discard` a worktree that holds uncommitted files, or commits
-/// the base checkout lacks, stays. Returns what was done.
+/// the base checkout lacks, stays; without `stop` so does one a process
+/// runs in. Returns what was done.
 ///
 /// # Errors
 ///
-/// No such worktree, work that would be lost, or git's own refusal (a
-/// locked worktree).
-pub async fn remove(repo: &Path, task: &str, discard: bool) -> Result<String> {
-    remove_at(repo, &repo.join(DIR).join(task), discard).await
+/// No such worktree, work that would be lost, a process that runs in it
+/// (or did not end), a directory in it that cannot be deleted, or git's
+/// own refusal (a locked worktree). The worktree is whole then.
+pub async fn remove(repo: &Path, task: &str, how: How) -> Result<String> {
+    remove_at(repo, &repo.join(DIR).join(task), how).await
 }
 
 /// Removes the worktree at `path` from the repository at `repo`, by the
@@ -374,7 +393,7 @@ pub async fn remove(repo: &Path, task: &str, discard: bool) -> Result<String> {
 /// # Errors
 ///
 /// As [`remove`].
-pub async fn remove_at(repo: &Path, path: &Path, discard: bool) -> Result<String> {
+pub async fn remove_at(repo: &Path, path: &Path, how: How) -> Result<String> {
     base_checkout(repo)?;
     let name = path
         .file_name()
@@ -388,37 +407,7 @@ pub async fn remove_at(repo: &Path, path: &Path, discard: bool) -> Result<String
     else {
         bail!("{} has no worktree at {}", repo.display(), path.display());
     };
-    let gone = found.prunable || !path.is_dir();
-    if !gone && !discard {
-        let (changed, untracked, _) =
-            parse_status(&git(path, &["status", "--porcelain=v1", "-z"]).await?);
-        let ahead: u32 = git(
-            path,
-            &["rev-list", "--count", "HEAD", "--not", &listed[0].head],
-        )
-        .await?
-        .trim()
-        .parse()
-        .unwrap_or(0);
-        let mut held = Vec::new();
-        if changed > 0 {
-            held.push(format!("{changed} changed file(s)"));
-        }
-        if untracked > 0 {
-            held.push(format!("{untracked} new file(s)"));
-        }
-        if ahead > 0 {
-            held.push(format!("{ahead} commit(s) the base checkout lacks"));
-        }
-        if !held.is_empty() {
-            bail!(
-                "the worktree `{name}` holds {}: land it first, or discard it",
-                held.join(", ")
-            );
-        }
-    }
-    let target = path.to_string_lossy().into_owned();
-    if gone {
+    if found.prunable || !path.is_dir() {
         // NOTE: this one's entry only: another worktree whose directory is
         // gone was not removed, and its entry going would say it was
         crate::workspace::units::clear_registration(&repo.join(".git"), path)?;
@@ -426,21 +415,114 @@ pub async fn remove_at(repo: &Path, path: &Path, discard: bool) -> Result<String
             "cleared the worktree `{name}`, whose directory was gone"
         ));
     }
-    if discard {
-        git(repo, &["worktree", "remove", "--force", &target]).await?;
-    } else {
-        git(repo, &["worktree", "remove", &target]).await?;
+    if !how.discard {
+        nothing_lost(path, &name, &listed[0].head).await?;
     }
-    let mut done = format!("removed the worktree `{name}`");
+    let mut done = String::new();
+    // NOTE: git refuses a locked one below, before anything is ended for it
+    if !found.locked {
+        #[cfg(unix)]
+        can_be_deleted(path, &name).await?;
+        done = nothing_runs(path, &name, how.stop).await?;
+    }
+    let target = path.to_string_lossy().into_owned();
+    let mut args = vec!["worktree", "remove", target.as_str()];
+    if how.discard {
+        args.insert(2, "--force");
+    }
+    let mut left = String::new();
+    if let Err(e) = git(repo, &args).await {
+        // NOTE: git forgets a worktree whose files it could not all delete
+        if crate::workspace::units::registered(&repo.join(".git"), path) {
+            return Err(match done.is_empty() {
+                true => e,
+                false => e.context(format!("{done}but the worktree stays")),
+            });
+        }
+        left = format!("; not all of its files could be deleted ({e:#}), see {target}");
+    }
+    done.push_str(&format!("removed the worktree `{name}`"));
     let own_place = same_place(path, &repo.join(DIR).join(&name));
     if own_place && found.branch.as_deref() == Some(name.as_str()) {
-        let flag = if discard { "-D" } else { "-d" };
+        let flag = if how.discard { "-D" } else { "-d" };
         match git(repo, &["branch", flag, &name]).await {
             Ok(_) => done.push_str(" and its branch"),
             Err(e) => done.push_str(&format!("; its branch stays ({e:#})")),
         }
     }
+    done.push_str(&left);
     Ok(done)
+}
+
+/// Refuses a worktree with work in it that the commit `base` lacks.
+async fn nothing_lost(path: &Path, name: &str, base: &str) -> Result<()> {
+    let (changed, untracked, _) =
+        parse_status(&git(path, &["status", "--porcelain=v1", "-z"]).await?);
+    let ahead: u32 = git(path, &["rev-list", "--count", "HEAD", "--not", base])
+        .await?
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    let mut held = Vec::new();
+    if changed > 0 {
+        held.push(format!("{changed} changed file(s)"));
+    }
+    if untracked > 0 {
+        held.push(format!("{untracked} new file(s)"));
+    }
+    if ahead > 0 {
+        held.push(format!("{ahead} commit(s) the base checkout lacks"));
+    }
+    if !held.is_empty() {
+        bail!(
+            "the worktree `{name}` holds {}: land it first, or discard it",
+            held.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Refuses a worktree of which git could delete a part only.
+#[cfg(unix)]
+async fn can_be_deleted(path: &Path, name: &str) -> Result<()> {
+    let dir = path.to_owned();
+    let stays = tokio::task::spawn_blocking(move || deletable::prepare(&dir)).await??;
+    if !stays.is_empty() {
+        bail!(
+            "the worktree `{name}` cannot be deleted whole, so nothing of it was: {}. \
+                That has to go first, by whoever may delete it",
+            deletable::in_words(path, &stays)
+        );
+    }
+    Ok(())
+}
+
+/// Refuses a worktree that processes run in, or with `stop` ends them.
+/// Returns what was ended, as the start of a sentence.
+async fn nothing_runs(path: &Path, name: &str, stop: bool) -> Result<String> {
+    let named = |holders: &[Holder]| {
+        let all: Vec<String> = holders.iter().map(Holder::to_string).collect();
+        all.join(", ")
+    };
+    let running = holders::of(path).await;
+    if running.is_empty() {
+        return Ok(String::new());
+    }
+    if !stop {
+        bail!(
+            "the worktree `{name}` is in use by {}: end what runs there first \
+                (`ccdash worktree remove --stop` does)",
+            named(&running)
+        );
+    }
+    let left = holders::stop(path, &running).await;
+    if !left.is_empty() {
+        bail!(
+            "the worktree `{name}` stays: {} still runs there after being asked to end",
+            named(&left)
+        );
+    }
+    Ok(format!("ended {}, ", named(&running)))
 }
 
 #[cfg(test)]

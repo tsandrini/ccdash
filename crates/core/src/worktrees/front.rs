@@ -83,13 +83,13 @@ pub async fn remove(
     cwd: &Path,
     project: Option<&str>,
     task: &str,
-    discard: bool,
+    how: door::How,
 ) -> Result<String> {
     if let Some(problem) = door::task_problem(task) {
         bail!("{problem} (got `{task}`)");
     }
     let repo = repository(cwd, project);
-    let done = door::remove(&repo, task, discard).await?;
+    let done = door::remove(&repo, task, how).await?;
     Ok(format!("{}: {done}.", name_of(&repo)))
 }
 

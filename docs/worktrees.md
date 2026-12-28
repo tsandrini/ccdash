@@ -68,9 +68,25 @@ uncommitted file, no new file, no commit the base checkout lacks. Ignored
 files (dependencies, build output, the copied `.env`) do not hold it back.
 Otherwise it stays and the answer says what it holds.
 
-`--discard` removes it with whatever it holds. That is for a person: the
-command refuses it inside a Claude Code session, and the plugin's
-`worktree_remove` has no such option.
+It also stays, whole, while one of these is true:
+
+| In the worktree                                                 | What to do                                                                       |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| a process works, runs a program or holds a file                 | end it, or have it asked to end: `ccdash worktree remove api rate-limits --stop` |
+| a directory you may not delete (root's, written by a container) | delete it first as its owner: the answer names it                                |
+| something is mounted there                                      | unmount it                                                                       |
+| a lock (`git worktree lock`, a running Claude Code session)     | `git worktree unlock`, or end the session                                        |
+
+A process whose directory is removed would live on without it and keep its
+port. A shell that waits at its prompt does not count. Only your own
+processes on Linux are seen: not another user's or a container's, and none
+on Windows. `--stop` sends SIGTERM, never SIGKILL; what still runs five
+seconds later is named and the worktree stays.
+
+`--discard` removes it with whatever it holds, but ends no process. Both
+options are for a person: the command refuses them inside a Claude Code
+session, and the plugin's `worktree_remove` has neither. A session ends
+what it started itself.
 
 Where worktrees travel between your machines, so does the removal: the
 copies on the other machines go too, each once nothing is lost with it
