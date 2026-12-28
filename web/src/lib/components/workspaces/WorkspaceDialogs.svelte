@@ -4,6 +4,7 @@
 	// the list they are about, read again whenever the hub says that a
 	// workspace, or how it stands on a machine, is otherwise.
 	import { untrack } from 'svelte';
+	import { access } from '#lib/access.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { workspaces, type WorkspaceAsk } from '#lib/workspaces.svelte.js';
 	import ArchiveWorkspaceDialog from './ArchiveWorkspaceDialog.svelte';
@@ -16,7 +17,8 @@
 	$effect(() => {
 		void live.workspacesTold;
 		void live.workspaces;
-		if (live.ready) untrack(() => void workspaces.load());
+		// NOTE: `me` may come after the snapshot, and says whether they are to be read
+		if (live.ready && access.me) untrack(() => void workspaces.load());
 	});
 
 	const ws = $derived(workspaces.asked.ws);
