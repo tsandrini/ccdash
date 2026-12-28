@@ -69,6 +69,10 @@ pub enum Cmd {
     },
     Tick(i64),
     Snapshot(oneshot::Sender<Snapshot>),
+    /// Answers once everything the core handed to the store before is
+    /// written.
+    #[cfg(test)]
+    Written(oneshot::Sender<()>),
     Resolve(String, oneshot::Sender<Option<Session>>),
     /// Renames a session; replies with the updated session or why not.
     Rename(String, String, oneshot::Sender<Result<Session, String>>),

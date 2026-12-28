@@ -234,8 +234,8 @@ async fn a_machine_s_hello_places_its_workspaces() {
             .as_deref(),
         Some("C:/Users/F/code/w/proj")
     );
+    written(&hub).await;
     drop((hub, navi, flat));
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // NOTE: after a restart, a machine that is off still has its directories
     let (hub, workspaces) = spawn();
@@ -364,6 +364,16 @@ async fn one_session_runs_on_one_machine() {
     assert_eq!(forgot.host, "navi");
     assert_eq!(hub.holder("flat", sid).await.unwrap(), None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Waits until everything the hub was sent so far is in its database,
+/// however long that takes: never a fixed time, which a slow machine
+/// passes. Before a test reads the database, and before a hub is dropped
+/// for another one on the same store.
+pub(super) async fn written(hub: &Hub) {
+    let (tx, rx) = oneshot::channel();
+    hub.send(Cmd::Written(tx)).await.unwrap();
+    rx.await.unwrap();
 }
 
 /// Lists `names` as projects of workspace `w` in the store under `dir`.
@@ -909,8 +919,7 @@ async fn a_private_chat_lives_in_memory_and_leaves_its_numbers() {
         .unwrap();
     assert_eq!(said, 1);
 
-    // NOTE: the store writes on its own thread: give it a moment
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    written(&hub).await;
     let disk = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     let on_disk = |sql: &str| -> i64 { disk.query_row(sql, [CHAT], |r| r.get(0)).unwrap() };
     assert_eq!(on_disk("SELECT count(*) FROM events WHERE session = ?1"), 0);
@@ -2322,7 +2331,7 @@ async fn machines_suspend_wake_and_are_kept() {
     );
 
     // a new hub knows the machine, offline, with its report and wake path
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    written(&hub).await;
     let hub = spawn(store);
     let snap = hub.snapshot().await.unwrap();
     let navi = snap.hosts.iter().find(|h| h.name == "navi").expect("kept");

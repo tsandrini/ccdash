@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::{
-    tests::{envelope, listed, next},
+    tests::{envelope, listed, next, written},
     *,
 };
 use crate::{
@@ -160,8 +160,7 @@ impl Fleet {
 
     /// The events of the session's chat, by kind, from the store.
     async fn events(&self, kinds: &[&str]) -> Vec<(String, Value)> {
-        // NOTE: the store's writer has its own thread
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        written(&self.hub).await;
         let conn = rusqlite::Connection::open(self.dir.join("t.db")).unwrap();
         let mut stmt = conn
             .prepare("SELECT kind, data FROM events WHERE session = ?1 ORDER BY ts, rowid")
@@ -356,7 +355,7 @@ async fn a_session_moves_to_another_machine_and_stays_one_conversation() {
     fleet
         .poll("flat", vec![job("background", None, "done")])
         .await;
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    written(&fleet.hub).await;
     let again = Fleet::at(fleet.dir.clone(), VERSION).await;
     again
         .poll("navi", vec![job("background", None, "blocked")])
@@ -419,7 +418,7 @@ async fn a_session_moved_by_hand_comes_back_as_it_was_left() {
     ] {
         fleet.hook("flat", None, SID, hook).await;
     }
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    written(&fleet.hub).await;
     fleet.hook("navi", None, SID, resumed()).await;
     let back = fleet.now().await;
     assert_eq!(back.host, "navi");
@@ -456,7 +455,7 @@ async fn what_the_old_machine_still_lists_does_not_bring_the_session_back() {
     fleet.late_poll("navi", vec![listed]).await;
     let s = fleet.now().await;
     assert_eq!((s.host.as_str(), s.branch), ("flat", None));
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    written(&fleet.hub).await;
     assert_eq!(fleet.row(), ("flat".into(), None));
 }
 

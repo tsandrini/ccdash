@@ -2,13 +2,13 @@
 //! Nothing it does, and nothing the hub goes through, takes it out of its
 //! project: a private one would be on every screen.
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::{
-    tests::{envelope, hub_on_navi, listed, navi_at, next},
+    tests::{envelope, hub_on_navi, listed, navi_at, next, written},
     *,
 };
 use crate::{
@@ -89,9 +89,8 @@ async fn restarted(
     old: (Hub, mpsc::Receiver<ToCollector>),
     dir: &Path,
 ) -> (Hub, mpsc::Receiver<ToCollector>) {
-    old.0.snapshot().await.unwrap();
+    written(&old.0).await;
     drop(old);
-    tokio::time::sleep(Duration::from_millis(150)).await;
     navi_at(dir).await
 }
 

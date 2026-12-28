@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio::sync::{broadcast, mpsc};
 
 use super::{
-    tests::{envelope, hub_on_navi, navi_at, next},
+    tests::{envelope, hub_on_navi, navi_at, next, written},
     *,
 };
 use crate::{
@@ -665,8 +665,8 @@ async fn a_request_outlives_a_hub_restart() {
     let (hub, mut rx, dir) = hub_with("registry-restart", &[ONE]).await;
     held(&hub, &mut rx, 1, ONE, "cv").await;
     let (ask, _) = prompt(&hub, ONE).await.unwrap();
+    written(&hub).await;
     drop((hub, rx));
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // the hub starts again and the machine reports its session: the prompt is back on it
     let (hub, mut rx) = navi_at(&dir).await;

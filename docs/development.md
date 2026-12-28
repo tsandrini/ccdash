@@ -681,6 +681,12 @@ share, so it builds on Windows too:
 | comparing directories and cwds   | `workspace::path_key`                                                         |
 | what only Linux has              | `#[cfg(unix)]`, also on tests that drive `sh`                                 |
 
+A test never waits a fixed time for something to have happened: the
+Windows runners take many times what a workstation does, and a red run
+there holds back the release Windows machines update from. In the hub's
+core tests `written(&hub)` waits until everything the hub was sent is in
+its database; over HTTP, `Listener` waits for what the stream says.
+
 ### The crates
 
 The Rust code is a Cargo workspace: four libraries under the binary, so

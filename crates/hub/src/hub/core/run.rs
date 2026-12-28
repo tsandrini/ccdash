@@ -90,6 +90,15 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::Snapshot(reply) => {
                 let _ = reply.send(core.snapshot(now_ms()));
             }
+            #[cfg(test)]
+            Cmd::Written(reply) => {
+                let store = core.store.clone();
+                tokio::spawn(async move {
+                    // NOTE: the store's writer takes its work in turn
+                    let _ = store.exec(|_| ()).await;
+                    let _ = reply.send(());
+                });
+            }
             Cmd::Resolve(key, reply) => {
                 let _ = reply.send(core.resolve(&key).map(|(_, s)| s.clone()));
             }
