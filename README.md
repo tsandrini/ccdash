@@ -7,7 +7,7 @@ and notes in step across machines.
 
 > **Status:** work in progress, in daily use.
 
-![The Now page: a session waiting on a permission prompt with Allow and Deny, one on your turn with Claude's reply, the 5-hour, 7-day and model limits with their forecasts, the machines and recent progress](docs/images/now.png)
+![A session that asks to run a migration, with Allow and Deny under its chat; beside it every session, by project, with what each one asks, does or said last](docs/images/panel.png)
 
 The screenshots come from `nix run github:tsandrini/ccdash#demo`, a made-up
 workspace; more are in the [panel](docs/panel.md) guide.
@@ -224,8 +224,7 @@ In the panel:
 
 | Page         | For                                                                                                                                          |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Now          | the page to leave open: what needs you, with the answer inline; what each session is doing; limits, machines, progress                       |
-| Sessions     | every session; its page has the chat, the shell and the details                                                                              |
+| Sessions     | every session, open and earlier, with a search over what was said; a session's page has the chat, the shell and the details, and resumes it  |
 | Projects     | each project's board, sessions, progress, documents, reports, memories, graph                                                                |
 | Reports      | every published report, newest first; a report's page frames it with its abstract, Download and Open in a tab                                |
 | History      | sessions over time as lanes, time per project, tools, the 5-hour limit                                                                       |

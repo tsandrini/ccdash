@@ -34,3 +34,16 @@ scene search /settings/composer
 	click role=navigation[name="Areas"] >> role=link[name="Projects"]
 	click role=navigation[name="Areas"] >> role=link[name="Settings"]
 	gone data-testid=settings-found
+
+# Now and Sessions are empty beside the list, an old link to the past
+# sessions leads there, and Ctrl k hands its words to the list's search
+scene blank /sessions/past?q=x
+	see data-testid=blank "Pick a session in the list"
+	shot sessions
+	click role=navigation[name="Areas"] >> role=link[name="Now"]
+	see data-testid=blank "being made anew"
+	click role=button[name="Search (Ctrl k)"]
+	fill role=combobox "pg_trgm"
+	click role=option[name="Find “pg_trgm” in what was said"]
+	see data-testid=side-said "pg_trgm"
+	shot found

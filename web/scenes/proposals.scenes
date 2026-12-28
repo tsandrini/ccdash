@@ -27,15 +27,3 @@ scene line /sessions/7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e
 	gone data-testid=session-proposal
 	see data-testid=proposal-line >> role=link[name=/money-in-cents/]
 	shot line
-
-# Now has all that wait, a line each where they are many. One that clashes
-# with what was published since is decided on its own page.
-scene now /
-	see data-testid=now-proposals "Claude proposes a change to the instruction money-in-cents"
-	gone data-testid=proposal-diff
-	click data-testid=proposal-fold >> text=/commit-messages/
-	see data-testid=proposal-elsewhere "Both change the same lines of commit-messages.md"
-	gone data-testid=proposal-publish
-	click data-testid=proposal-fold >> text=/money-in-cents/
-	see data-testid=proposal-publish "Publish"
-	shot page

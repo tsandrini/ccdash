@@ -1,6 +1,6 @@
 <script lang="ts">
-	import Now from '#lib/components/app/Now.svelte';
+	// Now: empty until it is made anew.
+	import Blank from '#lib/components/app/Blank.svelte';
 </script>
 
-<!-- NOTE: its columns go by the page's own width: the pane takes some of the window's -->
-<div class="@container"><Now /></div>
+<Blank>Nothing is here yet: this page is being made anew.</Blank>

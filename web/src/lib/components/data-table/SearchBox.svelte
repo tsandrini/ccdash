@@ -54,7 +54,7 @@
 
 <svelte:window
 	onkeydown={(event) => {
-		// NOTE: "/" goes to the search box, as on Sessions › Past; the first one on a page takes it
+		// NOTE: "/" goes to the search box; the first one on a page takes it
 		if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || !field) return;
 		if (event.defaultPrevented) return;
 		const at = event.target as HTMLElement | null;

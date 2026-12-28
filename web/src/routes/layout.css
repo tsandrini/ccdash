@@ -492,12 +492,6 @@ pointer goes through to the line beneath. */
 	mask-image: linear-gradient(#000 80%, transparent);
 }
 
-/* Search words in a past session's overview and conversation (`highlightTerms`). */
-::highlight(past-match) {
-	background-color: color-mix(in oklch, var(--warning) 35%, transparent);
-	color: inherit;
-}
-
 /* Who asked the system for less motion gets what opens and closes at once. */
 @media (prefers-reduced-motion: reduce) {
 	[data-slot][data-state] {

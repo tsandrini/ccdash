@@ -162,7 +162,7 @@ export function openRows(sessions: Session[], ended: (s: Session) => boolean): S
 /** The row of an earlier session. */
 export const pastRow = (s: PastSession): SideRow => ({
 	id: s.id,
-	href: s.known ? `/sessions/${s.id}` : `/sessions/past?id=${s.id}`,
+	href: `/sessions/${s.id}`,
 	title: pastTitle(s),
 	workspace: s.workspace,
 	project: s.project,

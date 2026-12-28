@@ -2483,6 +2483,26 @@ async fn a_limited_key_hands_out_only_what_it_sees() {
 }
 
 #[tokio::test]
+async fn a_session_only_its_transcript_tells_of_opens_to_who_sees_it() {
+    let world = world("transcript").await;
+    let path = |id: &str| format!("/sessions/{id}");
+    for token in [&world.owner, &world.limited] {
+        let (status, body) = world.get(token, &path(MINE_PAST)).await;
+        assert_eq!(status, 200, "{body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["session"]["id"], MINE_PAST);
+        assert_eq!(body["session"]["activity"], "gone");
+        assert_eq!(body["session"]["workspace"], MINE);
+        assert_eq!(body["conversation"]["exchanges"], json!([]));
+    }
+    assert_eq!(world.get(&world.owner, &path(THEIRS_PAST)).await.0, 200);
+    let theirs = world.get(&world.limited, &path(THEIRS_PAST)).await;
+    let ghost = world.get(&world.limited, &path(GHOST_SESSION)).await;
+    assert_eq!(theirs, ghost, "refused as one there is not");
+    assert_eq!(theirs.0, 404);
+}
+
+#[tokio::test]
 async fn a_limited_key_s_figures_are_those_of_its_workspaces() {
     let world = world("figures").await;
     // what the limited key reads everywhere is what the owner reads of that workspace alone

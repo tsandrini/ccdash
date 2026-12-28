@@ -5,7 +5,7 @@ are working, which wait for you, and what they did. A web panel for the
 phone and the desk, notes every session shares, and a hub that keeps them
 in step across machines. It runs on NixOS with flakes and Home Manager.
 
-![The Now page: a session waiting on a permission prompt with Allow and Deny, one on your turn with Claude's reply, the limits with their forecasts, the machines and recent progress](images/now.png)
+![A session that asks to run a migration, with Allow and Deny under its chat; beside it every session, by project, with what each one asks, does or said last](images/panel.png)
 
 ## Start here
 

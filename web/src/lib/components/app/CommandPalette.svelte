@@ -1,14 +1,14 @@
 <script lang="ts">
 	// Ctrl k from anywhere: the sessions and pages matching the text (and a
-	// search of the past sessions for it), and the
+	// search of what was said in every session for it), and the
 	// note search the Projects page has (`NoteSearch`). The hub ranks the
 	// notes, so nothing here filters them again: a hit can match in its body
 	// alone. A note opens beside the page; from the composer's `[[` it is
 	// handed back instead, and only notes are offered.
 	import { needs } from '#lib/access.svelte.js';
 	import { goto } from '$app/navigation';
-	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
+	import MessageSquareTextIcon from '@lucide/svelte/icons/message-square-text';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import type { Hit } from '#lib/api/index.js';
@@ -22,10 +22,10 @@
 	import { reportHref } from '#lib/notes.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
-	import { NO_FILTERS, PAST, pastHref } from '#lib/past.js';
 	import { privacy, REVEAL_MINUTES } from '#lib/private.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { ACTIVITY, label, shown } from '#lib/session.js';
+	import { findSession } from '#lib/side.svelte.js';
 
 	/** Notes listed: what is further down is found with another word. */
 	const NOTES = 50;
@@ -59,12 +59,7 @@
 			)
 			.sort((a, b) => b.last_event_at - a.last_event_at)
 	);
-	const pages = $derived([
-		...offered().filter((area) => matches(area.label)),
-		...(matches('past sessions resume old closed history')
-			? [{ href: PAST, label: 'Past sessions', icon: ArchiveRestoreIcon }]
-			: [])
-	]);
+	const pages = $derived(offered().filter((area) => matches(area.label)));
 	/** Show or hide private projects: only asked for by name, never offered. */
 	const reveal = $derived(
 		words.length > 0 &&
@@ -75,12 +70,12 @@
 	);
 	/** Settings whose name or help has the words: each opens its row. */
 	const settings = $derived(findSettings(palette.query).slice(0, 8));
-	const pastQuery = $derived(palette.query.trim());
+	const said = $derived(palette.query.trim());
 	const notes = $derived(search.shown ?? []);
 	const empty = $derived(
 		!notes.length &&
 			(palette.notesOnly ||
-				(!sessions.length && !pages.length && !settings.length && !pastQuery && !reveal))
+				(!sessions.length && !pages.length && !settings.length && !said && !reveal))
 	);
 
 	function pickNote(hit: Hit) {
@@ -160,14 +155,17 @@
 				{/each}
 			</Command.Group>
 		{/if}
-		{#if !palette.notesOnly && pastQuery}
-			<Command.Group heading="Past sessions">
+		{#if !palette.notesOnly && said}
+			<Command.Group heading="Every session">
 				<Command.Item
-					value="past {pastQuery}"
-					onSelect={() => go(pastHref({ ...NO_FILTERS, q: pastQuery }))}
+					value="said {said}"
+					onSelect={() => {
+						palette.close();
+						findSession(said);
+					}}
 				>
-					<ArchiveRestoreIcon class="size-4 opacity-70" />
-					<span class="truncate">Search past sessions for “{pastQuery}”</span>
+					<MessageSquareTextIcon class="size-4 opacity-70" />
+					<span class="truncate">Find “{said}” in what was said</span>
 				</Command.Item>
 			</Command.Group>
 		{/if}

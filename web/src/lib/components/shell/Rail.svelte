@@ -77,7 +77,7 @@
 				item.label,
 				item.icon,
 				item.match(path),
-				item.href === '/' ? (item.area?.badge?.(inScope) ?? 0) : 0
+				item.area?.badge?.(inScope) ?? 0
 			)}
 		{/each}
 		<span class="min-h-2 flex-1"></span>

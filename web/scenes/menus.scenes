@@ -12,8 +12,11 @@ scene session /
 	see data-testid=context-menu "Resume…"
 	gone data-testid=menu-kill
 	shot earlier
+	click data-testid=menu-continue
+	see role=dialog "Export invoices as CSV"
+	shot resume
 	press Escape
-	gone data-testid=context-menu
+	gone role=dialog
 	hover [data-testid=side-row]:has-text("Late fees: run the migration")
 	click [aria-label="What can be done with Late fees: run the migration"]
 	see data-testid=context-menu "Wrap up…"

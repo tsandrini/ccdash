@@ -31,13 +31,16 @@
 	import Section from './Section.svelte';
 	import View from './View.svelte';
 
+	/** `page`: it is a phone's page, whose bar has the title already. */
+	let { page = false }: { page?: boolean } = $props();
+
 	/** Earlier sessions read at first, and with every "more"; matches read of a search. */
 	const PAGE = 100;
 	const MATCHES = 50;
 	/** How long the hub takes to have read the transcript of a session that ended. */
 	const INDEXED_MS = 10_000;
 
-	let query = $state('');
+	const query = $derived(side.query);
 	/** Only the sessions in this state. */
 	let only = $state<Turn | null>(null);
 
@@ -167,15 +170,25 @@
 	});
 
 	let list = $state<HTMLElement | null>(null);
+	let shown = '';
 	$effect(() => {
-		void [layout, query, only];
-		list?.scrollTo({ top: 0 });
+		const now = [layout, query, only].join();
+		if (shown && shown !== now) list?.scrollTo({ top: 0 });
+		shown = now;
+	});
+	// back on a phone's list: where it was, once enough of it is read
+	let back = page ? side.top : 0;
+	$effect(() => {
+		void rows;
+		if (!list || !back || list.scrollHeight - list.clientHeight < back) return;
+		list.scrollTo({ top: back });
+		back = 0;
 	});
 	const error = $derived(earlier.error || found.error);
 </script>
 
-<div class="flex h-12 shrink-0 items-center gap-1 pr-2 pl-4">
-	<h2 class="min-w-0 flex-1 truncate text-base font-semibold">Sessions</h2>
+<div class={cn('flex shrink-0 items-center gap-1 pr-2 pl-4', !page && 'h-12')}>
+	<h2 class={cn('min-w-0 flex-1 truncate text-base font-semibold', page && 'sr-only')}>Sessions</h2>
 	{#each counts as { turn, does, n } (turn)}
 		{#if n}
 			<button
@@ -195,10 +208,17 @@
 	{/each}
 </div>
 <div class="flex shrink-0 px-2 pb-1.5">
-	<SearchBox bind:value={query} hint="Find a session" class="w-full sm:max-w-none" yields />
+	<SearchBox
+		bind:value={side.query}
+		hint="Search titles and chats"
+		class="w-full sm:max-w-none"
+		yields
+	/>
 </div>
 <nav
 	bind:this={list}
+	onscroll={() => page && !back && (side.top = list?.scrollTop ?? 0)}
+	ontouchstart={() => (back = 0)}
 	class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2"
 	aria-label="Sessions"
 	data-testid="side-sessions"

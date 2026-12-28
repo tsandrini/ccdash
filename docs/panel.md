@@ -41,8 +41,8 @@ a row picks it.
 | a tablet held upright | the pane slides over the page when you open it                                |
 | a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
 
-Where two columns stand side by side (the pane, a session's side pane, a
-past session, the graph's side panel) and between the columns of a table,
+Where two columns stand side by side (the pane, a session's side pane, the
+graph's side panel) and between the columns of a table,
 drag the edge to resize them. A double click on the edge brings the usual
 size back; for a whole table that is **Usual widths** under **Columns**.
 The edge of a pane can be focused too: the arrow keys move it, with Shift
@@ -98,14 +98,17 @@ their second line. Each browser keeps its own choice:
   longest, then what works, then the rest.
 
 The numbers on top count the sessions that ask for permission, wait for you
-and work; a click shows only those. The search marks its words in the
-titles and also finds what was said in a conversation, with the place it
-was said. `/` goes into the page's own search where it has one, else into
-this one.
+and work; a click shows only those.
+
+**The search** goes over the titles and over what was said in every session,
+your prompts and Claude's replies, however old: it marks its words, and
+under a title that does not say them the place where they were said. A
+session counts when it has all the words; `"…"` looks for a phrase. `/` goes
+into the page's own search where it has one, else into this one, and
+`Ctrl k` hands it what you typed there.
 
 The earlier sessions leave out what a script or another session started and
-a session that goes on in a copy:
-[Past](sessions.md#finding-it-sessions--past) has all of them.
+a session that goes on in a copy.
 
 ### Context menus
 
@@ -125,47 +128,14 @@ the browser's own menu, and with `Shift` everywhere.
 
 ## 1. Now and Sessions
 
-![Now in dark mode: a permission prompt answered inline, a session on your turn with quick replies, the limits with forecasts, the machines and recent progress](images/now-dark.png)
-
-- **Now** is the page to leave open on a second monitor; a look at it should
-  replace opening the sessions. What needs you has the answer inline
-  (permission prompts, questions, plans, sessions on your turn with a quick
-  reply) and **Wrap up** and **Kill** at hand. Every session that needs you
-  or is working shows what you asked, what Claude last said, its last steps
-  with the running one under them (failures in red with their error), tasks,
-  subagents, the files of the turn and its numbers. A working session that
-  has sent no hook for 10 minutes (30 while a tool runs) says "quiet" with how
-  long: most likely a hung command or a dead process. The other open sessions
-  follow in a line each, unless the pane beside the page lists them
-  already. On wide screens a column beside them holds the
-  [limits](#limits-on-now), the system (machines and their link, open issues,
-  the workspace sync, Claude's state) and the last progress across projects
-  by day, with the issue and the session of each entry; a phone stacks them.
-- **Sessions** groups every session: those that need you, then working,
-  parked and idle, then the ones Claude started (which show the session that
-  started them and "Finished" instead of "Your turn"). Within a group the
-  one with the latest activity comes first; **Sort** beside the tabs puts
-  the one longest in its state first instead, or orders by start, name or
-  machine.
-- **Sessions › Past** is every earlier conversation the hub holds, from
-  every machine: a search over what was said, filters for the machines
-  (any number), the project and when they ran, cards with what you asked
-  and where it ended, an overview and the conversation beside the list,
-  and **Resume…** on the machine you pick
-  ([sessions](sessions.md#2-resume)). **Resume…** on
-  Now opens it.
+- **Now** is empty: it is being made anew.
+- **Sessions** is [the session list](#the-session-list) as a page on a
+  phone. On a larger screen the list is beside every page, and this one is
+  empty.
 - A session left on your turn for an hour is **parked**: most likely done,
   it no longer counts as needing you.
-- Every session card has an **Actions** menu: Rename, Wrap up, Keep
-  open, Open on, Resume, Kill, Forget, whichever apply ([sessions](sessions.md)).
-
-### Limits on Now
-
-Each limit's tile draws its current window behind the numbers: the readings
-so far, a dashed line to where the recent pace leads at the reset, and a faint
-diagonal for an even pace, so a line above it is running hot. Hovering reads
-the value off the line and a click opens Analytics › Limits. A window that
-reset with no reading since says so, rather than keeping the old number.
+- A session's **Actions** menu has Rename, Wrap up, Keep open, Open on,
+  Resume, Kill, Forget, whichever apply ([sessions](sessions.md)).
 
 ## 2. A session's page
 
@@ -533,7 +503,7 @@ more, the dialog offers to make a new one.
 directory on every machine (an offline one when it comes back) and repairs
 git's links to its worktrees, inside it or elsewhere. Its notes, settings
 (Private too) and sessions move with it, and the hub remembers the old
-name, so Sessions › Past shows its old sessions under the new one. Nothing
+name, so the session list shows its old sessions under the new one. Nothing
 moves while a session works in it.
 
 With the workspace sync, the old name stops travelling. The new name is
@@ -644,7 +614,7 @@ spiky** is how much they differ (the standard deviation over the mean: under
 week beside the weeks before at the same point of their run, and **by the
 reset, as usual** adds to the reading now what each of them spent from there.
 The 7-day limit also gets each day's spending and its weekday × hour map; the
-5-hour windows get how high they went. Where a limit stands now is on Now.
+5-hour windows get how high they went.
 
 The time range in the top bar: quick ranges or an exact span, `‹ ›` to
 step, `⊖` to double it, and dragging across a time chart zooms in. Every
@@ -705,7 +675,7 @@ Then it gathers what the other areas know about the node:
 - its workspace sync (units in step, what moved and what it cost in the
   range, the units not in step there, its large transfers)
 
-Host names on the Now page and in the Workspace sync area open it.
+Host names in the Workspace sync area open it.
 
 **Harness** keeps what Claude Code is told: instructions (a markdown file
 each, as under `~/.claude/rules`, with `paths:` in its frontmatter when it
@@ -791,9 +761,8 @@ with its next prompt, and it is kept nowhere else. No session waits for
 the answer, so the card folds to its first line, and what the session
 asks permission for stands before it. A proposal that could not be merged
 with what was published since is decided on its page. The chat keeps a
-line where it was proposed, with what became of it. On Now all that wait
-stand under **Needs you**, also what was changed on a machine. The number
-beside **Harness** counts them.
+line where it was proposed, with what became of it. The number beside
+**Harness** counts those that wait, also what was changed on a machine.
 
 The area's second tab, **On disk**, lists what the machines have of the
 files Claude Code reads, as their collectors last reported them: the
@@ -881,8 +850,8 @@ resolutions, sizes and growth.
 Every workspace with the machines it is on: where it is there, what is in
 it, and what waits for your word
 ([what each line means](getting-started.md#2-workspaces-and-projects)).
-A directory that turned up on another machine is counted on System and on
-the Now page until you answered. **Look again** asks the machines anew.
+A directory that turned up on another machine is counted on System until you
+answered. **Look again** asks the machines anew.
 All of it takes `workspaces:manage`, and never a key held to some
 workspaces.
 
@@ -919,7 +888,7 @@ yourself, then **Find it…** on that machine.
 
 Claude state and Workspace sync are in **System** only while their sync is on
 (a collector with `sync.enable`, a hub with `workspace.enable`); so are
-their lines on the Now and Machines pages. Each collector tells the hub
+their lines on the Machines page. Each collector tells the hub
 what it does, so Open, Edit, Start and Wrap up show only on machines that
 can.
 

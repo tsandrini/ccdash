@@ -11,7 +11,6 @@
 	import { meterLevel } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { folded, hasWords } from '#lib/match.js';
-	import { PAST } from '#lib/past.js';
 	import { rowMenu } from '#lib/session-menu.js';
 	import { active, ago, type Kid, type SideRow } from '#lib/side-list.js';
 	import { side } from '#lib/side.svelte.js';
@@ -33,10 +32,7 @@
 		find: Find;
 	} = $props();
 
-	const here = $derived(
-		page.url.pathname === `/sessions/${row.id}` ||
-			(page.url.pathname === PAST && page.url.searchParams.get('id') === row.id)
-	);
+	const here = $derived(page.url.pathname === `/sessions/${row.id}`);
 	const strong = $derived(active(row));
 	const two = $derived(strong && side.lines === 2 && Boolean(row.line || where));
 	const place = $derived(

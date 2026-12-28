@@ -323,8 +323,11 @@ const TERMINAL: [&str; 2] = ["cli", "claude-desktop"];
 fn copies(conn: &Connection) -> Result<HashMap<String, String>> {
     // NOTE: one scan; asked per row of the catalog it is quadratic, there is no index on it
     let mut stmt = conn.prepare_cached(
-        "SELECT continues, id FROM store.sessions WHERE continues IS NOT NULL
-        ORDER BY started_at, id DESC",
+        // one that was asked something after its copy began went on by itself
+        "SELECT s.continues, s.id FROM store.sessions s WHERE s.continues IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM store.event_facts f WHERE f.session = s.continues
+                AND f.kind = 'prompt' AND f.ts > s.started_at)
+        ORDER BY s.started_at, s.id DESC",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

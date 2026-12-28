@@ -23,7 +23,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde_json::Value;
 use tracing::{info, warn};
@@ -418,6 +418,11 @@ impl Store {
         })
     }
 
+    /// Before when nothing is kept any more at `now`; none when all is.
+    pub(crate) fn cutoff(&self, now: i64) -> Option<i64> {
+        self.keep.cutoff(now)
+    }
+
     /// Queues `msg`, which came from `host`.
     pub fn send(&self, host: &str, msg: StoreMsg) {
         let _ = self.tx.send(Job::Msg(host.to_owned(), Box::new(msg)));
@@ -472,6 +477,7 @@ fn create(conn: &Connection) -> Result<()> {
     conn.execute_batch(messages::SCHEMA)?;
     conn.execute_batch(claims::SCHEMA)?;
     conn.execute_batch(crate::drafts::SCHEMA)?;
+    conn.execute_batch(crate::replay::SCHEMA)?;
     conn.execute_batch(crate::attachments::SCHEMA)?;
     conn.execute_batch(crate::sync::hub::SCHEMA)?;
     conn.execute_batch(crate::workspace::hub::SCHEMA)?;
@@ -551,6 +557,13 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
         return Ok(());
     }
     let tx = conn.transaction()?;
+    write_in(&tx, batch)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Writes `batch` in the transaction `tx`.
+pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Result<()> {
     for (host, msg) in batch {
         match msg {
             StoreMsg::Event {
@@ -676,24 +689,23 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
                 tx.prepare_cached("UPDATE sessions SET project = ?2, place = ?3 WHERE id = ?1")?
                     .execute(params![session, project, place])?;
             }
-            StoreMsg::Claim { session, claim } => claims::save(&tx, session, claim.as_ref())?,
+            StoreMsg::Claim { session, claim } => claims::save(tx, session, claim.as_ref())?,
             StoreMsg::Host(status) => {
                 tx.execute(UPSERT_HOST, params![host, serde_json::to_string(status)?])?;
             }
             StoreMsg::ForgetHost => {
                 tx.execute("DELETE FROM hosts WHERE name = ?1", [host])?;
-                crate::harness::found::forget(&tx, host)?;
-                crate::harness::machines::forget(&tx, host)?;
-                crate::hub::workspaces::forget_host(&tx, host, crate::util::now_ms())?;
+                crate::harness::found::forget(tx, host)?;
+                crate::harness::machines::forget(tx, host)?;
+                crate::hub::workspaces::forget_host(tx, host, crate::util::now_ms())?;
             }
-            StoreMsg::Draft { key, text, at } => crate::drafts::put(&tx, key, text, *at)?,
-            StoreMsg::DraftRemove { key } => crate::drafts::remove(&tx, key)?,
+            StoreMsg::Draft { key, text, at } => crate::drafts::put(tx, key, text, *at)?,
+            StoreMsg::DraftRemove { key } => crate::drafts::remove(tx, key)?,
             StoreMsg::Worktrees { ts, seen } => {
-                crate::worktrees::log::record(&tx, host, *ts, seen)?;
+                crate::worktrees::log::record(tx, host, *ts, seen)?;
             }
         }
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -1307,11 +1319,15 @@ pub fn brief(conn: &Connection, session: &str) -> Result<Option<(Option<String>,
         .optional()?)
 }
 
-/// The newest session that continues `session` as a copy.
+/// The newest session that continues `session` as a copy; none for one
+/// that went on by itself after its copy began.
 pub fn continued_as(conn: &Connection, session: &str) -> Result<Option<String>> {
     Ok(conn
         .prepare_cached(
-            "SELECT id FROM sessions WHERE continues = ?1 ORDER BY started_at DESC, id LIMIT 1",
+            "SELECT id FROM sessions s WHERE continues = ?1
+                AND NOT EXISTS (SELECT 1 FROM event_facts f WHERE f.session = ?1
+                    AND f.kind = 'prompt' AND f.ts > s.started_at)
+                ORDER BY started_at DESC, id LIMIT 1",
         )?
         .query_row([session], |r| r.get(0))
         .optional()?)

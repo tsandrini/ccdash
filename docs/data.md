@@ -42,11 +42,11 @@ unless you set one**:
 | `store.retention_days` | `0`     | everything below; `0` keeps it for good                                                                   |
 | `store.text_days`      | `0`     | the texts alone (`events`, `session_messages`): the numbers stay; `0` keeps the texts as long as the rest |
 
-The texts are most of the database; the numbers are about a tenth of
-them. With `text_days` an old session still counts in History and
-Analytics, but its page has no conversation left (Sessions › Past still
-has it while the state sync holds its transcript). Settings › Deployment in
-the panel shows what is kept since when and how large each part is. A
+The texts are most of the database; the numbers are about a tenth of them.
+With `text_days` an old session still counts in History and Analytics, but
+its page has no conversation left (the search of the session list still
+finds it while the state sync holds its transcript). Settings › Deployment
+in the panel shows what is kept since when and how large each part is. A
 first clean-up after setting an age goes in passes of 50 000 rows, a few
 seconds apart.
 
@@ -61,30 +61,29 @@ seconds apart.
 | `session_messages` | messages between sessions and from you                                                                                                                                                                                                                                                                                                                                           |
 | `event_facts`      | every row of `events` again without its long texts (what was said, a tool's output and command line): kinds, tools, durations, outcomes. History and Analytics read this one, so a year of it is quick to sum up; the database keeps it in step by itself                                                                                                                        |
 | `worktree_log`     | a row for every life of a worktree on a machine: when it was made or first reported, when it was gone, the most files and commits it held, the sessions seen in it. Written when something about one changes                                                                                                                                                                     |
+| `replayed`         | the sessions whose transcript was looked at for what the hub did not see, when, and how many rows it gave ([sessions](sessions.md#sessions-the-hub-did-not-see))                                                                                                                                                                                                                 |
 
-Claims end with their session or their deadline; revoked device tokens
-and keys, and keys past their expiry, go after a while. Not pruned:
-`notes`, `links`, `notes_fts` (knowledge),
-`settings` (the shared settings: a row per setting that is not at its
-default, with when and from which device it was set; and a `seeded` row
-per key that moved out of the hub's file, so its value there is taken
-over once only), live device tokens and keys
-and their push subscriptions, `sync_files`,
-`sync_history`, `sync_conflicts`, `sync_growth` (state sync),
-`workspace_units`, `workspace_refs`, `workspace_conflicts`,
-`workspace_config`, `workspace_seen` (workspace sync; `workspace_events`
-keeps 90 days), `harness_entries`, `harness_versions`, `harness_files`,
-`harness_contents`, `harness_log` (Claude Code's instructions and
-skills: every version of each with its files, also of a removed one and
-of a draft that was rejected or withdrawn; with a version its size and
-when Claude Code has its text, always or for the `paths` its main file
-names, read once as the version is written; a file's content once, under
-its SHA-256, however many versions name it; and a log that is only
-added to, of what happened to each entry, when and by which token).
-What waits there is bounded, so that a token which may only propose
-cannot fill the disk: 20 drafts on one entry, 100 entries that were
-never published, 64 MiB of waiting drafts in the whole hub. `/store`
-gives these tables as a part of their own, `harness`.
+Claims end with their session or their deadline; revoked device tokens and
+keys, and keys past their expiry, go after a while. Not pruned: `replayed`,
+`notes`, `links`, `notes_fts` (knowledge), `settings` (the shared settings:
+a row per setting that is not at its default, with when and from which
+device it was set; and a `seeded` row per key that moved out of the hub's
+file, so its value there is taken over once only), live device tokens and
+keys and their push subscriptions, `sync_files`, `sync_history`,
+`sync_conflicts`, `sync_growth` (state sync), `workspace_units`,
+`workspace_refs`, `workspace_conflicts`, `workspace_config`,
+`workspace_seen` (workspace sync; `workspace_events` keeps 90 days),
+`harness_entries`, `harness_versions`, `harness_files`, `harness_contents`,
+`harness_log` (Claude Code's instructions and skills: every version of each
+with its files, also of a removed one and of a draft that was rejected or
+withdrawn; with a version its size and when Claude Code has its text, always
+or for the `paths` its main file names, read once as the version is written;
+a file's content once, under its SHA-256, however many versions name it; and
+a log that is only added to, of what happened to each entry, when and by
+which token). What waits there is bounded, so that a token which may only
+propose cannot fill the disk: 20 drafts on one entry, 100 entries that were
+never published, 64 MiB of waiting drafts in the whole hub. `/store` gives
+these tables as a part of their own, `harness`.
 
 Beside them stands what the machines have on disk of those files, as
 their collectors report it
@@ -153,15 +152,15 @@ no file was ever imported into, one made in the panel. Any other file is
 refused with the file the entry was imported from (409), since bringing
 the entry back would make the two one.
 
-The **catalog** (`catalog.db` next to the database, SQLite) is what Sessions
-› Past searches: a row per transcript the state sync holds (titles, first and
-last prompt, Claude's last text, dates, size, numbers, the machines that
-wrote it) and every prompt and block of Claude's text (up to 16 KiB each)
-with a full-text index. It is derived only: the nightly copy leaves it out,
-deleting it (hub stopped) rebuilds it from the transcripts, and a new
-version of what it extracts rebuilds it by itself. Nothing is pruned; a
-transcript that grows is read from where it stopped, one replaced is read
-again.
+The **catalog** (`catalog.db` next to the database, SQLite) is what the
+session list searches: a row per transcript the state sync holds (titles,
+first and last prompt, Claude's last text, dates, size, numbers, the
+machines that wrote it) and every prompt and block of Claude's text (up to
+16 KiB each) with a full-text index. It is derived only: the nightly copy
+leaves it out, deleting it (hub stopped) rebuilds it from the transcripts,
+and a new version of what it extracts rebuilds it by itself. Nothing is
+pruned; a transcript that grows is read from where it stopped, one replaced
+is read again.
 
 ## 3. Backups and imports
 

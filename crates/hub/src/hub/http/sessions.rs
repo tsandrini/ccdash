@@ -23,7 +23,8 @@ use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 use tracing::info;
 
 use super::{
-    ApiError, App, Auth, Caller, HOUR_MS, SESSION_MESSAGES, STOP_WAIT, Seen, Told, scope_of,
+    ApiError, App, Auth, Caller, HOUR_MS, SESSION_MESSAGES, STOP_WAIT, Seen, Told, past_stub,
+    scope_of,
 };
 use crate::{
     TS,
@@ -57,7 +58,8 @@ pub(super) struct ConversationQuery {
 }
 
 /// The session, its conversation (newest `limit` exchanges, default 10), and
-/// whole-session stats on the first page.
+/// whole-session stats on the first page. One only its transcript tells of
+/// has no conversation here, and can be resumed.
 pub(super) async fn session(
     State(app): State<App>,
     seen: Seen,
@@ -66,7 +68,10 @@ pub(super) async fn session(
 ) -> Result<Json<Value>, ApiError> {
     let session = match app.hub.resolve(&id).await? {
         Some(session) => Some(session),
-        None => ended(&app, &id).await?,
+        None => match ended(&app, &id).await? {
+            Some(session) => Some(session),
+            None => past_stub(&app, &id).await?,
+        },
     };
     let session = seen
         .named(&id, session)

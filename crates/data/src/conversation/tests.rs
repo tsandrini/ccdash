@@ -538,7 +538,14 @@ fn a_described_call_and_an_interrupt_show_in_the_exchange() {
     let c = conversation(&conn, "s", None, 10).unwrap();
     let items = &c.exchanges[0].items;
     assert!(matches!(&items[0], Item::Tool { description: Some(d), .. } if d == "Run the tests"));
-    assert_eq!(items[1], Item::Interrupted { id: 3, at: 3 });
+    assert_eq!(
+        items[1],
+        Item::Interrupted {
+            id: 3,
+            at: 3,
+            panel: true
+        }
+    );
     let json = serde_json::to_value(&items[1]).unwrap();
     assert_eq!(json["kind"], "interrupted");
 }

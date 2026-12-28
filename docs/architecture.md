@@ -93,7 +93,9 @@ pending and, if so, ends the turn ([sessions](sessions.md#4-interrupt)).
 - Keeps the synced `~/.claude` files and the knowledge notes, and reads
   the synced transcripts into a searchable catalog of past sessions
   (`crates/data/src/catalog/`, its own `catalog.db`), which is what
-  Sessions › Past and resuming a session the store never saw run use.
+  the session list and resuming a session the store never saw run use.
+  What the store lacks of a session is replayed from its transcript through
+  the same reducer as live hooks (`crates/data/src/replay/`).
 - Keeps every node's last report across restarts, reads its own machine,
   and sends wake-on-LAN magic packets ([machines](machines.md)).
 

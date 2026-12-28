@@ -114,29 +114,6 @@ export function provideRunner(show: () => void, able: () => boolean): Runner {
 	return runner;
 }
 
-/**
- * Makes the commands of the calling page's code blocks runnable where the
- * page has no shell of its own (a past session): Run opens one on the
- * Terminals page.
- *
- * @param target - The machine, the directory and a name for the shell;
- *   null while there is no machine that keeps shells to run on.
- * @returns The runner the page's code blocks will find.
- */
-export function provideHandoff(target: () => Omit<Handoff, 'commands'> | null): Runner {
-	const runner: Runner = {
-		queue: new Queue(),
-		able: () => target() !== null,
-		run: (commands) => {
-			const to = target();
-			if (to) runOn({ ...to, commands });
-		},
-		where: () => `on ${target()?.host ?? 'its machine'}, on the Terminals page`
-	};
-	setContext(KEY, runner);
-	return runner;
-}
-
 /** The runner of the page a component is on; none outside a session's page. */
 export const useRunner = (): Runner | undefined => getContext<Runner | undefined>(KEY);
 

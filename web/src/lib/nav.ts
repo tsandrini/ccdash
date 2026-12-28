@@ -24,7 +24,7 @@ import SettingsIcon from '@lucide/svelte/icons/settings';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import type { Permission, Session } from './api/types';
 import { live } from './live/store.svelte';
-import { shown } from './session';
+import { wantsOwner } from './session';
 
 export type Area = {
 	href: string;
@@ -51,16 +51,15 @@ export const areas: Area[] = [
 		needs: 'sessions:read',
 		label: 'Now',
 		icon: ActivityIcon,
-		match: (path) => path === '/',
-		badge: (sessions) =>
-			sessions.filter((s) => s.activity === 'permission' || shown(s) === 'your_turn').length
+		match: (path) => path === '/'
 	},
 	{
 		href: '/sessions',
 		needs: 'sessions:read',
 		label: 'Sessions',
 		icon: ListIcon,
-		match: under('/sessions')
+		match: under('/sessions'),
+		badge: (sessions) => sessions.filter(wantsOwner).length
 	},
 	{
 		href: '/projects',

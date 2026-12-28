@@ -78,8 +78,6 @@ import type {
 	PushOutcome,
 	PutNote,
 	ReportList,
-	PastDetail,
-	PastItem,
 	PastPage,
 	PathListing,
 	Session,
@@ -180,14 +178,6 @@ export type PastQuery = ListQuery &
 	};
 /** The past sessions: every transcript on the hub, those that ran at some time in the range. */
 export const fetchPast = (params: PastQuery) => getJson<PastPage>(`past${query(params)}`);
-
-/** A past session's overview; with `q`, where the search matched in it. */
-export const fetchPastSession = (id: string, q?: string) =>
-	getJson<PastDetail>(`past/${encodeURIComponent(id)}${query({ q })}`);
-
-/** A page of a past session's prompts and Claude's text; `around` a text instead of an `offset`. */
-export const fetchPastConversation = (id: string, params: ListQuery & { around?: number } = {}) =>
-	getJson<Page<PastItem>>(`past/${encodeURIComponent(id)}/conversation${query(params)}`);
 
 /** Connected hosts, their workspaces and the projects with notes and a directory there. */
 export const fetchTargets = () => getJson<{ hosts: LaunchTarget[] }>('launch-targets');

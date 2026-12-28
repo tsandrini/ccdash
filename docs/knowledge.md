@@ -46,8 +46,7 @@ also carries the `ccdash:wrap-up`, `ccdash:report` and `ccdash:project`
 skills.
 
 The tools need a **workspace** (System › Workspaces): a session
-outside every one, or in an archived one, is refused, and the Now page
-says so while there is none. Bring in
+outside every one, or in an archived one, is refused. Bring in
 what you had before with `ccdash import` ([below](#6-import-and-export)).
 
 - Every call is scoped to the calling session's workspace; a session never

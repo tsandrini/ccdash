@@ -23,7 +23,7 @@ use super::{
     parse::{self, Chunk, MAX_PREVIEW},
     writer,
 };
-use crate::util::truncate;
+use crate::{replay::Replay, util::truncate};
 
 /// Changes are let settle this long before a pass.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -40,8 +40,14 @@ const MAX_FILES: usize = 50;
 /// Starts the indexer; it runs until the process ends.
 ///
 /// `tree` is the sync's file tree (`sync.dir`), `changed` its counter of
-/// accepted writes.
-pub fn spawn(catalog: Catalog, tree: PathBuf, mut changed: watch::Receiver<u64>) {
+/// accepted writes; `replay` brings what the hub did not see of a session
+/// into the store, after each pass.
+pub fn spawn(
+    catalog: Catalog,
+    tree: PathBuf,
+    mut changed: watch::Receiver<u64>,
+    mut replay: Replay,
+) {
     let (tx, rx) = mpsc::channel::<()>();
     tokio::spawn(async move {
         while changed.changed().await.is_ok() {
@@ -52,13 +58,13 @@ pub fn spawn(catalog: Catalog, tree: PathBuf, mut changed: watch::Receiver<u64>)
     });
     let started = thread::Builder::new()
         .name("catalog".into())
-        .spawn(move || run(&catalog, &tree, &rx));
+        .spawn(move || run(&catalog, &tree, &rx, &mut replay));
     if let Err(e) = started {
         warn!("catalog: cannot start the indexer: {e}");
     }
 }
 
-fn run(catalog: &Catalog, tree: &Path, rx: &mpsc::Receiver<()>) {
+fn run(catalog: &Catalog, tree: &Path, rx: &mpsc::Receiver<()>, replay: &mut Replay) {
     // SAFETY: setpriority on this thread's own id, no memory involved
     #[cfg(unix)]
     unsafe {
@@ -84,6 +90,9 @@ fn run(catalog: &Catalog, tree: &Path, rx: &mpsc::Receiver<()>) {
             Err(e) => warn!("catalog: {e:#}"),
         }
         catalog.progress.passes.fetch_add(1, Ordering::Relaxed);
+        if let Err(e) = replay.pass(catalog, tree) {
+            warn!("replay: {e:#}");
+        }
         match rx.recv_timeout(SAFETY) {
             Ok(()) => {
                 thread::sleep(SETTLE);

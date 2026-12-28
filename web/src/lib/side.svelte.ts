@@ -2,6 +2,10 @@
 // by what they want, with one line or two for a running one, and which
 // projects are folded. A choice of the screen, kept in the browser.
 import { browser } from '$app/env';
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
+import { viewOf } from './nav-views';
+import { shell } from './shell.svelte';
 
 /** The ways the list is laid out, as the pane offers them. */
 export const LAYOUTS = ['projects', 'recent', 'attention'] as const;
@@ -32,6 +36,10 @@ function load(): Stored {
 
 class Side {
 	#s = $state<Stored>(load());
+	/** What the list is searched for; not kept. */
+	query = $state('');
+	/** Where a phone's list was when a session was opened from it. */
+	top = 0;
 
 	constructor() {
 		// NOTE: else another tab's next change would overwrite this one's
@@ -66,3 +74,11 @@ class Side {
 }
 
 export const side = new Side();
+
+/** Searches the list for `text`, and brings it on the screen. */
+export function findSession(text: string) {
+	side.query = text;
+	// NOTE: a view has its own pages in the pane, a phone has the list as a page
+	if (shell.phone || viewOf(page.url.pathname)) goto('/sessions');
+	if (!shell.phone && !shell.docked && !shell.peek) shell.togglePane();
+}

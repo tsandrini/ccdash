@@ -80,7 +80,7 @@
 				Continued as a copy of
 				<a
 					class="underline underline-offset-2"
-					href={item.known ? `/sessions/${item.session}` : `/sessions/past?id=${item.session}`}
+					href="/sessions/{item.session}"
 					title="Open the earlier session ({item.session})"
 					>{item.title && item.title !== own
 						? item.title
@@ -122,7 +122,7 @@
 {:else if item.kind === 'interrupted'}
 	<div class="flex items-center gap-1.5 text-xs font-medium text-warning">
 		<OctagonXIcon class="size-3.5" />
-		Interrupted from ccdash · {fmtTime(item.at)}
+		Interrupted{item.panel ? ' from ccdash' : ''} · {fmtTime(item.at)}
 	</div>
 {:else if item.kind === 'shown'}
 	<ShownFile {item} />

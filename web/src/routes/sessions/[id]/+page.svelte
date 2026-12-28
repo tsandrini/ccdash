@@ -79,6 +79,8 @@
 	const OWN_DOING_MS = 700;
 	let content = $state<HTMLDivElement | null>(null);
 	let lastTop = 0;
+	/** The heights of the chat and of what shows of it, at the last scroll. */
+	let lastSize = [0, 0];
 	let touchedAt = -Infinity;
 	let editing = $state(false);
 	let title = $state('');
@@ -138,10 +140,14 @@
 
 	function onscroll() {
 		if (!scroller?.clientHeight) return;
-		// NOTE: only a move up leaves the end: content that grew meanwhile does not
+		const { scrollTop, scrollHeight, clientHeight } = scroller;
+		// NOTE: only a move up leaves the end: content that grew meanwhile does not, nor
+		// does the browser's own, when the chat gets shorter or has less room
+		const squeezed = scrollHeight < lastSize[0] || clientHeight !== lastSize[1];
 		if (near()) atEnd = true;
-		else if (scroller.scrollTop < lastTop) atEnd = false;
-		lastTop = scroller.scrollTop;
+		else if (scrollTop < lastTop && !squeezed) atEnd = false;
+		lastTop = scrollTop;
+		lastSize = [scrollHeight, clientHeight];
 	}
 
 	/** Notes that what grows next is the user's own doing. */
@@ -246,9 +252,6 @@
 		{#if convo.missing || live.ready}
 			No session {id.slice(0, 8)} is known to the hub (it may have ended before the hub restarted).
 			<a class="underline" href="/sessions">All sessions</a>
-			{#if id.length === 36}
-				· <a class="underline" href="/sessions/past?id={id}">Look for it in Past</a>
-			{/if}
 		{:else}
 			Loading…
 		{/if}

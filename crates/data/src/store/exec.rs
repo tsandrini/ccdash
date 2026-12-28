@@ -24,4 +24,18 @@ impl Store {
         self.tx.send(job).ok().context("store stopped")?;
         rx.await.context("store stopped")
     }
+
+    /// [`Self::exec`] for a thread of its own: waits without a runtime.
+    pub fn exec_waiting<R, F>(&self, f: F) -> Result<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Connection) -> R + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        let job = Job::Exec(Box::new(move |conn| {
+            let _ = tx.send(f(conn));
+        }));
+        self.tx.send(job).ok().context("store stopped")?;
+        rx.blocking_recv().context("store stopped")
+    }
 }

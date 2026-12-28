@@ -64,12 +64,7 @@
 				on && 'font-medium text-sidebar-foreground'
 			)}
 		>
-			{@render face(
-				item.icon,
-				item.label,
-				on,
-				item.href === '/' ? (item.area?.badge?.(inScope) ?? 0) : 0
-			)}
+			{@render face(item.icon, item.label, on, item.area?.badge?.(inScope) ?? 0)}
 		</a>
 	{/each}
 	<button

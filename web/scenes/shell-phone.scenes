@@ -54,6 +54,19 @@ scene chat /sessions
 	click role=link[name="Back to Sessions"]
 	see data-testid=tab-bar
 
+# Its Sessions tab is the pane's list as a page: what was searched for is
+# still there after a session it found was opened
+scene list /sessions
+	see data-testid=side-sessions "Late fees: run the migration"
+	shot list
+	fill main >> role=searchbox "pg_trgm"
+	see data-testid=side-said "pg_trgm"
+	shot found
+	click data-testid=side-row >> nth=0
+	see main "Search: forgive typos"
+	click role=link[name="Back to Sessions"]
+	see data-testid=side-said "pg_trgm"
+
 # The scope is a sheet; narrowed, its button says so
 scene scope /
 	click role=button[name="Scope: everything"]

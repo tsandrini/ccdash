@@ -107,10 +107,6 @@ A session started on a machine that keeps shells is told to put the
 commands it hands over in a block marked `sh`, so that nothing has to be
 guessed.
 
-A **past session** (Sessions › Past) has Run as well. It has no side pane
-any more, so the shell is started on the Terminals page: on the machine
-the session ran on, or another that holds it, in the session's directory.
-
 A command is placed as it is written: a loop in bash's syntax will not run
 in fish.
 

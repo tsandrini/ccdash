@@ -1,11 +1,9 @@
 # Sessions from the phone
 
-What can be done to a session sits in its **Actions** menu, on every
-session card and on its page, and on a right click in the pane and on its
-cards ([context menus](panel.md#context-menus)). Now pins **Wrap up** and
-**Kill** on the sessions that need you, and the session page pins **Open
-on** and **Wrap up**. An action that cannot run shows disabled, with why.
-**Rename** gives it another name
+What can be done to a session sits in the **Actions** menu on its page,
+which pins **Open on** and **Wrap up**, and on a right click in the session
+list ([context menus](panel.md#context-menus)). An action that cannot run
+shows disabled, with why. **Rename** gives it another name
 ([renaming](prompts-and-notifications.md#4-renaming)).
 
 1. [Start](#1-start)
@@ -71,8 +69,7 @@ Any past session resumes on any connected machine that
 [syncs](state-sync.md): the collector fetches the transcript first, and
 starts the session in that machine's own directory of the workspace, so
 the machines' paths may differ. An ended session's page has **Resume…** at
-its foot (and in its Actions menu); every other one is found under
-**Sessions › Past**.
+its foot (and in its Actions menu).
 
 It goes on under its own id, on any machine and with whatever model,
 effort or permission mode you pick; what you leave alone stays. Two cases
@@ -132,46 +129,32 @@ Moving by hand works too: end the session (or let it go to sleep), then
 `claude --resume` on the other machine. The panel follows it there and
 marks the chat the same way.
 
-### Finding it: Sessions › Past
+### Finding it
 
-**Past** (`/sessions/past`, also **Resume…** on Now and "Search past
-sessions for …" in `Ctrl k`) lists every conversation the hub holds: the
-transcripts of every machine that syncs, the ones from before ccdash too,
-newest first and grouped by day.
+The [session list](panel.md#the-session-list) has every conversation the hub
+holds, the transcripts of every machine that syncs, with a search over what
+was said. The hub reads the transcripts into its catalog as the sync brings
+them; on the first start that takes a minute or so.
 
-- **Search** looks through what was said: your prompts, Claude's replies
-  and the titles, by word prefix, diacritics ignored; `"…"` for a phrase.
-  Sessions with every word come first; when none has them all, the ones
-  with some (the line above the list says so). Each card shows where it
-  matched, who said it and when.
-- **Machines** (any number; all by default, the bar's host when one is
-  picked): sessions any of them wrote to. **Project**, when they ran (a
-  quick range such as **Last 7 days**, or two moments) and **Sort** (best
-  match, last active, started, most prompts, largest, most expensive) sit
-  beside it, machines and projects with their counts. Filters and
-  the open session are in the address, so back and links work.
-- A **card** has the machine it last ran on (and how many others), the
-  workspace and project, the branch, when it was last active, the title,
-  what you asked first and where it ended (Claude Code's recap when it wrote
-  one, else Claude's last words), the prompts, the time Claude worked, the
-  transcript's size, the cost and the model; marks for **running**,
-  **continued** (resumed later as a copy), **headless** (`claude -p`, the
-  SDK) and **outside workspaces**.
-- A session **opens** beside the list (its own view on a phone): every
-  machine it ran on (online or not), the directory and branch, **Resume…**,
-  its page when the hub has its chat, and the terminal command
-  (`cd <dir> && claude --resume <id>`) to copy. **Overview** has the recap,
-  what you asked first, where it ended (your last prompt and Claude's last
-  reply), the matches of the search, every prompt (a click reads from
-  there), the files it edited, dates, size, cost, models and the Claude
-  Code version. **Conversation** has your prompts and Claude's text in
-  order, tool calls left out, paged.
-- Keys: `/` search, `↑ ↓` (or `j k`) move, `Enter` resume, `Esc` close.
+A session's page has **Resume…** at its foot once it ended. A session of a
+machine without the state sync is not in the search; its page still resumes
+it on its own machine.
 
-The hub reads the transcripts into its catalog as the sync brings them; on
-the first start that takes a minute or so, and the page says how many are
-left. A session started from a machine without the state sync is not
-there: its page (from Sessions) still resumes it on its own machine.
+### Sessions the hub did not see
+
+A session that ran before ccdash, or on a machine without its hooks, is
+brought in from its transcript, and one the hub saw only from the middle on
+gets its beginning. It then has its chat, steps and subagents like any other
+and counts in History and Analytics. That happens by itself, once per
+session: a day after the last line of its transcript, at the earliest ten
+minutes after the hub started. Until then its page says that there is no
+chat yet. What such a session does later is the hooks' to tell.
+
+What no transcript has stays missing: permission prompts and how long they
+waited (a question of Claude's is there with its wait), processor and
+memory, the limits, pictures, and what each response cost (the session's
+own total is there when Claude Code wrote it down). Where a transcript ends,
+the chat says so: when the process went away is not known.
 
 ### What runs
 

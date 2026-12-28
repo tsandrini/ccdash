@@ -272,10 +272,13 @@ pub enum Item {
         #[ts(optional, as = "Option<Vec<String>>")]
         behind: Vec<String>,
     },
-    /// The owner interrupted the turn from the panel.
+    /// The owner interrupted the turn.
     Interrupted {
         id: i64,
         at: i64,
+        /// From the panel; else in the terminal, which only a transcript
+        /// tells of.
+        panel: bool,
     },
     /// The session published an HTML report (`hub::reports`).
     Report {
@@ -882,7 +885,11 @@ fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
                 .filter_map(|unit| unit.as_str().map(str::to_owned))
                 .collect(),
         },
-        "interrupted" => Item::Interrupted { id, at },
+        "interrupted" => Item::Interrupted {
+            id,
+            at,
+            panel: data["via"] == "ccdash",
+        },
         _ => return None,
     })
 }

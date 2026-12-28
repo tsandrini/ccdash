@@ -3,7 +3,7 @@
 // open one's (moving it, switching what it runs on) or an open issue (a
 // session to work on it).
 
-import type { PastSession, Session } from './api/types';
+import type { Session } from './api/types';
 import { label } from './session';
 
 /** A session to continue: where it last ran and under what. */
@@ -30,15 +30,6 @@ export const resumableSession = (s: Session): Resumable => ({
 	model: s.model,
 	effort: s.effort,
 	mode: s.permission_mode
-});
-
-export const resumablePast = (s: PastSession): Resumable => ({
-	id: s.id,
-	host: s.host,
-	cwd: s.cwd,
-	workspace: s.workspace,
-	project: s.project,
-	title: s.title || s.first_prompt || s.id.slice(0, 8)
 });
 
 export type StartPreset = {

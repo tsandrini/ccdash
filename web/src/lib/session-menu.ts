@@ -11,14 +11,14 @@ import PlayIcon from '@lucide/svelte/icons/play';
 import { access } from './access.svelte';
 import { ACTIONS, whyNot, type ActionId } from './actions';
 import { Unauthorized } from './api/client';
-import { fetchPastSession, type Session } from './api/index';
+import { fetchSession, type Session } from './api/index';
 import { live } from './live/store.svelte';
 import type { Menu, MenuItem } from './menu';
 import { newNoteHref, projectHref } from './notes';
-import { cannotResume, OUTSIDE } from './past';
+import { OUTSIDE } from './past';
 import { label } from './session';
 import { acts } from './session-acts.svelte';
-import { resumablePast, starter } from './starter.svelte';
+import { resumableSession, starter } from './starter.svelte';
 import { told } from './told.svelte';
 import { copyText } from './utils';
 
@@ -73,16 +73,16 @@ export function sessionMenu(s: Session, href = `/sessions/${s.id}`): Menu {
 
 let resuming = '';
 
-/** Opens the start sheet to go on with a session only its transcript tells of. */
+/** Opens the start sheet to go on with a session the hub no longer follows. */
 async function resume(id: string) {
 	resuming = id;
 	try {
-		const { session } = await fetchPastSession(id);
+		const { session } = await fetchSession(id, { limit: 1 });
 		// NOTE: another was picked meanwhile, or the sheet is open for something else
 		if (resuming !== id || starter.open) return;
-		const why = cannotResume(session);
-		if (why) told.say(why, true);
-		else starter.show({ resume: resumablePast(session) });
+		if (session.activity !== 'gone') told.say('It is running now: open it instead.', true);
+		else if (!session.workspace) told.say(OUTSIDE, true);
+		else starter.show({ resume: resumableSession(session) });
 	} catch (e) {
 		if (e instanceof Unauthorized) live.needToken = true;
 		else told.say((e as Error).message, true);

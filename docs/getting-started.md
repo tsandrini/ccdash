@@ -12,8 +12,8 @@ What to do once the hub and a collector run
 
 ## 1. A first session
 
-Start `claude` in a project as you always do. It shows up on **Now** and
-under **Sessions** within a second: working, waiting on a permission prompt,
+Start `claude` in a project as you always do. It shows up in the list of
+sessions within a second: working, waiting on a permission prompt,
 your turn, or parked when you have not answered for a while. Its page has
 the conversation, the shell output, the files it touched and its cost
 (with `claudeCode.statusLine.enable`). A permission prompt can be answered
@@ -78,8 +78,7 @@ shared either way; only the files differ.
   `claude --project shop` to start one (the channel's `claude` wrapper
   takes the flag).
 - A session outside every workspace still shows in the panel, but the
-  knowledge tools refuse it, and the Now page warns while the hub has no
-  workspace at all.
+  knowledge tools refuse it.
 - The machines' paths may differ: a session's workspace is found by its
   own machine's directory. Started or resumed from the panel on another
   machine, a session runs in that machine's directory of the same
@@ -141,12 +140,13 @@ markdown ([knowledge](knowledge.md#6-import-and-export)).
 
 ## 5. From the phone
 
-Pair it ([installation](installation.md#6-your-phone)) and leave **Now**
-open: prompts are answered inline or from the notification's buttons, a
-quick reply or a note for the next prompt goes to a session on your turn,
-and **+**, then **Session**, launches one in the background on a machine
-you pick. A notification waits 15 s, so a prompt answered at the desk never
-sends one ([prompts and notifications](prompts-and-notifications.md)).
+Pair it ([installation](installation.md#6-your-phone)) and open
+**Sessions**: a prompt is answered on its session's page or from the
+notification's buttons, a quick reply or a note for the next prompt goes to
+a session on your turn, and **+**, then **Session**, launches one in the
+background on a machine you pick. A notification waits 15 s, so a prompt
+answered at the desk never sends one
+([prompts and notifications](prompts-and-notifications.md)).
 
 ## 6. Settings worth a look
 

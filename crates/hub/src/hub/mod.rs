@@ -241,7 +241,16 @@ pub async fn serve(cfg: Arc<HubConfig>, demo: Option<Demo>) -> Result<()> {
     };
     let catalog = crate::catalog::Catalog::open(&cfg.catalog_path(), &cfg.store_path())
         .context("session catalog")?;
-    crate::catalog::spawn(catalog.clone(), cfg.sync_dir(), sync.changed.subscribe());
+    crate::catalog::spawn(
+        catalog.clone(),
+        cfg.sync_dir(),
+        sync.changed.subscribe(),
+        crate::replay::Replay::new(
+            store.clone(),
+            workspaces.clone(),
+            cfg.store.tool_output_bytes,
+        ),
+    );
     info!(
         "keeping the session catalog in {}",
         cfg.catalog_path().display()

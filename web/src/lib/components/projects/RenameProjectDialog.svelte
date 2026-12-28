@@ -132,9 +132,9 @@
 					<p class="text-xs text-muted-foreground">
 						{view.unit
 							? 'The workspace sync carries it anew under the new name and forgets the old once every machine moved. '
-							: ''}Claude Code's past transcripts keep the old directory: Sessions › Past shows them
-						under the new name, <code class="font-mono">claude --resume</code> lists them from the old
-						one.
+							: ''}Claude Code's past transcripts keep the old directory: the session list shows
+						them under the new name, <code class="font-mono">claude --resume</code> lists them from the
+						old one.
 					</p>
 				{/if}
 				{#if view?.sessions.length}

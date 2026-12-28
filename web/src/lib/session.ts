@@ -3,10 +3,9 @@
 
 import type { Activity, Exchange, Session } from './api/types';
 import { basePath } from './format';
-import { older, orders, type SessionSort } from './session-order';
+import { older } from './session-order';
 
 export { movingNote } from './moving';
-export { SESSION_SORTS, type SessionSort } from './session-order';
 
 export type Shown = Activity | 'finished';
 
@@ -82,10 +81,12 @@ export function quietFor(s: Session, now: number): number | null {
 export const live = (s: Session) => s.activity !== 'gone';
 export const busy = (s: Session) => s.activity === 'working' || s.activity === 'permission';
 
-/** A prompt the hub itself holds is open on it (it asks for a project):
- * the owner's answer is wanted while the session works on. */
-export const asksOwner = (s: Session) =>
-	s.activity !== 'gone' && s.asks.some((a) => a.kind === 'project');
+/** It waits for the owner: a permission, its turn, or a prompt the hub
+ * itself holds (it asks for a project) while it works on. */
+export const wantsOwner = (s: Session) =>
+	s.activity === 'permission' ||
+	shown(s) === 'your_turn' ||
+	(s.activity !== 'gone' && s.asks.some((a) => a.kind === 'project'));
 
 export function byAttention(a: Session, b: Session): number {
 	return (
@@ -93,47 +94,6 @@ export function byAttention(a: Session, b: Session): number {
 		a.activity_since - b.activity_since ||
 		older(a, b)
 	);
-}
-
-export type Groups = {
-	all: Session[];
-	needs: Session[];
-	working: Session[];
-	parked: Session[];
-	idle: Session[];
-	agents: Session[];
-	gone: Session[];
-};
-
-const ORDERS = orders(label);
-
-/**
- * The sessions in the groups the pages show.
- *
- * @param sessions - The sessions in scope.
- * @param sort - The order within a group; by default the one that has
- *   been in its state the longest comes first, as attention reads them.
- * @returns The groups, each in that order.
- */
-export function group(sessions: Session[], sort: SessionSort = 'longest'): Groups {
-	const within = ORDERS[sort];
-	const all = sessions
-		.filter((s) => !stub(s))
-		.sort((a, b) => ACTIVITY[a.activity].rank - ACTIVITY[b.activity].rank || within(a, b));
-	const listed = new Set(all.map((s) => s.id));
-	const mine = all.filter((s) => !isAgent(s));
-	const agents = all.filter(isAgent);
-	return {
-		all,
-		needs: all.filter(
-			(s) => s.activity === 'permission' || shown(s) === 'your_turn' || asksOwner(s)
-		),
-		working: mine.filter((s) => s.activity === 'working' && !asksOwner(s)),
-		parked: mine.filter((s) => s.activity === 'parked'),
-		idle: mine.filter((s) => s.activity === 'idle'),
-		agents: agents.filter((s) => s.activity !== 'gone' && s.activity !== 'permission'),
-		gone: all.filter((s) => s.activity === 'gone' && !folded(s, listed))
-	};
 }
 
 /** The claim's paths relative to the session's directory. */

@@ -1876,7 +1876,12 @@ model: string | null, effort: string | null,
 /**
  * Directories the workspace sync had not brought over by then.
  */
-behind?: Array<string>, } | { "kind": "interrupted", id: number, at: number, } | { "kind": "report", id: number, at: number, workspace: string, slug: string, title: string, 
+behind?: Array<string>, } | { "kind": "interrupted", id: number, at: number, 
+/**
+ * From the panel; else in the terminal, which only a transcript
+ * tells of.
+ */
+panel: boolean, } | { "kind": "report", id: number, at: number, workspace: string, slug: string, title: string, 
 /**
  * An earlier report under the slug was replaced.
  */
