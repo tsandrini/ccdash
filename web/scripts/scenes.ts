@@ -21,8 +21,8 @@ export const VIEWPORTS: Record<string, readonly [number, number, number, boolean
  * key"]`, `text=Done`, CSS), `line` the step as it was written.
  */
 export type Step =
-	/** Clicks it, moves the pointer over it; `wait` is for what takes long to come. */
-	| { kind: 'click' | 'hover' | 'wait'; target: string; line: string }
+	/** Clicks it (`menu`: with the right button), moves the pointer over it; `wait` is for what takes long to come. */
+	| { kind: 'click' | 'menu' | 'hover' | 'wait'; target: string; line: string }
 	/** Types `text` into a field, in the place of what it held. */
 	| { kind: 'fill'; target: string; text: string; line: string }
 	/** The check: it is there, with `text` in it when one is given. */
@@ -90,6 +90,7 @@ export class Refused extends Error {}
 
 const STEPS = [
 	'click',
+	'menu',
 	'fill',
 	'press',
 	'hover',
@@ -226,6 +227,7 @@ function step(kind: string, rest: string, line: string): Step {
 			return { kind, target: rest, line };
 		}
 		case 'click':
+		case 'menu':
 		case 'hover':
 		case 'wait':
 		case 'gone':
@@ -259,6 +261,7 @@ function step(kind: string, rest: string, line: string): Step {
  *
  * @example
  * parseLine('click data-testid=key-new')
+ * parseLine('menu data-testid=side-row >> nth=0')
  * parseLine('fill data-testid=token-label "CI script"')
  * parseLine('see data-testid=grant-count "9 of 28 picked"')
  * parseLine('key "Old script" read-only ended 2d')

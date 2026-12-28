@@ -73,7 +73,7 @@
 			<SessionActions
 				session={s}
 				pin={['interrupt', 'kill']}
-				omit={['open', 'resolve', 'keep', 'continue', 'switch', 'forget']}
+				omit={['rename', 'open', 'resolve', 'keep', 'continue', 'switch', 'forget']}
 			/>
 		</div>
 	{/if}

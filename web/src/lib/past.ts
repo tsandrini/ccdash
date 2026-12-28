@@ -89,10 +89,13 @@ export const pastTitle = (s: PastSession) =>
 export const headless = (s: PastSession) =>
 	Boolean(s.entrypoint && s.entrypoint !== 'cli' && s.entrypoint !== 'claude-desktop');
 
+/** Why one that belongs to no workspace is not resumed from the panel. */
+export const OUTSIDE = 'It ran outside every workspace: resume it in a terminal.';
+
 /** Why it cannot be resumed from the panel, or null when it can. */
 export function cannotResume(s: PastSession): string | null {
 	if (s.open) return 'It is running now: open it instead.';
-	if (!s.workspace) return 'It ran outside every workspace: resume it in a terminal.';
+	if (!s.workspace) return OUTSIDE;
 	return null;
 }
 

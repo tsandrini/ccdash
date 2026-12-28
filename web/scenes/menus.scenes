@@ -1,0 +1,52 @@
+# Context menus: what a right click on a session, an earlier one and a project's heading opens
+viewports laptop
+
+# An open session: the menu at the pointer, another row's in its place, the
+# same one behind the "…"; what asks first asks in the middle of the page
+scene session /
+	menu [data-testid=side-row]:has-text("Late fees: run the migration")
+	see data-testid=context-menu "Rename…"
+	see data-testid=context-menu "Kill…"
+	shot open
+	menu [data-testid=side-row]:has-text("Export invoices as CSV")
+	see data-testid=context-menu "Resume…"
+	gone data-testid=menu-kill
+	shot earlier
+	press Escape
+	gone data-testid=context-menu
+	hover [data-testid=side-row]:has-text("Late fees: run the migration")
+	click [aria-label="What can be done with Late fees: run the migration"]
+	see data-testid=context-menu "Wrap up…"
+	shot more
+	click data-testid=menu-resolve
+	gone data-testid=context-menu
+	see role=dialog "Claude gets one last prompt"
+	shot wrap-up
+
+# Rename: the old name picked, Enter takes the new one
+scene rename /
+	menu [data-testid=side-row]:has-text("Calibrate the moisture sensor")
+	click data-testid=menu-rename
+	see role=button[name="Rename"][disabled]
+	fill data-testid=session-rename >> role=textbox "Calibrate the moisture sensor again"
+	shot form
+	press Enter
+	gone role=dialog
+	see [data-testid=side-row]:has-text("Calibrate the moisture sensor again")
+	menu [data-testid=side-row]:has-text("Calibrate the moisture sensor again")
+	click data-testid=menu-rename
+	fill data-testid=session-rename >> role=textbox "Calibrate the moisture sensor"
+	press Enter
+	gone role=dialog
+
+# A project's heading; the search keeps the browser's own menu
+scene project /
+	menu [data-project="acme/storefront"] >> role=heading
+	see data-testid=context-menu "New session…"
+	shot open
+	click data-testid=menu-session
+	see role=dialog "storefront"
+	press Escape
+	gone role=dialog
+	menu data-testid=shell-pane >> css=input
+	gone data-testid=context-menu

@@ -1,13 +1,16 @@
 # Sessions from the phone
 
 What can be done to a session sits in its **Actions** menu, on every
-session card and on its page. Now pins **Resolved** and **Kill** on the
-sessions that need you, and the session page pins **Open on** and
-**Resolved**. An action that cannot run shows disabled, with why.
+session card and on its page, and on a right click in the pane and on its
+cards ([context menus](panel.md#context-menus)). Now pins **Wrap up** and
+**Kill** on the sessions that need you, and the session page pins **Open
+on** and **Wrap up**. An action that cannot run shows disabled, with why.
+**Rename** gives it another name
+([renaming](prompts-and-notifications.md#4-renaming)).
 
 1. [Start](#1-start)
 2. [Resume](#2-resume)
-3. [Resolve](#3-resolve)
+3. [Wrap up](#3-wrap-up)
 4. [Interrupt](#4-interrupt)
 5. [Kill](#5-kill)
 6. [Open on the desktop, forget](#6-open-on-the-desktop-forget)
@@ -192,9 +195,9 @@ outside every workspace, or runs now, cannot be resumed from the panel: the
 first resumes in a terminal (the copied command), the second is open
 already.
 
-## 3. Resolve
+## 3. Wrap up
 
-**Resolved** (it asks first) ends a session whose task is done, after one
+**Wrap up** (it asks first) ends a session whose task is done, after one
 last turn of cleanup. The hub sends this prompt through the channel:
 
 ```text
@@ -212,7 +215,7 @@ short summary, which stays on the session's page. It edits, commits and
 pushes nothing.
 
 When the turn that prompt starts ends, the hub closes the session as Kill
-does; until then the card reads "Resolved". Resolving a session that is
+does; until then the card reads "Wrapping up". Wrapping up a session that is
 working queues the prompt after its current turn.
 
 | Happens before the close                | Then                                               |
@@ -222,7 +225,7 @@ working queues the prompt after its current turn.
 | closing fails (the process won't exit)  | your turn, with why                                |
 | the hub restarts                        | the mark comes back from the stored events         |
 
-Resolve needs the ccdash channel; without it the action shows disabled. A
+Wrap up needs the ccdash channel; without it the action shows disabled. A
 [sleeping](#7-background-sessions) session has none: send it a message
 first, or Kill it.
 

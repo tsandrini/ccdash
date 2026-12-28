@@ -117,7 +117,7 @@ programs.ccdash.channel.allow = true;
 
 The channel is for replies only: the knowledge tools and the skills reach
 every session through the plugin without it ([knowledge](knowledge.md#2-tools)).
-Without the channel, Resolved stays out of the panel and the message box
+Without the channel, Wrap up stays out of the panel and the message box
 leaves a note for the session's next prompt.
 
 This uses Claude Code
@@ -139,7 +139,8 @@ installed`: it only counts marketplace plugins; the channel works anyway.
 
 ## 4. Renaming
 
-Sessions can be renamed in the panel and with `ccdash rename`. The new
+Sessions can be renamed in the panel (**Rename** in a session's menu, the
+pencil on its page) and with `ccdash rename`. The new
 name shows at once and reaches Claude Code at the session's next prompt
 (or resume) through the `sessionTitle` output of ccdash's hook, so the
 terminal title and Remote Control follow.

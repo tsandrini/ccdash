@@ -119,6 +119,22 @@ What is decided once and then the same everywhere:
   kept in the browser under the column's name (`lib/sizes.svelte.ts`),
   not on the hub, since what fits depends on the screen. The column is
   `relative` and no scroller itself: what scrolls goes into a box in it.
+- **What can be done with a thing is its context menu**, one list of rows
+  (`lib/menu.ts`: plain data, made by one function per kind of thing;
+  `lib/session-menu.ts` has the sessions'). An element gets it with
+  `{@attach contextMenu(() => sessionMenu(s))}`
+  (`lib/context-menu.svelte.ts`): a right click, the menu key, a long
+  press; the innermost element that has one answers. The same list is
+  behind a "…" (`menus.under(button, …)`, or `MenuItems` in a
+  `DropdownMenu.Content`), since a right click is never the only way to an
+  action: without a "…" (a project's heading, a line under a session) the
+  page the thing leads to has them too. A row that cannot be done now is
+  switched off with why. A link
+  that gets a menu has "Open in new tab" and "Copy link" in it, which it
+  takes from the browser's own; that one stays in fields, terminals, on
+  selected text and with Shift. The menu, the questions it asks
+  (`SessionDialogs`) and what came of it (`told.say`) are mounted once in
+  the shell: the row may be gone by then.
 - **A thing the owner makes is a row of `+`** (`shell/NewMenu.svelte`), with
   its letter and its permission; what a page also offers to make stays on
   that page.
@@ -1289,6 +1305,7 @@ A step is a line: its word, then a selector as
 | Step               | What it does                                                                |
 | ------------------ | --------------------------------------------------------------------------- |
 | `click SEL`        | clicks it                                                                   |
+| `menu SEL`         | a right click on it: its context menu                                       |
 | `fill SEL "text"`  | types the text into the field, in the place of what it held                 |
 | `press KEY`        | presses a key where the focus is: `Escape`, `Enter`, `Control+K`            |
 | `hover SEL`        | moves the pointer over it (a tooltip)                                       |
@@ -1304,7 +1321,7 @@ A step is a line: its word, then a selector as
 - A text is in double quotes as JSON writes them, after a space. `see`
   finds it by its letters, capitals as written, with whatever white space
   the page has between the words.
-- A step acts on what is shown: `click`, `fill` and `hover` want their
+- A step acts on what is shown: `click`, `menu`, `fill` and `hover` want their
   selector to show one thing and say how many it shows otherwise
   (`>> nth=0` picks one). Each has 4 s for it.
 - A step that cannot be done ends its sequence: the line names the

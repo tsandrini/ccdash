@@ -107,6 +107,22 @@ The earlier sessions leave out what a script or another session started and
 a session that goes on in a copy:
 [Past](sessions.md#finding-it-sessions--past) has all of them.
 
+### Context menus
+
+A right click shows what can be done with the thing under the pointer; so
+do the **…** on a row or a card, the menu key on what has the focus, and on
+a touch screen a finger that rests on it (on a phone it is a sheet).
+
+| On                                                     | What it offers                                                                                                                                                                                  |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| an open session: in the pane, on a card, under another | open in a new tab, **Rename**, **Wrap up**, **Interrupt**, **Open on**, **Move or switch**, copy its link, **Kill**, and **Keep open** or **Forget** where they apply ([sessions](sessions.md)) |
+| an earlier session                                     | open in a new tab, **Resume**, copy its link                                                                                                                                                    |
+| a project's heading in the pane                        | a new session, a new issue, its page                                                                                                                                                            |
+
+What cannot be done now is switched off, with why. In a text field, in a
+terminal, on selected text and on anything without a menu of ours you get
+the browser's own menu, and with `Shift` everywhere.
+
 ## 1. Now and Sessions
 
 ![Now in dark mode: a permission prompt answered inline, a session on your turn with quick replies, the limits with forecasts, the machines and recent progress](images/now-dark.png)
@@ -114,7 +130,7 @@ a session that goes on in a copy:
 - **Now** is the page to leave open on a second monitor; a look at it should
   replace opening the sessions. What needs you has the answer inline
   (permission prompts, questions, plans, sessions on your turn with a quick
-  reply) and **Resolved** and **Kill** at hand. Every session that needs you
+  reply) and **Wrap up** and **Kill** at hand. Every session that needs you
   or is working shows what you asked, what Claude last said, its last steps
   with the running one under them (failures in red with their error), tasks,
   subagents, the files of the turn and its numbers. A working session that
@@ -140,8 +156,8 @@ a session that goes on in a copy:
   Now opens it.
 - A session left on your turn for an hour is **parked**: most likely done,
   it no longer counts as needing you.
-- Every session card has an **Actions** menu: Open on, Resolved, Keep open,
-  Resume, Kill, Forget, whichever apply ([sessions](sessions.md)).
+- Every session card has an **Actions** menu: Rename, Wrap up, Keep
+  open, Open on, Resume, Kill, Forget, whichever apply ([sessions](sessions.md)).
 
 ### Limits on Now
 
@@ -372,7 +388,7 @@ and the text saved later still lands when its collector comes back.
 
 The title
 renames in
-place; **Open on** and **Resolved** sit beside it, the other actions in its
+place; **Open on** and **Wrap up** sit beside it, the other actions in its
 **Actions** menu (**Move or switch…** takes it to another machine or
 another model), **Resume** at the foot once it ended
 ([sessions](sessions.md)).
@@ -904,7 +920,7 @@ yourself, then **Find it…** on that machine.
 Claude state and Workspace sync are in **System** only while their sync is on
 (a collector with `sync.enable`, a hub with `workspace.enable`); so are
 their lines on the Now and Machines pages. Each collector tells the hub
-what it does, so Open, Edit, Start and Resolved show only on machines that
+what it does, so Open, Edit, Start and Wrap up show only on machines that
 can.
 
 **Workspace sync** is the workspace root on every machine (the [workspace

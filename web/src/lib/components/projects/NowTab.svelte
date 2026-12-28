@@ -6,11 +6,14 @@
 	import { background, Unauthorized } from '#lib/api/client.js';
 	import { fetchSession } from '#lib/api/index.js';
 	import Clock from '#lib/components/app/Clock.svelte';
+	import SessionActions from '#lib/components/app/SessionActions.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
 	import Where from '#lib/components/app/Where.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { fmtStamp, plain, toolTitle } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
+	import { sessionMenu } from '#lib/session-menu.js';
 	import { claimPaths, label, shown } from '#lib/session.js';
 
 	const HOUR_MS = 3_600_000;
@@ -78,10 +81,14 @@
 		{/if}
 		<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 			{#each sessions as s (s.id)}
-				<article class="flex flex-col gap-1 rounded-lg border bg-card p-3 text-sm">
+				<article
+					class="flex flex-col gap-1 rounded-lg border bg-card p-3 text-sm data-menu-open:border-ring"
+					{@attach contextMenu(() => sessionMenu(s))}
+				>
 					<span class="flex items-center gap-2">
 						<StateBadge activity={shown(s)} />
 						<Clock since={s.activity_since} class="ml-auto text-xs" />
+						<SessionActions session={s} />
 					</span>
 					<a class="truncate font-medium hover:underline" href="/sessions/{s.id}">{label(s)}</a>
 					<Where session={s} />

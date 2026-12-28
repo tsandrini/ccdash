@@ -17,6 +17,7 @@
 	import { TooltipProvider } from '#lib/components/ui/tooltip/index.js';
 	import ActivityBar from '#lib/components/app/ActivityBar.svelte';
 	import CommandPalette from '#lib/components/app/CommandPalette.svelte';
+	import ContextMenu from '#lib/components/app/ContextMenu.svelte';
 	import ConnState from '#lib/components/app/ConnState.svelte';
 	import HelpDialog from '#lib/components/app/HelpDialog.svelte';
 	import LoginDialog from '#lib/components/app/LoginDialog.svelte';
@@ -24,7 +25,9 @@
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
+	import SessionDialogs from '#lib/components/app/SessionDialogs.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
+	import Told from '#lib/components/app/Told.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
@@ -287,3 +290,6 @@
 <NotePanel />
 <StartSheet />
 <WorkspaceDialogs />
+<SessionDialogs />
+<ContextMenu />
+<Told />

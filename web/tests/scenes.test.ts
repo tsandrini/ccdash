@@ -46,7 +46,7 @@ test('a step is its word and a selector as Playwright reads it', () => {
 		target: 'role=button[name="New key"]',
 		line: 'hover role=button[name="New key"]'
 	});
-	for (const kind of ['wait', 'gone'])
+	for (const kind of ['menu', 'wait', 'gone'])
 		assert.deepEqual(parseLine(`${kind} role=dialog >> text=Done`), {
 			kind,
 			target: 'role=dialog >> text=Done',
@@ -115,7 +115,7 @@ test('fill ends in its text, see may: in double quotes, as JSON writes them', ()
 test('a line that is no step says what it should have been', () => {
 	assert.match(
 		refusal('tap data-testid=key-new'),
-		/'tap' is no step \(click, fill, .*\) and no row/
+		/'tap' is no step \(click, menu, fill, .*\) and no row/
 	);
 	assert.match(refusal(''), /'' is no step/);
 	assert.match(refusal('click'), /click takes a selector/);

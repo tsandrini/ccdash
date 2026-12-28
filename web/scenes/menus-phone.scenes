@@ -1,0 +1,12 @@
+# Context menus on a phone: a sheet from the foot of the page
+viewports phone,phone-small
+
+scene card /machines/desk
+	menu css=main a[data-activity]:has-text("Late fees: run the migration")
+	see data-testid=context-sheet "Late fees: run the migration"
+	see data-testid=context-sheet "Kill…"
+	shot sheet
+	click data-testid=menu-rename
+	gone data-testid=context-sheet
+	see data-testid=session-rename "takes it over"
+	shot rename

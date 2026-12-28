@@ -1,11 +1,12 @@
 <script lang="ts">
 	// A session in a list: state, title, where (with the branch), the
 	// session it continues as a copy (or was continued as), what it is
-	// doing, claim, inbox, a resolved mark, meta, the last hour; its Actions
+	// doing, claim, inbox, a wrap-up mark, meta, the last hour; its Actions
 	// menu beside the link.
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import { resolvedNote } from '#lib/actions.js';
 	import type { Lane, Session } from '#lib/api/types.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { fmtBytes, fmtDuration, fmtUsd, known, plain, plural, toolTitle } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import {
@@ -18,6 +19,7 @@
 		quietFor,
 		shown
 	} from '#lib/session.js';
+	import { sessionMenu } from '#lib/session-menu.js';
 	import Clock from './Clock.svelte';
 	import Meter from './Meter.svelte';
 	import SessionActions from './SessionActions.svelte';
@@ -73,7 +75,7 @@
 	);
 </script>
 
-<div class="relative min-w-0">
+<div class="relative min-w-0" {@attach contextMenu(() => sessionMenu(s))}>
 	<a
 		href="/sessions/{s.id}"
 		class="flex min-w-0 flex-col gap-1.5 rounded-lg border bg-card p-3 text-left text-sm transition-colors hover:bg-accent/40"

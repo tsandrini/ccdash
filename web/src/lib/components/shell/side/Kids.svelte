@@ -1,12 +1,15 @@
 <script lang="ts">
 	// What runs under a session, subagents and the sessions it started
 	// alike: what still goes is listed, what is done is one line to open. A
-	// subagent's link looks into it on its session's page.
+	// subagent's link looks into it on its session's page; a session has its
+	// context menu, a subagent has nothing to do to it.
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import { page } from '$app/state';
 	import { follow, lookedInto } from '#lib/agent-run.svelte.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import { sessionMenu } from '#lib/session-menu.js';
 	import { ago, going, type Kid } from '#lib/side-list.js';
 	import Mark from './Mark.svelte';
 	import Said, { type Find } from './Said.svelte';
@@ -39,9 +42,13 @@
 		title={k.line ? `${k.title}\n${k.line}` : k.title}
 		aria-current={seen === k.id ? 'true' : undefined}
 		style="padding-left:{0.5 + 0.875 * k.depth}rem"
-		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-[current]:bg-sidebar-foreground/8 aria-[current]:text-sidebar-foreground pointer-coarse:py-1.5"
+		class="flex gap-1.5 rounded-sm py-0.5 pr-2.5 text-xs text-sidebar-foreground/70 hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground aria-[current]:bg-sidebar-foreground/8 aria-[current]:text-sidebar-foreground data-menu-open:bg-sidebar-foreground/8 pointer-coarse:py-1.5"
 		data-testid="side-kid"
 		data-turn={k.turn}
+		{@attach contextMenu(() => {
+			const s = k.agent ? undefined : live.sessions.get(k.id);
+			return s ? sessionMenu(s, k.href) : null;
+		})}
 	>
 		<span class="flex h-4 items-center"
 			><Mark turn={k.turn} running={k.turn !== 'rest'} small /></span

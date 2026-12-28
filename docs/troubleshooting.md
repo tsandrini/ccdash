@@ -76,7 +76,7 @@ The panel offers only what the machine does.
 
 | Missing                                | Turn on                                                                                           |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Reply, Resolved                        | the channel: `claudeCode.channel.enable` and `programs.ccdash.channel.allow`; restart the session |
+| Reply, Wrap up                         | the channel: `claudeCode.channel.enable` and `programs.ccdash.channel.allow`; restart the session |
 | Open, Edit in the editor               | `services.ccdash.terminal` and `editor`                                                           |
 | Start a session (no machine)           | a connected collector with Claude Code (`launch.command`)                                         |
 | Lock, Suspend                          | `power.lock`, `power.suspend`                                                                     |

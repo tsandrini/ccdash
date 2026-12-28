@@ -674,6 +674,7 @@ async function act(page, step) {
 	const at = step.target && page.locator(step.target).filter({ visible: true });
 	try {
 		if (step.kind === 'click') await at.click({ timeout });
+		else if (step.kind === 'menu') await at.click({ button: 'right', timeout });
 		else if (step.kind === 'hover') await at.hover({ timeout });
 		else if (step.kind === 'swipe') await touchOver(page, at, swipe(step.to), timeout);
 		else if (step.kind === 'pinch') await touchOver(page, at, pinch(step.to), timeout);

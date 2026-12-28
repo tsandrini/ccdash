@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The session page: header (title with inline rename, state, where and
-	// branch, context, cost, Open in Claude, Open on and Resolved with the
+	// branch, context, cost, Open in Claude, Open on and Wrap up with the
 	// other actions in a menu), Chat / Shell / Details, the open asks pinned
 	// above the composer; an ended session (also one only history still
 	// knows) offers Resume. A session that continues another as a copy, or
@@ -370,7 +370,7 @@
 								<SessionActions
 									session={s}
 									pin={['open', 'resolve']}
-									omit={['continue']}
+									omit={['rename', 'continue']}
 									labelled
 								/>
 							</div>

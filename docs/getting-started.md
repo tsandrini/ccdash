@@ -106,11 +106,11 @@ default):
 | `claim`, `release`          | tell the other sessions what this one works on |
 | `tell_session`              | a message to another running session           |
 
-| Skill             | Does                                                                    |
-| ----------------- | ----------------------------------------------------------------------- |
-| `/ccdash:wrap-up` | records what the session learned and did, then lets it close (Resolved) |
-| `/ccdash:report`  | writes a report in the shared design and publishes it                   |
-| `/ccdash:project` | places the session under a project                                      |
+| Skill             | Does                                                                   |
+| ----------------- | ---------------------------------------------------------------------- |
+| `/ccdash:wrap-up` | records what the session learned and did, then lets it close (Wrap up) |
+| `/ccdash:report`  | writes a report in the shared design and publishes it                  |
+| `/ccdash:project` | places the session under a project                                     |
 
 At its start a session is told the project's open issues, memories and
 recent progress ([knowledge](knowledge.md#3-injections)). Claude uses the

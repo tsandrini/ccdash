@@ -15,9 +15,11 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { needs } from '#lib/access.svelte.js';
 	import type { PastPage } from '#lib/api/types.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import { live } from '#lib/live/store.svelte.js';
 	import { Paged, type Asked, type PagedOptions } from '#lib/paged.svelte.js';
+	import { projectMenu } from '#lib/session-menu.js';
 	import { ago, byTouch, type Project } from '#lib/side-list.js';
 	import { pastRow } from '#lib/side-rows.js';
 	import { side } from '#lib/side.svelte.js';
@@ -73,7 +75,10 @@
 </script>
 
 <section class={cn('group/project flex flex-col', open && 'mb-1.5')} data-project={p.key}>
-	<h3 class="sticky top-0 z-10 flex h-7 items-center bg-sidebar px-1 pointer-coarse:h-9">
+	<h3
+		class="sticky top-0 z-10 flex h-7 items-center rounded-md bg-sidebar px-1 data-menu-open:bg-sidebar-accent pointer-coarse:h-9"
+		{@attach contextMenu(() => projectMenu(p.workspace, p.project, name))}
+	>
 		<button
 			type="button"
 			class="flex min-w-0 flex-1 items-center gap-1 rounded-sm py-1 text-left text-xs"
