@@ -60,7 +60,7 @@ use crate::{
         Place, Workspaces,
         collector::{self as workspace, Cmd as WsCmd, Handle as WsHandle},
     },
-    worktrees::{self, Worktree, WorktreeAsk},
+    worktrees::{self, Worktree, WorktreeAsk, door::How},
 };
 
 /// Everything the local actor reacts to.
@@ -1449,7 +1449,7 @@ impl Actor {
                     }
                 }
                 WorktreeAsk::Remove => {
-                    match worktrees::door::remove_at(&repo, &path, false).await {
+                    match worktrees::door::remove_at(&repo, &path, How::default()).await {
                         Ok(done) => {
                             info!("{}: {done}, for the panel", repo.display());
                             // NOTE: the hub's list follows at once, and the

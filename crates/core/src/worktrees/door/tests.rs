@@ -1,6 +1,11 @@
 use super::*;
 use crate::worktrees::tests::{fixture_commit, fixture_git};
 
+const DISCARD: How = How {
+    discard: true,
+    stop: false,
+};
+
 #[test]
 fn task_names_are_plain() {
     for good in ["fix", "rate-limits", "h16.2_door", "A1"] {
@@ -68,13 +73,16 @@ async fn a_worktree_is_made_set_up_found_again_and_removed_only_when_nothing_is_
     assert!(again.existed && again.setup.is_empty());
 
     // work in it keeps it; the ignored copy alone does not
-    assert!(remove(&app, "nope", false).await.is_err());
+    assert!(remove(&app, "nope", How::default()).await.is_err());
     std::fs::write(fix.join("src/a.rs"), "two\n").unwrap();
-    let kept = remove(&app, "fix", false).await.unwrap_err().to_string();
+    let kept = remove(&app, "fix", How::default())
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(kept.contains("1 changed file"), "{kept}");
     assert!(fix.is_dir());
     std::fs::write(fix.join("src/a.rs"), "one\n").unwrap();
-    let done = remove(&app, "fix", false).await.unwrap();
+    let done = remove(&app, "fix", How::default()).await.unwrap();
     assert!(done.contains("and its branch"), "{done}");
     assert!(!fix.exists());
     assert!(fixture_git(&app, &["branch", "--list", "fix"]).is_empty());
@@ -84,9 +92,9 @@ async fn a_worktree_is_made_set_up_found_again_and_removed_only_when_nothing_is_
     assert!(create(&app, "old", Some("main"), None).await.is_err());
     let old = create(&app, "old", None, None).await.unwrap();
     std::fs::write(old.path.join("new.txt"), "x\n").unwrap();
-    assert!(remove(&app, "old", false).await.is_err());
+    assert!(remove(&app, "old", How::default()).await.is_err());
     assert!(
-        remove(&app, "old", true)
+        remove(&app, "old", DISCARD)
             .await
             .unwrap()
             .contains("and its branch")
@@ -112,14 +120,73 @@ async fn a_worktree_whose_directory_is_gone_is_cleared_alone() {
     std::fs::remove_dir_all(&one.path).unwrap();
     std::fs::remove_dir_all(&two.path).unwrap();
 
-    let done = remove(&app, "one", false).await.unwrap();
+    let done = remove(&app, "one", How::default()).await.unwrap();
     assert!(done.contains("whose directory was gone"), "{done}");
     let listed = fixture_git(&app, &["worktree", "list", "--porcelain"]);
     assert!(!listed.contains("worktrees/one"), "{listed}");
     assert!(listed.contains("worktrees/two"), "{listed}");
     assert!(
-        remove(&app, "one", false).await.is_err(),
+        remove(&app, "one", How::default()).await.is_err(),
         "nothing left of it"
     );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A repository with one commit and the worktree `fix`, under a directory
+/// of the test's own.
+#[cfg(target_os = "linux")]
+async fn with_worktree(test: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("ccdash-door-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    fixture_git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join(".gitignore"), "data/\n").unwrap();
+    fixture_commit(&app, "base");
+    let fix = create(&app, "fix", None, None).await.unwrap().path;
+    std::fs::create_dir_all(fix.join("data")).unwrap();
+    std::fs::write(fix.join("data/rows"), "1\n").unwrap();
+    (root, app, fix)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_worktree_a_process_runs_in_stays_until_that_is_asked_to_end() {
+    let (root, app, fix) = with_worktree("running").await;
+    let mut server = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(fix.join("data"))
+        .spawn()
+        .unwrap();
+    let pid = format!("sleep (pid {})", server.id());
+
+    let kept = remove(&app, "fix", How::default()).await.unwrap_err();
+    assert!(kept.to_string().contains(&pid), "{kept}");
+    let discarded = remove(&app, "fix", DISCARD).await;
+    assert!(discarded.is_err(), "discarding files ends nothing");
+    assert!(fix.join("data/rows").exists() && server.try_wait().unwrap().is_none());
+
+    let reaped = std::thread::spawn(move || server.wait().unwrap());
+    let stop = How {
+        stop: true,
+        ..How::default()
+    };
+    let done = remove(&app, "fix", stop).await.unwrap();
+    assert!(done.starts_with(&format!("ended {pid}, removed")), "{done}");
+    assert!(!fix.exists() && !reaped.join().unwrap().success());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Git alone deletes what it can of such a worktree and forgets it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_directory_closed_to_writing_goes_with_its_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, app, fix) = with_worktree("closed").await;
+    let closed = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(fix.join("data"), closed).unwrap();
+    let done = remove(&app, "fix", How::default()).await.unwrap();
+    assert!(done.ends_with("and its branch"), "{done}");
+    assert!(!fix.exists());
     std::fs::remove_dir_all(&root).unwrap();
 }

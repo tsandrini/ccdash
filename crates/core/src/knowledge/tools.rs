@@ -350,7 +350,8 @@ pub fn definitions() -> Vec<Value> {
             "name": "worktree_remove",
             "description": "Remove a task's worktree and its branch once its work has landed. One that still \
                 holds uncommitted files, or commits the base checkout lacks, is refused: say so to the user \
-                instead of discarding anything.",
+                instead of discarding anything. So is one that processes run in, which the refusal \
+                names: end those this session started, by pid, and leave any other to the user.",
             "inputSchema": {
                 "type": "object",
                 "required": ["task"],

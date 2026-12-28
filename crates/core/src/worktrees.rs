@@ -18,8 +18,11 @@ use tokio::process::Command;
 use crate::{TS, protocol::WorkspaceDir, workspace::UnitState};
 
 pub mod changes;
+#[cfg(unix)]
+mod deletable;
 pub mod door;
 pub mod front;
+pub mod holders;
 pub mod log;
 pub mod tryout;
 

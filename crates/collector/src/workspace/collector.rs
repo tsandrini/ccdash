@@ -3307,7 +3307,7 @@ fn remove(shared: &Shared, unit: &str) -> Result<String> {
     let done = runtime.block_on(crate::worktrees::door::remove_at(
         &main.work_tree,
         &site.dir,
-        false,
+        crate::worktrees::door::How::default(),
     ))?;
     units::forget_synced(&main.git_dir, name);
     Ok(done)

@@ -15,7 +15,12 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::{ipc, knowledge::tools, paths, worktrees::front};
+use crate::{
+    ipc,
+    knowledge::tools,
+    paths,
+    worktrees::{door::How, front},
+};
 
 /// What the daemon sends a session's channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,7 +173,7 @@ async fn local_tool(name: &str, args: &Value) -> Result<String> {
         }
         "worktree_remove" => {
             let task = text("task").context("worktree_remove needs a task")?;
-            front::remove(&cwd, project, task, false).await?
+            front::remove(&cwd, project, task, How::default()).await?
         }
         _ => anyhow::bail!("unknown tool {name}"),
     };
