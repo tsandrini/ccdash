@@ -1314,6 +1314,17 @@ over: number | null,
 back: boolean, };
 
 /**
+ * What a rejection may say (`POST /harness/{id}/versions/{version}/reject`);
+ * a request without a body says nothing.
+ */
+export type HarnessReject = { 
+/**
+ * Why, or what to do instead: the session whose draft it was reads it
+ * with its next prompt. It is not kept with the version.
+ */
+note: string | null, };
+
+/**
  * The entries to remove in one go (`POST /harness/remove`).
  */
 export type HarnessRemoval = { ids: Array<number>, };
@@ -1869,7 +1880,24 @@ behind?: Array<string>, } | { "kind": "interrupted", id: number, at: number, } |
 /**
  * An earlier report under the slug was replaced.
  */
-replaced: boolean, };
+replaced: boolean, } | { "kind": "proposal", id: number, 
+/**
+ * When the draft was made: a merge gives it another number and
+ * leaves that.
+ */
+at: number, 
+/**
+ * The entry's id.
+ */
+entry: number, 
+/**
+ * The draft's number when it was made.
+ */
+version: number, entry_kind: HarnessKind, name: string, 
+/**
+ * The workspace the entry is for; null for everywhere.
+ */
+workspace: string | null, };
 
 /**
  * Which version of a conflicted file stays.

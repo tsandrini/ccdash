@@ -480,6 +480,32 @@ async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
         said.contains("version 1") && said.contains("/harness/1"),
         "{answer}"
     );
+    // its chat says so where it happened
+    let mut items = Vec::new();
+    for _ in 0..500 {
+        let read = hub.store.exec(|conn| {
+            let sql = "SELECT data FROM events WHERE session = ?1 AND kind = ?2";
+            conn.query_row(
+                sql,
+                [SESSION, ccdash_hub::conversation::PROPOSAL_EVENT],
+                |row| row.get::<_, String>(0),
+            )
+        });
+        items.extend(read.await.unwrap());
+        if !items.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let said: Value = serde_json::from_str(&items[0]).unwrap();
+    assert_eq!(
+        (&said["entry"], &said["version"], &said["name"]),
+        (&json!(1), &json!(1), &json!("money"))
+    );
+    assert!(
+        !items[0].contains("off by one"),
+        "why is the entry's to say"
+    );
     // one that says nothing new is refused, with the reason
     say(&mut collector, propose(2, json!([]))).await;
     let answer = until(&mut collector, |m| m["type"] == "result" && m["id"] == 2).await;
@@ -568,6 +594,28 @@ async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
     let heard = hears(&mut collector, &who, 300).await;
     assert!(
         heard.contains("published version 3 meanwhile") && heard.contains("lines of `money.md`"),
+        "{heard}"
+    );
+
+    // the owner rejects it and says why
+    let decided = harness::machines::Decided {
+        session: SESSION.into(),
+        kind: harness::Kind::Instruction,
+        name: "money".into(),
+        version: 2,
+        published: false,
+        note: Some("Say it in the billing rule.".into()),
+    };
+    let change = harness::Change {
+        scope: written.entry.scope.clone(),
+        machines: false,
+        decided: Some(decided),
+        stuck: Vec::new(),
+    };
+    hub.hub.harness_changed(change).await.unwrap();
+    let heard = hears(&mut collector, &who, 600).await;
+    assert!(
+        heard.contains("rejected it and says:") && heard.contains("in the billing rule."),
         "{heard}"
     );
 }

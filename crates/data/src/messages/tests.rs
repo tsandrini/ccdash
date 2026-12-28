@@ -72,3 +72,33 @@ fn pending_is_capped() {
     let p = previews(&pending(&conn, "x").unwrap(), 6);
     assert_eq!(p[0].text, "one…");
 }
+
+/// The hub's own word finds a session that ended, and the copy that goes on
+/// with its conversation; one it does not know, or outside every workspace,
+/// has none.
+#[test]
+fn the_hub_s_own_message_reaches_the_newest_copy() {
+    let conn = crate::store::memory();
+    let row = |id: &str, workspace: Option<&str>, continues: Option<&str>, at: i64| {
+        conn.execute(
+            "INSERT INTO sessions (id, host, kind, workspace, continues, started_at, cwd)
+                VALUES (?1, 'navi', 'interactive', ?2, ?3, ?4, '/x')",
+            params![id, workspace, continues, at],
+        )
+        .unwrap();
+    };
+    row("ended", Some("acme"), None, 1);
+    row("outside", None, None, 1);
+    row("first", Some("acme"), None, 1);
+    row("copy", Some("acme"), Some("first"), 2);
+    row("newer", Some("acme"), Some("copy"), 3);
+    let to = |session: &str| {
+        let sent = send_from_hub(&conn, session, "rejected: no", 10).unwrap();
+        sent.map(|m| (m.to_session, m.workspace))
+    };
+    let acme = |id: &str| Some((id.to_owned(), "acme".to_owned()));
+    assert_eq!(to("ended"), acme("ended"));
+    assert_eq!(to("first"), acme("newer"));
+    assert_eq!((to("outside"), to("nobody")), (None, None));
+    assert_eq!(pending(&conn, "newer").unwrap().len(), 1);
+}

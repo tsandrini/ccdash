@@ -57,6 +57,19 @@ pub struct OnMachine {
     pub at: i64,
 }
 
+/// The conversation event a session's proposal leaves
+/// (`conversation::Item::Proposal`), with what the item says.
+pub fn event(made: &Written) -> serde_json::Value {
+    let Written { entry, version, .. } = made;
+    serde_json::json!({
+        "entry": entry.id,
+        "version": version.version,
+        "kind": entry.kind.name(),
+        "name": entry.name,
+        "workspace": entry.scope.of_workspace(),
+    })
+}
+
 /// A draft of a session's or a machine's that waits for the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposed {
@@ -79,6 +92,8 @@ pub struct Decided {
     pub name: String,
     pub version: u32,
     pub published: bool,
+    /// What the owner said with a rejection.
+    pub note: Option<String>,
 }
 
 impl Decided {
@@ -106,6 +121,7 @@ impl Decided {
             name: written.entry.name.clone(),
             version: *version,
             published,
+            note: None,
         })
     }
 }

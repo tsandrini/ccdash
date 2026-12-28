@@ -11,6 +11,7 @@ import type {
 	HarnessImported,
 	HarnessList,
 	HarnessMachines,
+	HarnessReject,
 	HarnessRemoval,
 	HarnessRemovedAll,
 	HarnessPublish,
@@ -764,8 +765,12 @@ export const restoreHarness = (id: number, version: number, note: string | null 
 export const publishHarness = (id: number, version: number, body: HarnessPublish) =>
 	postJson<HarnessWritten>(`${harnessVersion(id, version)}/publish`, body);
 
-export const rejectHarness = (id: number, version: number) =>
-	postJson<HarnessWritten>(`${harnessVersion(id, version)}/reject`, {});
+/** Rejects a draft; `note` reaches the session that made it with its next
+ * prompt. */
+export const rejectHarness = (id: number, version: number, note?: string) =>
+	postJson<HarnessWritten>(`${harnessVersion(id, version)}/reject`, {
+		note: note ?? null
+	} satisfies HarnessReject);
 
 /** Takes back a draft; only for the token that made it. */
 export const withdrawHarness = (id: number, version: number) =>

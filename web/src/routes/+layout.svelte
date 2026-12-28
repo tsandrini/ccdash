@@ -31,6 +31,7 @@
 	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
 	import TabBar from '#lib/components/shell/TabBar.svelte';
 	import { attention } from '#lib/attention.svelte.js';
+	import { proposals } from '#lib/proposals.svelte.js';
 	import { itemOf, viewOf } from '#lib/nav-views.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
@@ -89,6 +90,11 @@
 		untrack(() => void attention.load());
 		const timer = setInterval(() => background(() => attention.load()), 60_000);
 		return () => clearInterval(timer);
+	});
+
+	$effect(() => {
+		void live.harness;
+		if (live.ready && access.me) untrack(() => void proposals.load());
 	});
 
 	const area = $derived(areas.find((a) => a.match(page.url.pathname)));

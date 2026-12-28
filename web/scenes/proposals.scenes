@@ -1,0 +1,41 @@
+# Proposals: what a session wants changed of an instruction or a skill, as a card on its page and on Now, and the line its chat keeps. Nothing is decided
+viewports phone,laptop
+
+# On the session's page the card stands above the message box: what it
+# changes and why, the difference, and the answer. It folds, since no
+# session waits for it.
+scene session /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	see data-testid=proposal "Claude proposes a new instruction"
+	see data-testid=proposal "what the two calibrations taught"
+	see data-testid=proposal-diff "changed against nothing"
+	see data-testid=proposal-publish "Publish"
+	shot card
+	click data-testid=proposal-note-open
+	see [data-testid=proposal-note-send][disabled]
+	fill data-testid=proposal-note "Say it in the firmware's rule"
+	see data-testid=proposal-note-send "Reject with this note"
+	shot note
+	click data-testid=proposal-fold
+	gone data-testid=proposal-diff
+	shot folded
+
+# The chat says where it was proposed and what became of it. While the
+# session asks for something, that is answered first.
+scene line /sessions/7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e
+	see data-testid=proposal-line "money-in-cents"
+	see data-testid=proposal-became "waits for you"
+	gone data-testid=session-proposal
+	see data-testid=proposal-line >> role=link[name=/money-in-cents/]
+	shot line
+
+# Now has all that wait, a line each where they are many. One that clashes
+# with what was published since is decided on its own page.
+scene now /
+	see data-testid=now-proposals "Claude proposes a change to the instruction money-in-cents"
+	gone data-testid=proposal-diff
+	click data-testid=proposal-fold >> text=/commit-messages/
+	see data-testid=proposal-elsewhere "Both change the same lines of commit-messages.md"
+	gone data-testid=proposal-publish
+	click data-testid=proposal-fold >> text=/money-in-cents/
+	see data-testid=proposal-publish "Publish"
+	shot page

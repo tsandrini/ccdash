@@ -5,9 +5,9 @@
 //! injection, so Claude saw it).
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{model::Message, util::truncate};
+use crate::{model::Message, store::continued_as, util::truncate};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS session_messages (
@@ -105,6 +105,50 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
         [id],
         row,
     )?)
+}
+
+/// Stores a message of the hub's own for `session`, running or not: one
+/// that ended reads it when it is resumed, and where a copy goes on with
+/// the conversation it is the copy's. None for a session the hub does not
+/// know, or that ran outside every workspace.
+///
+/// # Errors
+///
+/// As [`send`].
+pub fn send_from_hub(
+    conn: &Connection,
+    session: &str,
+    text: &str,
+    now: i64,
+) -> Result<Option<Message>> {
+    let mut to = session.to_owned();
+    // NOTE: a chain of copies is as long as a chat reaches back; no circle holds it up
+    for _ in 0..32 {
+        match continued_as(conn, &to)? {
+            Some(copy) if copy != to => to = copy,
+            _ => break,
+        }
+    }
+    let place: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT host, workspace FROM sessions WHERE id = ?1",
+            [&to],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((host, Some(workspace))) = place else {
+        return Ok(None);
+    };
+    let out = Outgoing {
+        workspace: &workspace,
+        from_session: None,
+        from_host: None,
+        from_label: "ccdash",
+        to_session: &to,
+        to_host: Some(&host),
+        text,
+    };
+    send(conn, &out, now).map(Some)
 }
 
 /// Undelivered messages for `to_session`, oldest first.

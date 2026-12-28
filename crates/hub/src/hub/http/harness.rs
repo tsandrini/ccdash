@@ -133,6 +133,22 @@ pub(crate) struct HarnessRestore {
     note: Option<String>,
 }
 
+/// What a rejection may say (`POST /harness/{id}/versions/{version}/reject`);
+/// a request without a body says nothing.
+#[derive(Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HarnessReject {
+    /// Why, or what to do instead: the session whose draft it was reads it
+    /// with its next prompt. It is not kept with the version.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// The longest note of a rejection, in bytes: with the sentence before it
+/// it fits a message as a session is given it (`messages::injection`).
+const MAX_REJECT_NOTE: usize = 1_800;
+
 /// The 409 of a publish that would replace another version than its
 /// caller knows of; told from the other 409s by its `published`.
 #[derive(Serialize, TS)]
@@ -232,10 +248,17 @@ pub(super) async fn tell(app: &App, change: Change) {
 }
 
 /// Runs a write of the store and tells the hub's core what it changed;
-/// `machines` says whether what the machines are to have did. The answer
+/// `machines` says whether what the machines are to have did, `note` what
+/// the owner says with it to the session whose draft it decides. The answer
 /// names tokens by their labels only for a caller `seen` to read the
 /// devices.
-async fn write<F>(app: &App, seen: Seen, machines: bool, run: F) -> Result<Response, ApiError>
+async fn write<F>(
+    app: &App,
+    seen: Seen,
+    machines: bool,
+    note: Option<String>,
+    run: F,
+) -> Result<Response, ApiError>
 where
     F: FnOnce(&rusqlite::Connection, &Seen) -> Result<Result<Written, Refused>> + Send + 'static,
 {
@@ -253,7 +276,7 @@ where
             let change = Change {
                 scope: written.entry.scope.clone(),
                 machines,
-                decided: Decided::of(&written),
+                decided: Decided::of(&written).map(|decided| Decided { note, ..decided }),
                 stuck,
             };
             tell(app, change).await;
@@ -369,7 +392,7 @@ pub(super) async fn harness_new(
         origin: origin(&caller),
     };
     let now = now_ms();
-    write(&app, seen, false, move |conn, seen| {
+    write(&app, seen, false, None, move |conn, seen| {
         harness::create(conn, &new, &Bounds::HUB, &seen.sight, now)
     })
     .await
@@ -392,7 +415,7 @@ pub(super) async fn harness_draft(
         origin: origin(&caller),
     };
     let now = now_ms();
-    write(&app, seen, false, move |conn, seen| {
+    write(&app, seen, false, None, move |conn, seen| {
         harness::draft(conn, id, &draft, &Bounds::HUB, &seen.sight, now)
     })
     .await
@@ -415,7 +438,7 @@ pub(super) async fn harness_restore(
         origin: origin(&caller),
     };
     let now = now_ms();
-    write(&app, seen, false, move |conn, seen| {
+    write(&app, seen, false, None, move |conn, seen| {
         harness::restore(conn, id, &from, &Bounds::HUB, &seen.sight, now)
     })
     .await
@@ -432,7 +455,7 @@ pub(super) async fn harness_withdraw(
 ) -> Result<Response, ApiError> {
     let by = origin(&caller);
     let now = now_ms();
-    write(&app, seen, false, move |conn, seen| {
+    write(&app, seen, false, None, move |conn, seen| {
         harness::withdraw(conn, id, version, &by, &seen.sight, now)
     })
     .await
@@ -458,23 +481,36 @@ pub(super) async fn harness_publish(
     });
     let by = origin(&caller);
     let now = now_ms();
-    write(&app, seen, true, move |conn, seen| {
+    write(&app, seen, true, None, move |conn, seen| {
         harness::publish(conn, id, version, how, &by, &seen.sight, now)
     })
     .await
 }
 
-/// Rejects a draft ([`Written`]); 409 for a version that is none.
+/// Rejects a draft ([`Written`]), with what a session that made it is told;
+/// 409 for a version that is no draft, 422 for a note that is too long.
 pub(super) async fn harness_reject(
     State(app): State<App>,
     seen: Seen,
     Extension(caller): Extension<Caller>,
     Path((id, version)): Path<(i64, u32)>,
+    body: Option<Json<HarnessReject>>,
 ) -> Result<Response, ApiError> {
+    let note = body.and_then(|Json(body)| body.note);
+    let note = note
+        .map(|note| note.trim().to_owned())
+        .filter(|n| !n.is_empty());
+    if note
+        .as_ref()
+        .is_some_and(|note| note.len() > MAX_REJECT_NOTE)
+    {
+        let why = format!("a note is at most {MAX_REJECT_NOTE} bytes: shorten it");
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, why));
+    }
     let by = origin(&caller);
     let now = now_ms();
     // NOTE: a machine whose change is turned down writes the published version back
-    write(&app, seen, true, move |conn, seen| {
+    write(&app, seen, true, note, move |conn, seen| {
         harness::reject(conn, id, version, &by, &seen.sight, now)
     })
     .await

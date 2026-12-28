@@ -2372,6 +2372,34 @@ const MONEY_IN_CENTS: &str = concat!(
     "  on one side is a change on both.\n",
 );
 
+const MONEY_IN_CENTS_SUM: &str = concat!(
+    "---\n",
+    "paths: \"storefront/src/**/*.{ts,svelte}, billing/src/**/*.rs\"\n",
+    "---\n",
+    "\n",
+    "# Money\n",
+    "\n",
+    "- An amount is a whole number of cents with its currency, never a float.\n",
+    "- Round once, half to even, where the amount is shown: `formatMoney()` in\n",
+    "  the storefront, `Money::display` in billing.\n",
+    "- A sum is made once: the cart's badge, its page and the checkout read\n",
+    "  `cartTotal()`, none of them adds up by itself.\n",
+    "- The storefront and billing agree to the cent: a change to the rounding\n",
+    "  on one side is a change on both.\n",
+);
+
+const SENSOR_READINGS: &str = concat!(
+    "---\n",
+    "paths: \"plant-monitor/**\"\n",
+    "---\n",
+    "\n",
+    "# Sensor readings\n",
+    "\n",
+    "- A moisture reading is raw until it went through `calibrate()`: dry air is\n",
+    "  about 3100, water about 1300, and every probe has its own two numbers.\n",
+    "- Calibrate with the probe in the pot it stays in, not in a glass.\n",
+);
+
 const DOTFILES_LINKS: &str = concat!(
     "---\n",
     "paths: \"dotfiles/**\"\n",
@@ -2417,7 +2445,8 @@ const DOTFILES_LINKS_STOW: &str = concat!(
 /// project's page, a skill for the paths of one project of `acme` (as the
 /// second entry is an instruction for them) and an instruction for the
 /// paths of two. Last, one whose waiting draft was merged with a version
-/// that was published after it was made.
+/// that was published after it was made, and one a session proposes that was
+/// never published.
 ///
 /// An entry's id is its place here, counted from 1, and the panel's
 /// scenes open entries by it: a new one goes to the end.
@@ -2638,6 +2667,15 @@ pub const HARNESS: &[Harness] = &[
                 },
             ),
             (3_290, Publish(1)),
+            // NOTE: by a session that is open: its page has the card
+            (
+                6,
+                Draft {
+                    from: (OriginKind::Session, "7a4c0e8f-2b6d-4f9a-b3c7-5e1d8a4f2c6e"),
+                    note: "the cart's badge and its page showed two totals: say where the sum is made",
+                    files: &[("money-in-cents.md", MONEY_IN_CENTS_SUM.as_bytes(), false)],
+                },
+            ),
         ],
     },
     Harness {
@@ -2673,5 +2711,18 @@ pub const HARNESS: &[Harness] = &[
             ),
             (410, Publish(3)),
         ],
+    },
+    Harness {
+        kind: Kind::Instruction,
+        workspace: Some("personal"),
+        name: "sensor-readings",
+        steps: &[(
+            11,
+            Draft {
+                from: (OriginKind::Session, "9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a"),
+                note: "what the two calibrations taught",
+                files: &[("sensor-readings.md", SENSOR_READINGS.as_bytes(), false)],
+            },
+        )],
     },
 ];

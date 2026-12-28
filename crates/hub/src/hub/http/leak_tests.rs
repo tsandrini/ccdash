@@ -3493,8 +3493,13 @@ async fn what_is_found_in_a_private_project_is_seen_with_the_project_alone() {
     }
     // the answer to a write says no more than a read: of the version, and of its entry
     let write = |key: &str, method: Method, path: String| {
-        let (key, body) = (key.to_owned(), json!({ "back": true }));
-        let world = &world;
+        let publishes = path.ends_with("/publish");
+        let body = if publishes {
+            json!({ "back": true })
+        } else {
+            json!({})
+        };
+        let (key, world) = (key.to_owned(), &world);
         async move { world.send(&key, method, &path, body).await }
     };
     let version = |n: u32, deed: &str| format!("{entry}/versions/{n}/{deed}");

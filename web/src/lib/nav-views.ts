@@ -29,6 +29,7 @@ import {
 	type Section as AnalyticsSection
 } from './analytics';
 import { attention } from './attention.svelte';
+import { proposals } from './proposals.svelte';
 import { areas, type Area } from './nav';
 import { SECTIONS as SETTINGS, sectionOf, type Section as SettingsSection } from './settings';
 import { workspaces } from './workspaces.svelte';
@@ -59,7 +60,8 @@ export type NavView = {
 const WANTS: Record<string, () => number> = {
 	'/workspaces': () => workspaces.questions.length,
 	'/workspace': () => attention.workspace,
-	'/state': () => attention.state
+	'/state': () => attention.state,
+	'/harness': () => proposals.waiting.length
 };
 
 const areaItem = (href: string): NavItem => {

@@ -10,6 +10,7 @@
 	import { reportHref } from '#lib/notes.js';
 	import { modelName } from '#lib/models.js';
 	import Prose from './Prose.svelte';
+	import ProposalLine from '#lib/components/harness/ProposalLine.svelte';
 	import ShownFile from './ShownFile.svelte';
 
 	let {
@@ -125,6 +126,8 @@
 	</div>
 {:else if item.kind === 'shown'}
 	<ShownFile {item} />
+{:else if item.kind === 'proposal'}
+	<ProposalLine {item} />
 {:else if item.kind === 'report'}
 	<div class="flex flex-col items-start gap-1">
 		<span class="flex items-center gap-1 text-xs text-muted-foreground">

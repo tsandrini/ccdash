@@ -23,7 +23,10 @@
 	import { scope } from '#lib/scope.svelte.js';
 	import { busy, group, label, shown } from '#lib/session.js';
 	import { shell } from '#lib/shell.svelte.js';
+	import { cn } from '#lib/utils.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import ProposalCard from '#lib/components/harness/ProposalCard.svelte';
+	import { proposals } from '#lib/proposals.svelte.js';
 	import AskCard from './AskCard.svelte';
 	import Clock from './Clock.svelte';
 	import LimitTile from './LimitTile.svelte';
@@ -38,6 +41,8 @@
 	const STRIP_MS = 60 * 60_000;
 	const PROGRESS = 12;
 	const OTHERS = 8;
+	/** More proposals than these stand here as a line each. */
+	const UNFOLDED = 2;
 	const LIMITS_EVERY_MS = 60_000;
 
 	const groups = $derived(group(live.list.filter((s) => scope.covers(s))));
@@ -52,10 +57,30 @@
 					s.inbox?.length)
 		)
 	);
+	/** The proposals for the workspaces picked, and those for everywhere. */
+	const proposed = $derived(
+		proposals.waiting.filter(
+			({ entry }) =>
+				entry.scope.at === 'everywhere' ||
+				!scope.current.ws.length ||
+				scope.current.ws.includes(entry.scope.workspace)
+		)
+	);
 	const longest = $derived(
 		groups.needs.length
 			? live.now - groups.needs.reduce((m, s) => Math.min(m, s.activity_since), Infinity)
 			: 0
+	);
+	/** What the heading says waits. */
+	const said = $derived(
+		[
+			groups.needs.length
+				? `${plural(groups.needs.length, 'session')} · longest wait ${fmtDuration(longest)}`
+				: '',
+			proposed.length ? plural(proposed.length, 'proposed change') : ''
+		]
+			.filter(Boolean)
+			.join(' · ') || (live.ready ? 'nothing is waiting on you' : '')
 	);
 	const hostCounts = $derived.by(() => {
 		const counts: Record<string, number> = {};
@@ -169,9 +194,7 @@
 				<h2 class="flex items-baseline gap-2 text-base font-semibold">
 					Needs you
 					<span class="text-sm font-normal text-muted-foreground">
-						{#if groups.needs.length}{plural(groups.needs.length, 'session')} · longest wait {fmtDuration(
-								longest
-							)}{:else if live.ready}nothing is waiting on you{/if}
+						{said}
 					</span>
 				</h2>
 				<Button
@@ -197,6 +220,13 @@
 								<SessionActions session={s} pin={['resolve', 'kill']} />
 							</div>
 						</SessionGlance>
+					{/each}
+				</div>
+			{/if}
+			{#if proposed.length}
+				<div class={cn(cols, 'items-start')} data-testid="now-proposals">
+					{#each proposed as waiting (`${waiting.entry.id}/${waiting.draft.version}`)}
+						<ProposalCard {waiting} from fold={proposed.length > UNFOLDED} />
 					{/each}
 				</div>
 			{/if}

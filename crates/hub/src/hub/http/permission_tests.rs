@@ -1701,6 +1701,13 @@ async fn the_harness_is_read_proposed_and_decided_each_by_its_code() {
         assert_eq!(status, 200, "{made}");
         ids.push(made["entry"]["id"].as_i64().unwrap());
     }
+    // a rejection may say why, within a bound
+    let path = format!("/{}/versions/1/reject", ids[0]);
+    for (words, status) in [(1_801, 422), (1_800, 200)] {
+        let note = Some(json!({ "note": "x".repeat(words) }));
+        let answer = harness_call(addr, M::POST, &path, &publishes, note).await;
+        assert_eq!(answer.0, status, "{words}: {}", answer.1);
+    }
     let all = Some(json!({ "ids": ids }));
     let answer = harness_call(addr, M::POST, "/remove", &writes, all.clone()).await;
     assert_eq!(answer, (403, lacking("harness:publish")));

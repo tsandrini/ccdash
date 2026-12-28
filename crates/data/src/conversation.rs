@@ -36,6 +36,9 @@ const SUBAGENT_TEXT_LEN: usize = 4096;
 /// The sessions one chat reaches back over: a chain of copies.
 const MAX_PARTS: usize = 32;
 
+/// The event a proposal of a session leaves (`harness::machines::event`).
+pub const PROPOSAL_EVENT: &str = "proposal";
+
 #[derive(Debug, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Conversation {
@@ -283,6 +286,23 @@ pub enum Item {
         title: String,
         /// An earlier report under the slug was replaced.
         replaced: bool,
+    },
+    /// The session proposed an instruction or a skill, or a change to one
+    /// (`harness_propose`): a draft that waits for the owner. Why, and what
+    /// became of it, is its entry's to say to who may read that.
+    Proposal {
+        id: i64,
+        /// When the draft was made: a merge gives it another number and
+        /// leaves that.
+        at: i64,
+        /// The entry's id.
+        entry: i64,
+        /// The draft's number when it was made.
+        version: u32,
+        entry_kind: crate::harness::Kind,
+        name: String,
+        /// The workspace the entry is for; null for everywhere.
+        workspace: Option<String>,
     },
 }
 
@@ -785,6 +805,15 @@ fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
             id,
             at,
             error: text(data, "error"),
+        },
+        PROPOSAL_EVENT => Item::Proposal {
+            id,
+            at,
+            entry: data["entry"].as_i64()?,
+            version: u32::try_from(data["version"].as_u64()?).ok()?,
+            entry_kind: crate::harness::Kind::parse(&text(data, "kind"))?,
+            name: text(data, "name"),
+            workspace: data["workspace"].as_str().map(str::to_owned),
         },
         "report" => Item::Report {
             id,

@@ -19,13 +19,16 @@ use tracing::{info, warn};
 
 use super::{Caller, Cmd, Core};
 use crate::{
+    conversation::PROPOSAL_EVENT,
     harness::{
         self, Body, Change, Kind, On, OriginKind, Proposal, Refused, Scope, WANTED_SINCE,
         machines::{self, Decided, Proposed, Stuck},
     },
+    messages,
     model::Update,
     notify::{self, Category, Note},
     protocol::{Reply, ToCollector},
+    state::{PREVIEW_LEN, StoreMsg},
     store::Store,
     util::now_ms,
 };
@@ -147,6 +150,30 @@ async fn work(store: &Store, cmds: &mpsc::Sender<Cmd>, job: Job) -> anyhow::Resu
 }
 
 impl Core {
+    /// Hands `text` to the session that proposed, for its next prompt; one
+    /// that ended reads it once it is resumed ([`messages::send_from_hub`]).
+    fn harness_tell(&self, session: &str, text: String) {
+        let (store, cmds) = (self.store.clone(), self.cmds.clone());
+        let session = session.to_owned();
+        tokio::spawn(async move {
+            let sent = store.exec(move |conn| -> anyhow::Result<_> {
+                let Some(sent) = messages::send_from_hub(conn, &session, &text, now_ms())? else {
+                    return Ok(None);
+                };
+                let inbox = messages::pending(conn, &sent.to_session)?;
+                let inbox = messages::previews(&inbox, PREVIEW_LEN);
+                Ok(Some((sent.to_session, inbox)))
+            });
+            match sent.await.and_then(|sent| sent) {
+                Ok(Some((session, inbox))) => {
+                    let _ = cmds.send(Cmd::Inbox { session, inbox }).await;
+                }
+                Ok(None) => info!("a session that proposed is not known any more: not told"),
+                Err(e) => warn!("what became of a proposal is not told its session: {e:#}"),
+            }
+        });
+    }
+
     /// Gives `job` to the task, started with the first one.
     fn harness_job(&mut self, job: Job) {
         let keeper = self.harness_keeper.get_or_insert_with(|| {
@@ -177,6 +204,8 @@ impl Core {
         };
         let (store, cmds) = (self.store.clone(), self.cmds.clone());
         let (workspace, url) = (c.workspace.clone(), self.public_url.clone());
+        let host = self.resolve(&session).map(|(host, _)| host.to_owned());
+        let by = session.clone();
         tokio::spawn(async move {
             let made = store
                 .exec(move |conn| {
@@ -199,6 +228,16 @@ impl Core {
             );
             for warning in &made.warnings {
                 text.push_str(&format!("\nNote: {warning}"));
+            }
+            // NOTE: the session's conversation shows the proposal where it was made
+            if let Some(host) = host {
+                let event = StoreMsg::Event {
+                    ts: made.version.created_at,
+                    session: by,
+                    kind: PROPOSAL_EVENT,
+                    data: machines::event(&made),
+                };
+                store.send(&host, event);
             }
             answer(Ok(Reply::Said(text)));
             let change = Change {
@@ -299,14 +338,20 @@ impl Core {
         let became = if decided.published {
             "The owner published it: the machines have it within seconds. Read the file again \
                 before you use it or propose another change"
+        } else if decided.note.is_some() {
+            "The owner rejected it and says"
         } else {
             "The owner rejected it: leave it as it is, and do not propose the same again"
         };
-        let text = format!(
-            "About your harness_propose, version {} of the {kind} `{}`: {became}.",
+        let mut text = format!(
+            "About your harness_propose, version {} of the {kind} `{}`: {became}",
             decided.version, decided.name
         );
-        self.harness_tell(&decided.session, &text);
+        match &decided.note {
+            Some(note) => text.push_str(&format!(":\n{note}")),
+            None => text.push('.'),
+        }
+        self.harness_tell(&decided.session, text);
     }
 
     /// Tells a session that its draft could not be merged with what was
@@ -335,18 +380,7 @@ impl Core {
             "About your harness_propose, version {version} of the {kind} `{name}`: the owner \
             published version {published} meanwhile, which {what}."
         );
-        self.harness_tell(&session, &text);
-    }
-
-    /// Hands `text` to a session that runs, with its next prompt.
-    fn harness_tell(&mut self, session: &str, text: &str) {
-        let Some((host, found)) = self.resolve(session) else {
-            return;
-        };
-        let (host, workspace) = (host.to_owned(), found.workspace.clone());
-        if let Some(workspace) = workspace {
-            self.tell_from_hub(&workspace, session, &host, text);
-        }
+        self.harness_tell(&session, text);
     }
 
     /// The notifications of the proposals that wait: one an entry's draft,

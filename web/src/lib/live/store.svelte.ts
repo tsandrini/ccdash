@@ -243,6 +243,8 @@ class Live {
 		const keys = new Set((snapshot.drafts ?? []).map((d) => d.key));
 		for (const key of [...this.drafts.keys()]) if (!keys.has(key)) this.drafts.delete(key);
 		for (const d of snapshot.drafts ?? []) this.drafts.set(d.key, d);
+		// NOTE: the snapshot does not hold them, and an update may have been missed before it
+		this.harness += 1;
 		this.ready = true;
 		this.locate();
 	}

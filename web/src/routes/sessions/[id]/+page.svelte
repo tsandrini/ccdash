@@ -26,6 +26,8 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import AskCard from '#lib/components/app/AskCard.svelte';
+	import ProposalCard from '#lib/components/harness/ProposalCard.svelte';
+	import { proposals } from '#lib/proposals.svelte.js';
 	import Clock from '#lib/components/app/Clock.svelte';
 	import Meter from '#lib/components/app/Meter.svelte';
 	import SessionActions from '#lib/components/app/SessionActions.svelte';
@@ -67,6 +69,8 @@
 			[...live.sessions.values()].find((s) => s.id.startsWith(id)) ??
 			(convo.session?.id.startsWith(id) ? convo.session : undefined)
 	);
+	/** What this session proposed that waits to be published or rejected. */
+	const proposed = $derived(proposals.of(session?.id ?? id));
 	const tab = $derived(page.url.searchParams.get('tab') ?? 'chat');
 
 	let scroller = $state<HTMLDivElement | null>(null);
@@ -501,6 +505,15 @@
 						</div>
 					{/if}
 				</Tabs.Root>
+				{#if proposed.length && !s.asks.length && tab === 'chat'}
+					<div class="bg-background px-3 pb-2 sm:px-4">
+						<div class="mx-auto w-full max-w-3xl" data-testid="session-proposal">
+							{#key `${proposed[0].entry.id}/${proposed[0].draft.version}`}
+								<ProposalCard waiting={proposed[0]} count={proposed.length} />
+							{/key}
+						</div>
+					</div>
+				{/if}
 				{#if s.activity === 'gone'}
 					<footer class="border-t bg-background px-3 py-2 sm:px-4">
 						<div class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2">

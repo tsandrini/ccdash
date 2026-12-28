@@ -767,7 +767,17 @@ and an entry's page says of each other one what holds it back:
 A session proposes a change, or a new instruction or skill, with the tool
 `harness_propose`. It waits here as a draft like any other, you are
 notified as for a permission, and the session hears with its next prompt
-what became of it.
+what became of it. On the session's page it is a card above the message
+box, like an approval: what it changes and why, the difference from what
+is published, **Publish**, **Reject**, and **Open** for its page here.
+**Reject with a note** says what to propose instead: the session reads it
+with its next prompt, and it is kept nowhere else. No session waits for
+the answer, so the card folds to its first line, and what the session
+asks permission for stands before it. A proposal that could not be merged
+with what was published since is decided on its page. The chat keeps a
+line where it was proposed, with what became of it. On Now all that wait
+stand under **Needs you**, also what was changed on a machine. The number
+beside **Harness** counts them.
 
 The area's second tab, **On disk**, lists what the machines have of the
 files Claude Code reads, as their collectors last reported them: the

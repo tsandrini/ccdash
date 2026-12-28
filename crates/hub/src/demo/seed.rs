@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result};
 use ccdash_data::hub::workspaces as rows;
 use ring::digest;
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 use super::{
@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
     attachments::{self, Attachment},
+    conversation::PROPOSAL_EVENT,
     fsx::ModeExt,
     harness,
     hub::{projects as registry, reports::Reports},
@@ -444,6 +445,7 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
     let sight = crate::visibility::Sight::everything();
     let bounds = harness::Bounds::HUB;
     let owner = harness::Origin::panel(None, HARNESS_OWNER);
+    let mut proposed: Vec<(i64, &str, Value)> = Vec::new();
     for entry in HARNESS {
         let scope = match entry.workspace {
             Some(workspace) => harness::Scope::workspace(workspace),
@@ -491,7 +493,13 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
                             harness::draft(conn, id, &draft, &bounds, &sight, at)?
                         }
                     }
-                    .map(|written| written.entry)
+                    .map(|written| {
+                        proposed.extend(
+                            (from.0 == harness::OriginKind::Session)
+                                .then(|| (at, from.1, harness::machines::event(&written))),
+                        );
+                        written.entry
+                    })
                 }
                 (HarnessStep::Publish(version), Some(id)) => {
                     let how = harness::Publish::default();
@@ -518,6 +526,18 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
                 }
             }
         }
+    }
+    // the chats of the sessions that proposed say so, as the hub's core has them say it
+    let sessions = HISTORY.iter().chain(LIVE.iter().map(|live| &live.session));
+    let hosts: HashMap<&str, &str> = sessions.map(|s| (s.id, s.host)).collect();
+    for (at, session, data) in proposed {
+        let Some(host) = hosts.get(session) else {
+            anyhow::bail!("the demo's harness: no session {session}");
+        };
+        conn.execute(
+            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![at, host, session, PROPOSAL_EVENT, data.to_string()],
+        )?;
     }
     super::found::keep(conn, now)
 }

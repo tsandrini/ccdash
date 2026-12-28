@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Item } from './api/types';
-import { isShowing, seenIn, thumb } from './seen.ts';
+import { isProposing, isShowing, seenIn, thumb } from './seen.ts';
 
 const read = (id: number, ...pictures: string[]) =>
 	({
@@ -44,4 +44,14 @@ test('a call that showed a file is told from the others', () => {
 	assert.ok(isShowing(call('SendUserFile')));
 	assert.ok(!isShowing(call('SendUserFile', false)));
 	assert.ok(!isShowing(call('Read')));
+});
+
+test('a call that proposed is hidden only where a line stands for it', () => {
+	const call = (summary: string, ok = true) =>
+		({ ...read(1), name: 'mcp__plugin_ccdash_ccdash__harness_propose', summary, ok }) as Item;
+	const lines = new Set(['release']);
+	assert.ok(isProposing(call('release'), lines));
+	assert.ok(!isProposing(call('commits'), lines), 'from before the hub kept proposals');
+	assert.ok(!isProposing(call('release', false), lines), 'refused: there is none');
+	assert.ok(!isProposing(call('release'), new Set()));
 });

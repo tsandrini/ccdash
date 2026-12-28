@@ -36,6 +36,19 @@ export function isShowing(item: Item): boolean {
 	);
 }
 
+/**
+ * Whether a call proposed an instruction or a skill and a line of the chat
+ * stands for it.
+ *
+ * @param item - An item of an exchange.
+ * @param proposed - The names the exchange has a proposal's line of.
+ */
+export const isProposing = (item: Item, proposed: ReadonlySet<string>): boolean =>
+	item.kind === 'tool' &&
+	item.ok &&
+	/^mcp__.*ccdash__harness_propose$/.test(item.name) &&
+	proposed.has(item.summary);
+
 /** The widest a thumbnail gets, times its height: a panorama is not a page wide. */
 const WIDEST = 2.5;
 /** The narrowest: a phone's screenshot, a long page. */

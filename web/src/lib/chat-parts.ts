@@ -3,7 +3,7 @@
 // as a card, and everything else by itself.
 
 import type { Item } from './api/types';
-import { isShowing } from './seen.ts';
+import { isProposing, isShowing } from './seen.ts';
 
 export type Part<E> =
 	| { kind: 'steps'; key: string; items: Item[]; omitted: number }
@@ -49,8 +49,10 @@ export function parts<E>(
 		if (agents.length) out.push({ kind: 'agents', key: `a${agents[0].id}`, items: agents });
 		agents = [];
 	};
+	// NOTE: a call from before the hub kept proposals has no line that stands for it
+	const proposed = new Set(items.flatMap((item) => (item.kind === 'proposal' ? [item.name] : [])));
 	for (const item of items) {
-		if (isShowing(item)) continue;
+		if (isShowing(item) || isProposing(item, proposed)) continue;
 		const event = eventOf(item);
 		if (event) {
 			flushSteps();
