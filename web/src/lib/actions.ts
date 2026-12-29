@@ -19,6 +19,7 @@ import {
 	interruptSession,
 	keepSessionOpen,
 	openSession,
+	renameSession,
 	resolveSession,
 	stopSession,
 	type Session
@@ -75,7 +76,15 @@ export const ACTIONS: SessionAction[] = [
 		offered: running,
 		blocked: (s) => (online(s) ? null : `${s.host} is offline.`),
 		opens: true,
-		run: async (s) => renamer.show(s)
+		run: async (s) =>
+			renamer.show({
+				title: 'Rename the session',
+				hint: "The name shows here at once; Claude Code takes it over at the session's next prompt.",
+				now: label(s),
+				max: 100,
+				needs: 'sessions:manage',
+				save: (name) => put(renameSession(s.id, name))
+			})
 	},
 	{
 		id: 'resolve',

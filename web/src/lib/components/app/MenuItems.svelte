@@ -11,7 +11,9 @@
 	<item.icon class="opacity-70" />
 	<span class="flex min-w-0 flex-col">
 		<span>{item.label}</span>
-		{#if item.why}<span class="text-xs text-muted-foreground">{item.why}</span>{/if}
+		{#if item.why || item.about}
+			<span class="text-xs text-muted-foreground">{item.why || item.about}</span>
+		{/if}
 	</span>
 {/snippet}
 
@@ -21,7 +23,13 @@
 		{#if item.href !== undefined}
 			<DropdownMenu.Item data-testid="menu-{item.id}">
 				{#snippet child({ props })}
-					<a href={item.href} target="_blank" rel="noopener" {...props}>{@render inside(item)}</a>
+					<a
+						href={item.href}
+						download={item.download}
+						target={item.download === undefined ? '_blank' : undefined}
+						rel="noopener"
+						{...props}>{@render inside(item)}</a
+					>
 				{/snippet}
 			</DropdownMenu.Item>
 		{:else}

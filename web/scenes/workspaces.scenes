@@ -31,7 +31,7 @@ scene confirm /workspaces
 	see data-testid=workspace-machine "workshop makes the directory /home/demo/code/personal"
 	press Escape
 	click role=button[name="acme on desk: more"]
-	click role=menuitem[name="Not on this machine…"]
+	click data-testid=menu-leave_out
 	see data-testid=workspace-machine "get no notes of acme any more"
 	shot leave-out
 
@@ -48,7 +48,7 @@ scene restore /workspaces
 
 scene menu /workspaces
 	click role=button[name="More for Personal things"]
-	see role=menuitem[name="Rename…"]
+	see data-testid=menu-rename
 	shot menu
 
 # A new directory: the identifier follows the name and is the directory's
@@ -94,7 +94,7 @@ scene existing /workspaces
 # Renaming changes what it is called, and nothing else
 scene rename /workspaces
 	click role=button[name="More for acme"]
-	click role=menuitem[name="Rename…"]
+	click data-testid=menu-rename
 	fill data-testid=rename-workspace >> role=textbox "Acme Corporation"
 	see data-testid=rename-stays "Links and Claude go on using its identifier"
 	shot rename
@@ -102,13 +102,13 @@ scene rename /workspaces
 # Archiving and deleting stop at the live sessions, and want the identifier typed
 scene archive /workspaces
 	click role=button[name="More for acme"]
-	click role=menuitem[name="Archive…"]
+	click data-testid=menu-archive
 	see data-testid=archive-workspace "Sessions work in acme."
 	shot sessions-in-it
 
 scene delete /workspaces
 	click role=button[name="More for acme"]
-	click role=menuitem[name="Delete…"]
+	click data-testid=menu-delete
 	see data-testid=workspace-leftovers "Your files stay, for you to clean up"
 	shot sessions-in-it
 

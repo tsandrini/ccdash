@@ -120,21 +120,26 @@ What is decided once and then the same everywhere:
   not on the hub, since what fits depends on the screen. The column is
   `relative` and no scroller itself: what scrolls goes into a box in it.
 - **What can be done with a thing is its context menu**, one list of rows
-  (`lib/menu.ts`: plain data, made by one function per kind of thing;
-  `lib/session-menu.ts` has the sessions'). An element gets it with
+  (`lib/menu.ts`: plain data, made by one function per kind of thing:
+  `lib/session-menu.ts`, `workspace-menu.ts`, `issue-menu.ts`,
+  `shell-menu.svelte.ts`). An element gets it with
   `{@attach contextMenu(() => sessionMenu(s))}`
   (`lib/context-menu.svelte.ts`): a right click, the menu key, a long
-  press; the innermost element that has one answers. The same list is
-  behind a "…" (`menus.under(button, …)`, or `MenuItems` in a
-  `DropdownMenu.Content`), since a right click is never the only way to an
-  action: without a "…" (a project's heading, a line under a session) the
-  page the thing leads to has them too. A row that cannot be done now is
-  switched off with why. A link
-  that gets a menu has "Open in new tab" and "Copy link" in it, which it
-  takes from the browser's own; that one stays in fields, terminals, on
-  selected text and with Shift. The menu, the questions it asks
-  (`SessionDialogs`) and what came of it (`told.say`) are mounted once in
-  the shell: the row may be gone by then.
+  press; the innermost element that has one answers. A `DataTable` takes
+  it as `menu`, for its rows and its cards. The same list is behind a "…"
+  (`app/MoreButton.svelte`), since a right click is never the only way to
+  an action: without a "…" (a project's heading, a line under a session)
+  the page the thing leads to has them too. A row that cannot be done now is
+  switched off with why. A link that gets a menu has "Open in new tab" and
+  "Copy link" in it (`lib/menu-links.ts`), which it takes from the
+  browser's own, and is the menu's `href`: a link inside the thing that
+  leads elsewhere keeps the browser's. That one stays in fields,
+  terminals, on selected text and with Shift, too. With a finger the text
+  of a thing with a menu cannot be selected: a path in it has "Copy path".
+  The menu and what came of it (`told.say`) are in the shell, since the row
+  may be gone by then; so are the questions about a session or a shell
+  (`SessionDialogs`, `RenameDialog`, `EndShell`). A worktree's and a file's
+  are on their page; an open menu closes when the page changes.
 - **A thing the owner makes is a row of `+`** (`shell/NewMenu.svelte`), with
   its letter and its permission; what a page also offers to make stays on
   that page.

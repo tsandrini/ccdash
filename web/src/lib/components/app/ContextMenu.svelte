@@ -96,13 +96,16 @@
 							<item.icon class="shrink-0 opacity-70" />
 							<span class="flex min-w-0 flex-col">
 								<span class="font-medium">{item.label}</span>
-								{#if item.why}<span class="text-xs text-muted-foreground">{item.why}</span>{/if}
+								{#if item.why || item.about}
+									<span class="text-xs text-muted-foreground">{item.why || item.about}</span>
+								{/if}
 							</span>
 						{/snippet}
 						{#if item.href !== undefined}
 							<a
 								href={item.href}
-								target="_blank"
+								download={item.download}
+								target={item.download === undefined ? '_blank' : undefined}
 								rel="noopener"
 								class={look}
 								data-testid="menu-{item.id}"
@@ -134,8 +137,8 @@
 				bind:ref={content}
 				preventScroll={false}
 				customAnchor={anchor}
-				side={menus.hanging ? 'bottom' : 'right'}
-				align={menus.hanging ? 'end' : 'start'}
+				side={menus.button ? 'bottom' : 'right'}
+				align={menus.button ? 'end' : 'start'}
 				sideOffset={2}
 				class="w-auto max-w-72 min-w-48"
 				aria-label={menu?.label}

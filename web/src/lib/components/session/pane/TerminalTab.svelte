@@ -8,17 +8,15 @@
 	// and sent with Enter, or skipped.
 	import { untrack } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import { Unauthorized } from '#lib/api/client.js';
-	import { killTerminal, renameTerminal } from '#lib/api/index.js';
 	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import type { PaneProps } from '#lib/pane.svelte.js';
 	import { useRunner } from '#lib/run.svelte.js';
+	import { ender, renameShell, shellMenu, type ShellRef } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals } from '#lib/terminals.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { sessionWorktrees } from '#lib/worktrees.js';
@@ -30,7 +28,8 @@
 	const runner = useRunner();
 	const worktrees = useWorktrees();
 
-	type Tab = { key: string; id: string | null; name: string; cwd?: string };
+	/** `cwd` is where one from here was started, `at` where the shell is now. */
+	type Tab = { key: string; id: string | null; name: string; cwd?: string; at?: string };
 
 	/** Shells started from this tab, from before they have an id. */
 	let started = $state<{ key: string; id: string | null; cwd: string }[]>([]);
@@ -39,21 +38,17 @@
 	let shown = $state<Record<string, true>>({});
 	let views = $state<Record<string, TerminalView | undefined>>({});
 	let states = $state<Record<string, TerminalState>>({});
-	let renaming = $state<string | null>(null);
-	let name = $state('');
-	let ending = $state<Tab | null>(null);
-	let error = $state('');
 
 	const able = $derived(live.connected(s.host) && live.features(s.host).terminal);
 	const kept = $derived(store.shells.filter((sh) => sh.host === s.host && sh.session === s.id));
 	const tabs = $derived.by((): Tab[] => {
 		const mine = started.map((t): Tab => {
 			const shell = kept.find((sh) => sh.id === t.id);
-			return { ...t, name: shell ? shellName(shell) : 'new shell' };
+			return { ...t, name: shell ? shellName(shell) : 'new shell', at: shell?.cwd };
 		});
 		const others = kept
 			.filter((sh) => !started.some((t) => t.id === sh.id))
-			.map((sh): Tab => ({ key: sh.id, id: sh.id, name: shellName(sh) }));
+			.map((sh): Tab => ({ key: sh.id, id: sh.id, name: shellName(sh), at: sh.cwd }));
 		return [...others, ...mine];
 	});
 	const current = $derived(
@@ -88,32 +83,14 @@
 		});
 	});
 
-	const failed = (e: unknown) => {
-		if (e instanceof Unauthorized) live.needToken = true;
-		error = e instanceof Error ? e.message : String(e);
-	};
-
-	async function rename(tab: Tab) {
-		renaming = null;
-		if (!tab.id || !name.trim()) return;
-		try {
-			await renameTerminal(tab.id, s.host, name.trim());
-			error = '';
-		} catch (e) {
-			failed(e);
-		}
-	}
-
-	async function end(tab: Tab) {
-		ending = null;
-		try {
-			if (tab.id) await killTerminal(tab.id, s.host);
-			started = started.filter((t) => t.key !== tab.key);
-			error = '';
-		} catch (e) {
-			failed(e);
-		}
-	}
+	/** A tab's shell, for its menu and the questions it asks. */
+	const shellOf = (tab: Tab): ShellRef => ({
+		id: tab.id,
+		host: s.host,
+		name: tab.name,
+		cwd: tab.at,
+		ended: () => (started = started.filter((t) => t.key !== tab.key))
+	});
 </script>
 
 <div class="flex h-full min-h-0 flex-col gap-2" data-testid="pane-terminal">
@@ -131,50 +108,34 @@
 	{:else}
 		<div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Shells">
 			{#each tabs as t (t.key)}
-				{#if renaming === t.key}
-					<form
-						class="flex items-center gap-1"
-						onsubmit={(e) => {
-							e.preventDefault();
-							rename(t);
-						}}
-					>
-						<Input bind:value={name} class="h-7 w-40 text-xs" maxlength={80} autofocus />
-						<Button type="submit" size="xs" needs="shells:use">Name</Button>
-					</form>
-				{:else}
-					<button
-						type="button"
-						role="tab"
-						aria-selected={t.key === current?.key}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={t.key === current?.key}
+					class={cn(
+						'inline-flex max-w-48 items-center gap-1.5 rounded-md border px-2 py-1 text-xs',
+						t.key === current?.key
+							? 'bg-sidebar-accent font-medium'
+							: 'text-muted-foreground hover:bg-accent/40'
+					)}
+					title="{t.name}: double-click to name it"
+					onclick={() => ontarget(t.id ?? t.key)}
+					ondblclick={() => renameShell(shellOf(t))}
+					{@attach contextMenu(() => shellMenu(shellOf(t)))}
+				>
+					<i
 						class={cn(
-							'inline-flex max-w-48 items-center gap-1.5 rounded-md border px-2 py-1 text-xs',
-							t.key === current?.key
-								? 'bg-sidebar-accent font-medium'
-								: 'text-muted-foreground hover:bg-accent/40'
+							'inline-block size-1.5 shrink-0 rounded-full',
+							states[t.key] === 'ready'
+								? 'bg-your-turn'
+								: states[t.key] === 'connecting' || states[t.key] === 'lost'
+									? 'bg-working'
+									: 'bg-idle'
 						)}
-						title="{t.name}: double-click to name it"
-						onclick={() => ontarget(t.id ?? t.key)}
-						ondblclick={() => {
-							if (!t.id) return;
-							name = t.name;
-							renaming = t.key;
-						}}
-					>
-						<i
-							class={cn(
-								'inline-block size-1.5 shrink-0 rounded-full',
-								states[t.key] === 'ready'
-									? 'bg-your-turn'
-									: states[t.key] === 'connecting' || states[t.key] === 'lost'
-										? 'bg-working'
-										: 'bg-idle'
-							)}
-							aria-hidden="true"
-						></i>
-						<span class="truncate">{t.name}</span>
-					</button>
-				{/if}
+						aria-hidden="true"
+					></i>
+					<span class="truncate">{t.name}</span>
+				</button>
 			{/each}
 			{#if places.length}
 				<DropdownMenu.Root>
@@ -223,17 +184,24 @@
 				</Button>
 			{/if}
 			{#if current}
-				<Button
-					variant="ghost"
-					size="xs"
-					class="ml-auto text-muted-foreground"
-					data-testid="terminal-end"
-					needs="shells:use"
-					onclick={() => (ending = current)}>End it…</Button
-				>
+				<span class="ml-auto flex items-center gap-1 text-muted-foreground">
+					<Button
+						variant="ghost"
+						size="xs"
+						disabled={!current.id}
+						needs="shells:use"
+						onclick={() => renameShell(shellOf(current))}>Rename…</Button
+					>
+					<Button
+						variant="ghost"
+						size="xs"
+						data-testid="terminal-end"
+						needs="shells:use"
+						onclick={() => ender.ask(shellOf(current))}>End it…</Button
+					>
+				</span>
 			{/if}
 		</div>
-		{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 
 		{#if runner}
 			<RunStrip
@@ -271,27 +239,3 @@
 		</div>
 	{/if}
 </div>
-
-<Dialog.Root
-	open={ending !== null}
-	onOpenChange={(open) => {
-		if (!open) ending = null;
-	}}
->
-	<Dialog.Content>
-		{#if ending}
-			{@const tab = ending}
-			<Dialog.Header>
-				<Dialog.Title>End “{tab.name}”?</Dialog.Title>
-				<Dialog.Description>
-					The shell on {s.host} ends with everything running in it. Closing the pane instead leaves it
-					running.
-				</Dialog.Description>
-			</Dialog.Header>
-			<Dialog.Footer>
-				<Button variant="outline" onclick={() => (ending = null)}>Cancel</Button>
-				<Button variant="destructive" needs="shells:use" onclick={() => end(tab)}>End it</Button>
-			</Dialog.Footer>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>

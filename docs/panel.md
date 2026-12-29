@@ -120,11 +120,17 @@ a touch screen a finger that rests on it (on a phone it is a sheet).
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | an open session: in the pane, on a card, under another | open in a new tab, **Rename**, **Wrap up**, **Interrupt**, **Open on**, **Move or switch**, copy its link, **Kill**, and **Keep open** or **Forget** where they apply ([sessions](sessions.md)) |
 | an earlier session                                     | open in a new tab, **Resume**, copy its link                                                                                                                                                    |
-| a project's heading in the pane                        | a new session, a new issue, its page                                                                                                                                                            |
+| a project: its heading in the pane, its card           | a new session, a new issue, its page, copy its link                                                                                                                                             |
+| a workspace's heading                                  | open in a new tab, **Rename**, its settings, copy its link, **Archive**, **Delete**; on a machine under it, what can be said of it there, and copy its path                                     |
+| a worktree's row in the list                           | the worktree, its session, **Try it here**, **Land it**, the sync, copy its link or its path, **Remove** ([worktrees](worktrees.md))                                                            |
+| a shell: its tab, its row on Terminals                 | **Rename**, copy its path, **End**; on Terminals **Open**, too                                                                                                                                  |
+| an issue on the board                                  | open it, **Work on this**, its priority, copy its link, **Close** or **Reopen**                                                                                                                 |
+| a file                                                 | open in a new tab, **Download**, its session, **Keep**, **Delete**                                                                                                                              |
 
 What cannot be done now is switched off, with why. In a text field, in a
-terminal, on selected text and on anything without a menu of ours you get
-the browser's own menu, and with `Shift` everywhere.
+terminal, on selected text, on a link inside a thing that leads elsewhere
+and on anything without a menu of ours you get the browser's own menu, and
+with `Shift` everywhere: over a picture in Files that is the way to copy it.
 
 ## 1. Now and Sessions
 

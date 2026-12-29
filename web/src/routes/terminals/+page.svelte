@@ -9,15 +9,13 @@
 	import type { ColumnDef } from '@tanstack/table-core';
 	import { page } from '$app/state';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import { Unauthorized } from '#lib/api/client.js';
-	import { killTerminal } from '#lib/api/index.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
 	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
-	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
 	import { fmtDuration } from '#lib/format.js';
@@ -27,6 +25,7 @@
 	import { needs } from '#lib/access.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { label } from '#lib/session.js';
+	import { shellMenu } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
 
@@ -52,7 +51,6 @@
 	let phase = $state<TerminalState>('connecting');
 	let newHost = $state('');
 	let newCwd = $state('');
-	let ending = $state<HostShell | null>(null);
 	let error = $state('');
 
 	const able = $derived(live.hosts.filter((h) => h.connected && h.features.terminal));
@@ -113,17 +111,21 @@
 		});
 	});
 
-	async function end(shell: HostShell) {
-		ending = null;
-		try {
-			await killTerminal(shell.id, shell.host);
-			if (view.value.open === `${shell.host}/${shell.id}`) view.value.open = '';
-			error = '';
-		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-			error = e instanceof Error ? e.message : String(e);
-		}
-	}
+	const show = (s: HostShell) => (view.value.open = `${s.host}/${s.id}`);
+	const menuOf = (s: HostShell) =>
+		shellMenu(
+			{
+				id: s.id,
+				host: s.host,
+				name: shellName(s),
+				cwd: s.cwd,
+				command: `${s.command || 'a shell'} in ${s.cwd}`,
+				ended: () => {
+					if (view.value.open === `${s.host}/${s.id}`) view.value.open = '';
+				}
+			},
+			() => show(s)
+		);
 
 	const textOf = (s: HostShell) => [shellName(s), s.host, s.cwd, s.command].join(' ');
 	const columns: ColumnDef<HostShell>[] = [
@@ -192,7 +194,7 @@
 	<button
 		type="button"
 		class="flex min-w-0 items-center gap-1.5 text-left font-medium hover:underline"
-		onclick={() => (view.value.open = `${s.host}/${s.id}`)}
+		onclick={() => show(s)}
 		{...needs('shells:use')}
 	>
 		<i
@@ -241,15 +243,9 @@
 			size="xs"
 			disabled={!live.connected(s.host)}
 			needs="shells:use"
-			onclick={() => (view.value.open = `${s.host}/${s.id}`)}>Open</Button
+			onclick={() => show(s)}>Open</Button
 		>
-		<Button
-			variant="ghost"
-			size="xs"
-			disabled={!live.connected(s.host)}
-			needs="shells:use"
-			onclick={() => (ending = s)}>End…</Button
-		>
+		<MoreButton label="Actions for {shellName(s)}" menu={() => menuOf(s)} />
 	</span>
 {/snippet}
 
@@ -333,6 +329,7 @@
 			searchHint="Search names, machines, directories"
 			emptyText="No shell is running. Start one here, or from a session's side pane."
 			rowClass={(s) => (view.value.open === `${s.host}/${s.id}` ? 'bg-muted/50' : '')}
+			menu={menuOf}
 			{card}
 			cardBelow={900}
 			{actions}
@@ -369,27 +366,3 @@
 		{/if}
 	{/if}
 </div>
-
-<Dialog.Root
-	open={ending !== null}
-	onOpenChange={(open) => {
-		if (!open) ending = null;
-	}}
->
-	<Dialog.Content>
-		{#if ending}
-			{@const shell = ending}
-			<Dialog.Header>
-				<Dialog.Title>End “{shellName(shell)}” on {shell.host}?</Dialog.Title>
-				<Dialog.Description>
-					The shell ends with everything running in it ({shell.command || 'a shell'} in
-					{shell.cwd}).
-				</Dialog.Description>
-			</Dialog.Header>
-			<Dialog.Footer>
-				<Button variant="outline" onclick={() => (ending = null)}>Cancel</Button>
-				<Button variant="destructive" needs="shells:use" onclick={() => end(shell)}>End it</Button>
-			</Dialog.Footer>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>

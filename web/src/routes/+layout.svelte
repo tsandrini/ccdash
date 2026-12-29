@@ -25,9 +25,11 @@
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
+	import RenameDialog from '#lib/components/app/RenameDialog.svelte';
 	import SessionDialogs from '#lib/components/app/SessionDialogs.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
 	import Told from '#lib/components/app/Told.svelte';
+	import EndShell from '#lib/components/terminal/EndShell.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
@@ -39,6 +41,7 @@
 	import { rangeState } from '#lib/range.svelte.js';
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
+	import { menus } from '#lib/context-menu.svelte.js';
 	import { background, setToken, token } from '#lib/api/client.js';
 	import { access } from '#lib/access.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -56,6 +59,8 @@
 	// NOTE: SvelteKit resets the window's scroll; the page scrolls inside `main`
 	afterNavigate(({ type, from, to }) => {
 		shell.peek = false;
+		// NOTE: its rows are about what the last page showed
+		menus.open = false;
 		const left = from?.url;
 		if (!left || left.pathname === to?.url?.pathname) return;
 		settingsSearch.query = '';
@@ -291,5 +296,7 @@
 <StartSheet />
 <WorkspaceDialogs />
 <SessionDialogs />
+<RenameDialog />
+<EndShell />
 <ContextMenu />
 <Told />

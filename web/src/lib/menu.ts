@@ -12,17 +12,22 @@ export type MenuItem = {
 	icon: Component;
 	/** Ends or deletes something. */
 	destructive?: boolean;
+	/** What comes of it, in a line under the label. */
+	about?: string;
 	/** Why it cannot be done now: it is shown switched off with this. */
 	why?: string | null;
 } & (
-	| { run: () => unknown; href?: undefined }
-	/** A link, opened in a new tab. */
-	| { href: string; run?: undefined }
+	| { run: () => unknown; href?: undefined; download?: undefined }
+	/** A link, opened in a new tab; with `download` a file, kept under that name. */
+	| { href: string; download?: string; run?: undefined }
 );
 
 export type Menu = {
 	/** What it is about: read out, and the title of a phone's sheet. */
 	label: string;
+	/** Where the thing's own link leads. Another link inside it is about
+	 * something else, and keeps the browser's menu. */
+	href?: string;
 	/** The rows, a line between the groups; empty groups are left out. */
 	groups: MenuItem[][];
 };
@@ -44,6 +49,8 @@ export type Click = {
 	field: boolean;
 	/** It is on text that was selected before it. */
 	selected: boolean;
+	/** It is on a link inside the thing that leads elsewhere. */
+	elsewhere?: boolean;
 };
 
 /**
@@ -55,4 +62,4 @@ export type Click = {
  * @returns False where the browser's menu is to open.
  */
 export const isOurs = (click: Click): boolean =>
-	!click.taken && !click.shift && !click.field && !click.selected;
+	!click.taken && !click.shift && !click.field && !click.selected && !click.elsewhere;

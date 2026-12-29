@@ -14,6 +14,7 @@
 	import { acts } from '#lib/session-acts.svelte.js';
 	import { sessionItems, sessionMenu } from '#lib/session-menu.js';
 	import MenuItems from './MenuItems.svelte';
+	import MoreButton from './MoreButton.svelte';
 
 	let {
 		session: s,
@@ -32,12 +33,12 @@
 		pin.flatMap((id) => ACTIONS.filter((a) => a.id === id && a.offered(s) && !a.blocked?.(s)))
 	);
 	const alone = $derived(!labelled && !pin.length && !omit.length);
-	const groups = $derived(
-		filled(alone ? sessionMenu(s).groups : sessionItems(s, [...omit, ...pinned.map((a) => a.id)]))
-	);
+	const groups = $derived(filled(sessionItems(s, [...omit, ...pinned.map((a) => a.id)])));
 </script>
 
-{#if pinned.length || groups.length}
+{#if alone}
+	<MoreButton label="Session actions" menu={() => sessionMenu(s)} />
+{:else if pinned.length || groups.length}
 	<span class="flex flex-wrap items-center gap-1.5">
 		{#each pinned as a (a.id)}
 			<Button

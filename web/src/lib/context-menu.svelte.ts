@@ -24,8 +24,8 @@ class Menus {
 	menu = $state.raw<Menu | null>(null);
 	/** What it stands beside: a point, or the button that opened it. */
 	at = $state.raw<Box>({ x: 0, y: 0, width: 0, height: 0 });
-	/** It hangs under a button, else it is at the pointer. */
-	hanging = $state(false);
+	/** The "…" it hangs under; none for one at the pointer. */
+	button = $state.raw<HTMLElement | null>(null);
 	/** Counts up with every one opened: a second right click is a new menu. */
 	turn = $state(0);
 	/** What it is about, marked while it is open. */
@@ -56,7 +56,7 @@ class Menus {
 		this.of = of;
 		// NOTE: one opened in the place of another: the focus is in that one
 		if (button || !this.open) this.from = button ?? (document.activeElement as HTMLElement | null);
-		this.hanging = Boolean(button);
+		this.button = button ?? null;
 		this.turn += 1;
 		this.open = true;
 	}
@@ -75,11 +75,12 @@ class Menus {
 	/**
 	 * Opens a menu under a button.
 	 *
-	 * @param button - The "…".
+	 * @param button - The "…". What it is about, marked while the menu is
+	 *   open, is the element around it that has a context menu.
 	 * @param menu - What it offers.
-	 * @param of - What it is about, marked while the menu is open.
 	 */
-	under(button: HTMLElement, menu: Menu | null, of: HTMLElement = button) {
+	under(button: HTMLElement, menu: Menu | null) {
+		const of = button.closest<HTMLElement>('[data-has-menu]') ?? button;
 		if (hasItems(menu)) this.#show(menu, button.getBoundingClientRect(), of, button);
 	}
 }
@@ -95,8 +96,8 @@ function selection(): Range | null {
 /**
  * Gives an element a context menu: on a right click, on the menu key, and
  * where a finger rests on it. The innermost element that has one answers;
- * fields, terminals, selected text and a click with Shift keep the
- * browser's own.
+ * fields, terminals, selected text, a link to something else and a click
+ * with Shift keep the browser's own.
  *
  * It must never be the only way to an action: not everyone tries a right
  * click. Offer the same menu behind a "…" too, or what is in it on the
@@ -113,14 +114,25 @@ export function contextMenu(build: () => Menu | null): Attachment<HTMLElement> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let from = { x: 0, y: 0 };
 
-		const ours = (e: MouseEvent) => {
+		/** The link under `target` that is about something else than `menu`. */
+		const other = (target: HTMLElement, menu: Menu | null): HTMLElement | null => {
+			const link = target.closest<HTMLElement>('a[href]');
+			return link && node.contains(link) && link.getAttribute('href') !== menu?.href ? link : null;
+		};
+		/** The menu a click opens here; null leaves it alone. */
+		const menuFor = (e: MouseEvent): Menu | null => {
 			const target = e.target as HTMLElement;
-			return isOurs({
+			const menu = build();
+			// NOTE: a finger that rests on a slider is setting it
+			const touch = ['touch', 'pen'].includes((e as PointerEvent).pointerType);
+			const ours = isOurs({
 				taken: e.defaultPrevented,
 				shift: e.shiftKey,
-				field: Boolean(target.closest(FIELDS)),
-				selected: menus.marks(target)
+				field: Boolean(target.closest(touch ? `${FIELDS}, [role=slider]` : FIELDS)),
+				selected: menus.marks(target),
+				elsewhere: other(target, menu) !== null
 			});
+			return ours && hasItems(menu) ? menu : null;
 		};
 		const lift = () => {
 			clearTimeout(timer);
@@ -129,21 +141,26 @@ export function contextMenu(build: () => Menu | null): Attachment<HTMLElement> {
 
 		function oncontextmenu(e: MouseEvent) {
 			lift();
-			if (!ours(e)) return;
+			const menu = menuFor(e);
+			if (!menu) return;
 			let { clientX: x, clientY: y } = e;
 			if (!x && !y) {
 				// the menu key, where the browser gives no place
 				const box = node.getBoundingClientRect();
 				[x, y] = [box.left + 16, box.bottom];
 			}
-			if (!menus.point(build(), x, y, node)) return;
+			menus.point(menu, x, y, node);
 			e.preventDefault();
-			// NOTE: the word a Mac selected by itself; the user's own selection is not here (`ours`)
+			// NOTE: the word a Mac selected by itself; the user's own keeps the browser's menu
 			if (selection()?.intersectsNode(e.target as Node)) getSelection()?.removeAllRanges();
 		}
 		function onpointerdown(e: PointerEvent) {
 			if (e.pointerType === 'mouse' || !e.isPrimary) return;
-			if (answered.has(e) || !ours(e) || !hasItems(build())) return;
+			const target = e.target as HTMLElement;
+			if (answered.has(e)) return;
+			// NOTE: it inherits the node's `none`, which would leave it without any menu on iOS
+			other(target, build())?.style.setProperty('-webkit-touch-callout', 'default');
+			if (!menuFor(e)) return;
 			answered.add(e);
 			from = { x: e.clientX, y: e.clientY };
 			lift();
@@ -155,6 +172,7 @@ export function contextMenu(build: () => Menu | null): Attachment<HTMLElement> {
 			if (timer && Math.hypot(e.clientX - from.x, e.clientY - from.y) > SLIP_PX) lift();
 		}
 
+		node.dataset.hasMenu = '';
 		// NOTE: iOS would show its own preview of a link over the menu, or select the text under the finger
 		node.style.setProperty('-webkit-touch-callout', 'none');
 		if (matchMedia('(pointer: coarse)').matches)

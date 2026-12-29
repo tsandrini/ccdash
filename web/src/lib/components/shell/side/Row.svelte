@@ -146,7 +146,7 @@
 		aria-label="What can be done with {row.title}"
 		aria-haspopup="menu"
 		data-testid="side-more"
-		onclick={(e) => menus.under(e.currentTarget, rowMenu(row), e.currentTarget.parentElement!)}
+		onclick={(e) => menus.under(e.currentTarget, rowMenu(row))}
 	>
 		<EllipsisIcon class="size-4" />
 	</button>

@@ -1,4 +1,4 @@
-# Context menus: what a right click on a session, an earlier one and a project's heading opens
+# Context menus: what a right click opens on a session, a project, a workspace, an issue and a file
 viewports laptop
 
 # An open session: the menu at the pointer, another row's in its place, the
@@ -30,15 +30,16 @@ scene session /
 scene rename /
 	menu [data-testid=side-row]:has-text("Calibrate the moisture sensor")
 	click data-testid=menu-rename
+	fill data-testid=rename >> role=textbox ""
 	see role=button[name="Rename"][disabled]
-	fill data-testid=session-rename >> role=textbox "Calibrate the moisture sensor again"
+	fill data-testid=rename >> role=textbox "Calibrate the moisture sensor again"
 	shot form
 	press Enter
 	gone role=dialog
 	see [data-testid=side-row]:has-text("Calibrate the moisture sensor again")
 	menu [data-testid=side-row]:has-text("Calibrate the moisture sensor again")
 	click data-testid=menu-rename
-	fill data-testid=session-rename >> role=textbox "Calibrate the moisture sensor"
+	fill data-testid=rename >> role=textbox "Calibrate the moisture sensor"
 	press Enter
 	gone role=dialog
 
@@ -52,4 +53,37 @@ scene project /
 	press Escape
 	gone role=dialog
 	menu data-testid=shell-pane >> css=input
+	gone data-testid=context-menu
+
+# A workspace's heading and its "…" have the same; a machine under it has its own
+scene workspace /workspaces
+	menu data-testid=workspace-card-acme >> css=header
+	see data-testid=context-menu "Archive…"
+	shot open
+	press Escape
+	gone data-testid=context-menu
+	menu data-testid=acme-on-old-laptop
+	see data-testid=context-menu "Not on this machine…"
+	shot machine
+
+# An issue on the board: its priority is changed from the menu, and back
+scene issue /projects/acme/storefront
+	menu [data-testid=board-issue]:has-text("Cart badge")
+	see data-testid=context-menu "Work on this…"
+	see data-testid=context-menu "Priority: low"
+	shot open
+	click data-testid=menu-priority-low
+	see [data-testid=board-issue]:has-text("Cart badge") "low"
+	menu [data-testid=board-issue]:has-text("Cart badge")
+	click data-testid=menu-priority-high
+	see [data-testid=board-issue]:has-text("Cart badge") "high"
+
+# A file: deleting it asks on its tile; the link to its session keeps the browser's menu
+scene file /files
+	menu [data-testid=file]:has-text("cart-badge.png")
+	see data-testid=context-menu "Download"
+	shot open
+	click data-testid=menu-delete
+	see [data-testid=file]:has-text("cart-badge.png") "Delete it for good?"
+	menu [data-testid=file]:has-text("cart-badge.png") >> css=a[href^="/sessions/"]
 	gone data-testid=context-menu

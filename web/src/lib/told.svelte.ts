@@ -2,7 +2,9 @@
 // by then: a line over the foot of the page (`app/Told.svelte`), there for
 // a moment.
 
+/** How long it stays: a while at least, a long one until it is read. */
 const SHOWN_MS = 6000;
+const MS_PER_CHARACTER = 60;
 
 class Told {
 	/** What it says; nothing when empty. */
@@ -16,7 +18,8 @@ class Told {
 		clearTimeout(this.#timer);
 		this.text = text;
 		this.failed = failed;
-		this.#timer = setTimeout(() => this.clear(), SHOWN_MS);
+		const ms = Math.max(SHOWN_MS, text.length * MS_PER_CHARACTER);
+		this.#timer = setTimeout(() => this.clear(), ms);
 	}
 
 	clear() {

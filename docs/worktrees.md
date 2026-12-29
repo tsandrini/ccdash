@@ -223,15 +223,14 @@ dropped, how long one lives, per repository) is a section of
 - On a screen too narrow for every column (a monitor on its side) the
   repository, the sessions and the size move under their neighbours; on a
   phone the rows are cards and the sorting is a menu.
-- A row's menu: open it, open its session, **Try it here** or **Put it
-  back** (section 3.1), **Land it…** (a shell on its machine with the
-  commands that land it, each for you to send), copy those commands,
-  **Remove** (only where nothing is lost; it says why not otherwise), and
-  for one that travels **Ignore for the sync**, **Let it travel** or
-  **Bring it back** (section 8). Ticked rows are removed or ignored
-  together. Where a worktree is on several machines, the menu acts on the
-  copy of the machine picked in the bar, else the one a session works in,
-  else this machine's.
+- A row's menu: open it, open its session, **Try it here** or **Put it back**
+  (section 3.1), **Land it…** (a shell on its machine with the commands that
+  land it, each for you to send), copy those commands, its link or its path,
+  **Remove** (only where nothing is lost; it says why not otherwise), and for
+  one that travels **Ignore for the sync**, **Let it travel** or **Bring it
+  back** (section 8). Ticked rows are removed or ignored together. Where a
+  worktree is on several machines, the menu acts on the copy of the machine
+  picked in the bar, else the one a session works in, else this machine's.
 - **By machine**: what each machine holds (how many, how many with work,
   their size) and how its worktree units stand in the sync. A machine
   lists what needs a look first (conflicts, a kept copy, work to land,

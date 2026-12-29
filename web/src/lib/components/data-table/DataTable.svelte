@@ -51,7 +51,9 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { folded, hasWords, searchWords } from '#lib/match.js';
+	import type { Menu } from '#lib/menu.js';
 	import { sizes } from '#lib/sizes.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import Pager, { PAGE_SIZES } from './Pager.svelte';
@@ -84,6 +86,7 @@
 		filters,
 		actions,
 		bulk,
+		menu,
 		card,
 		cardBelow = 640
 	}: {
@@ -135,6 +138,9 @@
 		actions?: Snippet;
 		/** What can be done with the ticked rows. */
 		bulk?: Snippet<[T[]]>;
+		/** What can be done with a row, on a right click. Its last column is to
+		 * have the same behind a "…" (`app/MoreButton.svelte`). */
+		menu?: (row: T) => Menu | null;
 		/** A row as a card, for a width too small for the columns. */
 		card?: Snippet<[T]>;
 		/** Below this many pixels of its own width the rows are cards. */
@@ -465,9 +471,11 @@
 						class={cn(
 							'flex min-w-0 gap-2 rounded-lg border bg-card p-3 text-sm',
 							selection[row.id] && 'border-primary/50',
+							'data-menu-open:border-ring',
 							rowClass?.(row.original)
 						)}
 						data-row={row.id}
+						{@attach menu && contextMenu(() => menu(row.original))}
 					>
 						{#if selectable}
 							<span class="pt-0.5">{@render tickOne({ id: row.id })}</span>
@@ -563,9 +571,10 @@
 					{:else}
 						{#each table.getRowModel().rows as row (row.id)}
 							<Table.Row
-								class={cn('align-top', rowClass?.(row.original))}
+								class={cn('align-top data-menu-open:bg-muted', rowClass?.(row.original))}
 								data-state={selection[row.id] ? 'selected' : undefined}
 								data-row={row.id}
+								{@attach menu && contextMenu(() => menu(row.original))}
 							>
 								{#each row.getVisibleCells() as cell (cell.id)}
 									<Table.Cell

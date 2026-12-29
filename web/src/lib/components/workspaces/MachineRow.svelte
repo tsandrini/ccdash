@@ -1,10 +1,16 @@
 <script lang="ts">
 	// A workspace on one machine: where it is there, how it stands, and what
 	// can be done about it.
-	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import CheckIcon from '@lucide/svelte/icons/check';
+	import CircleOffIcon from '@lucide/svelte/icons/circle-off';
+	import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
+	import FolderSearchIcon from '@lucide/svelte/icons/folder-search';
 	import type { WorkspaceCard, WorkspaceMachine } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import type { Menu } from '#lib/menu.js';
+	import { copyPath } from '#lib/menu-links.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { stateDot } from '#lib/machines.js';
 	import { machineLine, type MachineAct } from '#lib/workspace-registry.js';
@@ -14,7 +20,7 @@
 
 	const line = $derived(machineLine(m));
 	const host = $derived(live.hosts.find((h) => h.name === m.host));
-	/** What is offered beside the row; the rest is behind its three dots. */
+	/** What is offered beside the row; its three dots are there for the others. */
 	const shown = $derived(
 		line.tone === 'asks'
 			? line.acts
@@ -22,7 +28,7 @@
 				? line.acts.slice(0, 1)
 				: []
 	);
-	const rest = $derived(line.acts.filter((act) => !shown.includes(act)));
+	const more = $derived(line.acts.length > shown.length);
 	const label = (act: MachineAct): string => {
 		switch (act) {
 			case 'use':
@@ -43,14 +49,36 @@
 		act === 'pick'
 			? workspaces.ask('directory', card.id, m.host)
 			: workspaces.ask('machine', card.id, m.host, act);
+
+	const ICON = {
+		use: CheckIcon,
+		make: FolderPlusIcon,
+		pick: FolderSearchIcon,
+		leave_out: CircleOffIcon,
+		ask: CheckIcon
+	};
+	const menuOf = (): Menu => ({
+		label: `${card.name} on ${m.host}`,
+		groups: [
+			line.acts.map((act) => ({
+				id: act,
+				label: label(act),
+				icon: act === 'ask' && m.state === 'to_make' ? CircleOffIcon : ICON[act],
+				why: workspaces.why,
+				run: () => run(act)
+			})),
+			m.path && m.state !== 'left_out' ? [copyPath(m.path)] : []
+		]
+	});
 </script>
 
 <li
 	class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] {line.tone ===
 	'asks'
 		? 'bg-warning/10'
-		: ''}"
+		: ''} data-menu-open:bg-muted"
 	data-testid="{card.id}-on-{m.host}"
+	{@attach contextMenu(menuOf)}
 >
 	<span class="flex min-w-0 items-center gap-2">
 		<i
@@ -100,26 +128,8 @@
 				onclick={() => run(act)}>{label(act)}</Button
 			>
 		{/each}
-		{#if rest.length}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							aria-label="{card.name} on {m.host}: more"
-							{...props}><EllipsisIcon /></Button
-						>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" class="w-52">
-					{#each rest as act (act)}
-						<DropdownMenu.Item onSelect={() => run(act)} {...workspaces.off}
-							>{label(act)}</DropdownMenu.Item
-						>
-					{/each}
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+		{#if more}
+			<MoreButton label="{card.name} on {m.host}: more" menu={menuOf} />
 		{/if}
 	</span>
 </li>

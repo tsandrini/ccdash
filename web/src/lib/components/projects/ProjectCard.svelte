@@ -4,11 +4,13 @@
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import type { Project } from '#lib/api/types.js';
 	import { fmtStamp } from '#lib/format.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { noteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
 	import { privacy } from '#lib/private.svelte.js';
 	import { cardFacts } from '#lib/project-card.js';
+	import { projectMenu } from '#lib/session-menu.js';
 	import CardFigures from './CardFigures.svelte';
 	import CardSessions from './CardSessions.svelte';
 
@@ -22,7 +24,10 @@
 	const last = $derived(p.latest);
 </script>
 
-<article class="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm">
+<article
+	class="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm data-menu-open:border-ring"
+	{@attach contextMenu(() => projectMenu(ws, p.project, p.project ?? live.wsName(ws)))}
+>
 	<a href={projectHref(ws, p.project)} class="flex items-baseline gap-2 hover:underline">
 		<h3 class="truncate font-semibold">{p.project}</h3>
 		{#if privacy.isPrivate(ws, p.project)}

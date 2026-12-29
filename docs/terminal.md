@@ -45,8 +45,9 @@ has a **Terminal** tab beside Changes.
 - **New shell** starts one on the session's machine, in the session's
   directory. For a session that works in worktrees the button offers
   them too, so the shell starts where the work is.
-- Every shell opened for the session has a tab of its own. Double-click a
-  tab to name it; **End it…** ends the shell with everything running in it.
+- Every shell opened for the session has a tab of its own. **Rename…** names
+  the one that is shown (so does a double click on its tab), **End it…**
+  ends it with everything running in it; a right click on any tab has both.
 - Closing the pane, or the browser, leaves the shells running. They are
   there again when you open the pane, from any device.
 
@@ -127,7 +128,7 @@ and when it started. The dot is green while a browser is on it.
   shell, so it can be bookmarked.
 - **New shell** starts one on the chosen machine, in the directory you
   give (its home when the field is empty or names no directory there).
-- **End…** ends it.
+- Its **…**, or a right click on its row, has **Rename…** and **End…**.
 
 A machine that is offline keeps its rows: its shells run on and can be
 opened again when it is back.

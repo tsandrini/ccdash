@@ -3,8 +3,7 @@
 	// workspace and project. `onstart` closes what the sheet would cover.
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { live } from '#lib/live/store.svelte.js';
-	import { starter } from '#lib/starter.svelte.js';
+	import { noHost, workOn } from '#lib/issue-menu.js';
 
 	let {
 		ws,
@@ -18,22 +17,18 @@
 		onstart?: () => void;
 	} = $props();
 
-	const connected = $derived(live.hosts.some((h) => h.connected));
+	const none = $derived(noHost());
 </script>
 
 <Button
 	variant="outline"
 	{size}
-	disabled={!connected}
+	disabled={Boolean(none)}
 	needs="sessions:launch"
-	title={connected ? 'Start a session on this issue' : 'No host is connected'}
+	title={none ?? 'Start a session on this issue'}
 	onclick={() => {
 		onstart?.();
-		starter.show({
-			ws,
-			project: issue.project,
-			issue: { slug: issue.slug, title: issue.title }
-		});
+		workOn(ws, issue);
 	}}
 >
 	<PlayIcon /> Work on this

@@ -15,6 +15,9 @@
 	import PinOffIcon from '@lucide/svelte/icons/pin-off';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import VideoIcon from '@lucide/svelte/icons/video';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import { goto } from '$app/navigation';
+	import { access } from '#lib/access.svelte.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import {
 		deleteAttachment,
@@ -29,6 +32,10 @@
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import type { Menu, MenuItem } from '#lib/menu.js';
+	import { newTab } from '#lib/menu-links.js';
+	import { told } from '#lib/told.svelte.js';
 	import { kindOf, KINDS, matching } from '#lib/files.js';
 	import { fmtBytes, fmtDate, fmtDuration, plural } from '#lib/format.js';
 	import { mediaOf } from '#lib/lightbox.js';
@@ -71,7 +78,7 @@
 			await load();
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
-			else error = (e as Error).message;
+			else told.say((e as Error).message, true);
 		}
 	}
 
@@ -81,6 +88,56 @@
 			await deleteAttachment(a.id);
 			forget(a.id);
 		});
+	}
+
+	const keep = (a: Attachment) => act(() => pinAttachment(a.id, !a.pinned));
+
+	// NOTE: no "Copy link": the file's opens without a token for a while
+	function menuOf(a: Attachment): Menu {
+		const { url, session } = a;
+		const why = access.why('attachments:write');
+		const see: MenuItem[] = url
+			? [
+					newTab(url),
+					{ id: 'download', label: 'Download', icon: DownloadIcon, href: url, download: a.name }
+				]
+			: [];
+		if (session && live.sessions.has(session))
+			see.push({
+				id: 'session',
+				label: 'Open its session',
+				icon: MessageSquareIcon,
+				run: () => goto(`/sessions/${session}`)
+			});
+		return {
+			label: a.name,
+			href: url,
+			groups: [
+				see,
+				[
+					{
+						id: 'keep',
+						label: a.pinned ? 'Unkeep' : 'Keep',
+						about: a.pinned
+							? 'The hub drops it when its time comes'
+							: 'Past its time and the quota, until you delete it',
+						icon: a.pinned ? PinOffIcon : PinIcon,
+						why,
+						run: () => keep(a)
+					}
+				],
+				[
+					{
+						id: 'delete',
+						label: 'Delete…',
+						icon: Trash2Icon,
+						destructive: true,
+						why,
+						run: () => (confirming = a.id)
+					}
+				]
+			]
+		};
 	}
 
 	function fate(a: Attachment): string {
@@ -176,9 +233,10 @@
 		<ul class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
 			{#each shown as a (a.id)}
 				<li
-					class="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
+					class="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card data-menu-open:border-ring"
 					data-testid="file"
 					data-kind={a.kind}
+					{@attach contextMenu(() => menuOf(a))}
 				>
 					{#if a.kind === 'audio' && a.url}
 						<div id="file-{a.id}" class="flex h-36 items-center bg-muted px-3">
@@ -238,7 +296,7 @@
 									? 'Let the hub drop it when its time comes'
 									: 'Keep it past its time and the quota'}
 								needs="attachments:write"
-								onclick={() => act(() => pinAttachment(a.id, !a.pinned))}
+								onclick={() => keep(a)}
 							>
 								{#if a.pinned}<PinOffIcon /> Unkeep{:else}<PinIcon /> Keep{/if}
 							</Button>

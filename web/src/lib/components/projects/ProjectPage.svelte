@@ -3,6 +3,9 @@
 	// Progress, Docs, Memories, Instructions & skills, Graph. The tab lives
 	// in the URL query. A workspace is no project: its header is a frame of
 	// its own, as on the Projects page, and its tabs are about all of them.
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import { workspaceMenu } from '#lib/workspace-menu.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -29,7 +32,6 @@
 	import MemoriesTab from './MemoriesTab.svelte';
 	import NotAProject from './NotAProject.svelte';
 	import NotAWorkspace from '#lib/components/workspaces/NotAWorkspace.svelte';
-	import WorkspaceMenu from '#lib/components/workspaces/WorkspaceMenu.svelte';
 	import NowTab from './NowTab.svelte';
 	import ProgressTab from './ProgressTab.svelte';
 	import ReportsTab from './ReportsTab.svelte';
@@ -165,6 +167,7 @@
 			<header
 				class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-muted/50 px-3 py-2.5"
 				data-testid="workspace-header"
+				{@attach contextMenu(() => (gone ? null : workspaceMenu(ws)))}
 			>
 				<span
 					class="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card text-muted-foreground"
@@ -193,7 +196,10 @@
 				</div>
 				<div class="flex w-full items-center gap-2 sm:w-auto">
 					{@render actions()}
-					{#if !gone}<WorkspaceMenu {ws} />{/if}
+					{#if !gone}<MoreButton
+							label="More for {live.wsName(ws)}"
+							menu={() => workspaceMenu(ws)}
+						/>{/if}
 				</div>
 			</header>
 		{/if}

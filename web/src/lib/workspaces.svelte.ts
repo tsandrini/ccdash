@@ -47,8 +47,12 @@ class WorkspacesStore {
 		return access.can('workspaces:manage') && !access.limited;
 	}
 
-	/** What switches a control off that changes workspaces, with why, for a
-	 * token that may not: spread last on it. */
+	/** Why this token does not change workspaces, if it may not. */
+	get why(): string | undefined {
+		return access.held('manage the workspaces') ?? access.why('workspaces:manage');
+	}
+
+	/** The same as attributes, to spread last on a control. */
 	get off() {
 		return {
 			...needs('workspaces:manage'),

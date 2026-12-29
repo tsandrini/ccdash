@@ -2,6 +2,9 @@
 	// A workspace on the Projects page: a frame with its name, its menu and
 	// what belongs to it as a whole, and in it a card per project; below
 	// them the removed ones, each to be restored.
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import { workspaceMenu } from '#lib/workspace-menu.js';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import FoldersIcon from '@lucide/svelte/icons/folders';
 	import LockIcon from '@lucide/svelte/icons/lock';
@@ -11,7 +14,6 @@
 	import NoteRow from '#lib/components/notes/NoteRow.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import WorkspaceMenu from '#lib/components/workspaces/WorkspaceMenu.svelte';
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { newNoteHref, projectHref } from '#lib/notes.js';
@@ -42,7 +44,10 @@
 	aria-label="Workspace {name}"
 	data-testid="workspace-{w.name}"
 >
-	<header class="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b bg-muted/60 px-3 py-2">
+	<header
+		class="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b bg-muted/60 px-3 py-2 data-menu-open:bg-muted"
+		{@attach contextMenu(() => workspaceMenu(w.name))}
+	>
 		<FoldersIcon class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
 		<h2 class="min-w-0 truncate text-lg font-semibold">
 			<a href={projectHref(w.name)} class="hover:underline">{name}</a>
@@ -75,7 +80,7 @@
 					{/each}
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
-			<WorkspaceMenu ws={w.name} />
+			<MoreButton label="More for {live.wsName(w.name)}" menu={() => workspaceMenu(w.name)} />
 		</span>
 	</header>
 	<WorkspaceStrip ws={w.name} {own} />

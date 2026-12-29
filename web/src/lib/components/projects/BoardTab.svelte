@@ -1,16 +1,16 @@
 <script lang="ts">
 	// The board: Open (by priority), In progress, Done (last 7 days). No
-	// drag and drop: the state derives from what sessions do; Close, Reopen
-	// and starting a session on an issue are the owner's.
+	// drag and drop: the state derives from what sessions do; Close, Reopen,
+	// the priority and starting a session on an issue are the owner's.
 	import type { Issue } from '#lib/api/types.js';
-	import { Unauthorized } from '#lib/api/client.js';
-	import { noteOp } from '#lib/api/index.js';
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { fmtStamp } from '#lib/format.js';
+	import { changeIssue, issueMenu } from '#lib/issue-menu.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { PRIORITY_RANK } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
-	import { projects } from '#lib/projects.svelte.js';
 	import WorkOnIssue from './WorkOnIssue.svelte';
 
 	let {
@@ -28,29 +28,12 @@
 	const DONE_SHOWN = 20;
 	const done = $derived(closed.slice(0, DONE_SHOWN));
 
-	let error = $state('');
 	let busy = $state('');
 
 	async function toggle(issue: Issue) {
 		busy = issue.slug;
-		error = '';
-		try {
-			await noteOp(ws, issue.slug, {
-				op: 'issue_update',
-				slug: issue.slug,
-				status: issue.status === 'archived' ? 'open' : 'closed',
-				title: null,
-				body: null,
-				priority: null,
-				comment: null
-			});
-			projects.schedule(ws);
-		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-			else error = (e as Error).message;
-		} finally {
-			busy = '';
-		}
+		await changeIssue(ws, issue, { status: issue.status === 'archived' ? 'open' : 'closed' });
+		busy = '';
 	}
 </script>
 
@@ -61,7 +44,11 @@
 		</h3>
 		{#if hint && !list.length}<p class="text-xs text-muted-foreground">{hint}</p>{/if}
 		{#each list as issue (issue.slug)}
-			<article class="flex flex-col gap-1 rounded-lg border bg-card p-2.5 text-sm">
+			<article
+				class="flex flex-col gap-1 rounded-lg border bg-card p-2.5 text-sm data-menu-open:border-ring"
+				data-testid="board-issue"
+				{@attach contextMenu(() => issueMenu(ws, issue))}
+			>
 				<button
 					type="button"
 					class="flex flex-col gap-0.5 text-left"
@@ -116,6 +103,7 @@
 						needs="notes:write"
 						onclick={() => toggle(issue)}>{issue.status === 'archived' ? 'Reopen' : 'Close'}</Button
 					>
+					<MoreButton label="Actions for {issue.title}" menu={() => issueMenu(ws, issue)} />
 				</div>
 			</article>
 		{/each}
@@ -125,7 +113,6 @@
 	</section>
 {/snippet}
 
-{#if error}<p class="mb-2 text-xs text-critical" role="alert">{error}</p>{/if}
 <div class="@container">
 	<div class="grid gap-4 @2xl:grid-cols-3">
 		{@render column('Open', open, 'No open issues.')}

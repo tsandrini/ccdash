@@ -9,20 +9,28 @@
 	// (a phone). Narrowed to a workspace, a project or a machine by the
 	// caller, which may also keep the view (bound) in its address.
 	import type { ColumnDef } from '@tanstack/table-core';
-	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import ClipboardIcon from '@lucide/svelte/icons/clipboard';
+	import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+	import GitMergeIcon from '@lucide/svelte/icons/git-merge';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+	import RefreshCwOffIcon from '@lucide/svelte/icons/refresh-cw-off';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import Undo2Icon from '@lucide/svelte/icons/undo-2';
+	import { goto } from '$app/navigation';
 	import type { Session } from '#lib/api/types.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { putBackWorktree, removeWorktree, tryWorktree, workspaceUnitOp } from '#lib/api/index.js';
 	import Highlight from '#lib/components/app/Highlight.svelte';
+	import MoreButton from '#lib/components/app/MoreButton.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
 	import { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { fmtBytes, fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
@@ -48,7 +56,12 @@
 		type TaskFacts
 	} from '#lib/worktrees.js';
 	import { runOn } from '#lib/run.svelte.js';
-	import { needs } from '#lib/access.svelte.js';
+	import { access } from '#lib/access.svelte.js';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import type { Menu, MenuItem } from '#lib/menu.js';
+	import { copyLink, copyPath, newTab } from '#lib/menu-links.js';
+	import { sessionMenu } from '#lib/session-menu.js';
+	import { told } from '#lib/told.svelte.js';
 	import WorktreeFilters from './WorktreeFilters.svelte';
 
 	/** The table's own width from which every column has room. */
@@ -94,8 +107,6 @@
 	let width = $state(0);
 	let picked = $state<string[]>([]);
 	let busy = $state(false);
-	let error = $state('');
-	let note = $state('');
 	let confirming = $state<{ rows: Row[]; op: 'remove' | 'ignore' } | null>(null);
 
 	type Row = TaskFacts & {
@@ -247,8 +258,6 @@
 	/** Runs one call per row; says what went and what was refused. */
 	async function each(list: Row[], done: string, call: (r: Row) => Promise<unknown>) {
 		busy = true;
-		error = '';
-		note = '';
 		const refused: string[] = [];
 		let ok = 0;
 		for (const r of list) {
@@ -262,8 +271,8 @@
 		busy = false;
 		confirming = null;
 		picked = [];
-		if (ok) note = `${plural(ok, 'worktree')} ${done}.`;
-		error = refused.join(' · ');
+		const went = ok ? `${plural(ok, 'worktree')} ${done}. ` : '';
+		told.say(went + refused.join(' · '), refused.length > 0);
 		store.load();
 	}
 
@@ -304,12 +313,9 @@
 		busy = true;
 		try {
 			const call = what === 'try' ? tryWorktree : putBackWorktree;
-			note = (await call(copy.host, copy.path)).message;
-			error = '';
+			told.say((await call(copy.host, copy.path)).message);
 		} catch (e) {
-			if (e instanceof Unauthorized) live.needToken = true;
-			error = e instanceof Error ? e.message : String(e);
-			note = '';
+			told.say(`${r.t.name}: ${failed(e)}`, true);
 		} finally {
 			busy = false;
 		}
@@ -318,19 +324,119 @@
 
 	async function copyLanding(r: Row) {
 		const ok = await copyText(landing(r.w).join('\n'));
-		note = ok ? `The commands that land ${r.t.name} are on the clipboard.` : '';
-		error = ok ? '' : 'The browser refused the clipboard.';
+		told.say(
+			ok
+				? `The commands that land ${r.t.name} are on the clipboard.`
+				: 'The browser refused the clipboard.',
+			!ok
+		);
 	}
 
-	// The outcome shows for a moment.
-	$effect(() => {
-		if (!(error || note)) return;
-		const timer = setTimeout(() => {
-			error = '';
-			note = '';
-		}, 8000);
-		return () => clearTimeout(timer);
-	});
+	/** What can be done with a worktree: behind its "…" and on a right click. */
+	function menuOf(r: Row): Menu {
+		const href = worktreeHref(r.w);
+		const commands = landing(r.w);
+		const waits = busy ? 'Something else is still being done.' : undefined;
+		const manage = access.why('worktrees:manage') ?? waits;
+		const sync = access.why('workspace:manage') ?? waits;
+		const from = landCopy(r);
+		const here: MenuItem[] = [
+			{ id: 'open', label: 'Open', icon: FolderGitIcon, run: () => goto(href) },
+			newTab(href)
+		];
+		if (r.sessions.length)
+			here.push({
+				id: 'session',
+				label: 'Open its session',
+				icon: MessageSquareIcon,
+				run: () => goto(`/sessions/${r.sessions[0].id}`)
+			});
+		const ways: MenuItem[] = [];
+		if (r.t.copies.some((c) => c.tried))
+			ways.push({
+				id: 'put-back',
+				label: 'Put it back',
+				about: "Its files leave the repository's own checkout again",
+				icon: Undo2Icon,
+				why: manage,
+				run: () => tryout(r, 'back')
+			});
+		else if (tryable(from) && live.connected(from.host))
+			ways.push({
+				id: 'try',
+				label: 'Try it here',
+				about: `Its changes in the repository's own checkout on ${from.host}, following it`,
+				icon: FlaskConicalIcon,
+				why: manage,
+				run: () => tryout(r, 'try')
+			});
+		if (commands.length && landable(r))
+			ways.push({
+				id: 'land',
+				label: 'Land it…',
+				about: `A shell on ${from.host} with its commands, each for you to send`,
+				icon: GitMergeIcon,
+				why: access.why('shells:use'),
+				run: () => land(r)
+			});
+		if (commands.length)
+			ways.push({
+				id: 'copy-landing',
+				label: 'Copy the commands that land it',
+				about: 'For your terminal: ccdash commits nothing',
+				icon: ClipboardIcon,
+				run: () => copyLanding(r)
+			});
+		const travel: MenuItem[] = [];
+		if (r.t.unit && r.removed)
+			travel.push({
+				id: 'bring-back',
+				label: 'Bring it back',
+				about: 'The copies that are left travel again',
+				icon: RefreshCwIcon,
+				why: sync,
+				run: () => unitOp([r], 'include', 'brought back')
+			});
+		else if (r.t.unit && r.travels)
+			travel.push({
+				id: 'ignore',
+				label: 'Ignore for the sync…',
+				icon: RefreshCwOffIcon,
+				why: access.why('workspace:manage'),
+				run: () => (confirming = { rows: [r], op: 'ignore' })
+			});
+		else if (r.t.unit && live.hub?.features.worktree_sync)
+			travel.push({
+				id: 'include',
+				label: 'Let it travel',
+				icon: RefreshCwIcon,
+				why: sync,
+				run: () => unitOp([r], 'include', 'set to travel')
+			});
+		const held = holdsWork(r.t)
+			? 'It holds work: land it or undo it first'
+			: 'Its machine is offline';
+		return {
+			label: r.t.name,
+			href,
+			groups: [
+				here,
+				ways,
+				travel,
+				[copyLink(href), copyPath(r.w.path)],
+				[
+					{
+						id: 'remove',
+						label: 'Remove…',
+						icon: Trash2Icon,
+						destructive: true,
+						why: access.why('worktrees:manage') ?? (r.goes ? null : held),
+						run: () => (confirming = { rows: [r], op: 'remove' })
+					}
+				]
+			]
+		};
+	}
 
 	const ago = (at: number) => (at ? `${fmtDuration(Math.max(0, live.now - at))} ago` : '—');
 	const DOT: Record<string, string> = {
@@ -393,6 +499,7 @@
 					class="inline-flex min-w-0 items-center gap-1 text-xs hover:underline"
 					href="/sessions/{s.id}"
 					title="{label(s)} · {shown(s).replace('_', ' ')}"
+					{@attach contextMenu(() => sessionMenu(s))}
 				>
 					<i class="inline-block size-1.5 shrink-0 rounded-full {DOT[shown(s)]}" aria-hidden="true"
 					></i>
@@ -480,122 +587,7 @@
 {/snippet}
 
 {#snippet actionsCell(r: Row)}
-	{@const commands = landing(r.w)}
-	<DropdownMenu.Root>
-		<DropdownMenu.Trigger>
-			{#snippet child({ props })}
-				<Button variant="ghost" size="icon-xs" aria-label="Actions for {r.t.name}" {...props}>
-					<EllipsisIcon />
-				</Button>
-			{/snippet}
-		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="max-w-72">
-			<DropdownMenu.Item>
-				{#snippet child({ props })}
-					<a href={worktreeHref(r.w)} {...props}>Open</a>
-				{/snippet}
-			</DropdownMenu.Item>
-			{#if r.sessions.length}
-				<DropdownMenu.Item>
-					{#snippet child({ props })}
-						<a href="/sessions/{r.sessions[0].id}" {...props}>Open its session</a>
-					{/snippet}
-				</DropdownMenu.Item>
-			{/if}
-			{#if r.t.copies.some((c) => c.tried)}
-				<DropdownMenu.Item
-					disabled={busy}
-					onSelect={() => tryout(r, 'back')}
-					{...needs('worktrees:manage')}
-				>
-					<span class="flex flex-col">
-						<span>Put it back</span>
-						<span class="text-xs text-muted-foreground"
-							>Its files leave the repository's own checkout again</span
-						>
-					</span>
-				</DropdownMenu.Item>
-			{:else if tryable(landCopy(r)) && live.connected(landCopy(r).host)}
-				<DropdownMenu.Item
-					disabled={busy}
-					onSelect={() => tryout(r, 'try')}
-					{...needs('worktrees:manage')}
-				>
-					<span class="flex flex-col">
-						<span>Try it here</span>
-						<span class="text-xs text-muted-foreground"
-							>Its changes in the repository's own checkout on {landCopy(r).host}, following it</span
-						>
-					</span>
-				</DropdownMenu.Item>
-			{/if}
-			{#if commands.length && landable(r)}
-				<DropdownMenu.Item onSelect={() => land(r)} {...needs('shells:use')}>
-					<span class="flex flex-col">
-						<span>Land it…</span>
-						<span class="text-xs text-muted-foreground"
-							>A shell on {landCopy(r).host} with its commands, each for you to send</span
-						>
-					</span>
-				</DropdownMenu.Item>
-			{/if}
-			{#if commands.length}
-				<DropdownMenu.Item onSelect={() => copyLanding(r)}>
-					<span class="flex flex-col">
-						<span>Copy the commands that land it</span>
-						<span class="text-xs text-muted-foreground"
-							>For your terminal: ccdash commits nothing</span
-						>
-					</span>
-				</DropdownMenu.Item>
-			{/if}
-			{#if r.t.unit && r.removed}
-				<DropdownMenu.Item
-					disabled={busy}
-					onSelect={() => unitOp([r], 'include', 'brought back')}
-					{...needs('workspace:manage')}
-				>
-					<span class="flex flex-col">
-						<span>Bring it back</span>
-						<span class="text-xs text-muted-foreground">The copies that are left travel again</span>
-					</span>
-				</DropdownMenu.Item>
-			{:else if r.t.unit && r.travels}
-				<DropdownMenu.Item
-					onSelect={() => (confirming = { rows: [r], op: 'ignore' })}
-					{...needs('workspace:manage')}
-				>
-					Ignore for the sync…
-				</DropdownMenu.Item>
-			{:else if r.t.unit && live.hub?.features.worktree_sync}
-				<DropdownMenu.Item
-					disabled={busy}
-					onSelect={() => unitOp([r], 'include', 'set to travel')}
-					{...needs('workspace:manage')}
-				>
-					Let it travel
-				</DropdownMenu.Item>
-			{/if}
-			<DropdownMenu.Separator />
-			<DropdownMenu.Item
-				variant="destructive"
-				disabled={!r.goes}
-				onSelect={() => (confirming = { rows: [r], op: 'remove' })}
-				{...needs('worktrees:manage')}
-			>
-				<span class="flex flex-col">
-					<span>Remove…</span>
-					{#if !r.goes}
-						<span class="text-xs text-muted-foreground"
-							>{holdsWork(r.t)
-								? 'It holds work: land it or undo it first'
-								: 'Its machine is offline'}</span
-						>
-					{/if}
-				</span>
-			</DropdownMenu.Item>
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
+	<MoreButton label="Actions for {r.t.name}" menu={() => menuOf(r)} />
 {/snippet}
 
 {#snippet card(r: Row)}
@@ -663,8 +655,6 @@
 	{#if store.failed && store.hosts === null}
 		<p class="text-sm text-destructive" role="alert">The worktrees could not be loaded.</p>
 	{/if}
-	{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
-	{#if note}<p class="text-sm text-muted-foreground" role="status">{note}</p>{/if}
 	<DataTable
 		name="worktrees"
 		{columns}
@@ -689,6 +679,7 @@
 		emptyText={all.length
 			? 'No worktree passes the filters.'
 			: 'No worktree here. A session makes one with the worktree tools or ccdash worktree new.'}
+		menu={menuOf}
 		{filters}
 		{bulk}
 		{card}

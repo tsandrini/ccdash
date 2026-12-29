@@ -8,5 +8,5 @@ scene card /machines/desk
 	shot sheet
 	click data-testid=menu-rename
 	gone data-testid=context-sheet
-	see data-testid=session-rename "takes it over"
+	see data-testid=rename "takes it over"
 	shot rename
