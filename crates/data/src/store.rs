@@ -35,11 +35,12 @@ use crate::{
     db::{self, Id},
     fsx::{self, ModeExt},
     hub::{
+        machines,
         projects::Spot,
         workspaces::{self, WorkspaceRecord},
     },
     messages,
-    model::{Activity, HostStatus, Kind, Resolved, Session, Stamped, Turn},
+    model::{Activity, Kind, Resolved, Session, Stamped, Turn},
     paths,
     state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
     text_enum, tokens,
@@ -83,11 +84,6 @@ ON CONFLICT (id) DO UPDATE SET
     placed_by = excluded.placed_by
 -- NOTE: a session is where it was opened last: the end of a copy it left behind is not its own
 WHERE excluded.ended_at IS NULL OR host = excluded.host
-";
-
-const UPSERT_HOST: &str = "
-INSERT INTO hosts (name, status) VALUES (?1, ?2)
-ON CONFLICT (name) DO UPDATE SET status = excluded.status
 ";
 
 const PRUNE_EVERY_MS: i64 = 3_600_000;
@@ -549,13 +545,10 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
             }
             StoreMsg::Claim { session, claim } => claims::save(tx, session, claim.as_ref())?,
             StoreMsg::Host(status) => {
-                tx.execute(UPSERT_HOST, params![host, serde_json::to_string(status)?])?;
+                machines::save(tx, host, status, now_ms())?;
             }
             StoreMsg::ForgetHost => {
-                tx.execute("DELETE FROM hosts WHERE name = ?1", [host])?;
-                crate::harness::found::forget(tx, host)?;
-                crate::harness::machines::forget(tx, host)?;
-                crate::hub::workspaces::forget_host(tx, host, crate::util::now_ms())?;
+                machines::forget(tx, host, now_ms())?;
             }
             StoreMsg::Draft { key, text, at } => crate::drafts::put(tx, key, text, *at)?,
             StoreMsg::DraftRemove { key } => crate::drafts::remove(tx, key)?,
@@ -783,21 +776,6 @@ fn kind_name(kind: Kind) -> &'static str {
 
 /// The background sessions of `host` that never ended: the jobs a hub
 /// restart must not lose while they sleep.
-/// Every host the hub has kept, as last saved.
-pub fn hosts(conn: &Connection) -> Result<Vec<HostStatus>> {
-    let mut stmt = conn.prepare("SELECT name, status FROM hosts ORDER BY name")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (name, json) = row?;
-        match serde_json::from_str::<HostStatus>(&json) {
-            Ok(status) => out.push(status),
-            Err(e) => warn!("stored host {name}: {e}"),
-        }
-    }
-    Ok(out)
-}
-
 pub fn open_background(conn: &Connection, host: &str) -> Result<HashSet<String>> {
     conn.prepare_cached(
         "SELECT id FROM sessions WHERE host = ?1 AND kind = 'background' AND ended_at IS NULL",

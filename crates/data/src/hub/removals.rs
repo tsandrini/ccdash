@@ -6,6 +6,7 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 
 use super::{
+    machines::{self, MachineRecord},
     projects::{self, ProjectRecord},
     workspaces::WorkspaceRecord,
 };
@@ -19,7 +20,7 @@ record! {
     pub struct RemovalRecord in "project_removals" [id] {
         pub id: Id<RemovalRecord>,
         pub project_id: Id<ProjectRecord>,
-        pub host: String,
+        pub machine_id: Id<MachineRecord>,
         pub force: bool,
         pub created_at: i64,
         /// When it was last tried, or asked for.
@@ -34,7 +35,7 @@ record! {
     pub struct RenameRecord in "project_renames" [id] {
         pub id: Id<RenameRecord>,
         pub project_id: Id<ProjectRecord>,
-        pub host: String,
+        pub machine_id: Id<MachineRecord>,
         /// What the directory is called there, and what it is to be called.
         pub old: String,
         pub new: String,
@@ -76,14 +77,15 @@ pub fn add(
     now: i64,
 ) -> Result<()> {
     let project_id = projects::held_by(conn, workspace, project)?;
+    let machine_id = machines::reserve(conn, host, now)?;
     conn.execute(
-        "DELETE FROM project_removals WHERE project_id = ?1 AND host = ?2",
-        params![project_id, host],
+        "DELETE FROM project_removals WHERE project_id = ?1 AND machine_id = ?2",
+        params![project_id, machine_id],
     )?;
     let removal = RemovalRecord {
         id: Id::NEW,
         project_id,
-        host: host.to_owned(),
+        machine_id,
         force,
         created_at: now,
         updated_at: now,
@@ -99,9 +101,9 @@ pub fn of_host(conn: &Connection, host: &str) -> Result<Vec<Removal>> {
         .prepare_cached(
             "SELECT w.identifier, p.name, r.force FROM project_removals r
                 JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
-                WHERE r.host = ?1 ORDER BY r.updated_at",
+                WHERE r.machine_id = ?1 ORDER BY r.updated_at",
         )?
-        .query_map([host], |r| {
+        .query_map([machines::id_of(conn, host)?], |r| {
             Ok(Removal {
                 workspace: r.get(0)?,
                 project: r.get(1)?,
@@ -121,7 +123,8 @@ pub fn of_project(
     let of = projects::id_of(conn, workspace, project)?;
     Ok(conn
         .prepare_cached(
-            "SELECT host, error FROM project_removals WHERE project_id = ?1 ORDER BY host",
+            "SELECT m.name, r.error FROM project_removals r JOIN machines m ON m.id = r.machine_id
+                WHERE r.project_id = ?1 ORDER BY m.name",
         )?
         .query_map([of], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
@@ -137,15 +140,16 @@ pub fn answered(
     now: i64,
 ) -> Result<bool> {
     let of = projects::id_of(conn, &removal.workspace, &removal.project)?;
+    let on = machines::id_of(conn, host)?;
     match error {
         None => conn.execute(
-            "DELETE FROM project_removals WHERE project_id = ?1 AND host = ?2",
-            params![of, host],
+            "DELETE FROM project_removals WHERE project_id = ?1 AND machine_id = ?2",
+            params![of, on],
         )?,
         Some(why) => conn.execute(
             "UPDATE project_removals SET error = ?3, updated_at = ?4
-                WHERE project_id = ?1 AND host = ?2",
-            params![of, host, why, now],
+                WHERE project_id = ?1 AND machine_id = ?2",
+            params![of, on, why, now],
         )?,
     };
     Ok(of_project(conn, &removal.workspace, &removal.project)?.is_empty())
@@ -172,14 +176,15 @@ pub struct Rename {
 /// is called `rename.to` by now.
 pub fn add_rename(conn: &Connection, rename: &Rename, host: &str, now: i64) -> Result<()> {
     let project_id = projects::held_by(conn, &rename.workspace, &rename.to)?;
+    let machine_id = machines::reserve(conn, host, now)?;
     conn.execute(
-        "DELETE FROM project_renames WHERE project_id = ?1 AND old = ?2 AND host = ?3",
-        params![project_id, rename.from, host],
+        "DELETE FROM project_renames WHERE project_id = ?1 AND old = ?2 AND machine_id = ?3",
+        params![project_id, rename.from, machine_id],
     )?;
     let rename = RenameRecord {
         id: Id::NEW,
         project_id,
-        host: host.to_owned(),
+        machine_id,
         old: rename.from.clone(),
         new: rename.to.clone(),
         created_at: now,
@@ -196,9 +201,9 @@ pub fn renames_of_host(conn: &Connection, host: &str) -> Result<Vec<Rename>> {
         .prepare_cached(
             "SELECT w.identifier, r.old, r.new FROM project_renames r
                 JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
-                WHERE r.host = ?1 ORDER BY r.updated_at",
+                WHERE r.machine_id = ?1 ORDER BY r.updated_at",
         )?
-        .query_map([host], |r| {
+        .query_map([machines::id_of(conn, host)?], |r| {
             Ok(Rename {
                 workspace: r.get(0)?,
                 from: r.get(1)?,
@@ -216,9 +221,9 @@ pub fn renames_of(
 ) -> Result<Vec<(String, Option<String>)>> {
     Ok(conn
         .prepare_cached(
-            "SELECT r.host, r.error FROM project_renames r
+            "SELECT m.name, r.error FROM project_renames r JOIN machines m ON m.id = r.machine_id
                 JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
-                WHERE w.identifier = ?1 AND r.old = ?2 ORDER BY r.host",
+                WHERE w.identifier = ?1 AND r.old = ?2 ORDER BY m.name",
         )?
         .query_map([workspace, from], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
@@ -234,16 +239,17 @@ pub fn renamed(
     error: Option<String>,
     now: i64,
 ) -> Result<bool> {
-    const OF: &str = "host = ?3 AND old = ?2 AND project_id IN (SELECT p.id FROM projects p
+    const OF: &str = "machine_id = ?3 AND old = ?2 AND project_id IN (SELECT p.id FROM projects p
         JOIN workspaces w ON w.id = p.workspace_id WHERE w.identifier = ?1)";
+    let on = machines::id_of(conn, host)?;
     match error {
         None => conn.execute(
             &format!("DELETE FROM project_renames WHERE {OF}"),
-            params![rename.workspace, rename.from, host],
+            params![rename.workspace, rename.from, on],
         )?,
         Some(why) => conn.execute(
             &format!("UPDATE project_renames SET error = ?4, updated_at = ?5 WHERE {OF}"),
-            params![rename.workspace, rename.from, host, why, now],
+            params![rename.workspace, rename.from, on, why, now],
         )?,
     };
     Ok(renames_of(conn, &rename.workspace, &rename.from)?.is_empty())

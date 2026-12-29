@@ -22,7 +22,7 @@ use ring::digest::{SHA256, digest as sha};
 use serde::{Deserialize, Serialize};
 
 pub use self::{found::*, merge::merge, wanted::*};
-use crate::{TS, visibility::Sight};
+use crate::{TS, text_enum, visibility::Sight};
 
 /// The longest name of an entry, in characters.
 pub const MAX_NAME: usize = 64;
@@ -55,33 +55,20 @@ pub const SKILL_FILE: &str = "SKILL.md";
 /// directory `synced`.
 const TAKEN: &[&str] = &["synced"];
 
-/// What an entry is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessKind")]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    /// One Markdown file Claude Code reads as its instructions.
-    Instruction,
-    /// A `SKILL.md` and the files beside it.
-    Skill,
+text_enum! {
+    /// What an entry is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessKind")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Kind {
+        /// One Markdown file Claude Code reads as its instructions.
+        Instruction = "instruction",
+        /// A `SKILL.md` and the files beside it.
+        Skill = "skill",
+    }
 }
 
 impl Kind {
-    pub const ALL: [Self; 2] = [Self::Instruction, Self::Skill];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Instruction => "instruction",
-            Self::Skill => "skill",
-        }
-    }
-
-    /// The kind `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
-    }
-
     /// The file an entry `name` of this kind is read by: the instruction
     /// itself (`<name>.md`), or the skill's `SKILL.md`.
     pub fn main_file(self, name: &str) -> String {
@@ -203,47 +190,23 @@ impl State {
     }
 }
 
-/// Who or what a version came from, and who decided something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessOriginKind")]
-#[serde(rename_all = "snake_case")]
-pub enum OriginKind {
-    /// Written or decided with a token of the hub's API, as the panel
-    /// does; the detail is the token's label.
-    Panel,
-    /// Proposed by a Claude session; the detail is its id.
-    Session,
-    /// Found changed on a machine; the detail is the host.
-    Machine,
-    /// ccdash's own guidance, which comes with the hub.
-    Builtin,
-    /// Read in from files that were there before.
-    Import,
-}
-
-impl OriginKind {
-    pub const ALL: [Self; 5] = [
-        Self::Panel,
-        Self::Session,
-        Self::Machine,
-        Self::Builtin,
-        Self::Import,
-    ];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Panel => "panel",
-            Self::Session => "session",
-            Self::Machine => "machine",
-            Self::Builtin => "builtin",
-            Self::Import => "import",
-        }
-    }
-
-    /// The origin `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+text_enum! {
+    /// Who or what a version came from, and who decided something.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessOriginKind")]
+    #[serde(rename_all = "snake_case")]
+    pub enum OriginKind {
+        /// Written or decided with a token of the hub's API, as the panel
+        /// does; the detail is the token's label.
+        Panel = "panel",
+        /// Proposed by a Claude session; the detail is its id.
+        Session = "session",
+        /// Found changed on a machine; the detail is the host.
+        Machine = "machine",
+        /// ccdash's own guidance, which comes with the hub.
+        Builtin = "builtin",
+        /// Read in from files that were there before.
+        Import = "import",
     }
 }
 

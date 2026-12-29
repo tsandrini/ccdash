@@ -4,7 +4,7 @@
 2. [Looking at one](#2-looking-at-one)
 3. [Changing a table](#3-changing-a-table)
 4. [What a table looks like](#4-what-a-table-looks-like)
-5. [Workspaces and projects](#5-workspaces-and-projects)
+5. [Workspaces, projects and machines](#5-workspaces-projects-and-machines)
 6. [Records](#6-records)
 7. [What the tests hold to](#7-what-the-tests-hold-to)
 8. [An update, and going back](#8-an-update-and-going-back)
@@ -49,7 +49,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0010-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0011-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -100,7 +100,7 @@ For a new table, and for an old one when it is rebuilt:
 A test holds a new table to `STRICT`, to `id` and to the times. The tables
 from before stand on its list (`NOT_STANDARD`), which only gets shorter.
 
-## 5. Workspaces and projects
+## 5. Workspaces, projects and machines
 
 Most of what the hub keeps belongs to a workspace (`workspace_id`), and
 much of it to a project (`project_id`). Names are for people and for the
@@ -132,6 +132,12 @@ row: where many rows are filtered, filter by id.
 - **What a deletion takes** is what the foreign keys say. A deleted
   workspace leaves a row only while it had private projects: their names,
   their mark and where it was, so that old transcripts stay private.
+- **Machines work the same way.** What is on a machine has a `machine_id`,
+  and `machines::reserve` holds a name for what comes in before the
+  machine's first report. A machine that is forgotten keeps its row
+  (`removed_at` is set) for what happened there, and is the same one when
+  it reports again. Sessions, their events, the samples and the two syncs
+  still carry its name, in a column `host`.
 
 ## 6. Records
 

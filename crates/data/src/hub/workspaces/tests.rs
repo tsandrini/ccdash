@@ -58,6 +58,9 @@ fn shop() -> Connection {
     for name in ["app", "secret"] {
         projects::add(&conn, "shop", name, "panel", projects::Origin::Created, 1).unwrap();
     }
+    for host in ["desk", "lap"] {
+        machines::reserve(&conn, host, 1).unwrap();
+    }
     conn.execute_batch(
         "INSERT INTO notes (workspace_id, slug, kind, title, created_at, updated_at, body)
             SELECT id, 'one', 'memory', 'Shipping', 1, 1, 'parcels' FROM workspaces
@@ -67,13 +70,13 @@ fn shop() -> Connection {
                 WHERE identifier = 'shop';
         UPDATE notes SET project_id = (SELECT id FROM projects WHERE name = 'app')
             WHERE slug = 'one' AND workspace_id = (SELECT id FROM workspaces WHERE identifier = 'shop');
-        INSERT INTO project_requests (id, workspace_id, name, kind, session, host, at, state)
-            SELECT 'r', id, 'new', 'create', 's1', 'desk', 1, 'pending' FROM workspaces
-                WHERE identifier = 'shop';
-        INSERT INTO project_removals (project_id, host, force, created_at, updated_at)
-            SELECT id, 'lap', 0, 1, 1 FROM projects;
-        INSERT INTO project_renames (project_id, old, new, host, created_at, updated_at)
-            SELECT id, 'was-' || name, name, 'lap', 1, 1 FROM projects;
+        INSERT INTO project_requests (id, workspace_id, name, kind, session, machine_id, at, state)
+            SELECT 'r', w.id, 'new', 'create', 's1', m.id, 1, 'pending' FROM workspaces w, machines m
+                WHERE w.identifier = 'shop' AND m.name = 'desk';
+        INSERT INTO project_removals (project_id, machine_id, force, created_at, updated_at)
+            SELECT p.id, m.id, 0, 1, 1 FROM projects p, machines m WHERE m.name = 'lap';
+        INSERT INTO project_renames (project_id, old, new, machine_id, created_at, updated_at)
+            SELECT p.id, 'was-' || p.name, p.name, m.id, 1, 1 FROM projects p, machines m WHERE m.name = 'lap';
         INSERT INTO project_aliases (workspace_id, name, project_id, created_at, updated_at)
             SELECT workspace_id, 'was-' || name, id, 1, 1 FROM projects;
         INSERT INTO harness_entries (id, kind, workspace_id, name, created_at, updated_at)
@@ -91,9 +94,10 @@ fn shop() -> Connection {
                 WHERE identifier = 'shop'
             UNION ALL SELECT 'f2', 'b.png', 'image', 'image/png', 1, 'x', 's2', id, 1 FROM workspaces
                 WHERE identifier = 'shop';
-        INSERT INTO worktree_log (host, path, workspace_id, project_id, name, first_at, known_start, last_at)
-            SELECT 'desk', '/home/me/code/shop/app/.claude/worktrees/x', workspace_id, id, 'x', 1, 1, 1
-                FROM projects WHERE name = 'app';
+        INSERT INTO worktree_log (machine_id, path, workspace_id, project_id, name, first_at, known_start,
+                created_at, updated_at)
+            SELECT m.id, '/home/me/code/shop/app/.claude/worktrees/x', p.workspace_id, p.id, 'x', 1, 1, 1, 1
+                FROM projects p, machines m WHERE p.name = 'app' AND m.name = 'desk';
         INSERT INTO settings (key, workspace_id, project_id, value, created_at, updated_at)
             SELECT 'knowledge.worktrees', id, NULL, 'true', 1, 1 FROM workspaces
                 WHERE identifier = 'shop'
@@ -247,7 +251,7 @@ fn a_directory_is_recorded_for_each_machine() {
     stand(&conn, "shop", "lap", Some(&used("/x", None)), 62).unwrap();
     stand(&conn, "shop", "lap", None, 63).unwrap();
     assert_eq!((on("lap"), rows()), (None, 2));
-    forget_host(&conn, "desk", 70).unwrap();
+    machines::forget(&conn, "desk", 70).unwrap();
     assert_eq!((on("desk"), rows()), (None, 2));
     assert!(table(&conn).locate_at("desk", cwd, 20).is_some());
     assert!(stand(&conn, "none", "desk", None, 1).is_err());

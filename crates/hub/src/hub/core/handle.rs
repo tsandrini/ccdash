@@ -104,7 +104,7 @@ impl Hub {
         // NOTE: a host connected when the hub stopped is offline from now on until it reconnects
         let hosts = reader
             .as_ref()
-            .map(store::hosts)
+            .map(ccdash_data::hub::machines::all)
             .transpose()
             .unwrap_or_else(|e| {
                 warn!("reading the kept hosts: {e:#}");

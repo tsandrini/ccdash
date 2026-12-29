@@ -17,6 +17,7 @@ use crate::{
 pub(crate) const MIGRATIONS: &[Migration] = migrations!(
     "migrations": "0008-baseline",
     "0009-workspace-and-project-ids",
+    "0010-machine-ids",
 );
 
 /// The whole schema as it was when the migrations became files.

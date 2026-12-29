@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     File, FoundFile, FoundKind, Kind, Scope, check_found_files, check_name, check_path, digest,
 };
-use crate::TS;
+use crate::{TS, text_enum};
 
 /// The protocol both sides speak this from: an older peer is sent none of
 /// it.
@@ -122,38 +122,21 @@ impl Body {
     }
 }
 
-/// How an entry stands on a machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessOnState")]
-#[serde(rename_all = "snake_case")]
-pub enum OnState {
-    /// ccdash wrote it, and it is as it was written.
-    Written,
-    /// Another file has its name, one ccdash did not write: left alone.
-    Taken,
-    /// What ccdash wrote was changed on the machine since: left alone
-    /// until the owner decides on the change.
-    Changed,
-    /// It could not be written.
-    Failed,
-}
-
-impl OnState {
-    pub const ALL: [Self; 4] = [Self::Written, Self::Taken, Self::Changed, Self::Failed];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Written => "written",
-            Self::Taken => "taken",
-            Self::Changed => "changed",
-            Self::Failed => "failed",
-        }
-    }
-
-    /// The state `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
+text_enum! {
+    /// How an entry stands on a machine.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessOnState")]
+    #[serde(rename_all = "snake_case")]
+    pub enum OnState {
+        /// ccdash wrote it, and it is as it was written.
+        Written = "written",
+        /// Another file has its name, one ccdash did not write: left alone.
+        Taken = "taken",
+        /// What ccdash wrote was changed on the machine since: left alone
+        /// until the owner decides on the change.
+        Changed = "changed",
+        /// It could not be written.
+        Failed = "failed",
     }
 }
 

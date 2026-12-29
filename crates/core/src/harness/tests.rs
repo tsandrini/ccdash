@@ -1183,7 +1183,7 @@ fn a_machine_is_to_have_what_is_for_everywhere_and_for_its_workspaces() {
 
 #[test]
 fn the_names_the_store_and_the_api_use_read_back() {
-    for kind in Kind::ALL {
+    for &kind in Kind::ALL {
         assert_eq!(Kind::parse(kind.name()), Some(kind));
         assert_eq!(json!(kind), json!(kind.name()));
     }
@@ -1191,7 +1191,7 @@ fn the_names_the_store_and_the_api_use_read_back() {
         assert_eq!(State::parse(state.name()), Some(state));
         assert_eq!(json!(state), json!(state.name()));
     }
-    for origin in OriginKind::ALL {
+    for &origin in OriginKind::ALL {
         assert_eq!(OriginKind::parse(origin.name()), Some(origin));
         assert_eq!(json!(origin), json!(origin.name()));
     }

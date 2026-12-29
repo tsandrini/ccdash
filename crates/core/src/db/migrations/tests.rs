@@ -224,3 +224,16 @@ fn two_processes_opening_at_once_run_each_file_once() {
     });
     assert_eq!(version(&first).unwrap(), 2);
 }
+
+#[test]
+fn a_file_that_does_not_run_is_told_by_its_line() {
+    let conn = Connection::open_in_memory().unwrap();
+    let broken = Migration {
+        file: "0002-broken",
+        sql: "-- a file\nCREATE TABLE b (x);\n\nCREATE TABLE c (\n    x,\n    CHEESE y z)(;\nSELECT 1;\n",
+    };
+    run(&conn, &[ONE]).unwrap();
+    let e = format!("{:#}", run(&conn, &[ONE, broken]).unwrap_err());
+    assert!(e.starts_with("migration 0002-broken: line 6: "), "{e}");
+    assert!(!e.contains("SELECT"), "{e}");
+}

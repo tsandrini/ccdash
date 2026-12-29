@@ -44,6 +44,7 @@ pub mod worktrees {
 // NOTE: the rows of the hub's own modules, under the paths the hub has them at
 
 pub mod hub {
+    pub mod machines;
     pub mod projects;
     pub mod removals;
     pub mod reports;

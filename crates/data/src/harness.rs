@@ -29,7 +29,13 @@ use ccdash_core::knowledge::ymd;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{TS, hub::workspaces, nested, visibility::Sight};
+use crate::{
+    TS,
+    db::{Id, record::insert},
+    hub::workspaces::{self, WorkspaceRecord},
+    nested, record,
+    visibility::Sight,
+};
 
 /// The most lines of an entry's log that are read, the newest.
 pub const MAX_LOG: usize = 500;
@@ -54,6 +60,25 @@ impl Bounds {
         unpublished: MAX_UNPUBLISHED,
         waiting_bytes: MAX_WAITING_BYTES,
     };
+}
+
+record! {
+    /// An instruction or a skill; what it holds is its versions'.
+    #[derive(Debug, Clone)]
+    pub struct EntryRecord in "harness_entries" [id] {
+        pub id: Id<EntryRecord>,
+        pub kind: Kind,
+        /// The workspace it is for; none for everywhere.
+        pub workspace_id: Option<Id<WorkspaceRecord>>,
+        pub name: String,
+        pub created_at: i64,
+        pub updated_at: i64,
+        pub removed_at: Option<i64>,
+        pub removed_by_kind: Option<OriginKind>,
+        pub removed_by: Option<String>,
+        /// The token it was removed with.
+        pub removed_by_id: Option<i64>,
+    }
 }
 
 /// One file of a version as the API carries it, in an answer and in a
@@ -1009,12 +1034,19 @@ pub fn create(
                 Some(name) => Some(workspaces::reserve(&tx, name, now)?),
                 None => None,
             };
-            tx.execute(
-                "INSERT INTO harness_entries (kind, workspace_id, name, created_at, updated_at)
-                    VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![new.kind.name(), workspace, new.name, now],
-            )?;
-            (tx.last_insert_rowid(), What::Made)
+            let entry = EntryRecord {
+                id: Id::NEW,
+                kind: new.kind,
+                workspace_id: workspace,
+                name: new.name.clone(),
+                created_at: now,
+                updated_at: now,
+                removed_at: None,
+                removed_by_kind: None,
+                removed_by: None,
+                removed_by_id: None,
+            };
+            (insert(&tx, &entry)?.get(), What::Made)
         }
     };
     let adding = Adding {

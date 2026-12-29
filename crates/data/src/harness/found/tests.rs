@@ -440,7 +440,7 @@ fn what_a_machine_no_longer_reports_is_gone_with_the_contents_nothing_else_names
     assert_eq!(rows_of(&conn, "harness_found_on"), 1);
     assert_eq!(rows_of(&conn, "harness_contents"), 2);
     // a forgotten machine's go with it
-    forget(&conn, "laptop").unwrap();
+    machines::forget(&conn, "laptop", 50).unwrap();
     for table in ["harness_found", "harness_found_files", "harness_found_on"] {
         assert_eq!(rows_of(&conn, table), 0, "{table}");
     }
@@ -508,7 +508,7 @@ fn a_machine_fills_no_more_than_its_bounds_and_touches_nothing_of_another() {
     let held: i64 = conn
         .query_row(
             "SELECT sum(f.bytes) FROM harness_found f JOIN harness_found_on o ON o.found = f.id
-                WHERE o.host = 'desk'",
+                JOIN machines m ON m.id = o.machine_id WHERE m.name = 'desk'",
             [],
             |row| row.get(0),
         )
@@ -592,7 +592,7 @@ fn a_machine_fills_no_more_than_its_bounds_and_touches_nothing_of_another() {
     let replaced = reports(&conn, "desk", hostile, 40);
     assert_eq!((replaced.kept, replaced.refused), (1, sent - 1));
     let of_desk: Vec<String> = conn
-        .prepare("SELECT f.path FROM harness_found f JOIN harness_found_on o ON o.found = f.id WHERE o.host = 'desk'")
+        .prepare("SELECT f.path FROM harness_found f JOIN harness_found_on o ON o.found = f.id JOIN machines m ON m.id = o.machine_id WHERE m.name = 'desk'")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()

@@ -21,7 +21,10 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, Params, params};
 use serde::{Deserialize, Serialize};
 
-use super::workspaces::{self, WorkspaceRecord};
+use super::{
+    machines::{self, MachineRecord},
+    workspaces::{self, WorkspaceRecord},
+};
 use crate::{
     TS,
     db::{
@@ -530,7 +533,7 @@ record! {
         pub name: String,
         pub kind: ProjectAsk,
         pub session: String,
-        pub host: String,
+        pub machine_id: Id<MachineRecord>,
         pub also: Json<Vec<(String, String)>>,
         pub why: Option<String>,
         pub at: i64,
@@ -541,14 +544,14 @@ record! {
 }
 
 impl Request {
-    fn of(workspace: String, r: RequestRecord) -> Self {
+    fn of(workspace: String, host: String, r: RequestRecord) -> Self {
         Self {
             id: r.id,
             workspace,
             name: r.name,
             kind: r.kind,
             session: r.session,
-            host: r.host,
+            host,
             also: r.also.0,
             why: r.why,
             at: r.at,
@@ -573,17 +576,20 @@ pub struct Request {
     pub at: i64,
 }
 
-/// The requests that `rest` picks (`r`, and its workspace `w`).
+/// The requests that `rest` picks (`r`, its workspace `w` and its machine
+/// `m`).
 fn requests(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Request>> {
     let sql = format!(
-        "SELECT w.identifier, {} FROM project_requests r JOIN workspaces w ON w.id = r.workspace_id
+        "SELECT w.identifier, m.name, {} FROM project_requests r
+            JOIN workspaces w ON w.id = r.workspace_id JOIN machines m ON m.id = r.machine_id
             {rest}",
         columns::<RequestRecord>("r")
     );
     Ok(conn
         .prepare_cached(&sql)?
         .query_map(params, |r| {
-            Ok(Request::of(r.get(0)?, RequestRecord::read_at(r, 1)?))
+            let row = RequestRecord::read_at(r, 2)?;
+            Ok(Request::of(r.get(0)?, r.get(1)?, row))
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -609,7 +615,7 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
             name: new.name,
             kind: new.kind,
             session: new.session,
-            host: new.host,
+            machine_id: machines::reserve(conn, &new.host, new.at)?,
             also: Json::default(),
             why: new.why,
             at: new.at,
@@ -618,7 +624,7 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
             answered_at: None,
         };
         insert(conn, &request)?;
-        return Ok(Request::of(new.workspace, request));
+        return Ok(Request::of(new.workspace, new.host, request));
     };
     let joins = (asked.session.clone(), asked.host.clone());
     if open.session != asked.session && !open.also.contains(&joins) {
@@ -631,11 +637,11 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
 /// Writes who holds `request` (`session`, `host`, `also`) as it is now.
 pub fn request_sessions(conn: &Connection, request: &Request) -> Result<()> {
     conn.execute(
-        "UPDATE project_requests SET session = ?2, host = ?3, also = ?4 WHERE id = ?1",
+        "UPDATE project_requests SET session = ?2, machine_id = ?3, also = ?4 WHERE id = ?1",
         params![
             request.id,
             request.session,
-            request.host,
+            machines::reserve(conn, &request.host, request.at)?,
             serde_json::to_string(&request.also)?
         ],
     )?;

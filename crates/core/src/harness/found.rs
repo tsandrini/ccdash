@@ -21,7 +21,7 @@ use super::{
     Applies, File, Kind, MAX_FILE_BYTES, MAX_FILES, MAX_GLOBS, MAX_GLOBS_BYTES, MAX_VERSION_BYTES,
     SKILL_FILE, Scope, TAKEN, check_name, check_path, digest, distinct, front, unseen,
 };
-use crate::TS;
+use crate::{TS, text_enum};
 
 /// The most items one machine reports, and the hub keeps of one.
 pub const MAX_FOUND_ITEMS: usize = 400;
@@ -65,36 +65,22 @@ pub enum Encoding {
     Base64,
 }
 
-/// What a found item is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessFoundKind")]
-#[serde(rename_all = "snake_case")]
-pub enum FoundKind {
-    /// A `CLAUDE.md` (or `CLAUDE.local.md`): one file.
-    File,
-    /// A Markdown file under `rules`: one file.
-    Rule,
-    /// A directory under `skills` with a `SKILL.md`, and the files in it.
-    Skill,
+text_enum! {
+    /// What a found item is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessFoundKind")]
+    #[serde(rename_all = "snake_case")]
+    pub enum FoundKind {
+        /// A `CLAUDE.md` (or `CLAUDE.local.md`): one file.
+        File = "file",
+        /// A Markdown file under `rules`: one file.
+        Rule = "rule",
+        /// A directory under `skills` with a `SKILL.md`, and the files in it.
+        Skill = "skill",
+    }
 }
 
 impl FoundKind {
-    pub const ALL: [Self; 3] = [Self::File, Self::Rule, Self::Skill];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::File => "file",
-            Self::Rule => "rule",
-            Self::Skill => "skill",
-        }
-    }
-
-    /// The kind `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
-    }
-
     /// The kind of the entry an item of this kind becomes: an instruction
     /// for a file and a rule, a skill for a skill.
     pub fn entry(self) -> Kind {

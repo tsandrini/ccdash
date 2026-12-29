@@ -24,7 +24,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use ccdash_data::hub::{removals, workspaces as rows};
+use ccdash_data::hub::{machines, removals, workspaces as rows};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -65,7 +65,7 @@ async fn stored_workspaces(store: &Store, named: &[String]) -> Result<Workspaces
     let dirs = named.to_vec();
     let (made, kept, unclaimed) = store
         .exec(move |conn| -> Result<_> {
-            let machines: Vec<_> = crate::store::hosts(conn)?
+            let machines: Vec<_> = machines::all(conn)?
                 .into_iter()
                 .map(|host| (host.name, host.place))
                 .collect();

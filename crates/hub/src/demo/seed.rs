@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use ccdash_data::hub::workspaces as rows;
+use ccdash_data::hub::{machines, workspaces as rows};
 use ring::digest;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -262,11 +262,7 @@ fn keep_away(conn: &Connection, now: i64) -> Result<()> {
         "place": { "home": HOME },
         "protocol": crate::protocol::VERSION,
     });
-    conn.execute(
-        "INSERT INTO hosts (name, status) VALUES (?1, ?2)",
-        [name, &status.to_string()],
-    )?;
-    Ok(())
+    machines::save(conn, name, &serde_json::from_value(status)?, now)
 }
 
 /// The workspaces, and the archived one with its projects and notes.

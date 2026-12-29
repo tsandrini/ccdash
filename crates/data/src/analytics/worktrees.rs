@@ -231,10 +231,11 @@ impl Task {
 /// worktrees, oldest first.
 fn tasks(conn: &Connection, scope: &Scope) -> Result<Vec<Task>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT l.host, l.path, w.identifier, coalesce(p.name, l.directory), l.name, l.first_at,
+        "SELECT m.name, l.path, w.identifier, coalesce(p.name, l.directory), l.name, l.first_at,
                 l.known_start, l.gone_at, l.peak_files, l.peak_ahead, l.last_files, l.last_ahead,
                 l.sessions
-            FROM worktree_log l JOIN workspaces w ON w.id = l.workspace_id
+            FROM worktree_log l JOIN machines m ON m.id = l.machine_id
+                JOIN workspaces w ON w.id = l.workspace_id
                 LEFT JOIN projects p ON p.id = l.project_id
             WHERE l.first_at < ?1 ORDER BY l.first_at, l.id",
     )?;
@@ -283,7 +284,7 @@ fn median(mut values: Vec<i64>) -> Option<i64> {
 /// The section for `scope`, its series in the buckets of `clock`.
 pub(super) fn worktrees(conn: &Connection, scope: &Scope, clock: &Clock) -> Result<WorktreeStats> {
     let since: Option<i64> = conn.query_row(
-        "SELECT min(since) FROM worktree_log_hosts WHERE ?1 IS NULL OR host = ?1",
+        "SELECT min(worktrees_since) FROM machines WHERE ?1 IS NULL OR name = ?1",
         [&scope.host],
         |r| r.get(0),
     )?;

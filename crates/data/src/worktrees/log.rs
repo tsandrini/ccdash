@@ -20,6 +20,7 @@ use crate::{
         record::{insert, select},
     },
     hub::{
+        machines::{self, MachineRecord},
         projects::{ProjectRecord, Spot},
         workspaces::{self, WorkspaceRecord},
     },
@@ -36,7 +37,7 @@ record! {
     #[derive(Debug, Clone)]
     pub struct WorktreeRecord in "worktree_log" [id] {
         pub id: Id<WorktreeRecord>,
-        pub host: String,
+        pub machine_id: Id<MachineRecord>,
         pub path: String,
         pub workspace_id: Id<WorkspaceRecord>,
         pub project_id: Option<Id<ProjectRecord>>,
@@ -49,8 +50,6 @@ record! {
         /// Whether `first_at` is when it was made, and not only when it was
         /// first reported.
         pub known_start: bool,
-        /// When something about it last changed.
-        pub last_at: i64,
         /// When a report no longer listed it.
         pub gone_at: Option<i64>,
         /// The session that made it.
@@ -62,6 +61,9 @@ record! {
         pub last_ahead: u32,
         /// The sessions seen in it.
         pub sessions: Json<BTreeSet<String>>,
+        pub created_at: i64,
+        /// When something about it last changed.
+        pub updated_at: i64,
     }
 }
 
@@ -71,19 +73,20 @@ record! {
 /// starts none.
 pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<()> {
     // NOTE: what a machine has at its first report was made before the log began
+    let machine = machines::reserve(conn, host, ts)?;
     let first_report = conn.execute(
-        "INSERT OR IGNORE INTO worktree_log_hosts (host, since) VALUES (?1, ?2)",
-        params![host, ts],
+        "UPDATE machines SET worktrees_since = ?2 WHERE id = ?1 AND worktrees_since IS NULL",
+        params![machine, ts],
     )? == 1;
     let mut open: HashMap<String, WorktreeRecord> =
-        select::<WorktreeRecord>(conn, "WHERE host = ?1 AND gone_at IS NULL", [host])?
+        select::<WorktreeRecord>(conn, "WHERE machine_id = ?1 AND gone_at IS NULL", [machine])?
             .into_iter()
             .map(|row| (row.path.clone(), row))
             .collect();
 
     for w in seen {
         let Some(row) = open.remove(&w.path) else {
-            start(conn, host, ts, w, first_report)?;
+            start(conn, machine, ts, w, first_report)?;
             continue;
         };
         let mut sessions = row.sessions.0.clone();
@@ -102,7 +105,7 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
         }
         conn.execute(
             "UPDATE worktree_log SET branch = ?2, travels = ?3, peak_files = ?4, peak_ahead = ?5,
-                    last_files = ?6, last_ahead = ?7, sessions = ?8, last_at = ?9
+                    last_files = ?6, last_ahead = ?7, sessions = ?8, updated_at = ?9
                 WHERE id = ?1",
             params![
                 row.id,
@@ -119,7 +122,7 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
     }
     for row in open.into_values() {
         conn.execute(
-            "UPDATE worktree_log SET gone_at = ?2 WHERE id = ?1",
+            "UPDATE worktree_log SET gone_at = ?2, updated_at = ?2 WHERE id = ?1",
             params![row.id, ts],
         )?;
     }
@@ -128,18 +131,24 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
 
 /// A row for a worktree that had none open: a new one, or the one that
 /// went missing a moment ago.
-fn start(conn: &Connection, host: &str, ts: i64, w: &Seen, first_report: bool) -> Result<()> {
+fn start(
+    conn: &Connection,
+    machine: Id<MachineRecord>,
+    ts: i64,
+    w: &Seen,
+    first_report: bool,
+) -> Result<()> {
     let back: Option<Id<WorktreeRecord>> = conn
         .query_row(
             "SELECT id FROM worktree_log
-                WHERE host = ?1 AND path = ?2 AND gone_at >= ?3 ORDER BY gone_at DESC LIMIT 1",
-            params![host, w.path, ts - SAME_WITHIN_MS],
+                WHERE machine_id = ?1 AND path = ?2 AND gone_at >= ?3 ORDER BY gone_at DESC LIMIT 1",
+            params![machine, w.path, ts - SAME_WITHIN_MS],
             |r| r.get(0),
         )
         .optional()?;
     if let Some(id) = back {
         conn.execute(
-            "UPDATE worktree_log SET gone_at = NULL, last_at = ?2 WHERE id = ?1",
+            "UPDATE worktree_log SET gone_at = NULL, updated_at = ?2 WHERE id = ?1",
             params![id, ts],
         )?;
         return Ok(());
@@ -150,7 +159,7 @@ fn start(conn: &Connection, host: &str, ts: i64, w: &Seen, first_report: bool) -
     let spot = Spot::of(conn, workspace_id, w.project.as_deref())?;
     let row = WorktreeRecord {
         id: Id::NEW,
-        host: host.to_owned(),
+        machine_id: machine,
         path: w.path.clone(),
         workspace_id,
         project_id: spot.project,
@@ -159,7 +168,6 @@ fn start(conn: &Connection, host: &str, ts: i64, w: &Seen, first_report: bool) -
         branch: w.branch.clone(),
         first_at: w.made_at.unwrap_or(ts).min(ts),
         known_start: w.made_at.is_some() || !first_report,
-        last_at: ts,
         gone_at: None,
         made_by: w.made_by.clone(),
         travels: w.travels,
@@ -168,6 +176,8 @@ fn start(conn: &Connection, host: &str, ts: i64, w: &Seen, first_report: bool) -
         last_files: w.files,
         last_ahead: w.ahead,
         sessions: Json(w.sessions.iter().chain(&w.made_by).cloned().collect()),
+        created_at: ts,
+        updated_at: ts,
     };
     insert(conn, &row)?;
     Ok(())

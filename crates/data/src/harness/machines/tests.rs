@@ -319,6 +319,6 @@ fn how_it_stands_on_the_machines_is_kept_as_they_last_said() {
     refuse(&conn, "desk", id, Some("60 wait already")).unwrap();
     stands(&conn, "desk", &[on(OnState::Written, Some("ok"))], 7).unwrap();
     assert_eq!(why(), "ok");
-    forget(&conn, "desk").unwrap();
+    crate::hub::machines::forget(&conn, "desk", 8).unwrap();
     assert!(machines(&conn, &all()).unwrap().is_empty());
 }

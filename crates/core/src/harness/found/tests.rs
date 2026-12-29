@@ -301,7 +301,7 @@ fn a_file_or_a_rule_is_held_by_an_entry_under_the_entry_s_name() {
     assert_eq!(FoundKind::File.entry(), Kind::Instruction);
     assert_eq!(FoundKind::Rule.entry(), Kind::Instruction);
     assert_eq!(FoundKind::Skill.entry(), Kind::Skill);
-    for kind in FoundKind::ALL {
+    for &kind in FoundKind::ALL {
         assert_eq!(FoundKind::parse(kind.name()), Some(kind));
     }
     assert_eq!(FoundKind::parse("agent"), None);

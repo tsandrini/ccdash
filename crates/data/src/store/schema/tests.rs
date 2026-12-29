@@ -10,7 +10,13 @@ use crate::{
     },
     drafts::DraftRecord,
     fsx::Scratch,
+    harness::{
+        EntryRecord,
+        found::{CopyRecord, FoundOnRecord},
+        machines::OnRecord,
+    },
     hub::{
+        machines::MachineRecord,
         projects::{ProjectRecord, RequestRecord},
         removals::{AliasRecord, RemovalRecord, RenameRecord},
         workspaces::{DirRecord, OwedRecord, WorkspaceRecord},
@@ -27,9 +33,14 @@ type Check = fn(&Connection) -> Vec<String>;
 const RECORDS: &[(&str, Check)] = &[
     of::<AliasRecord>(),
     of::<ClaimRecord>(),
+    of::<CopyRecord>(),
     of::<DirRecord>(),
     of::<DraftRecord>(),
+    of::<EntryRecord>(),
+    of::<FoundOnRecord>(),
+    of::<MachineRecord>(),
     of::<MessageRecord>(),
+    of::<OnRecord>(),
     of::<OwedRecord>(),
     of::<ProjectRecord>(),
     of::<RemovalRecord>(),
@@ -52,15 +63,10 @@ const WITHOUT_RECORD: &[&str] = &[
     "event_facts",
     "events",
     "harness_contents",
-    "harness_entries",
     "harness_files",
-    "harness_found",
     "harness_found_files",
-    "harness_found_on",
     "harness_log",
-    "harness_on",
     "harness_versions",
-    "hosts",
     "limit_samples",
     "links",
     "notes",
@@ -85,7 +91,6 @@ const WITHOUT_RECORD: &[&str] = &[
     "workspace_traffic",
     "workspace_transfers",
     "workspace_units",
-    "worktree_log_hosts",
 ];
 
 fn at(path: &str) -> PathBuf {
@@ -141,11 +146,8 @@ const NOT_STANDARD: &[&str] = &[
     "harness_files",
     "harness_found",
     "harness_found_files",
-    "harness_found_on",
     "harness_log",
-    "harness_on",
     "harness_versions",
-    "hosts",
     "limit_samples",
     "links",
     "proc_samples",
@@ -163,7 +165,6 @@ const NOT_STANDARD: &[&str] = &[
     "workspace_config",
     "workspace_conflicts",
     "workspace_cost",
-    "workspace_dirs",
     "workspace_events",
     "workspace_refs",
     "workspace_removed",
@@ -172,8 +173,6 @@ const NOT_STANDARD: &[&str] = &[
     "workspace_transfers",
     "workspace_units",
     "workspaces_owed",
-    "worktree_log",
-    "worktree_log_hosts",
 ];
 
 #[test]
@@ -434,4 +433,96 @@ fn workspaces_and_projects_are_told_by_their_ids_from_9_on() {
         ["1"],
         "one of a workspace never becomes everywhere's"
     );
+}
+
+/// A database as version 9 left it, with a machine of the hub's (`desk`),
+/// one whose status does not read any more (`odd`), one that was forgotten
+/// (`lap`: only what waits for it and what ran there names it), and one
+/// that only a worktree and a request name.
+const AT_9: &str = "
+    INSERT INTO hosts VALUES ('desk', '{\"name\":\"desk\"}'), ('odd', 'no json');
+    INSERT INTO workspaces (id, identifier, name, usual, origin, created_at, created_by, updated_at)
+        VALUES (4, 'acme', 'Acme', '~/acme', 'created', 10, 'panel', 10);
+    INSERT INTO projects (id, workspace_id, name, state, origin, created_at, created_by, updated_at)
+        VALUES (6, 4, 'shop', 'listed', 'created', 10, 'panel', 10);
+    INSERT INTO workspace_dirs (id, workspace_id, host, state, path, since, seen_at, until)
+        VALUES (1, 4, 'lap', 'used', '/l', 5, 7, 9), (2, 4, 'desk', 'used', '/acme', 10, 12, NULL);
+    INSERT INTO project_removals (id, project_id, host, force, created_at, updated_at)
+        VALUES (3, 6, 'lap', 1, 50, 51);
+    INSERT INTO project_renames (id, project_id, host, old, new, created_at, updated_at, error)
+        VALUES (4, 6, 'desk', 'store', 'shop', 40, 41, 'busy');
+    INSERT INTO project_requests (id, workspace_id, name, kind, session, host, at, state)
+        VALUES ('r2', 4, 'b', 'add', 's', 'far', 60, 'pending'), ('r1', 4, 'a', 'add', 's', 'desk', 61, 'refused');
+    INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s', 'desk', '/acme', 'interactive', 3);
+    INSERT INTO worktree_log (id, host, path, workspace_id, project_id, name, first_at, known_start, last_at, gone_at)
+        VALUES (5, 'desk', '/acme/w', 4, 6, 'w', 20, 1, 25, NULL), (9, 'far', '/f/w', 4, 6, 'w', 21, 0, 22, 30);
+    INSERT INTO worktree_log_hosts VALUES ('desk', 19), ('far', 21);
+    INSERT INTO harness_entries (id, kind, workspace_id, name, created_at, updated_at)
+        VALUES (1, 'skill', 4, 'deploy', 1, 1);
+    INSERT INTO harness_on VALUES ('desk', 1, 2, 'written', NULL, NULL, 33);
+    INSERT INTO harness_found (id, workspace_id, kind, path, digest, files, bytes, applies)
+        VALUES (1, 4, 'skill', 'p', 'd', 1, 1, '{}');
+    INSERT INTO harness_found_on VALUES ('desk', 1, '/link', 34);
+";
+
+#[test]
+fn machines_are_told_by_their_ids_from_10_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..2]).unwrap();
+    conn.execute_batch(AT_9).unwrap();
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..3]).unwrap(), 1);
+
+    // the hub's own first; a name something is kept under is a removed one
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT id, name, status, worktrees_since, removed_at IS NULL FROM machines ORDER BY id"
+        ),
+        [
+            "1|desk|{\"name\":\"desk\"}|19|1",
+            "2|odd|-|-|1",
+            "3|far|-|21|0",
+            "4|lap|-|-|0",
+        ]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT created_at FROM machines WHERE name IN ('desk', 'far') ORDER BY id"
+        ),
+        ["3", "21"],
+        "since what is known of it"
+    );
+    for (sql, rows) in [
+        (
+            "SELECT id, machine_id, path, since, until, seen_at, created_at, updated_at FROM workspace_dirs",
+            vec!["1|4|/l|5|9|7|5|9", "2|1|/acme|10|-|12|10|12"],
+        ),
+        (
+            "SELECT id, machine_id, force, created_at, updated_at FROM project_removals",
+            vec!["3|4|1|50|51"],
+        ),
+        (
+            "SELECT id, machine_id, old, new, error FROM project_renames",
+            vec!["4|1|store|shop|busy"],
+        ),
+        (
+            "SELECT id, machine_id, state FROM project_requests ORDER BY rowid",
+            vec!["r2|3|pending", "r1|1|refused"],
+        ),
+        (
+            "SELECT id, machine_id, first_at, gone_at, created_at, updated_at FROM worktree_log",
+            vec!["5|1|20|-|20|25", "9|3|21|30|21|30"],
+        ),
+        (
+            "SELECT machine_id, entry, version, state, at FROM harness_on",
+            vec!["1|1|2|written|33"],
+        ),
+        (
+            "SELECT machine_id, found, link, updated_at FROM harness_found_on",
+            vec!["1|1|/link|34"],
+        ),
+    ] {
+        assert_eq!(told(&conn, sql), rows, "{sql}");
+    }
 }

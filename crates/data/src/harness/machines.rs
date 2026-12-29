@@ -16,17 +16,46 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::{
-    Body, Bounds, Draft, Entry, Event, File, FoundFile, Gone, Installed, Kept, Kind, MAX_ON,
-    MAX_ON_WHY, NewEntry, On, OnState, Origin, OriginKind, Proposal, Refused, Scope, State,
+    Body, Bounds, Draft, Entry, EntryRecord, Event, File, FoundFile, Gone, Installed, Kept, Kind,
+    MAX_ON, MAX_ON_WHY, NewEntry, On, OnState, Origin, OriginKind, Proposal, Refused, Scope, State,
     Version, Wanted, WantedFile, What, Written, create, decide, draft, entries, entry_at, files_of,
-    installed, known, log, merging, place_of, published, tree, tree_of, written,
+    installed, log, merging, place_of, published, tree, tree_of, written,
 };
-use crate::{TS, nested, util::truncate, visibility::Sight};
+use crate::{
+    TS,
+    db::{
+        Id, Record,
+        record::{columns, select},
+    },
+    hub::machines::{self, MachineRecord},
+    nested, record,
+    util::truncate,
+    visibility::Sight,
+};
 
 /// The most drafts of sessions and machines that wait, all together.
 pub const MAX_PROPOSED: u32 = 60;
 /// The most of them that wait on one entry.
 pub const MAX_PROPOSED_ON_ONE: u32 = 10;
+
+record! {
+    /// An entry on a machine: how it stands there, as the machine last said.
+    #[derive(Debug, Clone)]
+    pub struct OnRecord in "harness_on" [id] {
+        pub id: Id<OnRecord>,
+        pub machine_id: Id<MachineRecord>,
+        pub entry: Id<EntryRecord>,
+        /// The version that lies there; none where ccdash wrote none.
+        pub version: Option<u32>,
+        pub state: OnState,
+        /// Why it is not written, in a sentence.
+        pub why: Option<String>,
+        /// Why the hub did not take what was changed there ([`refuse`]).
+        pub refused: Option<String>,
+        /// Since when it stands so.
+        pub at: i64,
+    }
+}
 
 /// How an entry stands on one machine, as that machine last said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -306,52 +335,36 @@ pub fn body(
 /// The database's own.
 pub fn stands(conn: &Connection, host: &str, on: &[On], now: i64) -> Result<bool> {
     let tx = conn.unchecked_transaction()?;
-    type Before = (Option<u32>, String, Option<String>, i64, Option<String>);
-    let before: HashMap<i64, Before> = tx
-        .prepare_cached(
-            "SELECT entry, version, state, why, at, refused FROM harness_on WHERE host = ?1",
-        )?
-        .query_map([host], |row| {
-            Ok((
-                row.get(0)?,
-                (
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ),
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    tx.execute("DELETE FROM harness_on WHERE host = ?1", [host])?;
+    let machine = machines::reserve(&tx, host, now)?;
+    let before: HashMap<i64, OnRecord> =
+        select::<OnRecord>(&tx, "WHERE machine_id = ?1", [machine])?
+            .into_iter()
+            .map(|was| (was.entry.get(), was))
+            .collect();
+    tx.execute("DELETE FROM harness_on WHERE machine_id = ?1", [machine])?;
     let mut changed = false;
     let mut kept = 0;
     for one in on.iter().take(MAX_ON) {
         let why = one.why.as_deref().map(|why| truncate(why, MAX_ON_WHY));
-        let state = one.state.name();
-        let same = before
-            .get(&one.id)
-            .filter(|(version, was, because, ..)| {
-                (*version, was.as_str(), because) == (one.version, state, &why)
-            })
-            .map(|(.., at, _)| *at);
+        let was = before.get(&one.id);
+        let same = was
+            .filter(|was| (was.version, was.state, &was.why) == (one.version, one.state, &why))
+            .map(|was| was.at);
         // NOTE: a change is sent before it is said that there is one ([`refuse`])
-        let refused = before
-            .get(&one.id)
-            .and_then(|(.., refused)| refused.as_deref())
+        let refused = was
+            .and_then(|was| was.refused.as_deref())
             .filter(|_| one.state == OnState::Changed);
         // NOTE: an entry the hub does not have is none of its machines'
         kept += tx
             .prepare_cached(
-                "INSERT OR REPLACE INTO harness_on (host, entry, version, state, why, at, refused)
+                "INSERT OR REPLACE INTO harness_on (machine_id, entry, version, state, why, at, refused)
                     SELECT ?1, id, ?3, ?4, ?5, ?6, ?7 FROM harness_entries WHERE id = ?2",
             )?
             .execute(params![
-                host,
+                machine,
                 one.id,
                 one.version,
-                state,
+                one.state,
                 why,
                 same.unwrap_or(now),
                 refused
@@ -374,8 +387,8 @@ pub fn stands(conn: &Connection, host: &str, on: &[On], now: i64) -> Result<bool
 pub fn refuse(conn: &Connection, host: &str, id: i64, why: Option<&str>) -> Result<bool> {
     let why = why.map(|why| truncate(why, MAX_ON_WHY));
     let changed = conn.execute(
-        "UPDATE harness_on SET refused = ?3 WHERE host = ?1 AND entry = ?2 AND refused IS NOT ?3",
-        params![host, id, why],
+        "UPDATE harness_on SET refused = ?3 WHERE machine_id = ?1 AND entry = ?2 AND refused IS NOT ?3",
+        params![machines::id_of(conn, host)?, id, why],
     )?;
     Ok(changed > 0)
 }
@@ -386,34 +399,32 @@ pub fn refuse(conn: &Connection, host: &str, id: i64, why: Option<&str>) -> Resu
 ///
 /// The database's own.
 pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT o.host, o.entry, o.version, o.state, o.why, o.at, e.kind, w.identifier, o.refused
-            FROM harness_on o JOIN harness_entries e ON e.id = o.entry
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT m.name, e.kind, w.identifier, {}
+            FROM harness_on o JOIN machines m ON m.id = o.machine_id
+                JOIN harness_entries e ON e.id = o.entry
                 LEFT JOIN workspaces w ON w.id = e.workspace_id
-            WHERE e.removed_at IS NULL ORDER BY o.entry, o.host",
-    )?;
+            WHERE e.removed_at IS NULL ORDER BY o.entry, m.name",
+        columns::<OnRecord>("o")
+    ))?;
     let rows = stmt.query_map([], |row| {
-        let state = known(
-            "state on a machine",
-            &row.get::<_, String>(3)?,
-            OnState::parse,
-        );
-        let (Some(state), Some((_, scope))) = (state, place_of(row, 6)?) else {
+        let Some((_, scope)) = place_of(row, 1)? else {
             return Ok(None);
         };
+        let on = OnRecord::read_at(row, 3)?;
         let on = OnMachine {
             host: row.get(0)?,
-            entry: row.get(1)?,
-            version: row.get(2)?,
-            state,
-            why: match row.get::<_, Option<String>>(8)? {
+            entry: on.entry.get(),
+            version: on.version,
+            state: on.state,
+            why: match on.refused {
                 Some(refused) => Some(format!(
                     "It was changed there, and the hub cannot keep the change as a draft: \
                         {refused}. It stays on that machine as it is"
                 )),
-                None => row.get(4)?,
+                None => on.why,
             },
-            at: row.get(5)?,
+            at: on.at,
         };
         Ok(Some((scope, on)))
     })?;
@@ -439,10 +450,10 @@ pub fn written_on(conn: &Connection, host: &str) -> Result<Vec<(Kind, Scope, Str
         "SELECT e.kind, w.identifier, e.name FROM harness_on o
             JOIN harness_entries e ON e.id = o.entry
             LEFT JOIN workspaces w ON w.id = e.workspace_id
-            WHERE o.host = ?1 AND o.version IS NOT NULL AND e.removed_at IS NULL
+            WHERE o.machine_id = ?1 AND o.version IS NOT NULL AND e.removed_at IS NULL
             ORDER BY e.workspace_id IS NULL, e.kind, e.name",
     )?;
-    let rows = stmt.query_map([host], |row| {
+    let rows = stmt.query_map([machines::id_of(conn, host)?], |row| {
         Ok((place_of(row, 0)?, row.get::<_, String>(2)?))
     })?;
     let mut all = Vec::new();
@@ -454,13 +465,13 @@ pub fn written_on(conn: &Connection, host: &str) -> Result<Vec<(Kind, Scope, Str
     Ok(all)
 }
 
-/// Takes away what `host` said: the machine is forgotten.
+/// Takes away what `machine` said ([`machines::forget`]).
 ///
 /// # Errors
 ///
 /// The database's own.
-pub fn forget(conn: &Connection, host: &str) -> Result<()> {
-    conn.execute("DELETE FROM harness_on WHERE host = ?1", [host])?;
+pub(crate) fn forget(conn: &Connection, machine: Id<MachineRecord>) -> Result<()> {
+    conn.execute("DELETE FROM harness_on WHERE machine_id = ?1", [machine])?;
     Ok(())
 }
 

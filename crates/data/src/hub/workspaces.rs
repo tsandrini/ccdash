@@ -28,6 +28,7 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use super::machines::{self, MachineRecord};
 use crate::{
     TS,
     db::{
@@ -90,13 +91,16 @@ record! {
     pub struct DirRecord in "workspace_dirs" [id] {
         pub id: Id<DirRecord>,
         pub workspace_id: Id<WorkspaceRecord>,
-        pub host: String,
+        pub machine_id: Id<MachineRecord>,
         pub state: DirState,
         pub path: Option<String>,
         pub real_path: Option<String>,
         pub since: i64,
-        pub seen_at: Option<i64>,
         pub until: Option<i64>,
+        /// When the machine last said that it is there.
+        pub seen_at: Option<i64>,
+        pub created_at: i64,
+        pub updated_at: i64,
     }
 }
 
@@ -230,29 +234,43 @@ impl From<DirRecord> for Standing {
     }
 }
 
-/// The records of workspaces on machines that `rest` picks (`d`, and its
-/// workspace `w`), each with its workspace's identifier.
-fn dirs(conn: &Connection, rest: &str) -> Result<Vec<(String, DirRecord)>> {
+/// A record of a workspace on a machine, with what the two are called.
+struct Dir {
+    workspace: String,
+    host: String,
+    row: DirRecord,
+}
+
+/// The records of workspaces on machines that `rest` picks (`d`, its
+/// workspace `w` and its machine `m`).
+fn dirs(conn: &Connection, rest: &str) -> Result<Vec<Dir>> {
     let sql = format!(
-        "SELECT w.identifier, {} FROM workspace_dirs d JOIN workspaces w ON w.id = d.workspace_id
+        "SELECT w.identifier, m.name, {} FROM workspace_dirs d
+            JOIN workspaces w ON w.id = d.workspace_id JOIN machines m ON m.id = d.machine_id
             {rest}",
         columns::<DirRecord>("d")
     );
     Ok(conn
         .prepare_cached(&sql)?
-        .query_map([], |r| Ok((r.get(0)?, DirRecord::read_at(r, 1)?)))?
+        .query_map([], |r| {
+            Ok(Dir {
+                workspace: r.get(0)?,
+                host: r.get(1)?,
+                row: DirRecord::read_at(r, 2)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
 /// How every workspace stands on the machines now.
 pub fn bound(conn: &Connection) -> Result<Vec<Bound>> {
-    let now = dirs(conn, "WHERE d.until IS NULL ORDER BY w.id, d.host")?;
+    let now = dirs(conn, "WHERE d.until IS NULL ORDER BY w.id, m.name")?;
     Ok(now
         .into_iter()
-        .map(|(workspace, d)| Bound {
-            workspace,
-            host: d.host.clone(),
-            standing: d.into(),
+        .map(|d| Bound {
+            workspace: d.workspace,
+            host: d.host,
+            standing: d.row.into(),
         })
         .collect())
 }
@@ -274,6 +292,7 @@ pub fn stand(
     let Some(WorkspaceRecord { id: of, .. }) = stored(conn, id)? else {
         bail!("no workspace {id}");
     };
+    let on = machines::reserve(conn, host, now)?;
     if let Some(Standing::Used {
         path,
         real,
@@ -282,10 +301,10 @@ pub fn stand(
     {
         let same = conn.execute(
             "UPDATE workspace_dirs SET real_path = COALESCE(?4, real_path),
-                    seen_at = COALESCE(?5, seen_at)
-                WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL AND state = ?6
+                    seen_at = COALESCE(?5, seen_at), updated_at = ?7
+                WHERE workspace_id = ?1 AND machine_id = ?2 AND until IS NULL AND state = ?6
                     AND path = ?3",
-            params![of, host, path, real, seen_at, DirState::Used],
+            params![of, on, path, real, seen_at, DirState::Used, now],
         )?;
         if same > 0 {
             return Ok(());
@@ -293,14 +312,14 @@ pub fn stand(
     }
     // NOTE: taken away before the machine ever had it: nothing ran there
     conn.execute(
-        "DELETE FROM workspace_dirs WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL
+        "DELETE FROM workspace_dirs WHERE workspace_id = ?1 AND machine_id = ?2 AND until IS NULL
             AND (state <> ?3 OR (?4 AND seen_at IS NULL))",
-        params![of, host, DirState::Used, standing.is_none()],
+        params![of, on, DirState::Used, standing.is_none()],
     )?;
     conn.execute(
-        "UPDATE workspace_dirs SET until = ?3
-            WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL",
-        params![of, host, now],
+        "UPDATE workspace_dirs SET until = ?3, updated_at = ?3
+            WHERE workspace_id = ?1 AND machine_id = ?2 AND until IS NULL",
+        params![of, on, now],
     )?;
     let Some(standing) = standing.cloned() else {
         return Ok(());
@@ -317,40 +336,43 @@ pub fn stand(
     let dir = DirRecord {
         id: Id::NEW,
         workspace_id: of,
-        host: host.to_owned(),
+        machine_id: on,
         state,
         path,
         real_path,
         since: now,
-        seen_at,
         until: None,
+        seen_at,
+        created_at: now,
+        updated_at: now,
     };
     insert(conn, &dir)?;
     Ok(())
 }
 
-/// The machine `host` is forgotten: no workspace is on it any more, and
-/// those it had there it had.
-pub fn forget_host(conn: &Connection, host: &str, now: i64) -> Result<()> {
+/// No workspace is on `machine` any more ([`machines::forget`]); those it
+/// had there it had.
+pub(super) fn displace(conn: &Connection, machine: Id<MachineRecord>, now: i64) -> Result<()> {
     conn.execute(
-        "DELETE FROM workspace_dirs WHERE host = ?1 AND until IS NULL AND state <> ?2",
-        params![host, DirState::Used],
+        "DELETE FROM workspace_dirs WHERE machine_id = ?1 AND until IS NULL AND state <> ?2",
+        params![machine, DirState::Used],
     )?;
     conn.execute(
-        "UPDATE workspace_dirs SET until = ?2 WHERE host = ?1 AND until IS NULL",
-        params![host, now],
+        "UPDATE workspace_dirs SET until = ?2, updated_at = ?2
+            WHERE machine_id = ?1 AND until IS NULL",
+        params![machine, now],
     )?;
     Ok(())
 }
 
-impl From<DirRecord> for Held {
-    fn from(d: DirRecord) -> Self {
+impl From<Dir> for Held {
+    fn from(d: Dir) -> Self {
         Self {
             host: Some(d.host),
-            path: d.path.unwrap_or_default(),
-            real: d.real_path,
-            since: d.since,
-            until: d.until,
+            path: d.row.path.unwrap_or_default(),
+            real: d.row.real_path,
+            since: d.row.since,
+            until: d.row.until,
         }
     }
 }
@@ -375,8 +397,10 @@ fn private(conn: &Connection) -> Result<BTreeMap<String, BTreeSet<String>>> {
 /// directories, those it had included, and what the deleted ones left.
 pub fn kept(conn: &Connection) -> Result<Vec<Kept>> {
     let mut used: BTreeMap<String, Vec<Held>> = BTreeMap::new();
-    for (id, dir) in dirs(conn, "WHERE d.state = 'used' ORDER BY d.id")? {
-        used.entry(id).or_default().push(dir.into());
+    for dir in dirs(conn, "WHERE d.state = 'used' ORDER BY d.id")? {
+        used.entry(dir.workspace.clone())
+            .or_default()
+            .push(dir.into());
     }
     let bound = bound(conn)?;
     let mut kept: Vec<Kept> = all(conn)?
@@ -398,7 +422,8 @@ pub fn kept(conn: &Connection) -> Result<Vec<Kept>> {
         })
         .collect();
     let private = private(conn)?;
-    for (id, dir) in dirs(conn, "WHERE d.state = 'left' ORDER BY d.id")? {
+    for dir in dirs(conn, "WHERE d.state = 'left' ORDER BY d.id")? {
+        let id = dir.workspace.clone();
         kept.push(Kept {
             name: id.clone(),
             reach: Reach::Trace(private.get(&id).cloned().unwrap_or_default()),

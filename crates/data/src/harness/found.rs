@@ -30,7 +30,60 @@ use super::{
     found_at_entry, found_digest, found_file_name, found_name, opens_with_frontmatter, tidy,
     unread_digest, with_paths,
 };
-use crate::{TS, hub::workspaces, visibility::Sight};
+use crate::{
+    TS,
+    db::{
+        Id, Json, Record,
+        record::{columns, insert},
+    },
+    hub::{
+        machines::{self, MachineRecord},
+        workspaces::{self, WorkspaceRecord},
+    },
+    record,
+    visibility::Sight,
+};
+
+record! {
+    /// A copy: something that lies where Claude Code reads it, on one
+    /// machine or on several with the same content.
+    #[derive(Debug, Clone)]
+    pub struct CopyRecord in "harness_found" [id] {
+        pub id: Id<CopyRecord>,
+        /// The workspace it lies in; none in a machine's Claude directory.
+        pub workspace_id: Option<Id<WorkspaceRecord>>,
+        /// The project's directory it lies in.
+        pub directory: Option<String>,
+        pub kind: FoundKind,
+        pub path: String,
+        /// The digest of all its files.
+        pub digest: String,
+        /// Why it is not read whole.
+        pub problem: Option<String>,
+        pub files: u32,
+        pub bytes: i64,
+        /// The lines of its main file.
+        pub lines: Option<u32>,
+        pub applies: Json<Applies>,
+        /// Whether its main file opens with a frontmatter.
+        pub frontmatter: bool,
+    }
+}
+
+record! {
+    /// A machine that has a copy.
+    #[derive(Debug, Clone)]
+    pub struct FoundOnRecord in "harness_found_on" [id] {
+        pub id: Id<FoundOnRecord>,
+        pub machine_id: Id<MachineRecord>,
+        pub found: Id<CopyRecord>,
+        /// Where its path leads, when that is a link.
+        pub link: Option<String>,
+        pub created_at: i64,
+        /// When the machine last reported it.
+        pub updated_at: i64,
+    }
+}
 
 /// The files of a version or of a copy as two are compared: path, the
 /// digest of the content, whether it may run.
@@ -464,25 +517,21 @@ fn copy_of(conn: &Connection, item: &Taken, now: i64) -> Result<i64> {
         return Ok(id);
     }
     let (lines, applies, frontmatter) = main_of(item.kind, &item.files);
-    conn.prepare_cached(
-        "INSERT INTO harness_found (workspace_id, directory, kind, path, digest, problem, files,
-            bytes, lines, applies, frontmatter)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-    )?
-    .execute(params![
-        workspace,
-        directory,
-        item.kind.name(),
-        item.path,
-        item.digest,
-        item.problem,
-        item.count,
-        i64::try_from(item.bytes).unwrap_or(i64::MAX),
+    let copy = CopyRecord {
+        id: Id::NEW,
+        workspace_id: workspace,
+        directory: directory.clone(),
+        kind: item.kind,
+        path: item.path.clone(),
+        digest: item.digest.clone(),
+        problem: item.problem.clone(),
+        files: item.count,
+        bytes: i64::try_from(item.bytes).unwrap_or(i64::MAX),
         lines,
-        serde_json::to_string(&applies)?,
-        frontmatter
-    ])?;
-    let id = conn.last_insert_rowid();
+        applies: Json(applies),
+        frontmatter,
+    };
+    let id = insert(conn, &copy)?.get();
     let mut keep = conn.prepare_cached(
         "INSERT OR IGNORE INTO harness_contents (digest, content) VALUES (?1, ?2)",
     )?;
@@ -515,16 +564,19 @@ pub(super) fn drop_unheld(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// What `host` has by now: each copy's id with its link there and the
-/// scope it lies in.
-fn held_on(conn: &Connection, host: &str) -> Result<HashMap<i64, (Option<String>, Scope)>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT o.found, o.link, w.identifier FROM harness_found_on o
-            JOIN harness_found f ON f.id = o.found
-            LEFT JOIN workspaces w ON w.id = f.workspace_id WHERE o.host = ?1",
-    )?;
-    let rows = stmt.query_map([host], |row| {
-        Ok((row.get(0)?, (row.get(1)?, super::scope_in(row.get(2)?))))
+/// What `machine` has by now, by copy, each with the scope it lies in.
+fn held_on(
+    conn: &Connection,
+    machine: Id<MachineRecord>,
+) -> Result<HashMap<i64, (FoundOnRecord, Scope)>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT w.identifier, {} FROM harness_found_on o JOIN harness_found f ON f.id = o.found
+            LEFT JOIN workspaces w ON w.id = f.workspace_id WHERE o.machine_id = ?1",
+        columns::<FoundOnRecord>("o")
+    ))?;
+    let rows = stmt.query_map([machine], |row| {
+        let on = FoundOnRecord::read_at(row, 1)?;
+        Ok((on.found.get(), (on, super::scope_in(row.get(0)?))))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -548,26 +600,25 @@ pub fn replace(
 ) -> Result<Replaced> {
     let (items, refused) = checked(host, report, workspaces);
     let tx = conn.unchecked_transaction()?;
-    let mut before = held_on(&tx, host)?;
+    let machine = machines::reserve(&tx, host, now)?;
+    let mut before = held_on(&tx, machine)?;
     let mut scopes = BTreeSet::new();
     for item in &items {
         let id = copy_of(&tx, item, now)?;
         let was = before.remove(&id);
-        if was.as_ref().map(|(link, _)| link) != Some(&item.link) {
+        if was.as_ref().map(|(on, _)| &on.link) != Some(&item.link) {
             scopes.insert(item.place.scope());
         }
         tx.prepare_cached(
-            "INSERT INTO harness_found_on (host, found, link, seen_at) VALUES (?1, ?2, ?3, ?4)
-                ON CONFLICT (host, found) DO UPDATE SET link = excluded.link,
-                    seen_at = excluded.seen_at",
+            "INSERT INTO harness_found_on (machine_id, found, link, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?4)
+                ON CONFLICT (machine_id, found) DO UPDATE SET link = excluded.link,
+                    updated_at = excluded.updated_at",
         )?
-        .execute(params![host, id, item.link, now])?;
+        .execute(params![machine, id, item.link, now])?;
     }
-    for (id, (_, scope)) in before {
-        tx.execute(
-            "DELETE FROM harness_found_on WHERE host = ?1 AND found = ?2",
-            params![host, id],
-        )?;
+    for (on, scope) in before.into_values() {
+        tx.execute("DELETE FROM harness_found_on WHERE id = ?1", [on.id])?;
         scopes.insert(scope);
     }
     drop_unheld(&tx)?;
@@ -579,14 +630,17 @@ pub fn replace(
     })
 }
 
-/// Takes away what `host` reported: the machine is forgotten. Runs in the
+/// Takes away what `machine` reported ([`machines::forget`]). Runs in the
 /// caller's transaction.
 ///
 /// # Errors
 ///
 /// The database's own.
-pub fn forget(conn: &Connection, host: &str) -> Result<()> {
-    conn.execute("DELETE FROM harness_found_on WHERE host = ?1", [host])?;
+pub(crate) fn forget(conn: &Connection, machine: Id<MachineRecord>) -> Result<()> {
+    conn.execute(
+        "DELETE FROM harness_found_on WHERE machine_id = ?1",
+        [machine],
+    )?;
     drop_unheld(conn)
 }
 
@@ -614,13 +668,14 @@ struct Row {
 fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT f.id, w.identifier, f.directory, f.kind, f.path, f.digest, f.problem, f.files,
-            f.bytes, f.lines, f.applies, f.frontmatter, o.host, o.link, o.seen_at
+            f.bytes, f.lines, f.applies, f.frontmatter, m.name, o.link, o.updated_at
         FROM harness_found f JOIN harness_found_on o ON o.found = f.id
+            JOIN machines m ON m.id = o.machine_id
             LEFT JOIN workspaces w ON w.id = f.workspace_id
         WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM harness_found a WHERE a.id = ?1
             AND a.workspace_id IS f.workspace_id AND a.directory IS f.directory
             AND a.kind = f.kind AND a.path = f.path)
-        ORDER BY w.identifier, f.directory, f.kind, f.path, f.id, o.host",
+        ORDER BY w.identifier, f.directory, f.kind, f.path, f.id, m.name",
     )?;
     let mut read = stmt.query([of])?;
     let mut rows: Vec<Row> = Vec::new();

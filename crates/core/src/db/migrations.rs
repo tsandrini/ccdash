@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tracing::info;
 
@@ -118,7 +118,8 @@ fn apply(conn: &Connection, migration: &Migration) -> Result<bool> {
     if version(&tx)? >= migration.number() {
         return Ok(false);
     }
-    tx.execute_batch(migration.sql)?;
+    tx.execute_batch(migration.sql)
+        .map_err(|e| told(e, migration.sql))?;
     let dangling: Vec<(String, String)> = tx
         .prepare("SELECT \"table\", parent FROM pragma_foreign_key_check")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -137,6 +138,20 @@ fn apply(conn: &Connection, migration: &Migration) -> Result<bool> {
         started.elapsed().as_millis()
     );
     Ok(true)
+}
+
+/// `e` of running `file`, with the line it is in: SQLite's own words bring
+/// all the rest of the file along.
+fn told(e: rusqlite::Error, file: &str) -> anyhow::Error {
+    let rusqlite::Error::SqlInputError {
+        msg, sql, offset, ..
+    } = &e
+    else {
+        return e.into();
+    };
+    let at = file.len().saturating_sub(sql.len()) + usize::try_from(*offset).unwrap_or(0);
+    let line = file.bytes().take(at).filter(|b| *b == b'\n').count() + 1;
+    anyhow!("line {line}: {msg}")
 }
 
 /// Brings the database at `path`, open as `conn`, up to `all`. One that
