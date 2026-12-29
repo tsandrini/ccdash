@@ -5,7 +5,7 @@
 use anyhow::Result;
 use rusqlite::Connection;
 
-use super::{Hit, Note, NoteKind, Status, columns, projects::Entry, row_note};
+use super::{Hit, Note, NoteKind, Status, WIDTH, columns, projects::Entry, row_note};
 use crate::{
     list::{self, List, Order, Page, Spec, Where, fts_words},
     model::Session,
@@ -153,7 +153,7 @@ pub fn notes(
         list,
         |r| {
             let card = row_note(r)?.card();
-            let snippet = one_line(r.get(19)?).unwrap_or_else(|| card.excerpt.clone());
+            let snippet = one_line(r.get(WIDTH)?).unwrap_or_else(|| card.excerpt.clone());
             Ok(Hit { card, snippet })
         },
     )
@@ -174,7 +174,7 @@ pub fn progress(
     let mut rows = within(rows, "n.created_at", range).always("n.kind = 'progress'");
     if let Some(issue) = issue {
         rows = rows
-            .when("issue", "n.extra ->> '$.issue' = :issue")
+            .when("issue", "n.issue = :issue")
             .bind(":issue", issue.to_owned());
     }
     let page: Page<Note> = list::page(conn, &columns("n"), from, &rows, &PROGRESS, list, row_note)?;

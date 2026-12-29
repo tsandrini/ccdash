@@ -196,15 +196,6 @@ CREATE TABLE limit_samples (
 );
 CREATE INDEX limit_samples_ts ON limit_samples (ts);
 
-CREATE TABLE links (
-    src INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
-    dst TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'mentions',
-    pos INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (src, dst, kind)
-);
-CREATE INDEX links_dst ON links (dst, kind);
-
 CREATE TABLE machines (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -216,29 +207,62 @@ CREATE TABLE machines (
     metadata TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 
+CREATE TABLE note_links (
+    id INTEGER PRIMARY KEY,
+    note_id INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('mentions', 'supersedes', 'relates', 'blocks')),
+    pos INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (note_id, slug, kind)
+) STRICT;
+CREATE INDEX note_links_slug ON note_links (slug, kind);
+
+CREATE TABLE note_versions (
+    id INTEGER PRIMARY KEY,
+    note_id INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    written_by TEXT,
+    project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    summary TEXT,
+    status TEXT NOT NULL CHECK (status IN ('active', 'stale', 'superseded', 'archived')),
+    priority TEXT CHECK (priority IN ('low', 'normal', 'high')),
+    metadata TEXT NOT NULL CHECK (json_valid(metadata)),
+    body TEXT NOT NULL,
+    UNIQUE (note_id, version)
+) STRICT;
+
 CREATE TABLE "notes" (
     id INTEGER PRIMARY KEY,
     workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     project_id INTEGER REFERENCES projects (id) ON DELETE CASCADE,
     slug TEXT NOT NULL,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('memory', 'issue', 'progress', 'doc', 'report')),
     title TEXT NOT NULL,
     summary TEXT,
-    status TEXT NOT NULL DEFAULT 'active',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'stale', 'superseded', 'archived')),
     stale_reason TEXT,
+    priority TEXT CHECK (priority IN ('low', 'normal', 'high')),
+    issue_id INTEGER REFERENCES notes (id) ON DELETE SET NULL,
     version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
     created_by TEXT,
+    updated_at INTEGER NOT NULL,
     updated_by TEXT,
     verified_at INTEGER,
-    expires_at INTEGER,
     recalls INTEGER NOT NULL DEFAULT 0,
     recalled_at INTEGER,
-    extra BLOB,
+    archived_at INTEGER,
+    archived_by TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
     body TEXT NOT NULL,
-    UNIQUE (workspace_id, slug)
+    UNIQUE (workspace_id, slug),
+    CHECK (archived_at IS NULL OR status = 'archived')
 ) STRICT;
+CREATE INDEX notes_issue ON notes (issue_id) WHERE issue_id IS NOT NULL;
 CREATE INDEX notes_place ON notes (workspace_id, kind, status, updated_at);
 CREATE INDEX notes_project ON notes (project_id);
 CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
@@ -249,11 +273,23 @@ CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN
     INSERT INTO notes_fts (rowid, title, summary, body)
         VALUES (new.id, new.title, new.summary, new.body);
 END;
-CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
+CREATE TRIGGER notes_au AFTER UPDATE OF title, summary, body ON notes BEGIN
     INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
         VALUES ('delete', old.id, old.title, old.summary, old.body);
     INSERT INTO notes_fts (rowid, title, summary, body)
         VALUES (new.id, new.title, new.summary, new.body);
+END;
+CREATE TRIGGER notes_kept AFTER UPDATE OF version ON notes WHEN new.version <> old.version BEGIN
+    INSERT INTO note_versions (note_id, version, at, written_by, project_id, title, summary, status, priority,
+            metadata, body)
+        VALUES (old.id, old.version, old.updated_at, old.updated_by, old.project_id, old.title, old.summary,
+            old.status, old.priority, old.metadata, old.body);
+END;
+CREATE TRIGGER notes_versioned BEFORE UPDATE OF project_id, title, summary, priority, metadata, body ON notes
+    WHEN new.version = old.version
+        AND (new.project_id, new.title, new.summary, new.priority, new.metadata, new.body)
+            IS NOT (old.project_id, old.title, old.summary, old.priority, old.metadata, old.body) BEGIN
+    SELECT RAISE(ABORT, 'a note changes with a new version');
 END;
 
 CREATE VIRTUAL TABLE notes_fts USING fts5(
@@ -263,10 +299,14 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(
 );
 
 CREATE VIEW notes_named AS
-    SELECT n.*, w.identifier AS workspace, p.name AS project
+    SELECT n.*, w.identifier AS workspace, p.name AS project, i.slug AS issue,
+            r.published_at, r.made_on, r.bytes, r.sha256, m.name AS host, r.path, r.rebuilt_at
         FROM notes n
         JOIN workspaces w ON w.id = n.workspace_id
-        LEFT JOIN projects p ON p.id = n.project_id;
+        LEFT JOIN projects p ON p.id = n.project_id
+        LEFT JOIN notes i ON i.id = n.issue_id
+        LEFT JOIN reports r ON r.id = n.id
+        LEFT JOIN machines m ON m.id = r.machine_id;
 
 CREATE TABLE proc_samples (
     ts INTEGER NOT NULL,
@@ -368,6 +408,19 @@ CREATE TABLE replayed (
     events INTEGER NOT NULL,
     until INTEGER NOT NULL
 );
+
+CREATE TABLE reports (
+    id INTEGER PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
+    published_at INTEGER NOT NULL,
+    made_on TEXT,
+    bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    path TEXT,
+    rebuilt_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE samples (
     ts INTEGER NOT NULL,

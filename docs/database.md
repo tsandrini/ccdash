@@ -7,8 +7,9 @@
 5. [Workspaces, projects, machines and sessions](#5-workspaces-projects-machines-and-sessions)
 6. [Records](#6-records)
 7. [Events](#7-events)
-8. [What the tests hold to](#8-what-the-tests-hold-to)
-9. [An update, and going back](#9-an-update-and-going-back)
+8. [Notes](#8-notes)
+9. [What the tests hold to](#9-what-the-tests-hold-to)
+10. [An update, and going back](#10-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -52,7 +53,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0013-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0014-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -225,7 +226,52 @@ let chat = events::with_texts(conn, "WHERE e.session_id = ?1 ORDER BY e.at, e.id
 - A kind this ccdash does not know was written by a newer one, and is
   passed over.
 
-## 8. What the tests hold to
+## 8. Notes
+
+Memories, issues, progress entries, documents and the abstracts of reports
+are rows of one table, `notes`: they share the slugs, the search, the links
+and the versions. What only one kind has is a column where something asks
+for it (an issue's `priority`, the `issue_id` a progress entry is on), and
+else in `metadata`. On the wire it is all in the note's `extra`, which
+`crates/data/src/knowledge/records.rs` takes apart and puts together.
+
+**`note_versions` has what a note said before.** The database sees to it
+itself: a statement that changes `version` puts the row as it was there,
+and one that changes the text without a new `version` is refused. So an
+`UPDATE notes` of the title, the summary, the body, the project, the
+priority or the metadata also says `version = version + 1`. Archiving a note
+and superseding it do so too. A memory that goes stale, a recall and a
+verification are no new version. The present version is in `notes` alone.
+
+```sql
+SELECT v.version, datetime(v.at / 1000, 'unixepoch'), v.written_by, v.title, v.body
+    FROM note_versions v JOIN notes n ON n.id = v.note_id
+    WHERE n.slug = 'the-note' ORDER BY v.version;
+```
+
+Nothing deletes them but the deletion of their note. A secret that was
+edited out of a note is therefore still there, until it is taken out by
+hand:
+
+```sql
+DELETE FROM note_versions WHERE note_id = (SELECT id FROM notes WHERE slug = 'the-note');
+```
+
+- `project_id` of a version is where the note was then. Whoever shows
+  versions has to look at it: it may be a private project.
+- `archived_at` is set and cleared with the status, and is an issue's
+  "closed". It is empty for an issue that was done already when its plan
+  was imported: nobody knows when.
+- `note_links` are the `[[slug]]`s of the body (`mentions`) and what was
+  linked otherwise (`relates`, `supersedes`, `blocks`). An edit brings the
+  first to what the text says, and leaves the others. A link names a slug,
+  not a row: the note may not be written yet.
+- `reports` is what the hub knows of a report's file, under the id of its
+  note. The file is on the disk, in its latest version alone.
+- `notes_fts` is the search index. Triggers keep it, and every night it is
+  held against the notes and made anew where it differs.
+
+## 9. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -246,7 +292,7 @@ the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.
 
-## 9. An update, and going back
+## 10. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes

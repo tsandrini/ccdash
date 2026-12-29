@@ -22,40 +22,18 @@ pub const DAY_MS: i64 = 86_400_000;
 /// Claude Code caps `additionalContext` at 10,000 characters.
 const MAX_CONTEXT: usize = 9_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum NoteKind {
-    Memory,
-    Issue,
-    Progress,
-    Doc,
-    /// An HTML report the hub keeps as a file (`hub::reports`); the note
-    /// holds its abstract.
-    Report,
-}
-
-impl NoteKind {
-    pub const ALL: [Self; 5] = [
-        Self::Memory,
-        Self::Issue,
-        Self::Progress,
-        Self::Doc,
-        Self::Report,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Memory => "memory",
-            Self::Issue => "issue",
-            Self::Progress => "progress",
-            Self::Doc => "doc",
-            Self::Report => "report",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.name() == s)
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum NoteKind {
+        Memory = "memory",
+        Issue = "issue",
+        Progress = "progress",
+        Doc = "doc",
+        /// An HTML report the hub keeps as a file (`hub::reports`); the note
+        /// holds its abstract.
+        Report = "report",
     }
 }
 
@@ -65,65 +43,35 @@ impl fmt::Display for NoteKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Active,
-    Stale,
-    Superseded,
-    Archived,
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Status {
+        Active = "active",
+        Stale = "stale",
+        Superseded = "superseded",
+        Archived = "archived",
+    }
 }
 
 impl Status {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Stale => "stale",
-            Self::Superseded => "superseded",
-            Self::Archived => "archived",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        [Self::Active, Self::Stale, Self::Superseded, Self::Archived]
-            .into_iter()
-            .find(|k| k.name() == s)
-    }
-
     /// Open issue, live memory: shown to sessions.
     pub fn live(self) -> bool {
         matches!(self, Self::Active)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum LinkKind {
-    Mentions,
-    Supersedes,
-    Relates,
-    Blocks,
-}
-
-impl LinkKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mentions => "mentions",
-            Self::Supersedes => "supersedes",
-            Self::Relates => "relates",
-            Self::Blocks => "blocks",
-        }
-    }
-
-    pub fn parse(s: &str) -> Self {
-        match s {
-            "supersedes" => Self::Supersedes,
-            "relates" => Self::Relates,
-            "blocks" => Self::Blocks,
-            _ => Self::Mentions,
-        }
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum LinkKind {
+        /// A `[[slug]]` in the body.
+        Mentions = "mentions",
+        Supersedes = "supersedes",
+        Relates = "relates",
+        Blocks = "blocks",
     }
 }
 
@@ -146,11 +94,13 @@ pub struct Note {
     pub created_by: Option<String>,
     pub updated_by: Option<String>,
     pub verified_at: Option<i64>,
+    /// Always none: nothing expires. Goes with the next protocol number.
     pub expires_at: Option<i64>,
     pub recalls: u32,
     pub recalled_at: Option<i64>,
-    /// Kind-specific fields: issues carry `priority`, `closed_at`,
-    /// `closed_by`; progress carries `issue`; imports carry `source`.
+    /// What only its kind has: an issue `priority`, `closed_at` and
+    /// `closed_by`, a progress entry `issue`, a report the facts of its file
+    /// (`published_at`, `bytes`, …), an imported note `source`.
     #[ts(type = "Record<string, unknown>")]
     pub extra: Value,
     pub body: String,
@@ -214,31 +164,14 @@ impl Card {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Priority {
-    Low,
-    Normal,
-    High,
-}
-
-impl Priority {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Normal => "normal",
-            Self::High => "high",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "low" => Some(Self::Low),
-            "normal" | "" => Some(Self::Normal),
-            "high" => Some(Self::High),
-            _ => None,
-        }
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Priority {
+        Low = "low",
+        Normal = "normal",
+        High = "high",
     }
 }
 

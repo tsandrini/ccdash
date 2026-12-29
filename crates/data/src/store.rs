@@ -117,7 +117,7 @@ fn part_of(table: &str) -> &'static str {
         "events" | "samples" | "proc_samples" | "telemetry" | "limit_samples" | "sessions" => {
             "numbers"
         }
-        t if t.starts_with("notes") || t == "links" => "knowledge",
+        t if t.starts_with("note") || t == "reports" => "knowledge",
         t if t.starts_with("sync_") || t.starts_with("workspace_") => "sync",
         t if t.starts_with("harness_") => "harness",
         _ => "other",

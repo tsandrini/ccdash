@@ -7,40 +7,44 @@
 pub mod export;
 pub mod lists;
 pub mod projects;
+pub mod records;
 
 pub use ccdash_core::knowledge::*;
+pub(crate) use records::{WIDTH, columns, row_note};
 
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context, Result, bail};
+use records::{NoteRecord, ReportFile, ReportRecord, Said};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
     TS,
-    hub::{projects as registry, workspaces},
+    db::{
+        Id,
+        record::{first, insert, save},
+    },
+    hub::{machines, projects as registry, workspaces},
+    nested,
     util::truncate,
     visibility::{SQL_NOTE_SEEN, SQL_SESSION_SEEN, Sight},
     worktrees,
 };
 
-const COLUMNS: &str =
-    "workspace, slug, kind, project, title, summary, status, stale_reason, version,
-    created_at, updated_at, created_by, updated_by, verified_at, expires_at, recalls, recalled_at,
-    json(extra), body";
+/// What a write is signed with that no session made: the owner's in the
+/// panel, an import's, the hub's own.
+pub const PANEL: &str = "panel";
+pub const IMPORT: &str = "import";
+const HUB: &str = "ccdash";
 
-/// `COLUMNS` qualified with a table alias, for joins.
-pub(crate) fn columns(alias: &str) -> String {
-    COLUMNS
-        .split(',')
-        .map(|c| match c.trim() {
-            "json(extra)" => format!("json({alias}.extra)"),
-            c => format!("{alias}.{c}"),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// The session that signed a write; none where [`PANEL`], [`IMPORT`] or the
+/// hub did.
+fn by_session(by: Option<&str>) -> Option<&str> {
+    by.filter(|by| ![PANEL, IMPORT, HUB].contains(by))
 }
+
 /// The project's notes by kind and status, for the removal dialog.
 pub fn project_counts(
     conn: &Connection,
@@ -96,8 +100,8 @@ pub fn retire_project(
                     AND status IN ('active', 'stale') ORDER BY slug",
             )?;
             conn.execute(
-                "UPDATE notes SET status = 'archived', updated_at = ?2, updated_by = ?3,
-                    version = version + 1
+                "UPDATE notes SET status = 'archived', archived_at = ?2, archived_by = ?3,
+                    updated_at = ?2, updated_by = ?3, version = version + 1
                     WHERE project_id = ?1 AND status IN ('active', 'stale')",
                 params![id, now, by],
             )?
@@ -148,39 +152,11 @@ fn check(up: &Upsert) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn row_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
-    let kind: String = r.get(2)?;
-    let status: String = r.get(6)?;
-    let extra: Option<String> = r.get(17)?;
-    Ok(Note {
-        workspace: r.get(0)?,
-        slug: r.get(1)?,
-        kind: NoteKind::parse(&kind).unwrap_or(NoteKind::Memory),
-        project: r.get(3)?,
-        title: r.get(4)?,
-        summary: r.get(5)?,
-        status: Status::parse(&status).unwrap_or(Status::Active),
-        stale_reason: r.get(7)?,
-        version: r.get::<_, i64>(8)? as u32,
-        created_at: r.get(9)?,
-        updated_at: r.get(10)?,
-        created_by: r.get(11)?,
-        updated_by: r.get(12)?,
-        verified_at: r.get(13)?,
-        expires_at: r.get(14)?,
-        recalls: r.get::<_, i64>(15)? as u32,
-        recalled_at: r.get(16)?,
-        extra: extra
-            .and_then(|e| serde_json::from_str(&e).ok())
-            .unwrap_or_else(|| json!({})),
-        body: r.get(18)?,
-    })
-}
-
 pub fn get(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<Note>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes_named WHERE workspace = ?1 AND slug = ?2"
+            "SELECT {} FROM notes_named n WHERE n.workspace = ?1 AND n.slug = ?2",
+            columns("n")
         ))?
         .query_row(params![workspace, slug], row_note)
         .optional()?)
@@ -190,23 +166,36 @@ pub fn get(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<Note
 pub fn of_kind(conn: &Connection, kind: NoteKind) -> Result<Vec<Note>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes_named WHERE kind = ?1 ORDER BY workspace, slug"
+            "SELECT {} FROM notes_named n WHERE n.kind = ?1 ORDER BY n.workspace, n.slug",
+            columns("n")
         ))?
-        .query_map([kind.name()], row_note)?
+        .query_map([kind], row_note)?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// Replaces a note's `extra` alone: the kind-specific facts, not its
-/// content, so the version and the dates stay.
-pub fn set_extra(conn: &Connection, workspace: &str, slug: &str, extra: &Value) -> Result<()> {
+/// Keeps what became of a report's file when the hub put it into a newer
+/// design: the report says what it said, so its version stays.
+pub fn report_rebuilt(
+    conn: &Connection,
+    workspace: &str,
+    slug: &str,
+    bytes: usize,
+    sha256: &str,
+    now: i64,
+) -> Result<()> {
     conn.execute(
-        "UPDATE notes SET extra = jsonb(?2) WHERE id = ?1",
-        params![id_of(conn, workspace, slug)?, serde_json::to_string(extra)?],
+        "UPDATE reports SET bytes = ?2, sha256 = ?3, rebuilt_at = ?4, updated_at = ?4 WHERE id = ?1",
+        params![
+            id_of(conn, workspace, slug)?,
+            i64::try_from(bytes)?,
+            sha256,
+            now
+        ],
     )?;
     Ok(())
 }
 
-fn id_of(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<i64>> {
+fn id_of(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<Id<NoteRecord>>> {
     Ok(conn
         .prepare_cached("SELECT id FROM notes_named WHERE workspace = ?1 AND slug = ?2")?
         .query_row(params![workspace, slug], |r| r.get(0))
@@ -214,9 +203,19 @@ fn id_of(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<i64>> 
 }
 
 /// Stores `up` under its slug in `workspace`: creates the note, or
-/// replaces its content (bumping the version) when something differs. A
-/// workspace and a project that are none are held for it by name
-/// ([`registry::reserve`]); whoever is to see them listed adds them first.
+/// replaces its content when something differs, which is a new version; the
+/// one before it is kept. A workspace and a project that are none are held
+/// for it by name ([`registry::reserve`]); whoever is to see them listed
+/// adds them first.
+///
+/// What `up` does not know is left as it is: the explicit links the note
+/// has, the facts of a report's file.
+///
+/// # Errors
+///
+/// `up` is no note (its slug, its title, its size), the slug is a note's of
+/// another kind, the issue it is on is none, or the store failed. Nothing
+/// is written then.
 pub fn upsert(
     conn: &Connection,
     workspace: &str,
@@ -225,135 +224,171 @@ pub fn upsert(
     now: i64,
 ) -> Result<Written> {
     check(up)?;
-    let existing = get(conn, workspace, &up.slug)?;
-    let extra = serde_json::to_string(&up.extra)?;
-    let project = || -> Result<_> {
-        let name = up.project.as_deref();
-        name.map(|name| registry::reserve(conn, workspace, name, now))
-            .transpose()
-    };
-    let (version, created, changed) = match &existing {
-        None => {
-            conn.execute(
-                "INSERT INTO notes (workspace_id, slug, kind, project_id, title, summary, status,
-                    version, created_at, updated_at, created_by, updated_by, verified_at,
-                    extra, body)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, ?10, ?11, jsonb(?12), ?13)",
-                params![
-                    workspaces::reserve(conn, workspace, now)?,
-                    up.slug,
-                    up.kind.name(),
-                    project()?,
-                    up.title,
-                    up.summary,
-                    up.status.name(),
-                    up.created_at.unwrap_or(now),
-                    up.updated_at.or(up.created_at).unwrap_or(now),
-                    by,
-                    up.verified.then_some(now),
-                    extra,
-                    up.body,
-                ],
-            )?;
-            (1, true, true)
-        }
-        Some(old) => {
-            if old.kind != up.kind {
-                bail!(
-                    "{} is a {}, not a {}; pick another slug",
-                    up.slug,
-                    old.kind,
-                    up.kind
-                );
-            }
-            // NOTE: imports carry the file's mtime; what the hub changed after it stays
-            if up.updated_at.is_some_and(|at| old.updated_at > at) {
-                return Ok(Written {
-                    slug: up.slug.clone(),
-                    kind: up.kind,
-                    title: old.title.clone(),
-                    status: old.status,
-                    version: old.version,
-                    created: false,
-                    changed: false,
-                    kept: true,
-                });
-            }
-            let same = old.title == up.title
-                && old.summary == up.summary
-                && old.body == up.body
-                && old.status == up.status
-                && old.project == up.project
-                && old.extra == up.extra;
-            if same {
-                (old.version, false, false)
-            } else {
-                let version = old.version + 1;
-                let stale_reason = if up.status == Status::Stale {
-                    old.stale_reason.clone()
-                } else {
-                    None
-                };
-                conn.execute(
-                    "UPDATE notes SET project_id = ?2, title = ?3, summary = ?4, status = ?5,
-                        stale_reason = ?6, version = ?7, updated_at = ?8, updated_by = ?9,
-                        verified_at = COALESCE(?10, verified_at), extra = jsonb(?11), body = ?12
-                        WHERE id = ?1",
-                    params![
-                        id_of(conn, workspace, &up.slug)?,
-                        project()?,
-                        up.title,
-                        up.summary,
-                        up.status.name(),
-                        stale_reason,
-                        i64::from(version),
-                        up.updated_at.unwrap_or(now),
-                        by,
-                        up.verified.then_some(now),
-                        extra,
-                        up.body,
-                    ],
-                )?;
-                (version, false, true)
-            }
-        }
-    };
-    if changed {
-        relink(conn, workspace, &up.slug, &up.body, &up.links)?;
-    }
-    Ok(Written {
-        slug: up.slug.clone(),
-        kind: up.kind,
-        title: up.title.clone(),
-        status: up.status,
-        version,
+    let written = |note: &NoteRecord, created, changed, kept| Written {
+        slug: note.slug.clone(),
+        kind: note.kind,
+        title: note.title.clone(),
+        status: note.status,
+        version: note.version,
         created,
         changed,
-        kept: false,
-    })
-}
-
-/// Rewrites the links out of `slug`: the `[[…]]`s in the body plus `extra`.
-fn relink(
-    conn: &Connection,
-    workspace: &str,
-    slug: &str,
-    body: &str,
-    extra: &[(String, LinkKind)],
-) -> Result<()> {
-    let id = id_of(conn, workspace, slug)?.context("note vanished")?;
-    conn.execute("DELETE FROM links WHERE src = ?1", [id])?;
-    let mut stmt = conn.prepare_cached(
-        "INSERT OR IGNORE INTO links (src, dst, kind, pos) VALUES (?1, ?2, ?3, ?4)",
+        kept,
+    };
+    let old: Option<NoteRecord> = first(
+        conn,
+        "WHERE workspace_id = (SELECT id FROM workspaces WHERE identifier = ?1) AND slug = ?2",
+        params![workspace, up.slug],
     )?;
-    for (dst, pos) in wiki_links(body) {
-        if dst != slug {
-            stmt.execute(params![id, dst, LinkKind::Mentions.name(), pos as i64])?;
+    if let Some(old) = &old {
+        if old.kind != up.kind {
+            bail!(
+                "{} is a {}, not a {}; pick another slug",
+                up.slug,
+                old.kind,
+                up.kind
+            );
+        }
+        // NOTE: imports carry the file's mtime; what the hub changed after it stays
+        if up.updated_at.is_some_and(|at| old.updated_at > at) {
+            return Ok(written(old, false, false, true));
         }
     }
-    for (dst, kind) in extra {
-        if dst != slug && valid_slug(dst) {
-            stmt.execute(params![id, dst, kind.name(), 0])?;
+
+    let conn = nested::begin(conn)?;
+    let said = Said::of(up.kind, &up.extra);
+    let issue_id = match &said.issue {
+        None => None,
+        Some(slug) => Some(
+            id_of(&conn, workspace, slug)?.with_context(|| format!("no note {slug:?} to be on"))?,
+        ),
+    };
+    let mut note = match &old {
+        Some(old) => old.clone(),
+        None => NoteRecord::new(workspaces::reserve(&conn, workspace, now)?, up, by, now),
+    };
+    note.project_id = match &up.project {
+        None => None,
+        Some(name) => Some(registry::reserve(&conn, workspace, name, now)?),
+    };
+    note.title.clone_from(&up.title);
+    note.summary.clone_from(&up.summary);
+    note.status = up.status;
+    note.priority = said.priority;
+    note.issue_id = issue_id;
+    note.metadata = said.metadata;
+    note.body.clone_from(&up.body);
+    let file = match said.file {
+        None => None,
+        Some(file) => file_to_save(&conn, note.id, file, now)?,
+    };
+    if old.as_ref() == Some(&note) && file.is_none() {
+        return Ok(written(&note, false, false, false));
+    }
+
+    note.version += 1;
+    note.updated_at = match &old {
+        Some(_) => up.updated_at.unwrap_or(now),
+        None => up.updated_at.unwrap_or(note.created_at),
+    };
+    note.updated_by = by.map(str::to_owned);
+    if up.verified {
+        note.verified_at = Some(now);
+    }
+    if note.status != Status::Stale {
+        note.stale_reason = None;
+    }
+    let was = old.as_ref().map(|old| old.status);
+    if note.status != Status::Archived {
+        (note.archived_at, note.archived_by) = (None, None);
+    } else if was != Some(Status::Archived) && (was.is_some() || by != Some(IMPORT)) {
+        // NOTE: a box that was ticked when its plan was imported was done at a time nobody knows
+        (note.archived_at, note.archived_by) = (Some(note.updated_at), note.updated_by.clone());
+    }
+    if old.is_some() {
+        save(&conn, &note)?;
+    } else {
+        note.id = insert(&conn, &note)?;
+    }
+    if let Some(file) = file {
+        save(
+            &conn,
+            &ReportRecord {
+                id: note.id,
+                ..file
+            },
+        )?;
+    }
+    let mut links = up.links.clone();
+    links.extend(said.issue.map(|issue| (issue, LinkKind::Relates)));
+    relink(&conn, &note, &links, now)?;
+    conn.commit()?;
+    Ok(written(&note, old.is_none(), true, false))
+}
+
+/// The row for what is said of the file of the report `note`; none when it
+/// is there already.
+fn file_to_save(
+    conn: &Connection,
+    note: Id<NoteRecord>,
+    file: ReportFile,
+    now: i64,
+) -> Result<Option<ReportRecord>> {
+    let old: Option<ReportRecord> = first(conn, "WHERE id = ?1", [note])?;
+    let mut new = ReportRecord {
+        id: note,
+        published_at: file.published_at,
+        made_on: file.date,
+        bytes: file.bytes,
+        sha256: file.sha256,
+        machine_id: machines::reserve_any(conn, &file.host.unwrap_or_default(), now)?,
+        path: file.path,
+        rebuilt_at: file.rebuilt_at,
+        created_at: old.as_ref().map_or(now, |old| old.created_at),
+        updated_at: old.as_ref().map_or(now, |old| old.updated_at),
+    };
+    if old.as_ref() == Some(&new) {
+        return Ok(None);
+    }
+    new.updated_at = now;
+    Ok(Some(new))
+}
+
+/// Brings the links out of `note` to what it says now: the `[[…]]`s of its
+/// body, and `more`. A link that was made otherwise than by a `[[…]]` stays.
+fn relink(
+    conn: &Connection,
+    note: &NoteRecord,
+    more: &[(String, LinkKind)],
+    now: i64,
+) -> Result<()> {
+    let mut mentions: BTreeMap<String, usize> = BTreeMap::new();
+    for (slug, pos) in wiki_links(&note.body) {
+        mentions.entry(slug).or_insert(pos);
+    }
+    let named: Vec<&String> = mentions.keys().collect();
+    conn.prepare_cached(
+        "DELETE FROM note_links WHERE note_id = ?1 AND kind = 'mentions'
+            AND slug NOT IN (SELECT value FROM json_each(?2))",
+    )?
+    .execute(params![note.id, serde_json::to_string(&named)?])?;
+    let mut put = conn.prepare_cached(
+        "INSERT INTO note_links (note_id, slug, kind, pos, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+            ON CONFLICT (note_id, slug, kind) DO UPDATE
+                SET pos = excluded.pos, updated_at = excluded.updated_at
+                WHERE pos <> excluded.pos",
+    )?;
+    let more = more
+        .iter()
+        .filter(|(slug, _)| valid_slug(slug))
+        .map(|(slug, kind)| (slug, *kind, 0));
+    for (slug, kind, pos) in mentions
+        .iter()
+        .map(|(slug, pos)| (slug, LinkKind::Mentions, *pos))
+        .chain(more)
+    {
+        if *slug != note.slug {
+            put.execute(params![note.id, slug, kind, i64::try_from(pos)?, now])?;
         }
     }
     Ok(())
@@ -362,7 +397,27 @@ fn relink(
 /// Applies a session's write; `by` names the session for `created_by`.
 /// A note out of the session's `sight` is as good as missing, and what it
 /// writes must stay where its sight allows ([`Sight::may_write`]).
+///
+/// # Errors
+///
+/// What it asks for is no note or out of its reach, or the store failed.
+/// Nothing is written then.
 pub fn apply(
+    conn: &Connection,
+    workspace: &str,
+    project: Option<&str>,
+    by: Option<&str>,
+    op: &NoteOp,
+    sight: &Sight,
+    now: i64,
+) -> Result<Written> {
+    let tx = nested::begin(conn)?;
+    let written = apply_in(&tx, workspace, project, by, op, sight, now)?;
+    tx.commit()?;
+    Ok(written)
+}
+
+fn apply_in(
     conn: &Connection,
     workspace: &str,
     project: Option<&str>,
@@ -452,7 +507,8 @@ pub fn apply(
             let written = upsert(conn, workspace, &up, by, now)?;
             if let Some((target, _)) = up.links.first() {
                 conn.execute(
-                    "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by = ?3
+                    "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by = ?3,
+                        version = version + 1
                         WHERE id = ?1 AND status IN ('active', 'stale')",
                     params![id_of(conn, workspace, target)?, now, by],
                 )?;
@@ -467,10 +523,8 @@ pub fn apply(
                 other => other,
             };
             conn.execute(
-                "UPDATE notes SET verified_at = ?2, status = ?3, stale_reason = NULL,
-                    updated_by = ?4
-                    WHERE id = ?1",
-                params![id_of(conn, workspace, slug)?, now, status.name(), by],
+                "UPDATE notes SET verified_at = ?2, status = ?3, stale_reason = NULL WHERE id = ?1",
+                params![id_of(conn, workspace, slug)?, now, status],
             )?;
             Ok(Written {
                 slug: slug.clone(),
@@ -507,10 +561,7 @@ pub fn apply(
                 title: title.trim().to_owned(),
                 summary: None,
                 status: Status::Active,
-                extra: json!({
-                    "priority": priority.unwrap_or(Priority::Normal).name(),
-                    "opened_by": by,
-                }),
+                extra: json!({ "priority": priority.unwrap_or(Priority::Normal) }),
                 body: body.clone().unwrap_or_default().trim().to_owned(),
                 links: Vec::new(),
                 created_at: None,
@@ -535,25 +586,14 @@ pub fn apply(
             }
             let mut extra = old.extra.clone();
             if let Some(p) = priority {
-                extra["priority"] = json!(p.name());
+                extra["priority"] = json!(p);
             }
             let status = match status.as_deref().map(str::trim) {
                 None | Some("") => old.status,
-                Some("open") | Some("active") => {
-                    extra["closed_at"] = Value::Null;
-                    extra["closed_by"] = Value::Null;
-                    Status::Active
-                }
-                Some("closed") | Some("done") | Some("archived") => {
-                    extra["closed_at"] = json!(now);
-                    extra["closed_by"] = json!(by);
-                    Status::Archived
-                }
+                Some("open") | Some("active") => Status::Active,
+                Some("closed") | Some("done") | Some("archived") => Status::Archived,
                 Some(other) => bail!("status is open or closed, not {other:?}"),
             };
-            if let Value::Object(map) = &mut extra {
-                map.retain(|_, v| !v.is_null());
-            }
             let mut text = body.clone().unwrap_or(old.body.clone());
             if let Some(c) = comment.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
                 let who = by.map_or(String::new(), |b| format!(" ({b})"));
@@ -602,14 +642,12 @@ pub fn apply(
                 Some(p) => Some(p.to_owned()),
                 None => project.map(str::to_owned),
             };
-            let mut links = Vec::new();
             if let Some(issue) = issue {
                 let target = seen(issue)?
                     .with_context(|| format!("no note {issue:?} to log progress on"))?;
                 if given.is_none() && target.project.is_some() {
                     project = target.project.clone();
                 }
-                links.push((issue.to_owned(), LinkKind::Relates));
             }
             stays(project.as_deref(), None)?;
             let slug = free_slug(conn, workspace, &format!("progress--{}", stamp(now)))?;
@@ -622,7 +660,7 @@ pub fn apply(
                 status: Status::Active,
                 extra: json!({ "issue": issue }),
                 body: text.to_owned(),
-                links,
+                links: Vec::new(),
                 created_at: None,
                 updated_at: None,
                 verified: false,
@@ -723,11 +761,11 @@ pub fn view(
     // NOTE: a link to a hidden note is left out, not shown as "no such note yet"
     let links = conn
         .prepare_cached(&format!(
-            "SELECT l.dst, l.kind, n.title, n.kind, n.status
-                FROM links l JOIN notes_named s ON s.id = l.src
-                LEFT JOIN notes n ON n.workspace_id = s.workspace_id AND n.slug = l.dst
+            "SELECT l.slug, l.kind, n.title, n.kind, n.status
+                FROM note_links l JOIN notes_named s ON s.id = l.note_id
+                LEFT JOIN notes n ON n.workspace_id = s.workspace_id AND n.slug = l.slug
                 WHERE s.workspace = :ws AND s.slug = :slug AND (n.id IS NULL OR {SQL_NOTE_SEEN})
-                ORDER BY l.pos, l.dst"
+                ORDER BY l.pos, l.slug"
         ))?
         .query_map(
             rusqlite::named_params! { ":ws": workspace, ":slug": slug, ":sight": sight.sql() },
@@ -737,8 +775,8 @@ pub fn view(
     let backlinks = conn
         .prepare_cached(&format!(
             "SELECT n.slug, l.kind, n.title, n.kind, n.status
-                FROM links l JOIN notes_named n ON n.id = l.src
-                WHERE n.workspace = :ws AND l.dst = :slug AND {SQL_NOTE_SEEN}
+                FROM note_links l JOIN notes_named n ON n.id = l.note_id
+                WHERE n.workspace = :ws AND l.slug = :slug AND {SQL_NOTE_SEEN}
                 ORDER BY n.updated_at DESC"
         ))?
         .query_map(
@@ -754,15 +792,12 @@ pub fn view(
 }
 
 fn link_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRef> {
-    let kind: String = r.get(1)?;
-    let note_kind: Option<String> = r.get(3)?;
-    let status: Option<String> = r.get(4)?;
     Ok(LinkRef {
         slug: r.get(0)?,
-        kind: LinkKind::parse(&kind),
+        kind: r.get(1)?,
         title: r.get(2)?,
-        note_kind: note_kind.as_deref().and_then(NoteKind::parse),
-        status: status.as_deref().and_then(Status::parse),
+        note_kind: r.get(3)?,
+        status: r.get(4)?,
     })
 }
 
@@ -783,13 +818,14 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
     let statuses =
         serde_json::to_string(&filter.statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM notes_named n
-            WHERE workspace = :ws
-            AND (:kinds = '[]' OR kind IN (SELECT value FROM json_each(:kinds)))
-            AND (:statuses = '[]' OR status IN (SELECT value FROM json_each(:statuses)))
-            AND (:project IS NULL OR project IS :project)
+        "SELECT {} FROM notes_named n
+            WHERE n.workspace = :ws
+            AND (:kinds = '[]' OR n.kind IN (SELECT value FROM json_each(:kinds)))
+            AND (:statuses = '[]' OR n.status IN (SELECT value FROM json_each(:statuses)))
+            AND (:project IS NULL OR n.project IS :project)
             AND {SQL_NOTE_SEEN}
-            ORDER BY updated_at DESC LIMIT :limit"
+            ORDER BY n.updated_at DESC LIMIT :limit",
+        columns("n")
     ))?;
     let cards = stmt
         .query_map(
@@ -811,8 +847,10 @@ pub fn list(conn: &Connection, workspace: &str, filter: &Filter<'_>) -> Result<V
 pub fn active(conn: &Connection, workspace: &str) -> Result<Vec<Note>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes_named WHERE workspace = ?1 AND status IN ('active', 'stale')
-                ORDER BY updated_at DESC"
+            "SELECT {} FROM notes_named n
+                WHERE n.workspace = ?1 AND n.status IN ('active', 'stale')
+                ORDER BY n.updated_at DESC",
+            columns("n")
         ))?
         .query_map([workspace], row_note)?
         .collect::<rusqlite::Result<Vec<_>>>()?)
@@ -912,7 +950,7 @@ pub fn search_all(
             ":sight": sight.sql(),
             ":limit": limit,
         },
-        |r| Ok((row_note(r)?, r.get::<_, String>(19)?)),
+        |r| Ok((row_note(r)?, r.get::<_, String>(WIDTH)?)),
     )?;
     let mut hits = Vec::new();
     for row in rows {
@@ -1069,21 +1107,23 @@ pub fn reflect(
     }
     let superseded: Vec<(i64, String, String)> = conn
         .prepare(
-            "SELECT n.id, n.workspace, n.slug FROM links l
-                JOIN notes s ON s.id = l.src AND s.status IN ('active', 'stale')
-                JOIN notes_named n ON n.workspace_id = s.workspace_id AND n.slug = l.dst
+            "SELECT n.id, n.workspace, n.slug FROM note_links l
+                JOIN notes s ON s.id = l.note_id AND s.status IN ('active', 'stale')
+                JOIN notes_named n ON n.workspace_id = s.workspace_id AND n.slug = l.slug
                 WHERE l.kind = 'supersedes' AND n.status IN ('active', 'stale')",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (id, ws, slug) in superseded {
         conn.execute(
-            "UPDATE notes SET status = 'superseded', updated_at = ?2 WHERE id = ?1",
-            params![id, now],
+            "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by = ?3,
+                version = version + 1 WHERE id = ?1",
+            params![id, now, HUB],
         )?;
         flagged.push((ws, slug, "superseded".to_owned()));
     }
-    conn.execute_batch("INSERT INTO notes_fts (notes_fts) VALUES ('integrity-check')")
+    // NOTE: `rank` 1 holds the index against the notes, without it only against itself
+    conn.execute_batch("INSERT INTO notes_fts (notes_fts, rank) VALUES ('integrity-check', 1)")
         .or_else(|_| conn.execute_batch("INSERT INTO notes_fts (notes_fts) VALUES ('rebuild')"))?;
     Ok(flagged)
 }
@@ -1124,7 +1164,8 @@ pub fn render_body(body: &str) -> String {
 pub fn export(conn: &Connection, dir: &Path, reports: Option<&Path>) -> Result<usize> {
     let notes = conn
         .prepare(&format!(
-            "SELECT {COLUMNS} FROM notes_named ORDER BY workspace, kind, slug"
+            "SELECT {} FROM notes_named n ORDER BY n.workspace, n.kind, n.slug",
+            columns("n")
         ))?
         .query_map([], row_note)?
         .collect::<rusqlite::Result<Vec<_>>>()?;

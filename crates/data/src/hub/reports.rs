@@ -12,8 +12,9 @@ use serde::Serialize;
 use crate::{
     TS,
     knowledge::{
-        Card, Note, columns,
+        Card, Note, WIDTH, columns,
         lists::{Covers, PROJECT_KEY, within},
+        records::ReportFile,
         row_note, valid_slug,
     },
     list::{self, Choice, List, Order, Page, Spec},
@@ -38,7 +39,7 @@ pub fn export_file(dir: &Path, workspace: &str, slug: &str) -> Option<Vec<u8>> {
 }
 
 /// A report as the panel lists it: its note's card and what the hub keeps
-/// of its file (the note's `extra`, written at each publish).
+/// of its file.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct ReportCard {
@@ -73,15 +74,10 @@ pub struct ReportList {
 }
 
 /// When its file was last published (ms), else when its note changed.
-const PUBLISHED: &str = "CASE WHEN json_type(n.extra, '$.published_at') = 'integer' \
-    AND typeof(n.extra ->> '$.published_at') = 'integer' \
-    THEN n.extra ->> '$.published_at' ELSE n.updated_at END";
+const PUBLISHED: &str = "coalesce(n.published_at, n.updated_at)";
 
 /// When it was made (ms): [`made_at`] in SQL, over the caller's zone.
-const MADE: &str = "report_made(n.extra ->> '$.date', \
-    CASE WHEN json_type(n.extra, '$.published_at') = 'integer' \
-    AND typeof(n.extra ->> '$.published_at') = 'integer' \
-    THEN n.extra ->> '$.published_at' ELSE n.updated_at END)";
+const MADE: &str = "report_made(n.made_on, coalesce(n.published_at, n.updated_at))";
 
 /// What `GET /reports` can be asked.
 pub static REPORTS: Spec = Spec {
@@ -94,12 +90,8 @@ pub static REPORTS: Spec = Spec {
             "(n.workspace || '/' || coalesce(n.project, '')) COLLATE NOCASE",
         ),
         Order::desc("recalls", "n.recalls"),
-        Order::desc(
-            "bytes",
-            "CASE json_type(n.extra, '$.bytes') WHEN 'integer' \
-                THEN n.extra ->> '$.bytes' END",
-        ),
-        Order::asc("host", "nullif(n.extra ->> '$.host', '')"),
+        Order::desc("bytes", "n.bytes"),
+        Order::asc("host", "n.host"),
         Order::desc("version", "n.version"),
     ],
     best: None,
@@ -123,17 +115,12 @@ pub fn made_at(date: Option<&str>, published: i64, zone: &TimeZone) -> i64 {
 }
 
 impl ReportCard {
-    /// The card of a `report` note; a fact its `extra` lacks or holds in
-    /// another shape (a note written by hand) is None.
+    /// The card of a `report` note.
     fn of(note: &Note, passage: Option<String>, zone: &TimeZone) -> Self {
-        let text = |key: &str| {
-            note.extra[key]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        };
-        let date = text("date");
-        let published_at = note.extra["published_at"].as_i64();
+        let file = ReportFile::of(note);
+        let published_at = file.as_ref().map(|file| file.published_at);
+        let bytes = file.as_ref().and_then(|file| file.bytes.try_into().ok());
+        let (date, host) = file.map_or((None, None), |file| (file.date, file.host));
         Self {
             card: note.card(),
             made_at: made_at(
@@ -143,8 +130,8 @@ impl ReportCard {
             ),
             date,
             published_at,
-            bytes: note.extra["bytes"].as_u64(),
-            host: text("host"),
+            bytes,
+            host,
             passage,
         }
     }
@@ -186,7 +173,7 @@ pub fn list(
         list,
         |r| {
             let passage = r
-                .get::<_, Option<String>>(19)?
+                .get::<_, Option<String>>(WIDTH)?
                 // NOTE: without a match in the abstract the snippet is just its start
                 .filter(|s| s.contains('\u{2}'))
                 .map(|s| s.replace(['\u{2}', '\u{3}'], ""));

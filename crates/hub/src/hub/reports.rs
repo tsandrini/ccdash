@@ -44,7 +44,7 @@ use super::{
 use crate::{
     event::Event,
     fsx,
-    knowledge::{self, NoteKind, Status, Upsert, slugify, valid_slug},
+    knowledge::{self, NoteKind, Status, Upsert, records::ReportFile, slugify, valid_slug},
     protocol::Who,
     report::{self, valid_date},
     settings,
@@ -323,13 +323,14 @@ pub(crate) async fn upload(
         title,
         summary: clean(body.summary),
         status: Status::Active,
-        extra: json!({
-            "bytes": bytes,
-            "sha256": sha256,
-            "host": host,
-            "path": body.path,
-            "published_at": now,
-            "date": date,
+        extra: json!(ReportFile {
+            published_at: now,
+            date,
+            bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
+            sha256,
+            host: Some(host.clone()),
+            path: body.path,
+            rebuilt_at: None,
         }),
         body: abstract_,
         links: Vec::new(),
@@ -635,16 +636,8 @@ pub fn rebuild(
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&tmp, &new).with_context(|| format!("writing {}", tmp.display()))?;
         fs::rename(&tmp, &path).with_context(|| format!("placing {}", path.display()))?;
-        let mut extra = note.extra.clone();
-        if let Some(map) = extra.as_object_mut() {
-            map.insert("bytes".into(), json!(new.len()));
-            map.insert(
-                "sha256".into(),
-                json!(hex(digest::digest(&digest::SHA256, new.as_bytes()).as_ref())),
-            );
-            map.insert("rebuilt_at".into(), json!(now));
-        }
-        knowledge::set_extra(conn, &note.workspace, &note.slug, &extra)?;
+        let sha256 = hex(digest::digest(&digest::SHA256, new.as_bytes()).as_ref());
+        knowledge::report_rebuilt(conn, &note.workspace, &note.slug, new.len(), &sha256, now)?;
         out.push((
             note.workspace,
             note.slug,
@@ -682,7 +675,7 @@ mod tests {
             title: slug.into(),
             summary: None,
             status: Status::Active,
-            extra: json!({"bytes": 1, "sha256": "x", "host": "h"}),
+            extra: json!({"published_at": 1, "bytes": 1, "sha256": "x", "host": "h"}),
             body: "abstract".into(),
             links: Vec::new(),
             created_at: None,

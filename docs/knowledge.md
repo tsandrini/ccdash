@@ -28,6 +28,10 @@ Tick notes in its search results, across searches, and **Export** gives a
 directory. Links inside the selection stay `[[slug]]`; a link out of it
 becomes that note's title.
 
+An edit loses nothing: the hub keeps what a note said before, every version
+of it. The panel does not show them yet; [the database](database.md#8-notes)
+says how to read one, and how to take a secret out of them.
+
 ## 2. Tools
 
 Sessions reach the notes through tools of the ccdash plugin's MCP server

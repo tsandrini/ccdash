@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use ccdash_data::hub::{machines, workspaces as rows};
 use ring::digest;
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     script::{
@@ -30,7 +30,7 @@ use crate::{
     fsx::ModeExt,
     harness,
     hub::{projects as registry, reports::Reports},
-    knowledge::{self, NoteKind, NoteOp, Status, Upsert},
+    knowledge::{self, NoteKind, NoteOp, Status, Upsert, records::ReportFile},
     report::{self, Meta},
     sessions,
     state::{Effects, ProcPoll, State},
@@ -160,7 +160,23 @@ pub async fn seed(
             .stage(r.workspace, r.slug, html.as_bytes())
             .with_context(|| format!("the demo report {}", r.slug))?
             .commit()?;
-        published.push((r, at, made, html.len()));
+        let file = ReportFile {
+            published_at: at,
+            date: made,
+            bytes: i64::try_from(html.len())?,
+            sha256: sha256(html.as_bytes()),
+            host: Some(
+                if r.workspace == "personal" {
+                    "laptop"
+                } else {
+                    "desk"
+                }
+                .to_owned(),
+            ),
+            path: None,
+            rebuilt_at: None,
+        };
+        published.push((r, file));
     }
     let files = files.to_owned();
     store
@@ -217,7 +233,8 @@ pub async fn seed(
                     now - ago * MINUTE,
                 )?;
             }
-            for (r, at, made, bytes) in published {
+            for (r, file) in published {
+                let at = file.published_at;
                 let up = Upsert {
                     slug: r.slug.to_owned(),
                     kind: NoteKind::Report,
@@ -229,14 +246,7 @@ pub async fn seed(
                     } else {
                         Status::Active
                     },
-                    extra: json!({
-                        "bytes": bytes,
-                        "sha256": Value::Null,
-                        "host": if r.workspace == "personal" { "laptop" } else { "desk" },
-                        "path": Value::Null,
-                        "published_at": at,
-                        "date": made,
-                    }),
+                    extra: json!(file),
                     body: format!(
                         "{}\n\n- How: {}, measured and written up by a session.\n- {MADE_UP}",
                         r.summary, r.title
@@ -252,6 +262,11 @@ pub async fn seed(
         })
         .await??;
     Ok(())
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = digest::digest(&digest::SHA256, bytes);
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The machine that is off, as the hub knew it last.
@@ -401,11 +416,6 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
             .and_then(|s| s.dir.split_once('/'))
             .map(|(workspace, _)| workspace.to_owned())
             .with_context(|| format!("{}: a session the demo lacks", file.name))?;
-        let sha256: String = digest::digest(&digest::SHA256, file.bytes)
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
         let id = file.id();
         let (kind, mime) = attachments::sniff(file.bytes);
         std::fs::OpenOptions::new()
@@ -424,7 +434,7 @@ fn keep_files(conn: &Connection, dir: &Path, now: i64) -> Result<()> {
                 kind,
                 mime: mime.to_owned(),
                 bytes: file.bytes.len() as u64,
-                sha256,
+                sha256: sha256(file.bytes),
                 session: Some(file.session.to_owned()),
                 workspace: Some(workspace),
                 created_at,

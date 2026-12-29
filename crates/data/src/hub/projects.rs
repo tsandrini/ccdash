@@ -403,8 +403,8 @@ pub fn restore(
     let slugs = row.removed_notes.unwrap_or_default().0;
     let back = if with_notes && !slugs.is_empty() {
         conn.execute(
-            "UPDATE notes SET status = 'active', stale_reason = NULL, updated_at = ?2,
-                updated_by = ?3, version = version + 1
+            "UPDATE notes SET status = 'active', stale_reason = NULL, archived_at = NULL,
+                archived_by = NULL, updated_at = ?2, updated_by = ?3, version = version + 1
                 WHERE project_id = ?1 AND status = 'archived'
                 AND slug IN (SELECT value FROM json_each(?4))",
             params![row.id, now, by, serde_json::to_string(&slugs)?],

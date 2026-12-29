@@ -24,6 +24,7 @@ use crate::{
         removals::{AliasRecord, RemovalRecord, RenameRecord},
         workspaces::{DirRecord, OwedRecord, WorkspaceRecord},
     },
+    knowledge::records::{LinkRecord, NoteRecord, ReportRecord, VersionRecord},
     messages::MessageRecord,
     sessions::SessionRecord,
     settings::{SeededRecord, SettingRecord},
@@ -45,17 +46,21 @@ const RECORDS: &[(&str, Check)] = &[
     of::<EventRecord>(),
     of::<EventTexts>(),
     of::<FoundOnRecord>(),
+    of::<LinkRecord>(),
     of::<MachineRecord>(),
     of::<MessageRecord>(),
+    of::<NoteRecord>(),
     of::<OnRecord>(),
     of::<OwedRecord>(),
     of::<ProjectRecord>(),
     of::<RemovalRecord>(),
     of::<RenameRecord>(),
+    of::<ReportRecord>(),
     of::<RequestRecord>(),
     of::<SeededRecord>(),
     of::<SessionRecord>(),
     of::<SettingRecord>(),
+    of::<VersionRecord>(),
     of::<WorkspaceRecord>(),
     of::<WorktreeRecord>(),
 ];
@@ -73,8 +78,6 @@ const WITHOUT_RECORD: &[&str] = &[
     "harness_log",
     "harness_versions",
     "limit_samples",
-    "links",
-    "notes",
     "proc_samples",
     "push_subscriptions",
     "replayed",
@@ -172,7 +175,6 @@ const NOT_STANDARD: &[&str] = &[
     "harness_log",
     "harness_versions",
     "limit_samples",
-    "links",
     "proc_samples",
     "push_subscriptions",
     "replayed",
@@ -820,4 +822,118 @@ fn an_event_is_one_row_with_a_type_from_12_on() {
         ),
         ["desk|0", "lap|0"]
     );
+}
+
+/// Notes as version 12 left them: `extra` as writers of every age made it.
+const AT_12: &str = r#"
+    INSERT INTO workspaces (id, identifier, name, usual, origin, created_at, created_by, updated_at)
+        VALUES (4, 'acme', 'Acme', '~/acme', 'created', 1, 'panel', 1),
+            (5, 'blog', 'Blog', '~/blog', 'created', 1, 'panel', 1);
+    INSERT INTO machines (id, name, created_at, updated_at) VALUES (1, 'desk', 1, 1);
+    INSERT INTO notes (id, workspace_id, slug, kind, title, status, version, created_at, updated_at, created_by,
+            updated_by, extra, body)
+        VALUES
+        (3, 4, 'open', 'issue', 'Open', 'active', 1, 10, 11, 's1', 's1',
+            jsonb('{"priority":"high","opened_by":"s1"}'), 'carts [[plan]]'),
+        (4, 4, 'closed', 'issue', 'Closed', 'archived', 3, 10, 40, 's1', 's3',
+            jsonb('{"priority":"low","opened_by":"s1","closed_at":30,"closed_by":"s2"}'), ''),
+        (5, 4, 'reopened', 'issue', 'Reopened', 'active', 3, 10, 40, 's1', 's3',
+            jsonb('{"priority":"urgent","opened_by":"s9","closed_at":30,"closed_by":"s2"}'), ''),
+        (6, 4, 'by-hand', 'issue', 'By hand', 'archived', 2, 10, 40, 's1', 'panel', NULL, ''),
+        (7, 4, 'ticked', 'issue', 'Ticked', 'archived', 1, 10, 10, 'import', 'import',
+            jsonb('{"source":"plan","doc":"plan","checked":true}'), 'From [[plan]]'),
+        (8, 4, 'ticked-later', 'issue', 'Ticked later', 'archived', 2, 10, 20, 'import', 'import',
+            jsonb('{"source":"plan","doc":"plan","checked":true}'), 'From [[plan]]'),
+        (9, 4, 'plan', 'doc', 'Plan', 'active', 5, 10, 20, 'import', 's1', jsonb('{"source":"plan"}'), ''),
+        (10, 5, 'open', 'issue', 'Of another', 'active', 1, 10, 11, NULL, NULL, jsonb('{}'), ''),
+        (11, 4, 'on', 'progress', 'On', 'active', 1, 12, 12, 's1', 's1', jsonb('{"issue":"open"}'), ''),
+        (12, 4, 'on-none', 'progress', 'On none', 'active', 1, 13, 13, 's1', 's1', jsonb('{"issue":null}'), ''),
+        (13, 4, 'on-gone', 'progress', 'On gone', 'active', 1, 14, 14, 's1', 's1', jsonb('{"issue":"gone"}'), ''),
+        (14, 4, 'old', 'memory', 'Old', 'archived', 2, 10, 50, 's1', 's2', jsonb('{"source":"memory"}'), ''),
+        (15, 4, 'report', 'report', 'Report', 'active', 2, 10, 60, NULL, NULL,
+            jsonb('{"bytes":9,"sha256":"ab","host":"desk","path":"/r","published_at":60,"date":"2026-12-01","rebuilt_at":70}'), ''),
+        (16, 4, 'elsewhere', 'report', 'Elsewhere', 'active', 1, 10, 61, NULL, NULL,
+            jsonb('{"bytes":9,"sha256":"ab","host":"lap","path":null,"published_at":61,"date":null}'), ''),
+        (17, 4, 'odd', 'report', 'Odd', 'active', 1, 10, 62, NULL, NULL,
+            jsonb('{"bytes":"big","sha256":"ab","host":"desk","published_at":62}'), '');
+    INSERT INTO links (src, dst, kind, pos) VALUES (3, 'plan', 'mentions', 6), (7, 'plan', 'mentions', 5),
+        (7, 'plan', 'relates', 0), (8, 'plan', 'mentions', 5), (11, 'open', 'relates', 0);
+"#;
+
+#[test]
+fn a_note_has_columns_for_what_is_asked_of_it_from_13_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..5]).unwrap();
+    conn.execute_batch(AT_12).unwrap();
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..6]).unwrap(), 1);
+
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT id, priority, archived_at, archived_by, issue, metadata FROM notes_named
+                WHERE kind <> 'report' ORDER BY id"
+        ),
+        [
+            "3|high|-|-|-|{}",
+            "4|low|30|s2|-|{}",
+            // no priority there is, and not opened by who made it: neither is lost
+            r#"5|-|-|-|-|{"priority":"urgent","opened_by":"s9"}"#,
+            "6|-|40|panel|-|{}",
+            r#"7|-|-|-|-|{"source":"plan","doc":"plan","checked":true}"#,
+            r#"8|-|20|import|-|{"source":"plan","doc":"plan","checked":true}"#,
+            r#"9|-|-|-|-|{"source":"plan"}"#,
+            "10|-|-|-|-|{}",
+            "11|-|-|-|open|{}",
+            "12|-|-|-|-|{}",
+            r#"13|-|-|-|-|{"issue":"gone"}"#,
+            r#"14|-|50|s2|-|{"source":"memory"}"#,
+        ]
+    );
+    assert_eq!(
+        told(&conn, "SELECT issue_id FROM notes WHERE slug = 'on'"),
+        ["3"],
+        "of its own workspace"
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT id, published_at, made_on, bytes, sha256, host, path, rebuilt_at, metadata
+                FROM notes_named WHERE kind = 'report' ORDER BY id"
+        ),
+        [
+            "15|60|2026-12-01|9|ab|desk|/r|70|{}",
+            "16|61|-|9|ab|lap|-|-|{}",
+            r#"17|-|-|-|-|-|-|-|{"bytes":"big","sha256":"ab","host":"desk","published_at":62}"#,
+        ]
+    );
+    assert_eq!(
+        told(&conn, "SELECT id, created_at, updated_at FROM reports"),
+        ["15|10|70", "16|10|61"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT name, removed_at IS NULL FROM machines ORDER BY id"
+        ),
+        ["desk|1", "lap|0"]
+    );
+    // the link to its document that an edit lost is back
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT note_id, slug, kind, pos, created_at FROM note_links ORDER BY note_id, kind"
+        ),
+        [
+            "3|plan|mentions|6|11",
+            "7|plan|mentions|5|10",
+            "7|plan|relates|0|10",
+            "8|plan|mentions|5|20",
+            "8|plan|relates|0|20",
+            "11|open|relates|0|12",
+        ]
+    );
+    let found = "SELECT rowid FROM notes_fts WHERE notes_fts MATCH 'carts'";
+    assert_eq!(told(&conn, found), ["3"]);
+    conn.execute_batch("INSERT INTO notes_fts (notes_fts, rank) VALUES ('integrity-check', 1)")
+        .unwrap();
 }

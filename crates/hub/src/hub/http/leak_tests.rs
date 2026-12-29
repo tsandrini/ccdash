@@ -996,7 +996,8 @@ pub(super) async fn world(name: &str) -> World {
             "project": app(ws),
             "title": format!("{ws} report"),
             "summary": format!("{ws} findings"),
-            "extra": { "bytes": html.len(), "host": HOST, "published_at": now, "date": "2026-12-16" },
+            "extra": { "bytes": html.len(), "sha256": "x", "host": HOST, "published_at": now,
+                "date": "2026-12-16" },
             "body": format!("{ws} findings"),
         }))
         .unwrap();
@@ -1050,6 +1051,18 @@ pub(super) async fn world(name: &str) -> World {
             )
             .await;
         world.ids.insert((ws, "note"), slug);
+        world
+            .owner_puts(
+                Method::PUT,
+                &format!("/notes/{ws}/{ws}-issue"),
+                json!({
+                    "kind": "issue",
+                    "title": format!("{ws} lacks something"),
+                    "body": format!("{ws} is to have it"),
+                    "project": app(ws),
+                }),
+            )
+            .await;
         world
             .owner_puts(
                 Method::PUT,

@@ -68,7 +68,7 @@ fn shop() -> Connection {
                 WHERE identifier = 'shop'
             UNION ALL SELECT id, 'three', 'report', 'Q4', 1, 1, 'x' FROM workspaces
                 WHERE identifier = 'shop';
-        UPDATE notes SET project_id = (SELECT id FROM projects WHERE name = 'app')
+        UPDATE notes SET version = 2, project_id = (SELECT id FROM projects WHERE name = 'app')
             WHERE slug = 'one' AND workspace_id = (SELECT id FROM workspaces WHERE identifier = 'shop');
         INSERT INTO sessions (uuid, machine_id, cwd, kind, started_at, created_at, updated_at)
             SELECT s.column1, m.id, s.column2, 'interactive', 1, 1, 1 FROM machines m,

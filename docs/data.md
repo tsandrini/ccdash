@@ -70,8 +70,9 @@ Claims end with their session or their deadline; revoked device tokens and
 keys, and keys past their expiry, go after a while. Not pruned: `replayed`,
 `workspaces`, `projects` and what goes with them
 ([the database](database.md#5-workspaces-projects-machines-and-sessions)),
-`notes`, `links`,
-`notes_fts` (knowledge), `settings` (the shared settings: a row per setting
+`notes`, `note_versions` (what a note said before each edit, for good),
+`note_links`, `reports` and `notes_fts`
+([knowledge](database.md#8-notes)), `settings` (the shared settings: a row per setting
 that is not at its default, with when and from which device it was set),
 `settings_seeded` (a row per key that moved out of the hub's file, so its
 value there is taken over once only), live device tokens and
@@ -180,4 +181,4 @@ The nightly copy goes through SQLite's backup API and is checked with
 `PRAGMA integrity_check`; `backup.keep` copies are kept. Delete the
 database to start over. An update that changes the database copies it
 first, to `ccdash.v<number>.db` beside it
-([going back](database.md#9-an-update-and-going-back)).
+([going back](database.md#10-an-update-and-going-back)).

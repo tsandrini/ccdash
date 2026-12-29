@@ -152,6 +152,9 @@ fn filters_take_several_values_and_no_workspace_is_none() {
 #[test]
 fn progress_is_whole_across_its_pages_and_by_its_issue() {
     let conn = db();
+    for issue in ["ship-it", "other"] {
+        note(&conn, issue, NoteKind::Issue, "app", "", 500);
+    }
     for n in 0..130 {
         let issue = if n % 10 == 0 { "ship-it" } else { "other" };
         note(

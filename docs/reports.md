@@ -19,7 +19,7 @@ A report is a note of kind `report` ([knowledge](knowledge.md)) with an
 HTML file behind it. The note holds the title, a one-line summary and an
 **abstract** in markdown (the question, the findings with their numbers,
 the recommendation), so `recall`, the session-start context and the
-search tell the story without opening the file; `extra` keeps the file's
+search tell the story without opening the file; its `extra` has the file's
 size, hash, the machine it came from and where it was there. The file is
 the whole report: inline styles and scripts, images as `data:` URIs,
 nothing fetched from the network, so it reads the same in the panel's

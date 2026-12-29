@@ -87,8 +87,11 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
     remove(&conn, "ws", "cv", &retired.archived, 20).unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 2);
     // one of them moved away since: it stays where it went
-    conn.execute("UPDATE notes SET project_id = NULL WHERE slug = ?1", [&two])
-        .unwrap();
+    conn.execute(
+        "UPDATE notes SET project_id = NULL, version = version + 1 WHERE slug = ?1",
+        [&two],
+    )
+    .unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 1);
 
     assert_eq!(restore(&conn, "ws", "cv", true, "panel", 30).unwrap(), 1);

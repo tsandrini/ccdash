@@ -184,7 +184,7 @@ fn a_report_was_made_on_the_day_its_publisher_named() {
 fn reports_are_sorted_and_picked_by_the_day_they_were_made() {
     let conn = db();
     let noon = |day: &str| utc(&format!("{day}T12:00:00Z"));
-    let published = |at: i64, date: Option<&str>| json!({ "published_at": at, "date": date });
+    let published = |at: i64, date: Option<&str>| json!({ "published_at": at, "date": date, "bytes": 1, "sha256": "x" });
     let (nov, dec) = (noon("2026-11-05"), noon("2026-12-24"));
     with(&conn, "today", published(dec, None), "", dec);
     with(
@@ -223,8 +223,9 @@ fn reports_are_sorted_and_picked_by_the_day_they_were_made() {
 #[test]
 fn a_publish_time_no_clock_has_is_none() {
     let conn = db();
-    with(&conn, "odd", json!({ "published_at": u64::MAX }), "", 5);
-    with(&conn, "fine", json!({ "published_at": 7 }), "", 6);
+    let published = |at: u64| json!({ "published_at": at, "bytes": 1, "sha256": "x" });
+    with(&conn, "odd", published(u64::MAX), "", 5);
+    with(&conn, "fine", published(7), "", 6);
     let all = asked(&conn, live(), &[], &anytime("UTC"));
     let made: Vec<_> = all.page.items.iter().map(|r| r.made_at).collect();
     assert_eq!((slugs(&all), made), (vec!["fine", "odd"], vec![7, 5]));

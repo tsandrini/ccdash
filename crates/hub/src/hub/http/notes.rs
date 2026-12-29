@@ -426,7 +426,12 @@ pub(super) async fn put_note(
                 updated_at: None,
                 verified: false,
             };
-            knowledge::upsert(conn, &ws, &up, Some("panel"), now)?;
+            if let Err(e) = knowledge::upsert(conn, &ws, &up, Some(knowledge::PANEL), now) {
+                return Ok(Err(ApiError(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("{e:#}"),
+                )));
+            }
             Ok(Ok(knowledge::get(conn, &ws, &s)?.context("note vanished")?))
         })
         .await??;
@@ -471,7 +476,15 @@ pub(super) async fn note_op(
                 {
                     anyhow::bail!(not_listed(p, &ws));
                 }
-                let w = knowledge::apply(conn, &ws, None, Some("panel"), &op, &seen.sight, now)?;
+                let w = knowledge::apply(
+                    conn,
+                    &ws,
+                    None,
+                    Some(knowledge::PANEL),
+                    &op,
+                    &seen.sight,
+                    now,
+                )?;
                 let mut notes = Vec::new();
                 for s in [
                     Some(w.slug.clone()),

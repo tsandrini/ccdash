@@ -10,7 +10,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde::{Deserialize, Serialize};
 
-use super::{COLUMNS, Card, LinkKind, LinkRef, Note, NoteKind, Status, row_note};
+use super::{Card, LinkKind, LinkRef, Note, NoteKind, Status, by_session, columns, row_note};
 use crate::{
     TS,
     hub::projects::{self as registry, ProjectRequest, Tombstone},
@@ -226,13 +226,8 @@ pub fn build(
     sight: &Sight,
     now: i64,
 ) -> Result<WorkspaceProjects> {
-    let live = notes(conn, workspace, &[Status::Active, Status::Stale], sight)?;
-    let archived = notes(conn, workspace, &[Status::Archived], sight)?;
-    let closed: Vec<Note> = archived
-        .iter()
-        .filter(|n| n.kind == NoteKind::Issue && closed_at(n) >= now - DONE_MS)
-        .cloned()
-        .collect();
+    let live = notes(conn, workspace, None, sight)?;
+    let closed = notes(conn, workspace, Some(now - DONE_MS), sight)?;
     let every = sessions;
     let sessions: Vec<&Session> = sessions
         .iter()
@@ -284,7 +279,7 @@ pub fn build(
             in_progress,
             working,
             last_progress: last.map(Note::card),
-            closed_at: (!open).then(|| closed_at(n)),
+            closed_at: n.extra["closed_at"].as_i64(),
         }
     };
 
@@ -405,11 +400,6 @@ fn author(conn: &Connection, id: &str, sessions: &[Session], sight: &Sight) -> R
     })
 }
 
-/// Who signed a write, unless it was the owner (`panel`) or an import.
-fn by_session(by: Option<&str>) -> Option<&str> {
-    by.filter(|b| !matches!(*b, "panel" | "import"))
-}
-
 fn working(s: &Session, claimed: bool) -> Working {
     Working {
         session: s.id.clone(),
@@ -423,39 +413,32 @@ fn working(s: &Session, claimed: bool) -> Working {
     }
 }
 
-/// When an issue was closed: `issue_update` records it; an archive from
-/// the editor leaves the update time. A box first imported as already
-/// ticked has no such moment: its update time is the plan file's, which
-/// would fill the board's Done column.
-fn closed_at(n: &Note) -> i64 {
-    let imported_closed = n.version == 1 && n.updated_by.as_deref() == Some("import");
-    n.extra["closed_at"]
-        .as_i64()
-        .unwrap_or(if imported_closed { 0 } else { n.updated_at })
-}
-
+/// The live notes of `workspace` in `sight`, or the issues closed
+/// `closed_since` then, the latest changed first. An issue that was done
+/// when its plan was imported has no such time, and is never among them.
 fn notes(
     conn: &Connection,
     workspace: &str,
-    statuses: &[Status],
+    closed_since: Option<i64>,
     sight: &Sight,
 ) -> Result<Vec<Note>> {
-    let statuses = serde_json::to_string(&statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes_named n WHERE workspace = :ws
-                AND status IN (SELECT value FROM json_each(:statuses)) AND {SQL_NOTE_SEEN}
-                ORDER BY updated_at DESC"
+            "SELECT {} FROM notes_named n WHERE n.workspace = :ws AND {SQL_NOTE_SEEN}
+                AND CASE WHEN :closed_since IS NULL THEN n.status IN ('active', 'stale')
+                    ELSE n.kind = 'issue' AND n.archived_at >= :closed_since END
+                ORDER BY n.updated_at DESC",
+            columns("n")
         ))?
         .query_map(
-            rusqlite::named_params! {
+            named_params! {
                 ":ws": workspace,
-                ":statuses": statuses,
+                ":closed_since": closed_since,
                 ":sight": sight.sql(),
             },
             row_note,
         )?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 // --- graph -------------------------------------------------------------------
@@ -507,18 +490,16 @@ pub fn graph(
                 AND status IN (SELECT value FROM json_each(?2)) ORDER BY created_at",
         )?
         .query_map(params![workspace, statuses], |r| {
-            let kind: String = r.get(2)?;
-            let status: String = r.get(5)?;
             Ok(GraphNode {
                 id: r.get(0)?,
                 slug: r.get(1)?,
-                kind: NoteKind::parse(&kind).unwrap_or(NoteKind::Memory),
+                kind: r.get(2)?,
                 title: r.get(3)?,
                 project: r.get(4)?,
-                status: Status::parse(&status).unwrap_or(Status::Active),
+                status: r.get(5)?,
                 created_at: r.get(6)?,
                 updated_at: r.get(7)?,
-                recalls: r.get::<_, i64>(8)? as u32,
+                recalls: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<GraphNode>>>()?
@@ -528,17 +509,16 @@ pub fn graph(
     let ids: std::collections::HashSet<i64> = nodes.iter().map(|n| n.id).collect();
     let edges: Vec<GraphEdge> = conn
         .prepare_cached(
-            "SELECT l.src, n.id, l.kind FROM links l
-                JOIN notes_named s ON s.id = l.src
-                JOIN notes n ON n.workspace_id = s.workspace_id AND n.slug = l.dst
-                WHERE s.workspace = ?1 ORDER BY l.src, l.pos",
+            "SELECT l.note_id, n.id, l.kind FROM note_links l
+                JOIN notes_named s ON s.id = l.note_id
+                JOIN notes n ON n.workspace_id = s.workspace_id AND n.slug = l.slug
+                WHERE s.workspace = ?1 ORDER BY l.note_id, l.pos",
         )?
         .query_map([workspace], |r| {
-            let kind: String = r.get(2)?;
             Ok(GraphEdge {
                 src: r.get(0)?,
                 dst: r.get(1)?,
-                kind: LinkKind::parse(&kind),
+                kind: r.get(2)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?

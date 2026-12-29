@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    records::{LinkRecord, VersionRecord},
+    *,
+};
+use crate::db::record::select;
 
 // NOTE: the tests below see everything unless they say otherwise
 fn apply(
@@ -708,6 +712,279 @@ fn reflect_retires_what_an_active_note_supersedes_and_mends_the_search() {
         ..Default::default()
     };
     assert_eq!(search(&conn, "ws", &asked).unwrap().len(), 1);
+    // an index in order that lacks a note
+    conn.execute(
+        "INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
+            SELECT 'delete', id, title, summary, body FROM notes WHERE slug = 'second'",
+        [],
+    )
+    .unwrap();
+    assert!(search(&conn, "ws", &asked).unwrap().is_empty());
+    assert!(reflect(&conn, 4, 0, 0).unwrap().is_empty());
+    assert_eq!(search(&conn, "ws", &asked).unwrap().len(), 1);
+}
+
+/// The former versions of the note `slug`, the first one first: number,
+/// when and by whom it was written, its status, its text.
+fn former(conn: &Connection, slug: &str) -> Vec<(u32, i64, Option<String>, Status, String)> {
+    select::<VersionRecord>(
+        conn,
+        "WHERE note_id = (SELECT id FROM notes WHERE slug = ?1) ORDER BY version",
+        [slug],
+    )
+    .unwrap()
+    .into_iter()
+    .map(|v| (v.version, v.at, v.written_by, v.status, v.body))
+    .collect()
+}
+
+#[test]
+fn each_way_a_note_changes_keeps_what_it_said() {
+    let conn = db();
+    registry::add(&conn, "ws", "app", "panel", registry::Origin::Created, 1).unwrap();
+    let edit = |op: NoteOp, by: &str, now: i64| {
+        apply(&conn, "ws", Some("app"), Some(by), &op, now).unwrap();
+    };
+    edit(remember("Quirk", "one"), "s1", 10);
+    edit(remember("Quirk", "two"), "s2", 20);
+    // none of these is a change to what it says
+    edit(remember("Quirk", "two"), "s3", 21);
+    edit(
+        NoteOp::Verify {
+            slug: "quirk".into(),
+        },
+        "s3",
+        22,
+    );
+    recalled(&conn, "ws", &["quirk".into()], 23).unwrap();
+    assert!(reflect(&conn, 23 + 9 * DAY_MS, 5, 0).unwrap().len() == 1);
+
+    let mut better = remember("Better", "all of it");
+    if let NoteOp::Remember { supersedes, .. } = &mut better {
+        *supersedes = Some("quirk".into());
+    }
+    edit(better, "s4", 40);
+    let s = |by: &str| Some(by.to_owned());
+    assert_eq!(
+        former(&conn, "quirk"),
+        [
+            (1, 10, s("s1"), Status::Active, "one".into()),
+            (2, 20, s("s2"), Status::Stale, "two".into()),
+        ]
+    );
+    let now = get(&conn, "ws", "quirk").unwrap().unwrap();
+    assert_eq!(
+        (now.version, now.updated_at, now.updated_by, now.status),
+        (3, 40, s("s4"), Status::Superseded)
+    );
+
+    // the whole project is put away, brought back and moved
+    let archive = ProjectNotes::Archive;
+    retire_project(&conn, "ws", "app", &archive, PANEL, 50).unwrap();
+    registry::remove(&conn, "ws", "app", &["better".into()], 50).unwrap();
+    assert_eq!(
+        registry::restore(&conn, "ws", "app", true, PANEL, 60).unwrap(),
+        1
+    );
+    let away = ProjectNotes::Move { to: None };
+    retire_project(&conn, "ws", "app", &away, PANEL, 70).unwrap();
+    let text = || "all of it".to_owned();
+    assert_eq!(
+        former(&conn, "better"),
+        [
+            (1, 40, s("s4"), Status::Active, text()),
+            (2, 50, s("panel"), Status::Archived, text()),
+            (3, 60, s("panel"), Status::Active, text()),
+        ]
+    );
+    let of: Vec<bool> = select::<VersionRecord>(&conn, "WHERE version = 3 ORDER BY id", [])
+        .unwrap()
+        .into_iter()
+        .map(|v| v.project_id.is_some())
+        .collect();
+    assert_eq!(of, [true, true], "where it was, not where it went");
+
+    // and it all goes with its note
+    conn.execute("DELETE FROM notes WHERE slug = 'better'", [])
+        .unwrap();
+    let left: i64 = conn
+        .query_row("SELECT count(*) FROM note_versions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 3, "of the note that is still there");
+}
+
+#[test]
+fn a_former_version_has_all_there_was() {
+    let conn = db();
+    let mut up = Upsert {
+        slug: "cart".into(),
+        kind: NoteKind::Issue,
+        project: Some("app".into()),
+        title: "The cart".into(),
+        summary: Some("it leaks".into()),
+        status: Status::Active,
+        extra: json!({ "priority": "high", "source": "plan" }),
+        body: "how".into(),
+        links: Vec::new(),
+        created_at: None,
+        updated_at: None,
+        verified: false,
+    };
+    upsert(&conn, "ws", &up, Some("s1"), 1).unwrap();
+    let was: Vec<NoteRecord> = select(&conn, "WHERE slug = 'cart'", []).unwrap();
+    up = Upsert {
+        project: None,
+        title: "Fixed".into(),
+        summary: None,
+        status: Status::Archived,
+        extra: json!({}),
+        body: "so".into(),
+        ..up
+    };
+    upsert(&conn, "ws", &up, None, 2).unwrap();
+    let was = &was[0];
+    let kept: Vec<VersionRecord> = select(&conn, "WHERE id > 0", []).unwrap();
+    assert_eq!(
+        kept,
+        [VersionRecord {
+            id: kept[0].id,
+            note_id: was.id,
+            version: 1,
+            at: 1,
+            written_by: Some("s1".into()),
+            project_id: was.project_id,
+            title: "The cart".into(),
+            summary: Some("it leaks".into()),
+            status: Status::Active,
+            priority: Some(Priority::High),
+            metadata: was.metadata.clone(),
+            body: "how".into(),
+        }]
+    );
+    assert_eq!(was.metadata.0["source"], "plan");
+}
+
+#[test]
+fn the_database_refuses_a_change_that_would_lose_what_a_note_said() {
+    let conn = db();
+    apply(&conn, "ws", None, None, &remember("Quirk", "one"), 1).unwrap();
+    for lost in [
+        "body = 'two'",
+        "title = 'Two'",
+        "summary = 'two'",
+        "priority = 'low'",
+        "metadata = '{\"a\":1}'",
+        "project_id = 1",
+    ] {
+        let e = conn
+            .execute(&format!("UPDATE notes SET {lost}"), [])
+            .unwrap_err();
+        assert_eq!(e.to_string(), "a note changes with a new version", "{lost}");
+    }
+    // the same text, or a mark of the hub's own, is no change
+    conn.execute("UPDATE notes SET body = body, status = 'stale'", [])
+        .unwrap();
+    assert!(former(&conn, "quirk").is_empty());
+}
+
+#[test]
+fn a_write_that_fails_half_way_leaves_nothing() {
+    let conn = db();
+    apply(&conn, "ws", None, None, &remember("First", "x"), 1).unwrap();
+    let mut second = remember("Second", "x");
+    if let NoteOp::Remember { supersedes, .. } = &mut second {
+        *supersedes = Some("first".into());
+    }
+    // the note itself is written before what it replaces is retired
+    conn.execute_batch(
+        "CREATE TRIGGER full BEFORE UPDATE OF status ON notes WHEN new.status = 'superseded'
+            BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+    )
+    .unwrap();
+    let e = apply(&conn, "ws", None, None, &second, 2).unwrap_err();
+    assert_eq!(e.to_string(), "the disk is full");
+    assert_eq!(get(&conn, "ws", "second").unwrap(), None);
+    // a write in a transaction of its caller's takes back its own part alone
+    let tx = conn.unchecked_transaction().unwrap();
+    apply(&tx, "ws", None, None, &remember("Third", "x"), 3).unwrap();
+    assert!(apply(&tx, "ws", None, None, &second, 3).is_err());
+    tx.commit().unwrap();
+    assert_eq!(get(&conn, "ws", "second").unwrap(), None);
+    assert!(get(&conn, "ws", "third").unwrap().is_some());
+}
+
+#[test]
+fn an_edit_leaves_the_links_it_does_not_speak_of() {
+    let conn = db();
+    apply(&conn, "ws", None, None, &remember("First", "x"), 1).unwrap();
+    let mut second = remember("Second", "see [[one]] and [[two]]");
+    if let NoteOp::Remember { supersedes, .. } = &mut second {
+        *supersedes = Some("first".into());
+    }
+    apply(&conn, "ws", None, None, &second, 2).unwrap();
+    let edited = remember("Second", "now [[two]], then [[three]] and [[two]]");
+    apply(&conn, "ws", None, None, &edited, 3).unwrap();
+    let links = || -> Vec<(String, LinkKind, i64, i64)> {
+        select::<LinkRecord>(&conn, "ORDER BY pos, slug", [])
+            .unwrap()
+            .into_iter()
+            .map(|l| (l.slug, l.kind, l.pos, l.created_at))
+            .collect()
+    };
+    let expected = [
+        ("first".to_owned(), LinkKind::Supersedes, 0, 2),
+        ("two".to_owned(), LinkKind::Mentions, 4, 2),
+        ("three".to_owned(), LinkKind::Mentions, 18, 3),
+    ];
+    assert_eq!(links(), expected);
+}
+
+#[test]
+fn an_issue_is_closed_when_it_was_archived_however_that_was_done() {
+    let conn = db();
+    let issue = |slug: &str, status: Status, updated_at: Option<i64>| Upsert {
+        slug: slug.into(),
+        kind: NoteKind::Issue,
+        project: None,
+        title: slug.into(),
+        summary: None,
+        status,
+        extra: json!({}),
+        body: String::new(),
+        links: Vec::new(),
+        created_at: None,
+        updated_at,
+        verified: false,
+    };
+    let closed = |slug: &str| {
+        let extra = get(&conn, "ws", slug).unwrap().unwrap().extra;
+        (
+            extra["closed_at"].as_i64(),
+            extra["closed_by"].as_str().map(str::to_owned),
+        )
+    };
+    let put = |up: Upsert, by: &str, now: i64| {
+        upsert(&conn, "ws", &up, Some(by), now).unwrap();
+    };
+    // in the editor of the panel
+    put(issue("a", Status::Active, None), PANEL, 1);
+    assert_eq!(closed("a"), (None, None));
+    put(issue("a", Status::Archived, None), PANEL, 5);
+    assert_eq!(closed("a"), (Some(5), Some("panel".into())));
+    // an edit after that moves nothing
+    let mut later = issue("a", Status::Archived, None);
+    later.body = "how it was done".into();
+    put(later, "s1", 9);
+    assert_eq!(closed("a"), (Some(5), Some("panel".into())));
+    put(issue("a", Status::Active, None), PANEL, 10);
+    assert_eq!(closed("a"), (None, None));
+
+    // a box of a plan: ticked since the last import, or before the first
+    put(issue("b", Status::Active, Some(20)), IMPORT, 21);
+    put(issue("b", Status::Archived, Some(30)), IMPORT, 31);
+    assert_eq!(closed("b"), (Some(30), Some("import".into())));
+    put(issue("c", Status::Archived, Some(30)), IMPORT, 31);
+    assert_eq!(closed("c"), (None, None));
 }
 
 #[test]

@@ -351,8 +351,9 @@ impl Core {
                             let tx = conn.unchecked_transaction()?;
                             let (mut added, mut updated, mut unchanged, mut kept) = (0, 0, 0, 0);
                             for up in &notes {
-                                let w = knowledge::upsert(&tx, &ws, up, Some("import"), at)
-                                    .with_context(|| format!("importing {}", up.slug))?;
+                                let w =
+                                    knowledge::upsert(&tx, &ws, up, Some(knowledge::IMPORT), at)
+                                        .with_context(|| format!("importing {}", up.slug))?;
                                 // NOTE: the owner runs an import: what it files under is a project
                                 if let Some(p) = up.project.as_deref().filter(|p| !p.is_empty()) {
                                     registry::add(&tx, &ws, p, "import", Origin::Import, at)?;

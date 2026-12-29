@@ -2533,10 +2533,15 @@ export type Note = { workspace: string, slug: string, kind: NoteKind, project: s
 /**
  * One line for indexes and injections.
  */
-summary: string | null, status: Status, stale_reason: string | null, version: number, created_at: number, updated_at: number, created_by: string | null, updated_by: string | null, verified_at: number | null, expires_at: number | null, recalls: number, recalled_at: number | null, 
+summary: string | null, status: Status, stale_reason: string | null, version: number, created_at: number, updated_at: number, created_by: string | null, updated_by: string | null, verified_at: number | null, 
 /**
- * Kind-specific fields: issues carry `priority`, `closed_at`,
- * `closed_by`; progress carries `issue`; imports carry `source`.
+ * Always none: nothing expires. Goes with the next protocol number.
+ */
+expires_at: number | null, recalls: number, recalled_at: number | null, 
+/**
+ * What only its kind has: an issue `priority`, `closed_at` and
+ * `closed_by`, a progress entry `issue`, a report the facts of its file
+ * (`published_at`, `bytes`, …), an imported note `source`.
  */
 extra: Record<string, unknown>, body: string, };
 
@@ -2581,10 +2586,15 @@ export type NoteView = { links: Array<LinkRef>, backlinks: Array<LinkRef>, works
 /**
  * One line for indexes and injections.
  */
-summary: string | null, status: Status, stale_reason: string | null, version: number, created_at: number, updated_at: number, created_by: string | null, updated_by: string | null, verified_at: number | null, expires_at: number | null, recalls: number, recalled_at: number | null, 
+summary: string | null, status: Status, stale_reason: string | null, version: number, created_at: number, updated_at: number, created_by: string | null, updated_by: string | null, verified_at: number | null, 
 /**
- * Kind-specific fields: issues carry `priority`, `closed_at`,
- * `closed_by`; progress carries `issue`; imports carry `source`.
+ * Always none: nothing expires. Goes with the next protocol number.
+ */
+expires_at: number | null, recalls: number, recalled_at: number | null, 
+/**
+ * What only its kind has: an issue `priority`, `closed_at` and
+ * `closed_by`, a progress entry `issue`, a report the facts of its file
+ * (`published_at`, `bytes`, …), an imported note `source`.
  */
 extra: Record<string, unknown>, body: string, };
 
@@ -3308,7 +3318,7 @@ files: number, };
 
 /**
  * A report as the panel lists it: its note's card and what the hub keeps
- * of its file (the note's `extra`, written at each publish).
+ * of its file.
  */
 export type ReportCard = { 
 /**
