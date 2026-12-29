@@ -1,0 +1,3 @@
+# NOTE: built into the binary and compared as text: Windows' git would check them out with CRLF
+*.sql text eol=lf
+crates/*/migrations/**/landed.txt text eol=lf
