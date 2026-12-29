@@ -1,4 +1,5 @@
 use super::*;
+use crate::sessions::put;
 
 fn scope(since: i64, until: i64) -> Scope {
     Scope {
@@ -15,9 +16,10 @@ fn db() -> Connection {
 }
 
 fn session(conn: &Connection, id: &str, started_at: i64, ended_at: Option<i64>) {
+    put(conn, id, "h", "/w", started_at, "title = 'title ' || uuid");
     conn.execute(
-        "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES (?1, 'h', '/w', NULL, ?2, 'interactive', ?3, ?4)",
-        params![id, format!("title {id}"), started_at, ended_at],
+        "UPDATE sessions SET ended_at = ?2 WHERE uuid = ?1",
+        params![id, ended_at],
     )
     .unwrap();
 }
@@ -62,11 +64,8 @@ fn quiet_sessions_show_in_past_windows() {
 #[test]
 fn background_sessions_never_wait_on_you() {
     let conn = db();
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES ('bg', 'h', '/w', NULL, 't', 'background', 0, 500)",
-        [],
-    )
-    .unwrap();
+    let set = "title = 't', kind = 'background', ended_at = 500";
+    put(&conn, "bg", "h", "/w", 0, set);
     transition(&conn, "bg", 0, "idle", "working");
     transition(&conn, "bg", 100, "working", "your_turn");
     transition(&conn, "bg", 500, "your_turn", "gone");
@@ -140,11 +139,7 @@ fn usage_buckets_and_cost() {
 fn totals_split_by_host() {
     let conn = db();
     session(&conn, "a", 0, None);
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES ('b', 'other', '/w', NULL, 'b', 'interactive', 0, NULL)",
-        [],
-    )
-    .unwrap();
+    put(&conn, "b", "other", "/w", 0, "title = 'b'");
     transition(&conn, "a", 100, "idle", "working");
     conn.execute(
         "INSERT INTO events VALUES (100, 'other', 'b', 'activity', '{\"from\":\"idle\",\"to\":\"working\"}')",

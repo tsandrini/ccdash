@@ -75,7 +75,8 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
     // NOTE: what a machine has at its first report was made before the log began
     let machine = machines::reserve(conn, host, ts)?;
     let first_report = conn.execute(
-        "UPDATE machines SET worktrees_since = ?2 WHERE id = ?1 AND worktrees_since IS NULL",
+        "UPDATE machines SET worktrees_since = ?2, updated_at = ?2
+            WHERE id = ?1 AND worktrees_since IS NULL",
         params![machine, ts],
     )? == 1;
     let mut open: HashMap<String, WorktreeRecord> =

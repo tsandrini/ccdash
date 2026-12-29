@@ -78,12 +78,10 @@ fn pending_is_capped() {
 fn the_hub_s_own_message_reaches_the_newest_copy() {
     let conn = crate::store::memory();
     let row = |id: &str, workspace: Option<&str>, continues: Option<&str>, at: i64| {
-        conn.execute(
-            "INSERT INTO sessions (id, host, kind, continues, started_at, cwd)
-                VALUES (?1, 'navi', 'interactive', ?2, ?3, '/x')",
-            params![id, continues, at],
-        )
-        .unwrap();
+        sessions::put(&conn, id, "navi", "/x", at, "");
+        if let Some(from) = continues {
+            sessions::link(&conn, id, from, at).unwrap();
+        }
         if let Some(workspace) = workspace {
             crate::store::put_in(&conn, id, workspace, None);
         }

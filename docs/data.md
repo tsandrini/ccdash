@@ -69,7 +69,8 @@ seconds apart.
 Claims end with their session or their deadline; revoked device tokens and
 keys, and keys past their expiry, go after a while. Not pruned: `replayed`,
 `workspaces`, `projects` and what goes with them
-([the database](database.md#5-workspaces-projects-and-machines)), `notes`, `links`,
+([the database](database.md#5-workspaces-projects-machines-and-sessions)),
+`notes`, `links`,
 `notes_fts` (knowledge), `settings` (the shared settings: a row per setting
 that is not at its default, with when and from which device it was set),
 `settings_seeded` (a row per key that moved out of the hub's file, so its

@@ -4,7 +4,7 @@
 
 use std::{collections::HashSet, fs, path::PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::json;
 
 use super::{CONVERSATION, Catalog, PAST, Query, conversation, detail, find, list};
@@ -12,6 +12,7 @@ use ccdash_data::hub::projects as registry;
 
 use crate::{
     list::List,
+    sessions,
     sync::hub::{Put, Tree, put},
     visibility::{Private, Viewer},
     workspace::Workspaces,
@@ -114,6 +115,15 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// A resume the hub ran: `id` goes on from `from` as a copy.
+    fn copy(&self, id: &str, from: &str) {
+        let set = "kind = 'background'";
+        sessions::put(&self.store, id, "navi", "/home/me/w/proj", 9, set);
+        sessions::link(&self.store, id, from, 9).unwrap();
+    }
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
@@ -149,12 +159,7 @@ fn seed(f: &mut Fixture) {
         ],
         false,
     );
-    f.store
-        .execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'flat', '/home/me/w', 'interactive', 0)",
-            params![B],
-        )
-        .unwrap();
+    sessions::put(&f.store, B, "flat", "/home/me/w", 0, "");
     registry::reserve(&f.store, "w", "ccdash", 0).unwrap();
     crate::store::put_in(&f.store, B, "w", Some("ccdash"));
     f.write(
@@ -304,13 +309,7 @@ fn builds_lists_and_searches() {
     assert_eq!(page.page.total, 0);
 
     // a resume the hub ran came back as a copy: no mark in the transcript, the hub's link
-    f.store
-        .execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, continues)
-                VALUES ('the-copy', 'navi', '/home/me/w/proj', 'background', 9, ?1)",
-            params![A],
-        )
-        .unwrap();
+    f.copy("the-copy", A);
     let page = f.list("", Query::default());
     let a = page.page.items.iter().find(|s| s.id == A).unwrap();
     assert_eq!(a.continued_in.as_deref(), Some("the-copy"));
@@ -370,18 +369,16 @@ fn own_leaves_out_scripts_and_what_goes_on_in_a_copy() {
     );
 
     // a copy that is not listed itself leaves the old one in its place
-    let link = "INSERT INTO sessions (id, host, cwd, kind, started_at, continues)
-        VALUES (?1, 'navi', '/home/me/w/proj', 'background', 9, ?2)";
-    f.store.execute(link, params!["unread", A]).unwrap();
+    f.copy("unread", A);
     assert_eq!(ids(true), [A, B, IN_ROOT]);
     f.store.execute("DELETE FROM sessions", []).unwrap();
-    f.store.execute(link, params![B, A]).unwrap();
+    f.copy(B, A);
     assert_eq!(ids(true), [B, IN_ROOT]);
     // the newest copy counts, and one a script ran stands for nothing
     f.store
-        .execute("UPDATE sessions SET continues = NULL", [])
+        .execute("UPDATE sessions SET continues_id = NULL", [])
         .unwrap();
-    f.store.execute(link, params![SCRIPT, A]).unwrap();
+    f.copy(SCRIPT, A);
     assert_eq!(ids(true), [A, B, IN_ROOT]);
 }
 

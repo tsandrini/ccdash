@@ -389,8 +389,8 @@ fn author(conn: &Connection, id: &str, sessions: &[Session], sight: &Sight) -> R
     }
     let known: Option<(String, Option<String>)> = conn
         .prepare_cached(&format!(
-            "SELECT x.host, COALESCE(x.title, x.name) FROM sessions x
-                WHERE x.id = :id AND {SQL_SESSION_SEEN}"
+            "SELECT x.host, COALESCE(x.title, x.name) FROM sessions_named x
+                WHERE x.uuid = :id AND {SQL_SESSION_SEEN}"
         ))?
         .query_row(named_params! { ":id": id, ":sight": sight.sql() }, |r| {
             Ok((r.get(0)?, r.get(1)?))

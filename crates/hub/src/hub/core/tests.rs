@@ -927,7 +927,7 @@ async fn a_private_chat_lives_in_memory_and_leaves_its_numbers() {
     let on_disk = |sql: &str| -> i64 { disk.query_row(sql, [CHAT], |r| r.get(0)).unwrap() };
     assert_eq!(on_disk("SELECT count(*) FROM events WHERE session = ?1"), 0);
     assert_eq!(
-        on_disk("SELECT count(*) FROM sessions WHERE id = ?1"),
+        on_disk("SELECT count(*) FROM sessions WHERE uuid = ?1"),
         1,
         "its numbers' row"
     );
@@ -1789,13 +1789,8 @@ async fn a_message_finds_a_session_only_the_store_knows_unless_it_ended() {
     // as after a hub restart: in the table, not yet in the live state
     let now = now_ms();
     rows.exec(move |conn: &mut Connection| {
-        conn.execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at) VALUES
-                    ('2aaa', 'navi', '/w', 'interactive', ?1, NULL),
-                    ('2bbb', 'navi', '/w', 'interactive', ?1, ?1)",
-            [now],
-        )
-        .unwrap();
+        crate::sessions::put(conn, "2aaa", "navi", "/w", now, "");
+        crate::sessions::put(conn, "2bbb", "navi", "/w", now, "ended_at = started_at");
         for session in ["2aaa", "2bbb"] {
             crate::store::put_in(conn, session, "w", None);
         }

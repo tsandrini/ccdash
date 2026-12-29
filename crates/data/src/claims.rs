@@ -9,23 +9,29 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 
 use crate::{
-    db::{Json, record},
+    db::{
+        Id, Json,
+        record::{first, insert},
+    },
     knowledge::valid_slug,
     model::Claim,
     record,
+    sessions::{self, SessionRecord},
     workspace::{windows_path, windows_root},
 };
 
 record! {
     #[derive(Debug, Clone)]
-    pub struct ClaimRecord in "claims" [session] {
-        pub session: String,
+    pub struct ClaimRecord in "claims" [id] {
+        pub id: Id<ClaimRecord>,
+        pub session_id: Id<SessionRecord>,
         pub what: String,
         pub paths: Json<Vec<String>>,
-        pub since: i64,
-        pub until: Option<i64>,
         /// The slug of the issue the work is on.
         pub issue: Option<String>,
+        pub until: Option<i64>,
+        pub created_at: i64,
+        pub updated_at: i64,
     }
 }
 
@@ -162,39 +168,40 @@ pub fn covers(claim: &Claim, path: &str) -> bool {
     claim.paths.iter().any(|p| within(path, p))
 }
 
-/// Stores the claim of `session`, or removes it.
+/// Stores the claim of `session` in the place of the one it had, or
+/// removes that.
 pub fn save(conn: &Connection, session: &str, claim: Option<&Claim>) -> Result<()> {
-    match claim {
-        Some(c) => {
-            let c = c.clone();
-            let claim = ClaimRecord {
-                session: session.to_owned(),
-                what: c.what,
-                paths: Json(c.paths),
-                since: c.since,
-                until: c.until,
-                issue: c.issue,
-            };
-            record::save(conn, &claim)?;
-        }
-        None => {
-            conn.execute("DELETE FROM claims WHERE session = ?1", [session])?;
-        }
+    conn.execute(
+        "DELETE FROM claims WHERE session_id = ?1",
+        [sessions::id_of(conn, session)?],
+    )?;
+    if let Some(c) = claim.cloned() {
+        let claim = ClaimRecord {
+            id: Id::NEW,
+            session_id: sessions::reserve(conn, session, c.since)?,
+            what: c.what,
+            paths: Json(c.paths),
+            issue: c.issue,
+            until: c.until,
+            created_at: c.since,
+            updated_at: c.since,
+        };
+        insert(conn, &claim)?;
     }
     Ok(())
 }
 
 /// The stored claim of `session`, unless it has lapsed.
 pub fn load(conn: &Connection, session: &str, now: i64) -> Result<Option<Claim>> {
-    let claim = record::first::<ClaimRecord>(
+    let claim = first::<ClaimRecord>(
         conn,
-        "WHERE session = ?1 AND (until IS NULL OR until > ?2)",
-        params![session, now],
+        "WHERE session_id = ?1 AND (until IS NULL OR until > ?2)",
+        params![sessions::id_of(conn, session)?, now],
     )?;
     Ok(claim.map(|c| Claim {
         what: c.what,
         paths: c.paths.0,
-        since: c.since,
+        since: c.created_at,
         until: c.until,
         issue: c.issue,
     }))
@@ -204,7 +211,7 @@ pub fn load(conn: &Connection, session: &str, now: i64) -> Result<Option<Claim>>
 pub fn prune(conn: &Connection, now: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM claims WHERE until < ?1
-            OR session IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL)",
+            OR session_id IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL)",
         [now],
     )?;
     Ok(())

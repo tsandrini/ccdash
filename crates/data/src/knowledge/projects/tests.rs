@@ -116,12 +116,7 @@ fn progress_names_its_issue_and_the_session_that_logged_it() {
         now - 500,
     )
     .unwrap();
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, title, kind, started_at)
-                VALUES ('s7', 'flat', '/ws/repo', 'Old one', 'interactive', 0)",
-        [],
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "s7", "flat", "/ws/repo", 0, "title = 'Old one'");
 
     let covers = Covers {
         among: vec!["ws".into()],

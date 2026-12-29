@@ -128,11 +128,7 @@ fn a_name_that_is_no_project_is_held_for_what_is_kept_under_it() {
         .unwrap()
         .unwrap()
     };
-    conn.execute_batch(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at)
-            VALUES ('s', 'navi', '/ws/cv', 'interactive', 1)",
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "s", "navi", "/ws/cv", 1, "");
     crate::store::put_in(&conn, "s", "ws", Some("cv"));
     let session = || -> (bool, String) {
         conn.query_row(

@@ -14,7 +14,8 @@ pub use ccdash_core::{
 };
 pub use ccdash_data::{
     analytics, attachments, claims, command, conversation, drafts, harness, history, knowledge,
-    list, messages, notify, permissions, push, replay, settings, store, time_range, tokens, waits,
+    list, messages, notify, permissions, push, replay, sessions, settings, store, time_range,
+    tokens, waits,
 };
 
 pub mod api;

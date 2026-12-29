@@ -12,9 +12,13 @@ use crate::{
         Id, Record,
         record::{columns, insert},
     },
-    hub::workspaces::{self, WorkspaceRecord},
+    hub::{
+        machines::{self, MachineRecord},
+        workspaces::{self, WorkspaceRecord},
+    },
     model::Message,
     record,
+    sessions::{self, SessionRecord},
     store::continued_as,
     util::truncate,
 };
@@ -24,46 +28,51 @@ record! {
     pub struct MessageRecord in "session_messages" [id] {
         pub id: Id<MessageRecord>,
         pub workspace_id: Id<WorkspaceRecord>,
-        pub from_session: Option<String>,
-        pub from_host: Option<String>,
+        /// None for the owner's and the hub's own.
+        pub from_session_id: Option<Id<SessionRecord>>,
+        /// Where the sender ran then.
+        pub from_machine_id: Option<Id<MachineRecord>>,
         pub from_label: String,
-        pub to_session: String,
-        pub to_host: Option<String>,
+        pub to_session_id: Id<SessionRecord>,
+        pub to_machine_id: Option<Id<MachineRecord>>,
         pub text: String,
-        pub sent_at: i64,
         pub delivered_at: Option<i64>,
         pub read_at: Option<i64>,
-    }
-}
-
-/// `m` as it is told, in the workspace of that identifier.
-fn message(workspace: String, m: MessageRecord) -> Message {
-    Message {
-        id: m.id.get(),
-        workspace,
-        from_session: m.from_session,
-        from_host: m.from_host,
-        from_label: m.from_label,
-        to_session: m.to_session,
-        to_host: m.to_host,
-        text: m.text,
-        sent_at: m.sent_at,
-        delivered_at: m.delivered_at,
-        read_at: m.read_at,
+        /// When it was sent.
+        pub created_at: i64,
+        pub updated_at: i64,
     }
 }
 
 /// The messages that `rest` picks (`m`).
 fn messages(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Message>> {
     let sql = format!(
-        "SELECT w.identifier, {} FROM session_messages m JOIN workspaces w ON w.id = m.workspace_id
+        "SELECT w.identifier, f.uuid, fm.name, t.uuid, tm.name, {} FROM session_messages m
+            JOIN workspaces w ON w.id = m.workspace_id
+            JOIN sessions t ON t.id = m.to_session_id
+            LEFT JOIN sessions f ON f.id = m.from_session_id
+            LEFT JOIN machines fm ON fm.id = m.from_machine_id
+            LEFT JOIN machines tm ON tm.id = m.to_machine_id
             {rest}",
         columns::<MessageRecord>("m")
     );
     Ok(conn
         .prepare_cached(&sql)?
         .query_map(params, |r| {
-            Ok(message(r.get(0)?, MessageRecord::read_at(r, 1)?))
+            let m = MessageRecord::read_at(r, 5)?;
+            Ok(Message {
+                id: m.id.get(),
+                workspace: r.get(0)?,
+                from_session: r.get(1)?,
+                from_host: r.get(2)?,
+                from_label: m.from_label,
+                to_session: r.get(3)?,
+                to_host: r.get(4)?,
+                text: m.text,
+                sent_at: m.created_at,
+                delivered_at: m.delivered_at,
+                read_at: m.read_at,
+            })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -99,29 +108,46 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
     if text.chars().count() > MAX_TEXT {
         bail!("messages are at most {MAX_TEXT} characters");
     }
+    let to = sessions::reserve(conn, out.to_session, now)?;
     let waiting: i64 = conn.query_row(
-        "SELECT count(*) FROM session_messages WHERE to_session = ?1 AND delivered_at IS NULL",
-        [out.to_session],
+        "SELECT count(*) FROM session_messages WHERE to_session_id = ?1 AND delivered_at IS NULL",
+        [to],
         |r| r.get(0),
     )?;
     if usize::try_from(waiting).unwrap_or(usize::MAX) >= MAX_PENDING {
         bail!("that session already has {waiting} undelivered messages; wait for its next prompt");
     }
-    let mut sent = MessageRecord {
+    let machine = |host: Option<&str>| {
+        host.map(|host| machines::reserve(conn, host, now))
+            .transpose()
+    };
+    let sent = MessageRecord {
         id: Id::NEW,
         workspace_id: workspaces::reserve(conn, out.workspace, now)?,
+        from_session_id: sessions::reserve_any(conn, out.from_session, now)?,
+        from_machine_id: machine(out.from_host)?,
+        from_label: out.from_label.to_owned(),
+        to_session_id: to,
+        to_machine_id: machine(out.to_host)?,
+        text: text.to_owned(),
+        delivered_at: None,
+        read_at: None,
+        created_at: now,
+        updated_at: now,
+    };
+    Ok(Message {
+        id: insert(conn, &sent)?.get(),
+        workspace: out.workspace.to_owned(),
         from_session: out.from_session.map(str::to_owned),
         from_host: out.from_host.map(str::to_owned),
-        from_label: out.from_label.to_owned(),
+        from_label: sent.from_label,
         to_session: out.to_session.to_owned(),
         to_host: out.to_host.map(str::to_owned),
-        text: text.to_owned(),
+        text: sent.text,
         sent_at: now,
         delivered_at: None,
         read_at: None,
-    };
-    sent.id = insert(conn, &sent)?;
-    Ok(message(out.workspace.to_owned(), sent))
+    })
 }
 
 /// Stores a message of the hub's own for `session`, running or not: one
@@ -148,7 +174,7 @@ pub fn send_from_hub(
     }
     let place: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT host, workspace FROM sessions_named WHERE id = ?1",
+            "SELECT host, workspace FROM sessions_named WHERE uuid = ?1",
             [&to],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -172,8 +198,8 @@ pub fn send_from_hub(
 pub fn pending(conn: &Connection, to_session: &str) -> Result<Vec<Message>> {
     messages(
         conn,
-        "WHERE m.to_session = ?1 AND m.delivered_at IS NULL ORDER BY m.sent_at, m.id",
-        [to_session],
+        "WHERE m.to_session_id = ?1 AND m.delivered_at IS NULL ORDER BY m.created_at, m.id",
+        [sessions::id_of(conn, to_session)?],
     )
 }
 
@@ -185,9 +211,9 @@ pub fn deliver(conn: &Connection, to_session: &str, now: i64) -> Result<Vec<Mess
         return Ok(messages);
     }
     conn.execute(
-        "UPDATE session_messages SET delivered_at = ?2
-            WHERE to_session = ?1 AND delivered_at IS NULL",
-        params![to_session, now],
+        "UPDATE session_messages SET delivered_at = ?2, updated_at = ?2
+            WHERE to_session_id = ?1 AND delivered_at IS NULL",
+        params![sessions::id_of(conn, to_session)?, now],
     )?;
     for m in &mut messages {
         m.delivered_at = Some(now);
@@ -199,9 +225,9 @@ pub fn deliver(conn: &Connection, to_session: &str, now: i64) -> Result<Vec<Mess
 /// returns how many.
 pub fn acknowledge(conn: &Connection, to_session: &str, now: i64) -> Result<usize> {
     Ok(conn.execute(
-        "UPDATE session_messages SET read_at = ?2
-            WHERE to_session = ?1 AND delivered_at IS NOT NULL AND read_at IS NULL",
-        params![to_session, now],
+        "UPDATE session_messages SET read_at = ?2, updated_at = ?2
+            WHERE to_session_id = ?1 AND delivered_at IS NOT NULL AND read_at IS NULL",
+        params![sessions::id_of(conn, to_session)?, now],
     )?)
 }
 
@@ -209,15 +235,19 @@ pub fn acknowledge(conn: &Connection, to_session: &str, now: i64) -> Result<usiz
 pub fn of_session(conn: &Connection, session: &str, limit: usize) -> Result<Vec<Message>> {
     let mut newest = messages(
         conn,
-        "WHERE m.to_session = ?1 OR m.from_session = ?1 ORDER BY m.sent_at DESC, m.id DESC LIMIT ?2",
-        params![session, i64::try_from(limit)?],
+        "WHERE m.to_session_id = ?1 OR m.from_session_id = ?1
+            ORDER BY m.created_at DESC, m.id DESC LIMIT ?2",
+        params![sessions::id_of(conn, session)?, i64::try_from(limit)?],
     )?;
     newest.reverse();
     Ok(newest)
 }
 
 pub fn prune(conn: &Connection, cutoff: i64) -> Result<()> {
-    conn.execute("DELETE FROM session_messages WHERE sent_at < ?1", [cutoff])?;
+    conn.execute(
+        "DELETE FROM session_messages WHERE created_at < ?1",
+        [cutoff],
+    )?;
     Ok(())
 }
 

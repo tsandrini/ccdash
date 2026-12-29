@@ -182,7 +182,7 @@ pub(super) async fn sync_stats(
         let conn = store.reader()?;
         let ran: Vec<(String, String, i64)> = conn
             .prepare(
-                "SELECT host, cwd, max(started_at) FROM sessions GROUP BY host, cwd ORDER BY 3",
+                "SELECT host, cwd, max(started_at) FROM sessions_named GROUP BY host, cwd ORDER BY 3",
             )?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;

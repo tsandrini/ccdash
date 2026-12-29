@@ -312,10 +312,11 @@ fn copies(conn: &Connection) -> Result<HashMap<String, String>> {
     // NOTE: one scan; asked per row of the catalog it is quadratic, there is no index on it
     let mut stmt = conn.prepare_cached(
         // one that was asked something after its copy began went on by itself
-        "SELECT s.continues, s.id FROM store.sessions s WHERE s.continues IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM store.event_facts f WHERE f.session = s.continues
+        "SELECT o.uuid, s.uuid FROM store.sessions s
+            JOIN store.sessions o ON o.id = s.continues_id
+            WHERE NOT EXISTS (SELECT 1 FROM store.event_facts f WHERE f.session = o.uuid
                 AND f.kind = 'prompt' AND f.ts > s.started_at)
-        ORDER BY s.started_at, s.id DESC",
+        ORDER BY s.started_at, s.uuid DESC",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -340,8 +341,8 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
             s.workspace, s.project, c.entrypoint, c.continued_in,
             (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you'),
-            s.parent IS NOT NULL AND COALESCE(s.launched, 0) = 0
-        FROM catalog c LEFT JOIN store.sessions_named s ON s.id = c.id
+            s.parent_id IS NOT NULL AND s.launched = 0
+        FROM catalog c LEFT JOIN store.sessions_named s ON s.uuid = c.id
         WHERE c.prompts > 0
         ORDER BY c.last_at DESC",
     )?;
@@ -717,13 +718,14 @@ const SESSION: &str = "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_a
     c.first_prompt, c.last_prompt, c.last_reply, c.prompts, c.replies, c.tools, c.active_ms,
     c.compactions, c.models, c.branch, c.version, c.entrypoint, c.cost_usd, c.lines_added,
     c.lines_removed,
-    COALESCE(c.continued_in, (SELECT k.id FROM store.sessions k WHERE k.continues = c.id
-        ORDER BY k.started_at DESC, k.id LIMIT 1)),
+    COALESCE(c.continued_in, (SELECT k.uuid FROM store.sessions k
+        WHERE k.continues_id = (SELECT o.id FROM store.sessions o WHERE o.uuid = c.id)
+        ORDER BY k.started_at DESC, k.uuid LIMIT 1)),
     COALESCE(c.host, ''), s.project, s.title, s.id IS NOT NULL,
     (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
     s.workspace,
     (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you')
-    FROM catalog c LEFT JOIN store.sessions_named s ON s.id = c.id";
+    FROM catalog c LEFT JOIN store.sessions_named s ON s.uuid = c.id";
 
 fn session(
     conn: &Connection,

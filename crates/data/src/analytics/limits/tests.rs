@@ -36,11 +36,7 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
     let conn = crate::store::memory();
     let now = 1_000 * HOUR_MS;
     for (id, workspace, cost) in [("a", "one", 3.0), ("b", "two", 2.0), ("c", "", 1.0)] {
-        conn.execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'h', '/w', 'interactive', ?2)",
-            params![id, now - HOUR_MS],
-        )
-        .unwrap();
+        crate::sessions::put(&conn, id, "h", "/w", now - HOUR_MS, "");
         if !workspace.is_empty() {
             crate::store::put_in(&conn, id, workspace, None);
         }

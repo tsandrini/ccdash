@@ -196,13 +196,15 @@ fn progress_is_whole_across_its_pages_and_by_its_issue() {
 #[test]
 fn who_logged_an_entry_is_told_as_far_as_the_session_is_in_sight() {
     let conn = db();
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, title, kind, started_at) VALUES
-            ('session-of-ws', 'desk', '/', 'Seen', 'interactive', 0),
-            ('session-hidden', 'desk', '/', 'Secret work', 'interactive', 0)",
-        [],
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "session-of-ws", "desk", "/", 0, "title = 'Seen'");
+    crate::sessions::put(
+        &conn,
+        "session-hidden",
+        "desk",
+        "/",
+        0,
+        "title = 'Secret work'",
+    );
     for (session, project) in [("session-of-ws", "app"), ("session-hidden", "secret")] {
         registry::reserve(&conn, "ws", project, 0).unwrap();
         crate::store::put_in(&conn, session, "ws", Some(project));

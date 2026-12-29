@@ -87,7 +87,7 @@ pub fn context(
     }
 
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT s.session, max(s.context_pct) FROM samples s LEFT JOIN sessions x ON x.id = s.session
+        "SELECT s.session, max(s.context_pct) FROM samples s LEFT JOIN sessions x ON x.uuid = s.session
             WHERE s.ts >= :since AND s.ts < :until AND s.context_pct IS NOT NULL AND {IN_SCOPE}
             GROUP BY s.session"
     ))?;

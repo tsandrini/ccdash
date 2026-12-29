@@ -680,15 +680,16 @@ pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
     // NOTE: before their projects go: a session of none of the private ones is outside from now on
     tx.execute(
         "UPDATE sessions SET workspace_id = NULL, project_id = NULL, directory = NULL,
-                placed_by = NULL
+                placed_by = NULL, updated_at = ?3
             WHERE workspace_id = ?1
                 AND (project_id IS NULL OR project_id NOT IN (SELECT value FROM json_each(?2)))",
-        params![of, stay],
+        params![of, stay, now],
     )?;
     tx.execute(
-        "UPDATE attachments SET workspace_id = NULL WHERE workspace_id = ?1 AND (session IS NULL
-            OR session NOT IN (SELECT id FROM sessions WHERE workspace_id = ?1))",
-        [of],
+        "UPDATE attachments SET workspace_id = NULL, updated_at = ?2
+            WHERE workspace_id = ?1 AND (session_id IS NULL
+                OR session_id NOT IN (SELECT id FROM sessions WHERE workspace_id = ?1))",
+        params![of, now],
     )?;
     each_list(&tx, |names| names.retain(|n| n != id))?;
     if private.is_empty() {
@@ -734,7 +735,7 @@ pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
         [of],
     )?;
     tx.execute(
-        "UPDATE workspace_dirs SET state = 'left', until = coalesce(until, ?2)
+        "UPDATE workspace_dirs SET state = 'left', until = coalesce(until, ?2), updated_at = ?2
             WHERE workspace_id = ?1",
         params![of, now],
     )?;

@@ -70,9 +70,16 @@ fn shop() -> Connection {
                 WHERE identifier = 'shop';
         UPDATE notes SET project_id = (SELECT id FROM projects WHERE name = 'app')
             WHERE slug = 'one' AND workspace_id = (SELECT id FROM workspaces WHERE identifier = 'shop');
-        INSERT INTO project_requests (id, workspace_id, name, kind, session, machine_id, at, state)
-            SELECT 'r', w.id, 'new', 'create', 's1', m.id, 1, 'pending' FROM workspaces w, machines m
-                WHERE w.identifier = 'shop' AND m.name = 'desk';
+        INSERT INTO sessions (uuid, machine_id, cwd, kind, started_at, created_at, updated_at)
+            SELECT s.column1, m.id, s.column2, 'interactive', 1, 1, 1 FROM machines m,
+                    (VALUES ('s1', '/home/me/code/shop/app'), ('s2', '/home/me/code/shop/secret'),
+                        ('s3', '/tmp')) s
+                WHERE m.name = 'desk';
+        INSERT INTO project_requests (key, workspace_id, name, kind, session_id, machine_id, state,
+                created_at, updated_at)
+            SELECT 'r', w.id, 'new', 'create', s.id, m.id, 'pending', 1, 1
+                FROM workspaces w, machines m, sessions s
+                WHERE w.identifier = 'shop' AND m.name = 'desk' AND s.uuid = 's1';
         INSERT INTO project_removals (project_id, machine_id, force, created_at, updated_at)
             SELECT p.id, m.id, 0, 1, 1 FROM projects p, machines m WHERE m.name = 'lap';
         INSERT INTO project_renames (project_id, old, new, machine_id, created_at, updated_at)
@@ -83,17 +90,13 @@ fn shop() -> Connection {
             SELECT 1, 'skill', id, 'tag', 1, 1 FROM workspaces WHERE identifier = 'shop';
         INSERT INTO harness_found (workspace_id, kind, path, digest, files, bytes, applies)
             SELECT id, 'skill', 'p', 'd', 1, 1, '{}' FROM workspaces WHERE identifier = 'shop';
-        INSERT INTO session_messages (workspace_id, from_label, to_session, text, sent_at)
-            SELECT id, 'panel', 's1', 'hi', 1 FROM workspaces WHERE identifier = 'shop';
-        INSERT INTO sessions (id, host, cwd, kind, started_at)
-            VALUES ('s1', 'desk', '/home/me/code/shop/app', 'interactive', 1),
-                ('s2', 'desk', '/home/me/code/shop/secret', 'interactive', 1),
-                ('s3', 'desk', '/tmp', 'interactive', 1);
-        INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace_id, created_at)
-            SELECT 'f1', 'a.png', 'image', 'image/png', 1, 'x', 's1', id, 1 FROM workspaces
-                WHERE identifier = 'shop'
-            UNION ALL SELECT 'f2', 'b.png', 'image', 'image/png', 1, 'x', 's2', id, 1 FROM workspaces
-                WHERE identifier = 'shop';
+        INSERT INTO session_messages (workspace_id, from_label, to_session_id, text, created_at, updated_at)
+            SELECT w.id, 'panel', s.id, 'hi', 1, 1 FROM workspaces w, sessions s
+                WHERE w.identifier = 'shop' AND s.uuid = 's1';
+        INSERT INTO attachments (key, name, kind, mime, bytes, sha256, session_id, workspace_id, source,
+                created_at, updated_at)
+            SELECT 'f' || substr(s.uuid, 2), 'a.png', 'image', 'image/png', 1, 'x', s.id, w.id, 'panel', 1, 1
+                FROM workspaces w, sessions s WHERE w.identifier = 'shop' AND s.uuid IN ('s1', 's2');
         INSERT INTO worktree_log (machine_id, path, workspace_id, project_id, name, first_at, known_start,
                 created_at, updated_at)
             SELECT m.id, '/home/me/code/shop/app/.claude/worktrees/x', p.workspace_id, p.id, 'x', 1, 1, 1, 1
@@ -295,11 +298,11 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
     );
     is("SELECT group_concat(state) FROM workspace_dirs", "left");
     is(
-        "SELECT group_concat(id || ':' || coalesce(workspace || '/' || project, '')) FROM sessions_named",
+        "SELECT group_concat(uuid || ':' || coalesce(workspace || '/' || project, '')) FROM sessions_named",
         "s1:,s2:shop/secret,s3:",
     );
     is(
-        "SELECT group_concat(id) FROM attachments WHERE workspace_id IS NULL",
+        "SELECT group_concat(key) FROM attachments WHERE workspace_id IS NULL",
         "f1",
     );
     assert_eq!(
@@ -324,9 +327,15 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
         workspaces.dir_of("desk", secret),
         Some("/home/me/code/shop".into())
     );
-    assert_eq!(store::place_sessions(&conn, &workspaces).unwrap(), 1);
     assert_eq!(
-        text(&conn, "SELECT project FROM sessions_named WHERE id = 's1'"),
+        crate::sessions::place_sessions(&conn, &workspaces).unwrap(),
+        1
+    );
+    assert_eq!(
+        text(
+            &conn,
+            "SELECT project FROM sessions_named WHERE uuid = 's1'"
+        ),
         "app"
     );
     assert!(projects::listed(&conn, "shop").unwrap().is_empty());

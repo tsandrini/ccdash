@@ -50,11 +50,7 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
     // 2026-10-11, a Sunday, at midnight an hour east of UTC
     let sunday = 1_791_673_200_000;
     let tz = 60;
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('a', 'h', '/w', 'interactive', ?1)",
-        [sunday],
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "a", "h", "/w", sunday, "");
     // Sunday 23:30 local, Monday 00:30 local, and a Tuesday 30 weeks on
     event(
         &conn,
@@ -112,11 +108,7 @@ fn workspace_scope_and_day_buckets() {
     let conn = db();
     let t0 = 20 * DAY_MS;
     for (id, workspace) in [("a", "one"), ("b", "two")] {
-        conn.execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'h', '/w', 'interactive', ?2)",
-            params![id, t0],
-        )
-        .unwrap();
+        crate::sessions::put(&conn, id, "h", "/w", t0, "");
         crate::store::put_in(&conn, id, workspace, None);
         event(&conn, id, t0 + 1000, "prompt", r#"{"text":"x"}"#);
     }
@@ -148,11 +140,7 @@ fn histogram_bins_and_median() {
 fn turns_responses_cost_and_lines() {
     let conn = db();
     let t0 = 10 * DAY_MS;
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES ('a', 'h', '/w', NULL, NULL, 'interactive', ?1, NULL)",
-        [t0],
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "a", "h", "/w", t0, "");
     event(
         &conn,
         "a",

@@ -1,31 +1,37 @@
 -- The schema as every migration leaves it. Written by `just schema`, never by hand:
 -- a change is a new file in `migrations/` (docs/database.md).
 
-CREATE TABLE attachments (
-    id TEXT PRIMARY KEY,
+CREATE TABLE "attachments" (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('image', 'audio', 'video', 'file')),
     mime TEXT NOT NULL,
     bytes INTEGER NOT NULL,
     sha256 TEXT NOT NULL,
-    session TEXT,
-    created_at INTEGER NOT NULL,
+    session_id INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL,
+    source TEXT NOT NULL CHECK (source IN ('panel', 'shown', 'seen')),
+    caption TEXT,
     fetched_at INTEGER,
     pinned INTEGER NOT NULL DEFAULT 0,
-    source TEXT NOT NULL DEFAULT 'panel',
-    caption TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     metadata TEXT NOT NULL DEFAULT '{}'
-, workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL);
+) STRICT;
 CREATE INDEX attachments_created ON attachments (created_at);
+CREATE INDEX attachments_session ON attachments (session_id);
 
-CREATE TABLE claims (
-    session TEXT PRIMARY KEY,
+CREATE TABLE "claims" (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
     what TEXT NOT NULL,
     paths TEXT NOT NULL,
-    since INTEGER NOT NULL,
+    issue TEXT,
     until INTEGER,
-    issue TEXT
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE drafts (
     key TEXT PRIMARY KEY,
@@ -316,20 +322,23 @@ CREATE TABLE "project_renames" (
 ) STRICT;
 
 CREATE TABLE "project_requests" (
-    id TEXT PRIMARY KEY NOT NULL,
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
     workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    session TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('add', 'restore', 'create')),
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
     also TEXT NOT NULL DEFAULT '[]',
     why TEXT,
-    at INTEGER NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'refused', 'withdrawn')),
     answered_by TEXT,
-    answered_at INTEGER
+    answered_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX project_requests_pending ON project_requests (workspace_id, name) WHERE state = 'pending';
+CREATE INDEX project_requests_session ON project_requests (session_id);
 
 CREATE TABLE "projects" (
     id INTEGER PRIMARY KEY,
@@ -386,42 +395,57 @@ CREATE INDEX samples_ts ON samples (ts);
 CREATE TABLE "session_messages" (
     id INTEGER PRIMARY KEY,
     workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-    from_session TEXT,
-    from_host TEXT,
+    from_session_id INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+    from_machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
     from_label TEXT NOT NULL,
-    to_session TEXT NOT NULL,
-    to_host TEXT,
+    to_session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    to_machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
     text TEXT NOT NULL,
-    sent_at INTEGER NOT NULL,
     delivered_at INTEGER,
-    read_at INTEGER
+    read_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX session_messages_from ON session_messages (from_session, sent_at);
-CREATE INDEX session_messages_to ON session_messages (to_session, delivered_at);
+CREATE INDEX session_messages_from ON session_messages (from_session_id, created_at);
+CREATE INDEX session_messages_to ON session_messages (to_session_id, delivered_at);
 
-CREATE TABLE sessions (
-    id TEXT PRIMARY KEY,
-    host TEXT NOT NULL,
-    cwd TEXT NOT NULL,
+CREATE TABLE "sessions" (
+    id INTEGER PRIMARY KEY,
+    uuid TEXT NOT NULL UNIQUE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    cwd TEXT,
     name TEXT,
     title TEXT,
-    kind TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
+    kind TEXT CHECK (kind IN ('interactive', 'background')),
+    started_at INTEGER,
     ended_at INTEGER,
     branch TEXT,
-    launched INTEGER,
-    parent TEXT,
-    continues TEXT,
+    launched INTEGER NOT NULL DEFAULT 0,
+    parent_id INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+    continues_id INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
     model TEXT,
+    model_id TEXT,
     effort TEXT,
-    model_id TEXT
-, workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL, project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL, directory TEXT, placed_by TEXT CHECK (placed_by IN ('directory', 'pinned')));
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL,
+    project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
+    directory TEXT,
+    placed_by TEXT CHECK (placed_by IN ('directory', 'pinned')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    CHECK ((started_at IS NULL) = (cwd IS NULL) AND (started_at IS NULL) = (kind IS NULL))
+) STRICT;
+CREATE INDEX sessions_continues ON sessions (continues_id) WHERE continues_id IS NOT NULL;
+CREATE INDEX sessions_parent ON sessions (parent_id) WHERE parent_id IS NOT NULL;
 
 CREATE VIEW sessions_named AS
     SELECT s.*,
+            coalesce((SELECT m.name FROM machines m WHERE m.id = s.machine_id), '') AS host,
             (SELECT w.identifier FROM workspaces w WHERE w.id = s.workspace_id) AS workspace,
-            coalesce((SELECT p.name FROM projects p WHERE p.id = s.project_id), s.directory) AS project
-        FROM sessions s;
+            coalesce((SELECT p.name FROM projects p WHERE p.id = s.project_id), s.directory) AS project,
+            (SELECT o.uuid FROM sessions o WHERE o.id = s.parent_id) AS parent,
+            (SELECT o.uuid FROM sessions o WHERE o.id = s.continues_id) AS continues
+        FROM sessions s WHERE s.started_at IS NOT NULL;
 
 CREATE TABLE "settings" (
     id INTEGER PRIMARY KEY,

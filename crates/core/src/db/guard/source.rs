@@ -205,3 +205,38 @@ pub fn refused<'a>(
     }
     wrong
 }
+
+/// The statements that change a row and leave its `updated_at` as it was,
+/// each as the table and where it stands: an `UPDATE`, or the `DO UPDATE`
+/// of an `INSERT`, of a table of `conn` that has the column. One whose
+/// table or changes are put in by `format!` is not seen.
+pub fn untouched<'a>(
+    conn: &Connection,
+    statements: impl IntoIterator<Item = &'a Statement>,
+) -> Vec<(String, String)> {
+    let mut dated = conn
+        .prepare("SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'updated_at')")
+        .unwrap();
+    statements
+        .into_iter()
+        .filter_map(|statement| {
+            let (table, set) = changed(&statement.sql)?;
+            let forgotten = !set.contains("updated_at =")
+                && !set.starts_with('{')
+                && dated.query_row([table], |r| r.get(0)).unwrap();
+            forgotten.then(|| (table.to_owned(), statement.at.clone()))
+        })
+        .collect()
+}
+
+/// The table a statement changes rows of, and what it sets in them.
+fn changed(sql: &str) -> Option<(&str, &str)> {
+    let (table, set) = if let Some(rest) = sql.strip_prefix("UPDATE ") {
+        rest.split_once(" SET ")?
+    } else {
+        let (into, set) = sql.split_once(" DO UPDATE SET ")?;
+        (into.split_once("INTO ")?.1, set)
+    };
+    let end = set.find(" WHERE ").unwrap_or(set.len());
+    Some((table.split([' ', '(']).next()?, &set[..end]))
+}

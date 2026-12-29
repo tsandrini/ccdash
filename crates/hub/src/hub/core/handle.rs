@@ -25,7 +25,8 @@ use crate::{
     projects::{ProjectOp, ProjectReply},
     protocol::{MIN_COLLECTOR, ToCollector, VERSION, Who},
     push::Press,
-    store::{self, Store},
+    sessions,
+    store::Store,
     sync::SyncHost,
     terminal::{TerminalAsk, hub::HostShells},
     util::now_ms,
@@ -223,7 +224,7 @@ impl Hub {
         let (placing, known) = (core.store.clone(), core.workspaces.clone());
         tokio::spawn(async move {
             match placing
-                .exec(move |conn| store::place_sessions(conn, &known))
+                .exec(move |conn| sessions::place_sessions(conn, &known))
                 .await
             {
                 Ok(Ok(0)) | Err(_) => {}

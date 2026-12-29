@@ -166,7 +166,7 @@ pub fn history(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<His
 fn prompts_by_host(conn: &Connection, scope: &Scope) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT coalesce(x.host, e.host), count(*)
-            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions_named x ON x.uuid = e.session
             WHERE e.kind = 'prompt' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
             GROUP BY 1"
     ))?;
@@ -257,7 +257,7 @@ fn tools(conn: &Connection, scope: &Scope) -> Result<Vec<ToolCount>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT json_extract(e.data, '$.name') AS tool, count(*),
                 coalesce(sum(json_extract(e.data, '$.ok') = 0), 0)
-            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions x ON x.uuid = e.session
             WHERE e.kind = 'tool' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND tool IS NOT NULL
             GROUP BY tool ORDER BY 2 DESC, tool LIMIT 12"
@@ -315,8 +315,8 @@ fn finished_is_idle(segments: &mut Vec<(i64, i64, Activity)>) {
 
 fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, host, cwd, name, title, started_at, ended_at, COALESCE(launched, 0),
-                parent IS NOT NULL OR kind = 'background', workspace
+        "SELECT uuid, host, cwd, name, title, started_at, ended_at, launched,
+                parent_id IS NOT NULL OR kind = 'background', workspace
             FROM sessions_named
             WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)",
     )?;
@@ -434,7 +434,7 @@ fn cost_by_host(conn: &Connection, scope: &Scope) -> Result<BTreeMap<String, f64
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0),
                 coalesce(x.host, s.host)
-            FROM samples s LEFT JOIN sessions x ON x.id = s.session
+            FROM samples s LEFT JOIN sessions_named x ON x.uuid = s.session
             WHERE s.ts >= :since AND s.ts < :until AND s.cost_usd IS NOT NULL AND {IN_SCOPE}
             GROUP BY s.session"
     ))?;

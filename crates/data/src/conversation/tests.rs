@@ -1,4 +1,5 @@
 use super::*;
+use crate::sessions;
 
 fn db() -> Connection {
     store::memory()
@@ -16,12 +17,15 @@ fn chain() -> Connection {
         ("c", Some("Refactor"), 40, Some("b")),
         ("d", None, 50, Some("lost")),
     ] {
+        sessions::put(&conn, id, "h", "/w", started_at, "kind = 'background'");
         conn.execute(
-            "INSERT INTO sessions (id, host, cwd, title, kind, started_at, continues)
-                    VALUES (?1, 'h', '/w', ?2, 'background', ?3, ?4)",
-            params![id, title, started_at, continues],
+            "UPDATE sessions SET title = ?2 WHERE uuid = ?1",
+            params![id, title],
         )
         .unwrap();
+        if let Some(from) = continues {
+            sessions::link(&conn, id, from, started_at).unwrap();
+        }
     }
     let put = |session: &str, ts: i64, kind: &str, data: Value| {
         conn.execute(
@@ -554,12 +558,8 @@ fn a_described_call_and_an_interrupt_show_in_the_exchange() {
 fn prompts_are_distinct_and_scoped() {
     use serde_json::json;
     let conn = db();
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES
-                ('s', 'h', '/work/a', 'interactive', 0), ('t', 'h', '/other', 'interactive', 0)",
-        [],
-    )
-    .unwrap();
+    sessions::put(&conn, "s", "h", "/work/a", 0, "");
+    sessions::put(&conn, "t", "h", "/other", 0, "");
     crate::store::put_in(&conn, "s", "work", Some("a"));
     event(&conn, 1, "prompt", json!({"text": "first"}));
     event(&conn, 2, "prompt", json!({"text": "second"}));
@@ -570,7 +570,7 @@ fn prompts_are_distinct_and_scoped() {
     )
     .unwrap();
     conn.execute(
-        "UPDATE sessions SET title = 'Elsewhere, named' WHERE id = 't'",
+        "UPDATE sessions SET title = 'Elsewhere, named' WHERE uuid = 't'",
         [],
     )
     .unwrap();

@@ -275,7 +275,7 @@ impl Uses {
         let mut places: HashMap<Place, usize> = HashMap::new();
         let mut of_session = HashMap::new();
         let mut stmt =
-            conn.prepare_cached("SELECT id, workspace, project, cwd FROM sessions_named")?;
+            conn.prepare_cached("SELECT uuid, workspace, project, cwd FROM sessions_named")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let workspace: Option<String> = row.get(1)?;
@@ -542,7 +542,7 @@ pub fn analytics(
     let mut turn_lengths = Vec::new();
     let mut open: HashMap<String, i64> = HashMap::new();
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.session, e.ts, e.kind FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
+        "SELECT e.session, e.ts, e.kind FROM event_facts e LEFT JOIN sessions x ON x.uuid = e.session
             WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'reply', 'error')
             ORDER BY e.ts, e.rowid"
@@ -657,7 +657,7 @@ fn session_events(
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.session, coalesce(x.cwd, '?'), coalesce(x.title, x.name), e.ts, e.kind, e.data,
                 coalesce(x.host, e.host)
-            FROM event_facts e LEFT JOIN sessions x ON x.id = e.session
+            FROM event_facts e LEFT JOIN sessions_named x ON x.uuid = e.session
             WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'task_notification', 'agent_message', 'reply', 'error',
                     'tool', 'permission', 'activity', 'compact', 'denied')
@@ -738,7 +738,7 @@ fn sample_deltas(
         "SELECT s.session, s.ts, s.cost_usd, s.lines_added, s.lines_removed,
                 coalesce(s.model, 'unknown'), coalesce(x.started_at, 0) >= :since,
                 coalesce(x.host, s.host)
-            FROM samples s LEFT JOIN sessions x ON x.id = s.session
+            FROM samples s LEFT JOIN sessions_named x ON x.uuid = s.session
             WHERE s.ts >= :since AND s.ts < :until AND {IN_SCOPE}
             ORDER BY s.session, s.ts"
     ))?;
@@ -834,8 +834,9 @@ fn resources(
     uses: &mut Uses,
 ) -> Result<Vec<(i64, u64)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT p.ts, p.cpu_pct, p.mem_bytes, p.session, coalesce(x.host, p.host)
-            FROM proc_samples p LEFT JOIN sessions x ON x.id = p.session
+        "SELECT p.ts, p.cpu_pct, p.mem_bytes, p.session, coalesce(m.name, p.host)
+            FROM proc_samples p LEFT JOIN sessions x ON x.uuid = p.session
+                LEFT JOIN machines m ON m.id = x.machine_id
             WHERE p.ts >= :since AND p.ts < :until AND {IN_SCOPE} ORDER BY p.ts"
     ))?;
     let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};

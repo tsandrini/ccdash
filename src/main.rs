@@ -896,7 +896,6 @@ fn report_build(body: &Path, title: &str, date: Option<&str>, output: &Path) -> 
 
 fn import_db(config: Option<PathBuf>, source: &Path) -> Result<()> {
     let cfg: HubConfig = config::load(config)?;
-    hub::import::check(source)?;
     let added = hub::import::import(source, &cfg.store_path())
         .with_context(|| format!("importing {}", source.display()))?;
     for (table, n) in added {

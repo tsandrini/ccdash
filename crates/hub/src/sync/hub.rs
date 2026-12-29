@@ -404,7 +404,7 @@ pub fn conflicts(conn: &Connection) -> Result<Vec<SyncConflict>> {
     )?;
     if has_sessions {
         let mut title =
-            conn.prepare_cached("SELECT COALESCE(title, name) FROM sessions WHERE id = ?1")?;
+            conn.prepare_cached("SELECT COALESCE(title, name) FROM sessions WHERE uuid = ?1")?;
         for c in &mut open {
             if let Some(session) = &c.session {
                 c.title = title
@@ -684,7 +684,7 @@ pub fn stats(
         .prepare(
             "SELECT f.session, SUM(f.size), COUNT(*), MAX(f.at),
                 COALESCE(s.title, s.name), s.cwd, s.host
-            FROM sync_files f LEFT JOIN sessions s ON s.id = f.session
+            FROM sync_files f LEFT JOIN sessions_named s ON s.uuid = f.session
             WHERE f.session IS NOT NULL
             GROUP BY f.session ORDER BY 2 DESC LIMIT 25",
         )?
@@ -1433,11 +1433,8 @@ mod tests {
         );
         assert!(rows.contains(&(today, "plans".into(), 4, 1)), "{rows:?}");
 
-        conn.execute_batch(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, title)
-                VALUES ('1ee78b00-59c7-4bf5-b462-ef39161f7d8d', 'navi', '/home/me/w/p', 'interactive', 1, 'Work');",
-        )
-        .unwrap();
+        let session = "1ee78b00-59c7-4bf5-b462-ef39161f7d8d";
+        crate::sessions::put(&conn, session, "navi", "/home/me/w/p", 1, "title = 'Work'");
         done(
             put(
                 &mut conn,

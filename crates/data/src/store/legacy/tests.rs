@@ -209,7 +209,7 @@ fn a_session_is_put_on_the_machine_it_was_last_heard_on() {
     drop(conn);
     let host: String = open_writer(&path)
         .unwrap()
-        .query_row("SELECT host FROM sessions", [], |r| r.get(0))
+        .query_row("SELECT host FROM sessions_named", [], |r| r.get(0))
         .unwrap();
     assert_eq!(host, "flat");
 }

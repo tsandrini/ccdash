@@ -101,13 +101,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("hub.db");
-        store::open_writer(&src)
-            .unwrap()
-            .execute(
-                "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s', 'h', '/', 'interactive', 1)",
-                [],
-            )
-            .unwrap();
+        crate::sessions::put(&store::open_writer(&src).unwrap(), "s", "h", "/", 1, "");
         let dest = dir.join("copy.db");
         backup(&src, &dest).unwrap();
         let mut left: Vec<String> = std::fs::read_dir(&dir)

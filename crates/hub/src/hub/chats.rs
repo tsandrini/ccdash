@@ -17,7 +17,7 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use tracing::warn;
 
-use crate::{state::StoreMsg, store};
+use crate::{claims, sessions, state::StoreMsg, store, util::now_ms};
 
 /// A private chat's database in memory.
 pub type ChatStore = Arc<Mutex<Connection>>;
@@ -141,20 +141,21 @@ pub fn purge_rows(conn: &Connection, id: &str) -> Result<()> {
     tx.execute("DELETE FROM events WHERE session = ?1", [id])?;
     tx.execute("DELETE FROM event_facts WHERE session = ?1", [id])?;
     tx.execute(
-        "UPDATE sessions SET title = NULL, name = NULL, branch = NULL, continues = NULL,
-                parent = NULL
-            WHERE id = ?1",
-        [id],
+        "UPDATE sessions SET title = NULL, name = NULL, branch = NULL, continues_id = NULL,
+                parent_id = NULL, updated_at = ?2
+            WHERE uuid = ?1",
+        params![id, now_ms()],
     )?;
     tx.execute(
         "DELETE FROM drafts WHERE key = 'session:' || ?1 OR key = 'resume:' || ?1",
         [id],
     )?;
+    let row = sessions::id_of(&tx, id)?;
     tx.execute(
-        "DELETE FROM session_messages WHERE to_session = ?1 OR from_session = ?1",
-        params![id],
+        "DELETE FROM session_messages WHERE to_session_id = ?1 OR from_session_id = ?1",
+        [row],
     )?;
-    tx.execute("DELETE FROM claims WHERE session = ?1", [id])?;
+    claims::save(&tx, id, None)?;
     tx.commit()?;
     Ok(())
 }
@@ -271,7 +272,7 @@ mod tests {
             .unwrap();
         assert_eq!((events, facts), (0, 0));
         let title: Option<String> = disk
-            .query_row("SELECT title FROM sessions WHERE id = 'c'", [], |r| {
+            .query_row("SELECT title FROM sessions WHERE uuid = 'c'", [], |r| {
                 r.get(0)
             })
             .unwrap();

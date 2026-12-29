@@ -341,7 +341,7 @@ fn parts(conn: &Connection, session: &str) -> Result<Vec<Part>> {
         until: i64::MAX,
     }];
     let mut stmt =
-        conn.prepare_cached("SELECT continues, started_at FROM sessions WHERE id = ?1")?;
+        conn.prepare_cached("SELECT continues, started_at FROM sessions_named WHERE uuid = ?1")?;
     while parts.len() < MAX_PARTS {
         let last = parts.last().expect("starts with one");
         let row = stmt
@@ -968,7 +968,7 @@ pub fn prompts(
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.ts, e.session, json_extract(e.data, '$.text'), COALESCE(x.title, x.name)
             FROM events e
-            JOIN sessions x ON x.id = e.session
+            JOIN sessions x ON x.uuid = e.session
             WHERE e.kind = 'prompt'
                 {of_sessions}
                 AND NOT EXISTS (SELECT 1 FROM json_each(:words) w

@@ -974,7 +974,7 @@ pub fn recent_edits(
             SELECT e.session, x.host, x.title, e.ts,
                 CASE WHEN substr(e.data ->> 'summary', 1, 1) = '/' THEN e.data ->> 'summary'
                     ELSE x.cwd || '/' || (e.data ->> 'summary') END AS file
-                FROM events e JOIN sessions_named x ON x.id = e.session
+                FROM events e JOIN sessions_named x ON x.uuid = e.session
                 WHERE e.kind = 'tool' AND e.ts > :since AND e.session != :session
                 AND x.workspace = :ws AND {SQL_SESSION_SEEN}
                 AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))

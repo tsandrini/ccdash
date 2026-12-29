@@ -157,10 +157,8 @@ impl Attachments {
         let id = session.to_owned();
         let ids: Vec<String> = store
             .exec(move |conn| -> Result<Vec<String>> {
-                let ids: Vec<String> = conn
-                    .prepare("SELECT id FROM attachments WHERE session = ?1")?
-                    .query_map([&id], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
+                let of = rows::list(conn, Some(&id))?;
+                let ids: Vec<String> = of.into_iter().map(|a| a.id).collect();
                 for one in &ids {
                     rows::remove(conn, one)?;
                 }
@@ -492,10 +490,10 @@ async fn receive(files: &Attachments, body: Body) -> Result<Staged, ApiError> {
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
                 "the {} is {}; this hub takes up to {} MB of that kind ([attachments] max_{}_mb)",
-                kind.as_str(),
+                kind.name(),
                 mb(bytes),
                 files.cap(kind) / MIB,
-                kind.as_str()
+                kind.name()
             ),
         ));
     }
@@ -555,7 +553,7 @@ async fn keep(
         kept.name,
         kept.mime,
         mb(kept.bytes),
-        kept.source.as_str(),
+        kept.source.name(),
         kept.id
     );
     Ok(kept)
@@ -614,8 +612,8 @@ async fn sender(app: &App, host: &str, who: &Who) -> Result<From, ApiError> {
         Ok(store
             .reader()?
             .query_row(
-                "SELECT id, workspace, project FROM sessions_named
-                    WHERE id = ?1 AND host = ?2",
+                "SELECT uuid, workspace, project FROM sessions_named
+                    WHERE uuid = ?1 AND host = ?2",
                 [&id, &host],
                 |r| {
                     Ok(From {
@@ -904,7 +902,7 @@ pub(crate) async fn patch(
     row_of(&app, &seen, &id).await?;
     let key = id.clone();
     app.store
-        .exec(move |conn| rows::set_pinned(conn, &key, body.pinned))
+        .exec(move |conn| rows::set_pinned(conn, &key, body.pinned, now_ms()))
         .await??;
     let days = days_of(&app).await?;
     let mut row = files.shown(row_of(&app, &seen, &id).await?, days, now_ms());
@@ -1144,7 +1142,7 @@ pub(crate) async fn fetch(
     if let Ok(name) = HeaderValue::from_str(&B64.encode(&row.name)) {
         h.insert("x-ccdash-name", name);
     }
-    h.insert("x-ccdash-kind", HeaderValue::from_static(row.kind.as_str()));
+    h.insert("x-ccdash-kind", HeaderValue::from_static(row.kind.name()));
     out
 }
 

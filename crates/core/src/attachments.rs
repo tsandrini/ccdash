@@ -15,36 +15,21 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{TS, protocol::Who};
+use crate::{TS, protocol::Who, text_enum};
 
-/// How a file came to the hub, which also says whose it is: the panel's
-/// are the owner's, the others Claude's (`session` says which one's).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "AttachmentSource")]
-#[serde(rename_all = "lowercase")]
-pub enum Source {
-    /// The owner attached it in the panel.
-    Panel,
-    /// Claude showed it to the owner (`file_show`, `SendUserFile`).
-    Shown,
-    /// Claude looked at it, and ccdash kept it by itself.
-    Seen,
-}
-
-impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Panel => "panel",
-            Source::Shown => "shown",
-            Source::Seen => "seen",
-        }
-    }
-
-    /// The source `s` names.
-    pub fn parse(s: &str) -> Option<Self> {
-        [Source::Panel, Source::Shown, Source::Seen]
-            .into_iter()
-            .find(|source| source.as_str() == s)
+text_enum! {
+    /// How a file came to the hub, which also says whose it is: the panel's
+    /// are the owner's, the others Claude's (`session` says which one's).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "AttachmentSource")]
+    #[serde(rename_all = "lowercase")]
+    pub enum Source {
+        /// The owner attached it in the panel.
+        Panel = "panel",
+        /// Claude showed it to the owner (`file_show`, `SendUserFile`).
+        Shown = "shown",
+        /// Claude looked at it, and ccdash kept it by itself.
+        Seen = "seen",
     }
 }
 
@@ -110,36 +95,18 @@ pub fn pictures(payload: &Value) -> Vec<Picture> {
         .collect()
 }
 
-/// What an attachment is to Claude and to the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "AttachmentKind")]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    /// Claude sees it (PNG, JPEG, GIF, WebP).
-    Image,
-    Audio,
-    Video,
-    /// Anything else; a PDF or text Claude reads, the rest it opens with tools.
-    File,
-}
-
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::Image => "image",
-            Kind::Audio => "audio",
-            Kind::Video => "video",
-            Kind::File => "file",
-        }
-    }
-
-    pub fn parse(s: &str) -> Self {
-        match s {
-            "image" => Kind::Image,
-            "audio" => Kind::Audio,
-            "video" => Kind::Video,
-            _ => Kind::File,
-        }
+text_enum! {
+    /// What an attachment is to Claude and to the panel.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "AttachmentKind")]
+    #[serde(rename_all = "lowercase")]
+    pub enum Kind {
+        /// Claude sees it (PNG, JPEG, GIF, WebP).
+        Image = "image",
+        Audio = "audio",
+        Video = "video",
+        /// Anything else; a PDF or text Claude reads, the rest it opens with tools.
+        File = "file",
     }
 }
 

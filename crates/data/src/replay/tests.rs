@@ -101,11 +101,12 @@ impl Fixture {
     }
 
     fn row(&self, id: &str, started_at: i64) {
-        self.sql(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at)
-                VALUES (?1, 'desk', '/work/repo', 'interactive', ?2)",
-            (id.to_owned(), started_at),
-        );
+        let id = id.to_owned();
+        self.store
+            .exec_waiting(move |conn| {
+                sessions::put(conn, &id, "desk", "/work/repo", started_at, "")
+            })
+            .unwrap();
     }
 
     fn replay(&self) -> Replay {
@@ -142,7 +143,7 @@ impl Fixture {
     fn session(&self, id: &str) -> (i64, Option<i64>, Option<String>, Option<String>) {
         let conn = self.store.reader().unwrap();
         conn.query_row(
-            "SELECT started_at, ended_at, continues, model FROM sessions WHERE id = ?1",
+            "SELECT started_at, ended_at, continues, model FROM sessions_named WHERE uuid = ?1",
             [id],
             |r| {
                 Ok((
@@ -499,7 +500,7 @@ fn a_session_is_placed_where_the_list_had_it() {
     let conn = f.store.reader().unwrap();
     let row: (Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT workspace, project FROM sessions_named WHERE id = ?1",
+            "SELECT workspace, project FROM sessions_named WHERE uuid = ?1",
             [A],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -612,10 +613,16 @@ fn what_the_hub_knows_of_a_session_stays() {
     phone[0]["isMeta"] = true.into();
     f.transcript(A, &[broken, phone, turn(A, 300, "Seen")].concat());
     f.row(A, start() + 290 * MINUTE);
-    f.sql(
-        "UPDATE sessions SET parent = 'p-1' WHERE id = ?1",
-        [A.to_owned()],
-    );
+    f.store
+        .exec_waiting(|conn| {
+            let parent = sessions::reserve(conn, "p-1", 0).unwrap();
+            conn.execute(
+                "UPDATE sessions SET parent_id = ?1 WHERE uuid = ?2",
+                params![parent, A],
+            )
+        })
+        .unwrap()
+        .unwrap();
     f.event(A, start() + 1000, "start", json!({ "source": "startup" }));
     f.event(
         A,
@@ -626,9 +633,11 @@ fn what_the_hub_knows_of_a_session_stays() {
     assert_eq!(f.pass().sessions, 1);
     let conn = f.store.reader().unwrap();
     let parent: Option<String> = conn
-        .query_row("SELECT parent FROM sessions WHERE id = ?1", [A], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT parent FROM sessions_named WHERE uuid = ?1",
+            [A],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(parent.as_deref(), Some("p-1"));
     let first: Vec<_> = f

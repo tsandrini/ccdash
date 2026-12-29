@@ -37,7 +37,9 @@ use crate::{
         projects::{self, ProjectRecord},
         workspaces::{self, WorkspaceRecord},
     },
-    nested, record, visibility,
+    nested, record,
+    util::now_ms,
+    visibility,
 };
 
 pub mod defs;
@@ -767,7 +769,7 @@ pub fn unset(conn: &Connection, key: &str, scope: &Scope) -> Result<Result<Held,
             params![key, workspace, project],
         )?;
         if let Some(project) = project {
-            projects::release(conn, project)?;
+            projects::release(conn, project, now_ms())?;
         }
     }
     Ok(Ok(held(conn, def, scope)?))

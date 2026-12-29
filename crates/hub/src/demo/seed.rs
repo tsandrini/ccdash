@@ -572,7 +572,7 @@ mod tests {
             .exec(|conn| {
                 let n = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
                 [
-                    n("SELECT count(*) FROM sessions"),
+                    n("SELECT count(*) FROM sessions_named"),
                     n("SELECT count(*) FROM sessions WHERE ended_at IS NOT NULL"),
                     n("SELECT count(*) FROM notes"),
                     n("SELECT count(*) FROM events WHERE kind = 'permission'"),

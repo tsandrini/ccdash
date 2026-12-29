@@ -386,9 +386,11 @@ fn index_file(conn: &mut Connection, store: &Connection, tree: &Path, s: &Synced
     // NOTE: the first chunk ran where the store first saw the session, when it did; the hub took a backfilled copy from whichever machine came first
     let host = if fresh {
         store
-            .query_row("SELECT host FROM sessions WHERE id = ?1", [&id], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT host FROM sessions_named WHERE uuid = ?1",
+                [&id],
+                |r| r.get::<_, String>(0),
+            )
             .optional()?
             .unwrap_or_else(|| s.host.clone())
     } else {

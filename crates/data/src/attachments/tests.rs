@@ -48,7 +48,7 @@ fn rows_and_eviction() {
     assert_eq!(to_evict(&conn, None, 1000, 0).unwrap(), [A, B]);
     assert!(to_evict(&conn, None, 1800, 0).unwrap().is_empty());
 
-    assert!(set_pinned(&conn, A, true).unwrap());
+    assert!(set_pinned(&conn, A, true, 9).unwrap());
     assert_eq!(
         to_evict(&conn, Some(15), 0, 0).unwrap(),
         Vec::<String>::new()
@@ -91,13 +91,4 @@ fn a_row_keeps_where_it_came_from_and_what_is_known_of_it() {
     a.metadata.insert("width".into(), 800.into());
     insert(&conn, &a).unwrap();
     assert_eq!(get(&conn, A).unwrap(), Some(a));
-    // a source a newer hub wrote is not taken for one that goes first
-    conn.execute(
-        "UPDATE attachments SET source = 'drawn', metadata = 'no json'",
-        [],
-    )
-    .unwrap();
-    let read = get(&conn, A).unwrap().unwrap();
-    assert_eq!(read.source, Source::Panel);
-    assert!(read.metadata.is_empty());
 }

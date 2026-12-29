@@ -99,12 +99,7 @@ fn a_first_large_clean_up_goes_in_passes() {
         )
         .unwrap();
     }
-    tx.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at)
-                VALUES ('s', 'h', '/w', 'interactive', 0, 1)",
-        [],
-    )
-    .unwrap();
+    sessions::put(&tx, "s", "h", "/w", 0, "ended_at = 1");
     tx.commit().unwrap();
     let keep = Keep {
         days: 30,
@@ -186,12 +181,7 @@ fn nothing_goes_by_age_unless_an_age_is_set() {
                 params![ts, session],
             )
             .unwrap();
-            conn.execute(
-                "INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at)
-                        VALUES (?1, 'h', '/w', 'interactive', ?2, ?2)",
-                params![session, ts],
-            )
-            .unwrap();
+            sessions::put(&conn, session, "h", "/w", ts, "ended_at = started_at");
         }
         conn
     };
@@ -365,9 +355,11 @@ fn writes_and_restores() {
     let host: String = {
         let mut host = String::new();
         for _ in 0..100 {
-            if let Ok(h) = reader.query_row("SELECT host FROM sessions WHERE id = 's1'", [], |r| {
-                r.get(0)
-            }) {
+            if let Ok(h) = reader.query_row(
+                "SELECT host FROM sessions_named WHERE uuid = 's1'",
+                [],
+                |r| r.get(0),
+            ) {
                 host = h;
                 break;
             }
@@ -548,12 +540,7 @@ fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
     );
 
     // a session only the store has left: its last own event, not the hub's last row
-    conn.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES
-            ('stamped', 'h', '/w', 'background', ?1)",
-        [prompted],
-    )
-    .unwrap();
+    sessions::put(&conn, "stamped", "h", "/w", prompted, "kind = 'background'");
     let workspaces = Workspaces::new(&["/w".into()], "/home");
     let left = ended_session(&conn, "stamped", &workspaces)
         .unwrap()
@@ -613,13 +600,17 @@ fn a_session_is_on_the_machine_it_was_opened_on_last() {
         std::thread::sleep(std::time::Duration::from_millis(80));
         rusqlite::Connection::open(&path)
             .unwrap()
-            .query_row("SELECT host, ended_at, model_id FROM sessions", [], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
-            })
+            .query_row(
+                "SELECT host, ended_at, model_id FROM sessions_named",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
             .unwrap()
     };
     let opus = Some("claude-opus-5-6".to_owned());

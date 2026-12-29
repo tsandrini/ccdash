@@ -9,12 +9,14 @@ use std::{collections::HashMap, path::Path};
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tracing::warn;
 
 use crate::{
+    hub::backup::rehearse,
     knowledge::{self, LinkKind, NoteKind, Status, Upsert},
     markdown::frontmatter,
     store,
-    util::truncate,
+    util::{now_ms, truncate},
 };
 
 /// `(table, columns)` copied with duplicate rows skipped.
@@ -32,8 +34,8 @@ const TABLES: &[(&str, &str)] = &[
     ("limit_samples", "ts, label, used_pct, resets_at"),
 ];
 
-/// Imports `source` into the hub database at `dest`; returns the rows
-/// added per table.
+/// Imports `source`, of whatever version, into the hub database at `dest`;
+/// returns the rows added per table.
 pub fn import(source: &Path, dest: &Path) -> Result<Vec<(String, usize)>> {
     if !source.is_file() {
         bail!("{} is not a file", source.display());
@@ -42,6 +44,20 @@ pub fn import(source: &Path, dest: &Path) -> Result<Vec<(String, usize)>> {
     std::fs::File::open(source)
         .with_context(|| format!("{} is not readable by this user", source.display()))?;
     let mut conn = store::open_writer(dest)?;
+    // read from a copy that has this version's tables
+    let beside = dest.with_extension(format!("import-{}", std::process::id()));
+    std::fs::create_dir(&beside).with_context(|| format!("making {}", beside.display()))?;
+    let copy = beside.join("source.db");
+    let added = rehearse(source, &copy).and_then(|_| add(&mut conn, &copy));
+    if let Err(e) = std::fs::remove_dir_all(&beside) {
+        warn!("{}, a copy of the source, stays: {e}", beside.display());
+    }
+    added
+}
+
+/// Adds what `source` has and `conn` lacks; both have this version's
+/// tables.
+fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
     conn.execute(
         "ATTACH DATABASE ?1 AS src",
         [source.to_string_lossy().as_ref()],
@@ -49,10 +65,25 @@ pub fn import(source: &Path, dest: &Path) -> Result<Vec<(String, usize)>> {
     .with_context(|| format!("attaching {}", source.display()))?;
     let tx = conn.transaction()?;
     let mut added = Vec::new();
+    tx.execute(
+        "INSERT INTO machines (name, created_at, updated_at, removed_at)
+            SELECT name, created_at, ?1, ?1 FROM src.machines
+                WHERE id IN (SELECT machine_id FROM src.sessions)
+                    AND name NOT IN (SELECT name FROM main.machines)",
+        [now_ms()],
+    )?;
     let sessions = tx.execute(
-        "INSERT OR IGNORE INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at)
-            SELECT id, host, cwd, name, title, kind, started_at, ended_at FROM src.sessions",
-        [],
+        "INSERT INTO sessions (uuid, machine_id, cwd, name, title, kind, started_at, ended_at,
+                created_at, updated_at)
+            SELECT s.uuid, (SELECT m.id FROM main.machines m WHERE m.name = s.host), s.cwd, s.name,
+                    s.title, s.kind, s.started_at, s.ended_at, ?1, ?1
+                FROM src.sessions_named s WHERE true
+            ON CONFLICT (uuid) DO UPDATE SET machine_id = excluded.machine_id, cwd = excluded.cwd,
+                    name = excluded.name, title = excluded.title, kind = excluded.kind,
+                    started_at = excluded.started_at, ended_at = excluded.ended_at,
+                    updated_at = excluded.updated_at
+                WHERE started_at IS NULL",
+        [now_ms()],
     )?;
     added.push(("sessions".to_owned(), sessions));
     for (table, columns) in TABLES {
@@ -75,33 +106,12 @@ pub fn import(source: &Path, dest: &Path) -> Result<Vec<(String, usize)>> {
     Ok(added)
 }
 
-/// Reads the source's schema version in passing: an old database lacks
-/// columns added later, which `open_writer` adds to the destination only.
-pub fn check(source: &Path) -> Result<()> {
-    let conn = Connection::open_with_flags(
-        source,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .with_context(|| format!("opening {}", source.display()))?;
-    for (table, columns) in TABLES {
-        for column in columns.split(", ") {
-            let exists: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-                [table, column],
-                |r| r.get(0),
-            )?;
-            if !exists {
-                bail!("{}: {table} has no column {column}", source.display());
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use rusqlite::params;
+
+    use super::*;
+    use crate::sessions;
 
     #[test]
     fn imports_once() {
@@ -111,16 +121,8 @@ mod tests {
         let (src, dst) = (dir.join("old.db"), dir.join("hub.db"));
         {
             let conn = store::open_writer(&src).unwrap();
-            conn.execute(
-                "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s1', 'navi', '/w', 'interactive', 10)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                r"INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s2', 'win', 'C:\Users\U\w', 'interactive', 10)",
-                [],
-            )
-            .unwrap();
+            sessions::put(&conn, "s1", "navi", "/w", 10, "");
+            sessions::put(&conn, "s2", "win", r"C:\Users\U\w", 10, "");
             conn.execute(
                 "INSERT INTO events (ts, host, session, kind, data) VALUES (11, 'navi', 's1', 'prompt', '{}')",
                 [],
@@ -132,7 +134,6 @@ mod tests {
             )
             .unwrap();
         }
-        check(&src).unwrap();
         let first = import(&src, &dst).unwrap();
         assert_eq!(
             first,

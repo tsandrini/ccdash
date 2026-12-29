@@ -9,12 +9,11 @@ fn a_rename_moves_what_the_hub_keeps() {
         "INSERT INTO notes (workspace_id, project_id, slug, kind, title, created_at, updated_at, body)
             SELECT workspace_id, id, 'n', 'memory', 'N', 1, 1, 'x' FROM projects;
         INSERT INTO settings (key, project_id, value, created_at, updated_at)
-            SELECT 'private.project', id, 'true', 1, 1 FROM projects;
-        INSERT INTO sessions (id, host, cwd, kind, started_at)
-            VALUES ('s', 'navi', '/w/old', 'interactive', 1),
-                ('later', 'navi', '/w/new', 'interactive', 1);",
+            SELECT 'private.project', id, 'true', 1, 1 FROM projects;",
     )
     .unwrap();
+    crate::sessions::put(&conn, "s", "navi", "/w/old", 1, "");
+    crate::sessions::put(&conn, "later", "navi", "/w/new", 1, "");
     store::put_in(&conn, "s", "w", Some("old"));
     store::put_in(&conn, "later", "w", Some("new"));
     assert_eq!(relabel(&conn, "w", "old", "mid", 2).unwrap(), 1);
@@ -36,7 +35,7 @@ fn a_rename_moves_what_the_hub_keeps() {
     // a session placed by an old directory's name is the project's
     store::put_in(&conn, "s", "w", Some("mid"));
     assert_eq!(
-        one("SELECT project FROM sessions_named WHERE id = 's'"),
+        one("SELECT project FROM sessions_named WHERE uuid = 's'"),
         "new"
     );
     // NOTE: renamed back, the name is no alias any more

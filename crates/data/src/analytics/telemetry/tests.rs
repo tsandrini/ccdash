@@ -23,12 +23,8 @@ fn what_claude_code_sent_is_summed_for_the_workspaces_in_scope() {
         telemetry(&conn, &scope, &clock, buckets, uses).unwrap()
     };
     let mut buckets = vec![Bucket::default(), Bucket::default()];
-    conn.execute_batch(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at)
-            VALUES ('in', 'desk', '/w/app', 'interactive', 1),
-                ('out', 'desk', '/x', 'interactive', 1)",
-    )
-    .unwrap();
+    crate::sessions::put(&conn, "in", "desk", "/w/app", 1, "");
+    crate::sessions::put(&conn, "out", "desk", "/x", 1, "");
     crate::store::put_in(&conn, "in", "w", Some("app"));
     crate::store::put_in(&conn, "out", "x", None);
     let mut uses = Uses::of(&conn).unwrap();

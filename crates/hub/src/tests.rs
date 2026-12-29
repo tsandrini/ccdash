@@ -26,6 +26,12 @@ fn the_schema_takes_every_statement() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn a_change_to_a_row_says_when() {
+    let wrong = source::untouched(&store::memory(), &statements());
+    assert!(wrong.is_empty(), "leave their updated_at: {wrong:?}");
+}
+
 /// Run by `scripts/test.sh` once every test has run.
 #[test]
 #[ignore = "reads what the other tests ran"]

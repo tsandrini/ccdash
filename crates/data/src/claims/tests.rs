@@ -162,7 +162,7 @@ fn stored_claims_lapse_and_prune() {
     .unwrap();
     assert!(load(&conn, "s", 1_000).unwrap().is_some());
     conn.execute(
-        "INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at) VALUES ('s', 'h', '/a', NULL, NULL, 'interactive', 0, 5)",
+        "UPDATE sessions SET cwd = '/a', kind = 'interactive', started_at = 0, ended_at = 5",
         [],
     )
     .unwrap();

@@ -1259,8 +1259,8 @@ pub fn publish(
     decide(&tx, id, number, State::Published, by, now)?;
     tx.execute(
         "UPDATE harness_entries SET removed_at = NULL, removed_by_kind = NULL,
-            removed_by = NULL, removed_by_id = NULL WHERE id = ?1",
-        [id],
+            removed_by = NULL, removed_by_id = NULL, updated_at = ?2 WHERE id = ?1",
+        params![id, now],
     )?;
     let event = Event {
         replaced: current,

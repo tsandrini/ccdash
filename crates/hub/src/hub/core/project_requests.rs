@@ -404,7 +404,7 @@ impl Core {
         let (store, request) = (self.store.clone(), request.clone());
         tokio::spawn(async move {
             let kept = store
-                .exec(move |conn| registry::request_sessions(conn, &request))
+                .exec(move |conn| registry::request_sessions(conn, &request, now_ms()))
                 .await;
             if let Ok(Err(e)) | Err(e) = kept {
                 warn!("keeping a project request's session: {e:#}");

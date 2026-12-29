@@ -1028,7 +1028,8 @@ pub fn workspaces_param(workspaces: &[String]) -> String {
 /// SQL condition on a `sessions` row aliased `x`, bound to `:workspaces`
 /// ([`Scope::workspaces_param`]) and `:host` ([`Scope::host`]): the
 /// workspace it is recorded in, wherever that one's directory is now.
-pub const IN_SCOPE: &str = "((:host IS NULL OR x.host = :host)
+pub const IN_SCOPE: &str = "((:host IS NULL
+        OR x.machine_id = (SELECT id FROM machines WHERE name = :host))
     AND (:workspaces IS NULL OR x.workspace_id IN (SELECT id FROM workspaces
         WHERE identifier IN (SELECT value FROM json_each(:workspaces)))))";
 

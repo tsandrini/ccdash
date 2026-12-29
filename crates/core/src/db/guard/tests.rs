@@ -165,3 +165,31 @@ fn a_table_without_the_standard_columns_says_what_it_lacks() {
     assert_eq!(lacks("loose"), ["STRICT", "id as its key", "updated_at"]);
     assert_eq!(lacks("pair"), ["id as its key"]);
 }
+
+#[test]
+fn a_change_that_leaves_the_time_of_its_row_is_found() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE a (b, updated_at); CREATE TABLE plain (b);")
+        .unwrap();
+    let untouched = |sql: &str| {
+        let statement = source::Statement {
+            at: "x.rs:1".into(),
+            sql: sql.into(),
+            used: source::Used::Whole,
+        };
+        !source::untouched(&conn, [&statement]).is_empty()
+    };
+    assert!(untouched("UPDATE a SET b = 1 WHERE updated_at = 2"));
+    assert!(untouched(
+        "INSERT INTO a (b, updated_at) VALUES (1, 2) ON CONFLICT (b) DO UPDATE SET b = excluded.b"
+    ));
+    assert!(!untouched("UPDATE a SET b = 1, updated_at = 2"));
+    assert!(!untouched(
+        "INSERT INTO a(b, updated_at) VALUES (1, 2) ON CONFLICT (b) DO UPDATE SET updated_at = 3"
+    ));
+    assert!(!untouched("INSERT INTO a (b) VALUES (1)"));
+    assert!(!untouched("UPDATE plain SET b = 1"));
+    // what `format!` puts in is not known here
+    assert!(!untouched("UPDATE a SET {set} WHERE b = 1"));
+    assert!(!untouched("UPDATE {table} SET b = 1"));
+}

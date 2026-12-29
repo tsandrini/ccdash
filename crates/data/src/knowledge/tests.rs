@@ -984,8 +984,8 @@ fn cached_search_scores_titles_first() {
 #[test]
 fn recent_edits_match_absolute_paths() {
     let conn = db();
-    conn.execute("INSERT INTO sessions (id, host, cwd, title, kind, started_at) VALUES ('s1', 'navi', '/w/repo', 'Other work', 'interactive', 0)", []).unwrap();
-    conn.execute("INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s2', 'flat', '/elsewhere', 'interactive', 0)", []).unwrap();
+    crate::sessions::put(&conn, "s1", "navi", "/w/repo", 0, "title = 'Other work'");
+    crate::sessions::put(&conn, "s2", "flat", "/elsewhere", 0, "");
     for session in ["s1", "s2"] {
         crate::store::put_in(&conn, session, "w", None);
     }

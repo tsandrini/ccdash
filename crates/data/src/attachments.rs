@@ -4,83 +4,115 @@
 pub use ccdash_core::attachments::*;
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Params, params};
 
-use crate::hub::workspaces;
+use crate::{
+    db::{
+        Id, Json, Metadata, Record,
+        record::{self, columns},
+    },
+    hub::workspaces::{self, WorkspaceRecord},
+    record,
+    sessions::{self, SessionRecord},
+};
 
-const COLUMNS: &str = "id, name, kind, mime, bytes, sha256, session, \
-    (SELECT w.identifier FROM workspaces w WHERE w.id = workspace_id), created_at, fetched_at, \
-    pinned, source, caption, metadata";
+record! {
+    #[derive(Debug, Clone)]
+    pub struct AttachmentRecord in "attachments" [id] {
+        pub id: Id<AttachmentRecord>,
+        /// What everything else calls it by, its file on the disk too
+        /// ([`Attachment::id`]).
+        pub key: String,
+        pub name: String,
+        pub kind: Kind,
+        pub mime: String,
+        pub bytes: i64,
+        pub sha256: String,
+        pub session_id: Option<Id<SessionRecord>>,
+        pub workspace_id: Option<Id<WorkspaceRecord>>,
+        pub source: Source,
+        pub caption: Option<String>,
+        pub fetched_at: Option<i64>,
+        pub pinned: bool,
+        pub created_at: i64,
+        pub updated_at: i64,
+        pub metadata: Metadata,
+    }
+}
 
-fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
-    Ok(Attachment {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        kind: Kind::parse(&r.get::<_, String>(2)?),
-        mime: r.get(3)?,
-        bytes: r.get::<_, i64>(4)?.max(0) as u64,
-        sha256: r.get(5)?,
-        session: r.get(6)?,
-        workspace: r.get(7)?,
-        created_at: r.get(8)?,
-        fetched_at: r.get(9)?,
-        pinned: r.get::<_, i64>(10)? != 0,
-        // NOTE: a source from a newer hub reads as the owner's, which is dropped last
-        source: Source::parse(&r.get::<_, String>(11)?).unwrap_or(Source::Panel),
-        caption: r.get(12)?,
-        metadata: serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default(),
-        expires_at: None,
-        url: None,
-    })
+/// The attachments that `rest` picks (`a`, its session `s`).
+fn attachments(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Attachment>> {
+    let sql = format!(
+        "SELECT s.uuid, w.identifier, {} FROM attachments a
+            LEFT JOIN sessions s ON s.id = a.session_id
+            LEFT JOIN workspaces w ON w.id = a.workspace_id
+            {rest}",
+        columns::<AttachmentRecord>("a")
+    );
+    Ok(conn
+        .prepare_cached(&sql)?
+        .query_map(params, |r| {
+            let a = AttachmentRecord::read_at(r, 2)?;
+            Ok(Attachment {
+                id: a.key,
+                name: a.name,
+                kind: a.kind,
+                mime: a.mime,
+                bytes: a.bytes.max(0) as u64,
+                sha256: a.sha256,
+                session: r.get(0)?,
+                workspace: r.get(1)?,
+                created_at: a.created_at,
+                fetched_at: a.fetched_at,
+                pinned: a.pinned,
+                source: a.source,
+                caption: a.caption,
+                metadata: a.metadata.0,
+                expires_at: None,
+                url: None,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn insert(conn: &Connection, a: &Attachment) -> Result<()> {
-    let workspace = match &a.workspace {
-        Some(name) => workspaces::id_of(conn, name)?,
-        None => None,
+    let a = a.clone();
+    let kept = AttachmentRecord {
+        id: Id::NEW,
+        key: a.id,
+        name: a.name,
+        kind: a.kind,
+        mime: a.mime,
+        bytes: a.bytes as i64,
+        sha256: a.sha256,
+        session_id: sessions::reserve_any(conn, a.session.as_deref(), a.created_at)?,
+        workspace_id: match &a.workspace {
+            Some(name) => workspaces::id_of(conn, name)?,
+            None => None,
+        },
+        source: a.source,
+        caption: a.caption,
+        fetched_at: a.fetched_at,
+        pinned: a.pinned,
+        created_at: a.created_at,
+        updated_at: a.created_at,
+        metadata: Json(a.metadata),
     };
-    conn.execute(
-        "INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace_id,
-            created_at, fetched_at, pinned, source, caption, metadata)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        params![
-            a.id,
-            a.name,
-            a.kind.as_str(),
-            a.mime,
-            a.bytes as i64,
-            a.sha256,
-            a.session,
-            workspace,
-            a.created_at,
-            a.fetched_at,
-            a.pinned,
-            a.source.as_str(),
-            a.caption,
-            serde_json::to_string(&a.metadata)?
-        ],
-    )?;
+    record::insert(conn, &kept)?;
     Ok(())
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Attachment>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM attachments WHERE id = ?1"),
-            [id],
-            from_row,
-        )
-        .optional()?)
+    Ok(attachments(conn, "WHERE a.key = ?1", [id])?.pop())
 }
 
 /// Every attachment, newest first; `session` narrows to one session's.
 pub fn list(conn: &Connection, session: Option<&str>) -> Result<Vec<Attachment>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM attachments WHERE (?1 IS NULL OR session = ?1)
-            ORDER BY created_at DESC, id"
-    ))?;
-    let rows = stmt.query_map([session], from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    attachments(
+        conn,
+        "WHERE (?1 IS NULL OR s.uuid = ?1) ORDER BY a.created_at DESC, a.id",
+        [session],
+    )
 }
 
 /// The bytes kept, all attachments together.
@@ -92,23 +124,23 @@ pub fn total_bytes(conn: &Connection) -> Result<u64> {
     Ok(total.max(0) as u64)
 }
 
-pub fn set_pinned(conn: &Connection, id: &str, pinned: bool) -> Result<bool> {
+pub fn set_pinned(conn: &Connection, id: &str, pinned: bool, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE attachments SET pinned = ?2 WHERE id = ?1",
-        params![id, pinned],
+        "UPDATE attachments SET pinned = ?2, updated_at = ?3 WHERE key = ?1",
+        params![id, pinned, now],
     )? > 0)
 }
 
 pub fn mark_fetched(conn: &Connection, id: &str, now: i64) -> Result<()> {
     conn.execute(
-        "UPDATE attachments SET fetched_at = ?2 WHERE id = ?1",
+        "UPDATE attachments SET fetched_at = ?2, updated_at = ?2 WHERE key = ?1",
         params![id, now],
     )?;
     Ok(())
 }
 
 pub fn remove(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn.execute("DELETE FROM attachments WHERE id = ?1", [id])? > 0)
+    Ok(conn.execute("DELETE FROM attachments WHERE key = ?1", [id])? > 0)
 }
 
 /// The ids to drop: unpinned ones made before `before` (None keeps them
@@ -122,7 +154,7 @@ pub fn to_evict(
     incoming: u64,
 ) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, bytes, created_at FROM attachments WHERE pinned = 0
+        "SELECT key, bytes, created_at FROM attachments WHERE pinned = 0
             ORDER BY source <> 'seen', created_at, id",
     )?;
     let unpinned: Vec<(String, u64, i64)> = stmt

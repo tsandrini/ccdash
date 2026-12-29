@@ -32,7 +32,9 @@ use crate::{
         record::{columns, first, insert, save, select},
     },
     model::ProjectAsk,
-    record, text_enum,
+    record,
+    sessions::{self, SessionRecord},
+    text_enum,
 };
 
 text_enum! {
@@ -163,7 +165,7 @@ fn make(
         metadata: Metadata::default(),
     };
     let id = insert(conn, &project)?;
-    take_in(conn, id, name)?;
+    take_in(conn, id, name, now)?;
     Ok(id)
 }
 
@@ -209,7 +211,7 @@ pub fn is_taken(conn: &Connection, workspace: &str, name: &str) -> Result<bool> 
 }
 
 /// Gives up a name nothing is kept under any more; a project stays.
-pub fn release(conn: &Connection, project: Id<ProjectRecord>) -> Result<()> {
+pub fn release(conn: &Connection, project: Id<ProjectRecord>, now: i64) -> Result<()> {
     if !is_unused(conn, project)? {
         return Ok(());
     }
@@ -217,10 +219,10 @@ pub fn release(conn: &Connection, project: Id<ProjectRecord>) -> Result<()> {
         conn.execute(
             &format!(
                 "UPDATE {table} SET project_id = NULL,
-                        directory = (SELECT name FROM projects WHERE id = ?1)
+                        directory = (SELECT name FROM projects WHERE id = ?1), updated_at = ?2
                     WHERE project_id = ?1"
             ),
-            [project],
+            params![project, now],
         )?;
     }
     conn.execute("DELETE FROM projects WHERE id = ?1", [project])?;
@@ -229,14 +231,15 @@ pub fn release(conn: &Connection, project: Id<ProjectRecord>) -> Result<()> {
 
 /// `project` is what its workspace's directory `name` is from now on: what
 /// ran there while it was none is the project's.
-fn take_in(conn: &Connection, project: Id<ProjectRecord>, name: &str) -> Result<()> {
+fn take_in(conn: &Connection, project: Id<ProjectRecord>, name: &str, now: i64) -> Result<()> {
     for table in ["sessions", "worktree_log"] {
         conn.execute(
             &format!(
-                "UPDATE {table} SET project_id = ?1, directory = NULL WHERE directory = ?2
-                    AND workspace_id = (SELECT workspace_id FROM projects WHERE id = ?1)"
+                "UPDATE {table} SET project_id = ?1, directory = NULL, updated_at = ?3
+                    WHERE directory = ?2
+                        AND workspace_id = (SELECT workspace_id FROM projects WHERE id = ?1)"
             ),
-            params![project, name],
+            params![project, name, now],
         )?;
     }
     Ok(())
@@ -433,18 +436,19 @@ pub fn rename(
 ) -> Result<Id<ProjectRecord>> {
     let project = held_by(conn, workspace, from)?;
     if let Some(reserved) = id_of(conn, workspace, to)? {
-        release(conn, reserved)?;
+        release(conn, reserved, now)?;
     }
     conn.execute(
         "UPDATE projects SET name = ?2, updated_at = ?3 WHERE id = ?1",
         params![project, to, now],
     )?;
     conn.execute(
-        "UPDATE project_requests SET name = ?3 WHERE name = ?2 AND state = 'pending'
-            AND workspace_id = (SELECT workspace_id FROM projects WHERE id = ?1)",
-        params![project, from, to],
+        "UPDATE project_requests SET name = ?3, updated_at = ?4
+            WHERE name = ?2 AND state = 'pending'
+                AND workspace_id = (SELECT workspace_id FROM projects WHERE id = ?1)",
+        params![project, from, to, now],
     )?;
-    take_in(conn, project, to)?;
+    take_in(conn, project, to, now)?;
     Ok(project)
 }
 
@@ -528,34 +532,21 @@ text_enum! {
 record! {
     #[derive(Debug, Clone)]
     pub struct RequestRecord in "project_requests" [id] {
-        pub id: String,
+        pub id: Id<RequestRecord>,
+        /// What the prompt that shows it is called by ([`ask_id`]).
+        pub key: String,
         pub workspace_id: Id<WorkspaceRecord>,
         pub name: String,
         pub kind: ProjectAsk,
-        pub session: String,
+        pub session_id: Id<SessionRecord>,
         pub machine_id: Id<MachineRecord>,
         pub also: Json<Vec<(String, String)>>,
         pub why: Option<String>,
-        pub at: i64,
         pub state: RequestState,
         pub answered_by: Option<String>,
         pub answered_at: Option<i64>,
-    }
-}
-
-impl Request {
-    fn of(workspace: String, host: String, r: RequestRecord) -> Self {
-        Self {
-            id: r.id,
-            workspace,
-            name: r.name,
-            kind: r.kind,
-            session: r.session,
-            host,
-            also: r.also.0,
-            why: r.why,
-            at: r.at,
-        }
+        pub created_at: i64,
+        pub updated_at: i64,
     }
 }
 
@@ -576,27 +567,42 @@ pub struct Request {
     pub at: i64,
 }
 
-/// The requests that `rest` picks (`r`, its workspace `w` and its machine
-/// `m`).
+/// The requests that `rest` picks (`r`, its workspace `w`, its session `s`
+/// and its machine `m`).
 fn requests(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Request>> {
     let sql = format!(
-        "SELECT w.identifier, m.name, {} FROM project_requests r
-            JOIN workspaces w ON w.id = r.workspace_id JOIN machines m ON m.id = r.machine_id
+        "SELECT w.identifier, s.uuid, m.name, {} FROM project_requests r
+            JOIN workspaces w ON w.id = r.workspace_id JOIN sessions s ON s.id = r.session_id
+            JOIN machines m ON m.id = r.machine_id
             {rest}",
         columns::<RequestRecord>("r")
     );
     Ok(conn
         .prepare_cached(&sql)?
         .query_map(params, |r| {
-            let row = RequestRecord::read_at(r, 2)?;
-            Ok(Request::of(r.get(0)?, r.get(1)?, row))
+            let request = RequestRecord::read_at(r, 3)?;
+            Ok(Request {
+                id: request.key,
+                workspace: r.get(0)?,
+                name: request.name,
+                kind: request.kind,
+                session: r.get(1)?,
+                host: r.get(2)?,
+                also: request.also.0,
+                why: request.why,
+                at: request.created_at,
+            })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Every request the owner has not answered, the oldest first.
 pub fn requests_pending(conn: &Connection) -> Result<Vec<Request>> {
-    requests(conn, "WHERE r.state = 'pending' ORDER BY r.at, r.id", [])
+    requests(
+        conn,
+        "WHERE r.state = 'pending' ORDER BY r.created_at, r.id",
+        [],
+    )
 }
 
 /// The request `asked` makes, or the pending one for the same name, which
@@ -608,41 +614,48 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
         [&asked.workspace, &asked.name],
     )?;
     let Some(mut open) = pending.into_iter().next() else {
-        let new = asked.clone();
+        let new = Request {
+            also: Vec::new(),
+            ..asked.clone()
+        };
         let request = RequestRecord {
-            id: new.id,
+            id: Id::NEW,
+            key: new.id.clone(),
             workspace_id: workspaces::reserve(conn, &new.workspace, new.at)?,
-            name: new.name,
+            name: new.name.clone(),
             kind: new.kind,
-            session: new.session,
+            session_id: sessions::reserve(conn, &new.session, new.at)?,
             machine_id: machines::reserve(conn, &new.host, new.at)?,
             also: Json::default(),
-            why: new.why,
-            at: new.at,
+            why: new.why.clone(),
             state: RequestState::Pending,
             answered_by: None,
             answered_at: None,
+            created_at: new.at,
+            updated_at: new.at,
         };
         insert(conn, &request)?;
-        return Ok(Request::of(new.workspace, new.host, request));
+        return Ok(new);
     };
     let joins = (asked.session.clone(), asked.host.clone());
     if open.session != asked.session && !open.also.contains(&joins) {
         open.also.push(joins);
-        request_sessions(conn, &open)?;
+        request_sessions(conn, &open, asked.at)?;
     }
     Ok(open)
 }
 
 /// Writes who holds `request` (`session`, `host`, `also`) as it is now.
-pub fn request_sessions(conn: &Connection, request: &Request) -> Result<()> {
+pub fn request_sessions(conn: &Connection, request: &Request, now: i64) -> Result<()> {
     conn.execute(
-        "UPDATE project_requests SET session = ?2, machine_id = ?3, also = ?4 WHERE id = ?1",
+        "UPDATE project_requests SET session_id = ?2, machine_id = ?3, also = ?4, updated_at = ?5
+            WHERE key = ?1",
         params![
             request.id,
-            request.session,
-            machines::reserve(conn, &request.host, request.at)?,
-            serde_json::to_string(&request.also)?
+            sessions::reserve(conn, &request.session, now)?,
+            machines::reserve(conn, &request.host, now)?,
+            Json(&request.also),
+            now
         ],
     )?;
     Ok(())
@@ -657,8 +670,8 @@ pub fn request_close(
     now: i64,
 ) -> Result<bool> {
     let closed = conn.execute(
-        "UPDATE project_requests SET state = ?2, answered_by = ?3, answered_at = ?4
-            WHERE id = ?1 AND state = 'pending'",
+        "UPDATE project_requests SET state = ?2, answered_by = ?3, answered_at = ?4, updated_at = ?4
+            WHERE key = ?1 AND state = 'pending'",
         params![id, state, by, now],
     )?;
     Ok(closed > 0)

@@ -27,7 +27,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::{info, warn};
@@ -36,6 +36,7 @@ use self::hooks::{Cost, Read, Told, What};
 use crate::{
     catalog::{self, Catalog},
     model::Activity,
+    sessions,
     state::{Effects, State, StoreMsg},
     store::{self, Store},
     util::{now_ms, parse_rfc3339},
@@ -404,8 +405,8 @@ impl Replay {
             if stored_before.known {
                 tx.execute(
                     "UPDATE sessions SET started_at = min(started_at, coalesce(?2, started_at)),
-                        title = coalesce(title, ?3) WHERE id = ?1",
-                    params![id, first, title],
+                        title = coalesce(title, ?3), updated_at = ?4 WHERE uuid = ?1",
+                    params![id, first, title, now_ms()],
                 )?;
             }
             if let Some(from) = from {
@@ -630,7 +631,9 @@ impl Lines {
 /// What the store has of `id`; `db`: the schema it is attached as.
 fn stored(conn: &Connection, db: &str, id: &str) -> Result<Stored> {
     let known = conn
-        .prepare_cached(&format!("SELECT 1 FROM {db}sessions WHERE id = ?1"))?
+        .prepare_cached(&format!(
+            "SELECT 1 FROM {db}sessions WHERE uuid = ?1 AND started_at IS NOT NULL"
+        ))?
         .exists([id])?;
     let (first, hooked, started) = conn
         .prepare_cached(&format!(
@@ -741,15 +744,7 @@ fn subagents(transcript: &Path) -> Vec<(String, String, PathBuf)> {
 /// Notes that `id` goes on from `from` as a copy, unless the hub saw which
 /// one it does.
 fn link(tx: &Transaction<'_>, host: &str, id: &str, from: &str) -> Result<()> {
-    let started: Option<i64> = tx
-        .query_row(
-            "UPDATE sessions SET continues = ?2 WHERE id = ?1 AND continues IS NULL
-                RETURNING started_at",
-            params![id, from],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(ts) = started {
+    if let Some(ts) = sessions::link(tx, id, from, now_ms())? {
         let msg = StoreMsg::Event {
             ts,
             session: id.to_owned(),

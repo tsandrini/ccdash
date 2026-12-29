@@ -31,12 +31,14 @@ pub enum Activity {
 /// How long an interactive session stays "your turn" before it is parked.
 pub const PARKED_AFTER_MS: i64 = 60 * 60_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Interactive,
-    Background,
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Kind {
+        Interactive = "interactive",
+        Background = "background",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

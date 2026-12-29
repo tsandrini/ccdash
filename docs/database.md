@@ -4,7 +4,7 @@
 2. [Looking at one](#2-looking-at-one)
 3. [Changing a table](#3-changing-a-table)
 4. [What a table looks like](#4-what-a-table-looks-like)
-5. [Workspaces, projects and machines](#5-workspaces-projects-and-machines)
+5. [Workspaces, projects, machines and sessions](#5-workspaces-projects-machines-and-sessions)
 6. [Records](#6-records)
 7. [What the tests hold to](#7-what-the-tests-hold-to)
 8. [An update, and going back](#8-an-update-and-going-back)
@@ -49,7 +49,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0011-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0012-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -100,7 +100,7 @@ For a new table, and for an old one when it is rebuilt:
 A test holds a new table to `STRICT`, to `id` and to the times. The tables
 from before stand on its list (`NOT_STANDARD`), which only gets shorter.
 
-## 5. Workspaces, projects and machines
+## 5. Workspaces, projects, machines and sessions
 
 Most of what the hub keeps belongs to a workspace (`workspace_id`), and
 much of it to a project (`project_id`). Names are for people and for the
@@ -136,8 +136,17 @@ row: where many rows are filtered, filter by id.
   and `machines::reserve` holds a name for what comes in before the
   machine's first report. A machine that is forgotten keeps its row
   (`removed_at` is set) for what happened there, and is the same one when
-  it reports again. Sessions, their events, the samples and the two syncs
-  still carry its name, in a column `host`.
+  it reports again. The events, the samples and the two syncs still carry
+  its name, in a column `host`.
+- **A session has two ids.** `sessions.id` is the row's, for what refers to
+  it; `uuid` is the one Claude Code gave it, for the wire and the
+  addresses. Mixing them up is no error to SQLite: `WHERE id = ?1` with a
+  uuid finds nothing. `sessions::reserve` holds a uuid for what comes in
+  before the session does, such as a claim made while the hub was away. A
+  row that is only held has no `started_at`, so read `sessions_named`,
+  which leaves it out, or ask for `started_at IS NOT NULL`. It goes once
+  nothing refers to it, and so does a session past its age. The events and
+  the samples still carry the uuid, in a column `session`.
 
 ## 6. Records
 
@@ -157,13 +166,13 @@ record! {
     #[derive(Debug, Clone)]
     pub struct MessageRecord in "session_messages" [id] {
         pub id: Id<MessageRecord>,
-        pub to_session: String,
-        pub sent_at: i64,
+        pub to_session_id: Id<SessionRecord>,
         pub read_at: Option<i64>,
+        pub created_at: i64,
     }
 }
 
-let waiting = select::<MessageRecord>(conn, "WHERE to_session = ?1 ORDER BY sent_at", [session])?;
+let waiting = select::<MessageRecord>(conn, "WHERE to_session_id = ?1 ORDER BY created_at", [session])?;
 let id = insert(conn, &message)?;       // the new row's id
 save(conn, &draft)?;                    // over the row with the same key
 ```
@@ -188,11 +197,13 @@ save(conn, &draft)?;                    // over the row with the same key
 | a new table has no record                                                         | `record!`, and a line in `RECORDS` (`store/schema/tests.rs`) |
 | a new table is not `STRICT`, or lacks `id` or its times                           | the columns of [4](#4-what-a-table-looks-like)               |
 | the schema does not take a statement in the source: a column that is gone, a typo | it names the file and line                                   |
+| a statement changes a row and leaves its `updated_at`                             | set it; it names the file and line                           |
 | no test ran a statement (`just test` without a filter, and the flake's check)     | write the test                                               |
 
-The last two read the source for strings that start as SQL does. What
+The last three read the source for strings that start as SQL does. What
 only the last one covers is a statement put together with `format!`, and
-the `WHERE …` that `select` takes.
+the `WHERE …` that `select` takes. `notes` and `settings` are let off from
+`updated_at`: there it is when someone wrote the text or the value.
 
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.

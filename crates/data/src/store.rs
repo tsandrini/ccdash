@@ -16,7 +16,7 @@ mod legacy;
 pub(crate) mod schema;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
@@ -31,19 +31,15 @@ use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::{
-    TS, claims,
-    db::{self, Id},
+    TS, claims, db,
     fsx::{self, ModeExt},
-    hub::{
-        machines,
-        projects::Spot,
-        workspaces::{self, WorkspaceRecord},
-    },
+    hub::{machines, workspaces},
     messages,
     model::{Activity, Kind, Resolved, Session, Stamped, Turn},
     paths,
+    sessions::{self, Place},
     state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
-    text_enum, tokens,
+    tokens,
     util::{now_ms, truncate},
     workspace::Workspaces,
     wrap_up,
@@ -58,32 +54,6 @@ VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 const INSERT_PROC_SAMPLE: &str = "
 INSERT INTO proc_samples (ts, host, session, cpu_pct, mem_bytes, procs)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-";
-
-const UPSERT_SESSION: &str = "
-INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at, branch, launched,
-    continues, model, effort, model_id, parent, workspace_id, project_id, directory, placed_by)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
-ON CONFLICT (id) DO UPDATE SET
-    cwd = excluded.cwd,
-    name = COALESCE(excluded.name, name),
-    title = COALESCE(excluded.title, title),
-    kind = excluded.kind,
-    host = excluded.host,
-    ended_at = excluded.ended_at,
-    branch = COALESCE(excluded.branch, branch),
-    launched = MAX(COALESCE(launched, 0), excluded.launched),
-    continues = COALESCE(excluded.continues, continues),
-    model = COALESCE(excluded.model, model),
-    effort = COALESCE(excluded.effort, effort),
-    model_id = COALESCE(excluded.model_id, model_id),
-    parent = COALESCE(excluded.parent, parent),
-    workspace_id = excluded.workspace_id,
-    project_id = excluded.project_id,
-    directory = excluded.directory,
-    placed_by = excluded.placed_by
--- NOTE: a session is where it was opened last: the end of a copy it left behind is not its own
-WHERE excluded.ended_at IS NULL OR host = excluded.host
 ";
 
 const PRUNE_EVERY_MS: i64 = 3_600_000;
@@ -251,7 +221,7 @@ impl Store {
             retention_days: self.keep.days,
             text_days: self.keep.text_days,
             bytes: size("") + size("-wal"),
-            sessions: count("sessions")?,
+            sessions: count("sessions_named")?,
             events: count("event_facts")?,
             measured_at: measured.as_ref().map(|(at, _)| *at),
             tables: measured.map(|(_, tables)| tables),
@@ -350,7 +320,7 @@ pub fn memory() -> Connection {
 pub fn put_in(conn: &Connection, session: &str, workspace: &str, project: Option<&str>) {
     let workspace = workspaces::reserve(conn, workspace, 0).expect("a workspace");
     let place = Place::of(conn, workspace, project, false).expect("a place");
-    place.write(conn, session).expect("the session's row");
+    place.write(conn, session, 0).expect("the session's row");
 }
 
 fn writer(mut conn: Connection, rx: mpsc::Receiver<Job>, keep: Keep) {
@@ -480,54 +450,12 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
                     params![ts, host, session, name, data.to_string()],
                 )?;
             }
-            StoreMsg::Session {
-                id,
-                cwd,
-                name,
-                title,
-                kind,
-                started_at,
-                ended_at,
-                branch,
-                launched,
-                workspace,
-                project,
-                pinned,
-                continues,
-                parent,
-                model,
-                model_id,
-                effort,
-            } => {
-                let place = Place::to_store(tx, id, workspace.as_deref(), project, *pinned)?;
-                tx.execute(
-                    UPSERT_SESSION,
-                    params![
-                        id,
-                        host,
-                        cwd,
-                        name,
-                        title,
-                        kind_name(*kind),
-                        started_at,
-                        ended_at,
-                        branch,
-                        launched,
-                        continues,
-                        model,
-                        effort,
-                        model_id,
-                        parent,
-                        place.workspace,
-                        place.spot.project,
-                        place.spot.directory,
-                        place.by,
-                    ],
-                )?;
-            }
+            StoreMsg::Session { .. } => sessions::save(tx, host, msg, now_ms())?,
             StoreMsg::Adopted { session } => {
-                tx.prepare_cached("UPDATE sessions SET parent = NULL WHERE id = ?1")?
-                    .execute([session])?;
+                tx.prepare_cached(
+                    "UPDATE sessions SET parent_id = NULL, updated_at = ?2 WHERE uuid = ?1",
+                )?
+                .execute(params![session, now_ms()])?;
             }
             StoreMsg::Placed {
                 session,
@@ -540,7 +468,7 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
                 }) = Place::stored(tx, session)?
                 {
                     let place = Place::of(tx, workspace, project.as_deref(), *pinned)?;
-                    place.write(tx, session)?;
+                    place.write(tx, session, now_ms())?;
                 }
             }
             StoreMsg::Claim { session, claim } => claims::save(tx, session, claim.as_ref())?,
@@ -607,15 +535,11 @@ fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
         }
         // NOTE: a session goes with the last of its numbers, not before
         if !more {
-            dropped += conn.execute(
-                "DELETE FROM sessions WHERE started_at < ?1
-                    AND (ended_at < ?1
-                        OR (ended_at IS NULL AND id NOT IN (SELECT session FROM event_facts)))",
-                [cutoff],
-            )?;
+            dropped += sessions::expire(conn, cutoff, now)?;
             conn.execute("DELETE FROM worktree_log WHERE gone_at < ?1", [cutoff])?;
         }
     }
+    sessions::release(conn)?;
     if dropped > 0 {
         info!("store: {dropped} rows past their age dropped");
     }
@@ -669,122 +593,6 @@ pub(crate) fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
-text_enum! {
-    /// What decided where in its workspace a session counts.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum PlacedBy {
-        /// The directory it started in.
-        Directory = "directory",
-        /// Someone: the launch, a claim, the panel. The directory no
-        /// longer counts then.
-        Pinned = "pinned",
-    }
-}
-
-/// Where a session counts, as its row has it. Outside every workspace all
-/// of it is empty.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Place {
-    workspace: Option<Id<WorkspaceRecord>>,
-    spot: Spot,
-    by: Option<PlacedBy>,
-}
-
-impl Place {
-    /// Where the row of `session` has it; none without a row.
-    fn stored(conn: &Connection, session: &str) -> Result<Option<Self>> {
-        Ok(conn
-            .prepare_cached(
-                "SELECT workspace_id, project_id, directory, placed_by FROM sessions WHERE id = ?1",
-            )?
-            .query_row([session], |r| {
-                Ok(Self {
-                    workspace: r.get(0)?,
-                    spot: Spot {
-                        project: r.get(1)?,
-                        directory: r.get(2)?,
-                    },
-                    by: r.get(3)?,
-                })
-            })
-            .optional()?)
-    }
-
-    /// In `workspace`, in what `name` stands for there.
-    fn of(
-        conn: &Connection,
-        workspace: Id<WorkspaceRecord>,
-        name: Option<&str>,
-        pinned: bool,
-    ) -> Result<Self> {
-        Ok(Self {
-            workspace: Some(workspace),
-            spot: Spot::of(conn, workspace, name)?,
-            by: Some(match pinned {
-                true => PlacedBy::Pinned,
-                false => PlacedBy::Directory,
-            }),
-        })
-    }
-
-    /// What is kept of `session` when it says it is in `workspace` and
-    /// `project`: a stored workspace stays, and so does what the session
-    /// counts under there, unless a project was given to it.
-    fn to_store(
-        conn: &Connection,
-        session: &str,
-        workspace: Option<&str>,
-        project: &Option<String>,
-        pinned: bool,
-    ) -> Result<Self> {
-        let stored = Self::stored(conn, session)?.unwrap_or_default();
-        let workspace = match (stored.workspace, workspace) {
-            (Some(_), _) if !pinned => return Ok(stored),
-            (Some(is), _) => Some(is),
-            // NOTE: an identifier no row holds is a workspace deleted this moment
-            (None, Some(said)) => workspaces::id_of(conn, said)?,
-            (None, None) => None,
-        };
-        match workspace {
-            Some(workspace) => Self::of(conn, workspace, project.as_deref(), pinned),
-            None => Ok(Self::default()),
-        }
-    }
-
-    fn write(&self, conn: &Connection, session: &str) -> Result<()> {
-        conn.prepare_cached(
-            "UPDATE sessions SET workspace_id = ?2, project_id = ?3, directory = ?4, placed_by = ?5
-                WHERE id = ?1",
-        )?
-        .execute(params![
-            session,
-            self.workspace,
-            self.spot.project,
-            self.spot.directory,
-            self.by
-        ])?;
-        Ok(())
-    }
-}
-
-fn kind_name(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Interactive => "interactive",
-        Kind::Background => "background",
-    }
-}
-
-/// The background sessions of `host` that never ended: the jobs a hub
-/// restart must not lose while they sleep.
-pub fn open_background(conn: &Connection, host: &str) -> Result<HashSet<String>> {
-    conn.prepare_cached(
-        "SELECT id FROM sessions WHERE host = ?1 AND kind = 'background' AND ended_at IS NULL",
-    )?
-    .query_map(params![host], |r| r.get(0))?
-    .collect::<rusqlite::Result<_>>()
-    .map_err(Into::into)
-}
-
 /// What the store kept of `session`, for the copy of it `host` holds.
 ///
 /// Its texts, title, tasks and marks are the session's wherever it ran.
@@ -816,10 +624,10 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
     };
     let (title, started_at, branch, launched, pinned, place, continues, ran_on, on, parent) = conn
         .query_row(
-            "SELECT title, started_at, branch, COALESCE(launched, 0),
+            "SELECT title, started_at, branch, launched,
                     COALESCE(placed_by = 'pinned', 0), continues, model, effort, workspace, project,
                     model_id, host, parent
-                FROM sessions_named WHERE id = ?1",
+                FROM sessions_named WHERE uuid = ?1",
             [session],
             |r| {
                 Ok((
@@ -1008,7 +816,7 @@ pub fn brief(conn: &Connection, session: &str) -> Result<Option<(Option<String>,
     Ok(conn
         .prepare_cached(
             "SELECT COALESCE(NULLIF(title, ''), name), model, effort, model_id
-                FROM sessions WHERE id = ?1",
+                FROM sessions_named WHERE uuid = ?1",
         )?
         .query_row([session], |r| {
             Ok((
@@ -1028,10 +836,11 @@ pub fn brief(conn: &Connection, session: &str) -> Result<Option<(Option<String>,
 pub fn continued_as(conn: &Connection, session: &str) -> Result<Option<String>> {
     Ok(conn
         .prepare_cached(
-            "SELECT id FROM sessions s WHERE continues = ?1
+            "SELECT s.uuid FROM sessions s
+                WHERE s.continues_id = (SELECT id FROM sessions WHERE uuid = ?1)
                 AND NOT EXISTS (SELECT 1 FROM event_facts f WHERE f.session = ?1
                     AND f.kind = 'prompt' AND f.ts > s.started_at)
-                ORDER BY started_at DESC, id LIMIT 1",
+                ORDER BY s.started_at DESC, s.uuid LIMIT 1",
         )?
         .query_row([session], |r| r.get(0))
         .optional()?)
@@ -1083,28 +892,6 @@ fn last_resolved(conn: &Connection, session: &str) -> Result<Option<Resolved>> {
     Ok(Some(Resolved { at, wrapping_up }))
 }
 
-/// Places the past sessions that stand in no workspace, each by whose its
-/// directory was when it began: at the hub's start, and when `workspaces`
-/// has more directories. Returns how many found their place.
-pub fn place_sessions(conn: &Connection, workspaces: &Workspaces) -> Result<usize> {
-    let rows: Vec<(String, String, String, i64)> = conn
-        .prepare("SELECT id, host, cwd, started_at FROM sessions WHERE workspace_id IS NULL")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let tx = conn.unchecked_transaction()?;
-    let mut placed = 0;
-    for (id, host, cwd, started_at) in &rows {
-        if let Some((workspace, directory)) = workspaces.locate_at(host, cwd, *started_at)
-            && let Some(workspace) = workspaces::id_of(&tx, &workspace)?
-        {
-            Place::of(&tx, workspace, directory.as_deref(), false)?.write(&tx, id)?;
-            placed += 1;
-        }
-    }
-    tx.commit()?;
-    Ok(placed)
-}
-
 /// A session the live state no longer holds, rebuilt from its row (by id
 /// or unique id prefix): ended, with its last prompt, reply and turn.
 pub fn ended_session(
@@ -1118,10 +905,11 @@ pub fn ended_session(
         String,
         Option<String>,
         Option<String>,
-        String,
+        Kind,
         i64,
     );
-    const SELECT: &str = "SELECT id, host, cwd, name, title, kind, started_at FROM sessions";
+    const SELECT: &str =
+        "SELECT uuid, host, cwd, name, title, kind, started_at FROM sessions_named";
     let row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
         Ok((
             r.get(0)?,
@@ -1134,7 +922,7 @@ pub fn ended_session(
         ))
     };
     let exact = conn
-        .prepare_cached(&format!("{SELECT} WHERE id = ?1"))?
+        .prepare_cached(&format!("{SELECT} WHERE uuid = ?1"))?
         .query_row([key], row)
         .optional()?;
     let found = match exact {
@@ -1142,7 +930,7 @@ pub fn ended_session(
         None => {
             let rows: Vec<Row> = conn
                 .prepare_cached(&format!(
-                    "{SELECT} WHERE substr(id, 1, length(?1)) = ?1 LIMIT 2"
+                    "{SELECT} WHERE substr(uuid, 1, length(?1)) = ?1 LIMIT 2"
                 ))?
                 .query_map([key], row)?
                 .collect::<rusqlite::Result<_>>()?;
@@ -1154,7 +942,7 @@ pub fn ended_session(
     };
     let (id, host, cwd, name, title, kind, started_at) = found;
     let (ended_at, last_stored): (Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT (SELECT ended_at FROM sessions WHERE id = ?1),
+        "SELECT (SELECT ended_at FROM sessions WHERE uuid = ?1),
                 (SELECT max(ts) FROM events WHERE session = ?1)",
         [&id],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1170,11 +958,7 @@ pub fn ended_session(
         None => (None, None),
     };
     let mut session = Session::stub(&host, &id, &cwd);
-    session.kind = if kind == "background" {
-        Kind::Background
-    } else {
-        Kind::Interactive
-    };
+    session.kind = kind;
     session.workspace = workspace;
     session.project_pinned = saved.pinned;
     session.project = project;

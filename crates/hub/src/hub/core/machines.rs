@@ -18,8 +18,8 @@ use crate::{
     model::{Activity, HostFeatures, HostStatus, Session, Update},
     notify,
     protocol::{ToCollector, VERSION},
+    sessions,
     state::{Effects, State, StoreMsg},
-    store,
     util::now_ms,
     workspace::{Place, hub as wshub},
 };
@@ -100,7 +100,7 @@ impl Core {
             let open = self
                 .reader
                 .as_ref()
-                .map(|conn| store::open_background(conn, &host))
+                .map(|conn| sessions::open_background(conn, &host))
                 .transpose()
                 .unwrap_or_else(|e| {
                     warn!("reading the open sessions of {host}: {e:#}");

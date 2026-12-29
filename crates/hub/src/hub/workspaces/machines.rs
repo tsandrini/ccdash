@@ -29,7 +29,8 @@ use crate::{
     },
     model::{HostStatus, Update},
     protocol::DIRECTORY_ASKS,
-    store::{self, Store},
+    sessions,
+    store::Store,
     util::now_ms,
     workspace::{Clash, WorkspaceConfig, Workspaces, hub::load_config},
 };
@@ -383,7 +384,7 @@ impl Keeper {
         self.hub.workspaces_changed(kept).await?;
         let known = self.workspaces.clone();
         self.store
-            .exec(move |conn| store::place_sessions(conn, &known))
+            .exec(move |conn| sessions::place_sessions(conn, &known))
             .await?
     }
 

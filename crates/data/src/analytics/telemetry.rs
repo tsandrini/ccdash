@@ -97,8 +97,9 @@ pub fn telemetry(
         ..Telemetry::default()
     };
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.ts, t.name, t.data, t.session, coalesce(x.host, t.host)
-            FROM telemetry t LEFT JOIN sessions x ON x.id = t.session
+        "SELECT t.ts, t.name, t.data, t.session, coalesce(m.name, t.host)
+            FROM telemetry t LEFT JOIN sessions x ON x.uuid = t.session
+                LEFT JOIN machines m ON m.id = x.machine_id
             WHERE t.ts >= :since AND t.ts < :until AND {IN_SCOPE}
             ORDER BY t.ts"
     ))?;

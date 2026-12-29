@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::{
+    attachments::AttachmentRecord,
     catalog::Catalog,
     claims::ClaimRecord,
     db::{
@@ -22,6 +23,7 @@ use crate::{
         workspaces::{DirRecord, OwedRecord, WorkspaceRecord},
     },
     messages::MessageRecord,
+    sessions::SessionRecord,
     settings::{SeededRecord, SettingRecord},
     store,
     worktrees::log::WorktreeRecord,
@@ -32,6 +34,7 @@ type Check = fn(&Connection) -> Vec<String>;
 /// Every record of the hub's database. A new one is added here.
 const RECORDS: &[(&str, Check)] = &[
     of::<AliasRecord>(),
+    of::<AttachmentRecord>(),
     of::<ClaimRecord>(),
     of::<CopyRecord>(),
     of::<DirRecord>(),
@@ -47,6 +50,7 @@ const RECORDS: &[(&str, Check)] = &[
     of::<RenameRecord>(),
     of::<RequestRecord>(),
     of::<SeededRecord>(),
+    of::<SessionRecord>(),
     of::<SettingRecord>(),
     of::<WorkspaceRecord>(),
     of::<WorktreeRecord>(),
@@ -59,7 +63,6 @@ const fn of<T: Record>() -> (&'static str, Check) {
 /// Tables from before there were records, still read column by column. One
 /// goes from here when its code is next worked on; none is added.
 const WITHOUT_RECORD: &[&str] = &[
-    "attachments",
     "event_facts",
     "events",
     "harness_contents",
@@ -74,7 +77,6 @@ const WITHOUT_RECORD: &[&str] = &[
     "push_subscriptions",
     "replayed",
     "samples",
-    "sessions",
     "sync_conflicts",
     "sync_files",
     "sync_growth",
@@ -137,8 +139,6 @@ fn every_table_has_a_record_or_is_from_before_there_were_any() {
 /// Tables from before the standard columns (docs/database.md §4). One goes
 /// from here when it is rebuilt; none is added.
 const NOT_STANDARD: &[&str] = &[
-    "attachments",
-    "claims",
     "drafts",
     "event_facts",
     "events",
@@ -154,8 +154,6 @@ const NOT_STANDARD: &[&str] = &[
     "push_subscriptions",
     "replayed",
     "samples",
-    "session_messages",
-    "sessions",
     "sync_conflicts",
     "sync_files",
     "sync_growth",
@@ -220,6 +218,21 @@ fn the_schema_takes_every_statement() {
     store::open_writer(&store).unwrap();
     let conn = Catalog::open(&dir.join("catalog.db"), &store).unwrap();
     wrong.extend(source::refused(&conn.reader().unwrap(), &catalog));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Tables whose `updated_at` is shown as when someone wrote what the row
+/// says: a note's text, a setting's value. Counting a recall is no edit.
+const WRITTEN_BY_SOMEONE: &[&str] = &["notes", "settings"];
+
+#[test]
+fn a_change_to_a_row_says_when() {
+    let (hub, catalog) = statements();
+    let wrong: Vec<String> = source::untouched(&store::memory(), hub.iter().chain(&catalog))
+        .into_iter()
+        .filter(|(table, _)| !WRITTEN_BY_SOMEONE.contains(&table.as_str()))
+        .map(|(table, at)| format!("{at} changes {table} and leaves its updated_at"))
+        .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -525,4 +538,95 @@ fn machines_are_told_by_their_ids_from_10_on() {
     ] {
         assert_eq!(told(&conn, sql), rows, "{sql}");
     }
+}
+
+/// A database as version 10 left it: sessions of a machine it knows and of
+/// one only they name, one of none, copies of one it had and of one it
+/// never had, and what refers to sessions it knows and does not.
+const AT_10: &str = "
+    INSERT INTO machines (id, name, created_at, updated_at) VALUES (3, 'desk', 1, 1);
+    INSERT INTO workspaces (id, identifier, name, usual, origin, created_at, created_by, updated_at)
+        VALUES (4, 'acme', 'Acme', '~/acme', 'created', 10, 'panel', 10);
+    INSERT INTO sessions (id, host, cwd, kind, started_at, ended_at, title, parent, continues, launched, model_id,
+            workspace_id, directory, placed_by)
+        VALUES ('copy', 'lap', '/acme', 'background', 30, 35, 'Copy', 'first', 'first', 1, 'opus', 4, 'docs', 'pinned'),
+            ('first', 'desk', '/acme', 'interactive', 20, NULL, 'First', NULL, 'never', NULL, NULL, NULL, NULL, NULL),
+            ('odd', '', '/x', 'print', 25, 24, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO claims VALUES ('early', 'tests', '[]', 50, 60, 'an-issue'), ('copy', 'docs', '[]', 40, NULL, NULL);
+    INSERT INTO session_messages (id, workspace_id, from_session, from_host, from_label, to_session, to_host, text,
+            sent_at, delivered_at, read_at)
+        VALUES (7, 4, 'copy', 'far', 'Copy', 'first', 'desk', 'hi', 41, 42, 43),
+            (9, 4, NULL, NULL, 'the owner', 'gone', NULL, 'yo', 44, NULL, NULL);
+    INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace_id, created_at, fetched_at, pinned,
+            source, caption, metadata)
+        VALUES ('bb', 'b', 'sculpture', 't', 1, 's', NULL, NULL, 52, NULL, 0, 'drawn', NULL, 'no json'),
+            ('aa', 'a.png', 'image', 'image/png', 2, 's', 'copy', 4, 51, 53, 1, 'seen', 'c', '{\"width\":3}');
+    INSERT INTO project_requests (id, workspace_id, name, kind, session, machine_id, at, state, answered_at)
+        VALUES ('r2', 4, 'b', 'add', 'first', 3, 62, 'pending', NULL), ('r1', 4, 'a', 'restore', 'copy', 3, 61, 'refused', 63);
+";
+
+#[test]
+fn sessions_are_told_by_their_ids_from_11_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..3]).unwrap();
+    conn.execute_batch(AT_10).unwrap();
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..4]).unwrap(), 1);
+
+    let of = |uuid: &str| format!("(SELECT id FROM sessions WHERE uuid = '{uuid}')");
+    for (sql, rows) in [
+        // in the order they began, then the ids that something refers to
+        (
+            "SELECT id, uuid, started_at, kind, launched FROM sessions ORDER BY id",
+            vec![
+                "1|first|20|interactive|0",
+                "2|odd|25|interactive|0",
+                "3|copy|30|background|1",
+                "4|early|-|-|0",
+                "5|gone|-|-|0",
+                "6|never|-|-|0",
+            ],
+        ),
+        (
+            "SELECT uuid, host, workspace, project, placed_by, parent, continues, model_id, created_at, updated_at
+                FROM sessions_named ORDER BY id",
+            vec![
+                "first|desk|-|-|-|-|never|-|20|20",
+                "odd||-|-|-|-|-|-|25|25",
+                "copy|lap|acme|docs|pinned|first|first|opus|30|35",
+            ],
+        ),
+        (
+            "SELECT name, created_at, removed_at IS NULL FROM machines ORDER BY id",
+            vec!["desk|1|1", "far|41|0", "lap|30|0"],
+        ),
+        (
+            "SELECT s.uuid, c.what, c.issue, c.until, c.created_at FROM claims c
+                JOIN sessions s ON s.id = c.session_id ORDER BY c.id",
+            vec!["copy|docs|-|-|40", "early|tests|an-issue|60|50"],
+        ),
+        (
+            "SELECT m.id, f.uuid, h.name, t.uuid, m.to_machine_id, m.created_at, m.updated_at
+                FROM session_messages m JOIN sessions t ON t.id = m.to_session_id
+                LEFT JOIN sessions f ON f.id = m.from_session_id
+                LEFT JOIN machines h ON h.id = m.from_machine_id ORDER BY m.id",
+            vec!["7|copy|far|first|3|41|43", "9|-|-|gone|-|44|44"],
+        ),
+        (
+            "SELECT a.key, a.kind, a.source, s.uuid, a.pinned, a.updated_at, a.metadata FROM attachments a
+                LEFT JOIN sessions s ON s.id = a.session_id ORDER BY a.id",
+            vec!["aa|image|seen|copy|1|53|{\"width\":3}", "bb|file|panel|-|0|52|{}"],
+        ),
+        (
+            "SELECT r.id, r.key, s.uuid, r.state, r.created_at, r.updated_at FROM project_requests r
+                JOIN sessions s ON s.id = r.session_id ORDER BY r.id",
+            vec!["1|r1|copy|refused|61|63", "2|r2|first|pending|62|62"],
+        ),
+    ] {
+        assert_eq!(told(&conn, sql), rows, "{sql}");
+    }
+    let sql = format!(
+        "SELECT uuid FROM sessions WHERE continues_id = {}",
+        of("first")
+    );
+    assert_eq!(told(&conn, &sql), ["copy"]);
 }

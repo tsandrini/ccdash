@@ -358,7 +358,7 @@ impl Seen {
             return Ok(hidden);
         }
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT x.id FROM sessions x WHERE NOT {}",
+            "SELECT x.uuid FROM sessions x WHERE NOT {}",
             crate::visibility::SQL_SESSION_SEEN
         ))?;
         for id in stmt.query_map(
@@ -455,7 +455,7 @@ impl Seen {
             });
         }
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT x.id, x.cwd, {} FROM sessions x",
+            "SELECT x.uuid, x.cwd, {} FROM sessions_named x",
             crate::visibility::SQL_SESSION_SEEN
         ))?;
         let rows = stmt.query_map(

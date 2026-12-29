@@ -179,7 +179,7 @@ impl Fleet {
         rusqlite::Connection::open(self.dir.join("t.db"))
             .unwrap()
             .query_row(
-                "SELECT host, ended_at FROM sessions WHERE id = ?1",
+                "SELECT host, ended_at FROM sessions_named WHERE uuid = ?1",
                 [SID],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

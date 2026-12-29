@@ -29,6 +29,7 @@ pub mod notify;
 pub mod permissions;
 pub mod push;
 pub mod replay;
+pub mod sessions;
 pub mod settings;
 pub mod store;
 pub mod time_range;

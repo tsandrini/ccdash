@@ -438,7 +438,9 @@ fn sql_scope_matches_rust() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
         "CREATE TABLE workspaces (id INTEGER PRIMARY KEY, identifier TEXT NOT NULL);
-            INSERT INTO workspaces (identifier) VALUES ('a'), ('b'), ('c');",
+            INSERT INTO workspaces (identifier) VALUES ('a'), ('b'), ('c');
+        CREATE TABLE machines (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            INSERT INTO machines VALUES (5, 'h'), (6, 'other');",
     )
     .unwrap();
     let hit = |workspace: Option<&str>, scope: Option<&[&str]>, host: Option<&str>| -> bool {
@@ -452,7 +454,7 @@ fn sql_scope_matches_rust() {
         let sql: bool = conn
             .query_row(
                 &format!(
-                    "SELECT COALESCE({IN_SCOPE}, 0) FROM (SELECT 'h' AS host,
+                    "SELECT COALESCE({IN_SCOPE}, 0) FROM (SELECT 5 AS machine_id,
                         (SELECT id FROM workspaces WHERE identifier = :ws) AS workspace_id) x"
                 ),
                 named_params! {
