@@ -1,16 +1,13 @@
 use super::*;
 use rusqlite::params;
+use serde_json::{Value, json};
 
 fn db() -> Connection {
     crate::store::memory()
 }
 
-fn event(conn: &Connection, session: &str, ts: i64, kind: &str, data: &str) {
-    conn.execute(
-        "INSERT INTO events VALUES (?1, 'h', ?2, ?3, ?4)",
-        params![ts, session, kind, data],
-    )
-    .unwrap();
+fn event(conn: &Connection, session: &str, ts: i64, kind: &str, data: Value) {
+    events::put_json(conn, "h", session, ts, kind, data);
 }
 
 #[test]
@@ -57,21 +54,21 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
         "a",
         sunday + 23 * HOUR_MS + 30 * MINUTE_MS,
         "prompt",
-        r#"{"text":"x"}"#,
+        json!({"text": "x"}),
     );
     event(
         &conn,
         "a",
         sunday + 24 * HOUR_MS + 30 * MINUTE_MS,
         "prompt",
-        r#"{"text":"x"}"#,
+        json!({"text": "x"}),
     );
     event(
         &conn,
         "a",
         sunday + 30 * WEEK_MS + 2 * DAY_MS,
         "prompt",
-        r#"{"text":"x"}"#,
+        json!({"text": "x"}),
     );
     let scope = Scope {
         since: sunday,
@@ -110,9 +107,9 @@ fn workspace_scope_and_day_buckets() {
     for (id, workspace) in [("a", "one"), ("b", "two")] {
         crate::sessions::put(&conn, id, "h", "/w", t0, "");
         crate::store::put_in(&conn, id, workspace, None);
-        event(&conn, id, t0 + 1000, "prompt", r#"{"text":"x"}"#);
+        event(&conn, id, t0 + 1000, "prompt", json!({"text": "x"}));
     }
-    event(&conn, "a", t0 + 3 * DAY_MS, "prompt", r#"{"text":"x"}"#);
+    event(&conn, "a", t0 + 3 * DAY_MS, "prompt", json!({"text": "x"}));
     let scope = |one: Option<&str>| Scope {
         since: t0,
         until: t0 + 4 * DAY_MS,
@@ -146,25 +143,25 @@ fn turns_responses_cost_and_lines() {
         "a",
         t0 + 1000,
         "activity",
-        r#"{"from":"idle","to":"working"}"#,
+        json!({"from": "idle", "state": "working"}),
     );
-    event(&conn, "a", t0 + 1000, "prompt", r#"{"text":"go"}"#);
-    event(&conn, "a", t0 + 61_000, "reply", r#"{"text":"ok"}"#);
+    event(&conn, "a", t0 + 1000, "prompt", json!({"text": "go"}));
+    event(&conn, "a", t0 + 61_000, "reply", json!({"text": "ok"}));
     event(
         &conn,
         "a",
         t0 + 61_000,
         "activity",
-        r#"{"from":"working","to":"your_turn"}"#,
+        json!({"from": "working", "state": "your_turn"}),
     );
     event(
         &conn,
         "a",
         t0 + 180_000,
         "activity",
-        r#"{"from":"your_turn","to":"working"}"#,
+        json!({"from": "your_turn", "state": "working"}),
     );
-    event(&conn, "a", t0 + 180_000, "prompt", r#"{"text":"again"}"#);
+    event(&conn, "a", t0 + 180_000, "prompt", json!({"text": "again"}));
     for (ts, cost, added, model) in [
         (t0 + 30_000, 0.5, 10, "Opus 5.5"),
         (t0 + 90_000, 1.25, 25, "Opus 5.5"),

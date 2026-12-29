@@ -7,9 +7,6 @@ use serde::Serialize;
 
 use crate::{TS, markdown};
 
-/// The event kind they are recorded as.
-pub const KIND: &str = "agent_message";
-
 const OPEN: &str = "<agent-message from=\"";
 const CLOSE: &str = "</agent-message>";
 const HAND_BACK: &str = "[Subagent hand-back]";

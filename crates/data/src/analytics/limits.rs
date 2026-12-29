@@ -262,14 +262,12 @@ fn scoped_history(
 }
 
 /// When a turn ended on a usage limit (Claude Code's `StopFailure` with
-/// `rate_limit`). The error's text lives in `events` only, so a stop older
-/// than `store.text_days` is not counted.
+/// `rate_limit`).
 fn stops(conn: &Connection, since: i64, until: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.ts FROM event_facts f JOIN events e ON e.rowid = f.event
-            WHERE f.kind = 'error' AND f.ts >= ?1 AND f.ts < ?2
-                AND json_extract(e.data, '$.error') = 'rate_limit'
-            ORDER BY f.ts",
+        "SELECT at FROM events
+            WHERE kind = 'error' AND at >= ?1 AND at < ?2 AND data ->> 'error' = 'rate_limit'
+            ORDER BY at",
     )?;
     let rows = stmt.query_map(params![since, until], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

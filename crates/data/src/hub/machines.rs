@@ -63,6 +63,14 @@ pub fn reserve(conn: &Connection, name: &str, now: i64) -> Result<Id<MachineReco
     Ok(insert(conn, &held)?)
 }
 
+/// [`reserve`] for a machine that may be none: an empty name.
+pub fn reserve_any(conn: &Connection, name: &str, now: i64) -> Result<Option<Id<MachineRecord>>> {
+    match name {
+        "" => Ok(None),
+        name => reserve(conn, name, now).map(Some),
+    }
+}
+
 /// Keeps what the hub knows of a machine, a forgotten one that is back
 /// too.
 pub fn save(conn: &Connection, name: &str, status: &HostStatus, now: i64) -> Result<()> {

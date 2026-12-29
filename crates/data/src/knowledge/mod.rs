@@ -970,16 +970,16 @@ pub fn recent_edits(
     const MOST: usize = 5;
     let base = worktrees::base_path(path);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT session, host, title, ts, file FROM (
-            SELECT e.session, x.host, x.title, e.ts,
-                CASE WHEN substr(e.data ->> 'summary', 1, 1) = '/' THEN e.data ->> 'summary'
-                    ELSE x.cwd || '/' || (e.data ->> 'summary') END AS file
-                FROM events e JOIN sessions_named x ON x.uuid = e.session
-                WHERE e.kind = 'tool' AND e.ts > :since AND e.session != :session
+        "SELECT session, host, title, at, file FROM (
+            SELECT x.uuid AS session, x.host, x.title, e.at,
+                CASE WHEN substr(e.summary, 1, 1) = '/' THEN e.summary
+                    ELSE x.cwd || '/' || e.summary END AS file
+                FROM events e JOIN sessions_named x ON x.id = e.session_id
+                WHERE e.kind = 'tool' AND e.at > :since AND x.uuid <> :session
                 AND x.workspace = :ws AND {SQL_SESSION_SEEN}
-                AND e.data ->> 'name' IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
+                AND e.tool IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'))
             WHERE file = :path OR file = :base OR file LIKE '%/.claude/worktrees/%'
-            ORDER BY ts DESC"
+            ORDER BY at DESC"
     ))?;
     let rows = stmt.query_map(
         rusqlite::named_params! {

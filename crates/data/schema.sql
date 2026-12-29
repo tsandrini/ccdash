@@ -39,43 +39,34 @@ CREATE TABLE drafts (
     updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE event_facts (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    data TEXT NOT NULL,
-    event INTEGER NOT NULL
-);
-CREATE INDEX event_facts_session_ts ON event_facts (session, ts);
-CREATE INDEX event_facts_ts ON event_facts (ts);
+CREATE TABLE event_texts (
+    id INTEGER PRIMARY KEY REFERENCES events (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    text TEXT,
+    description TEXT,
+    command TEXT,
+    output TEXT
+) STRICT;
+CREATE INDEX event_texts_at ON event_texts (at);
 
-CREATE TABLE events (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
+CREATE TABLE "events" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
     kind TEXT NOT NULL,
-    data TEXT NOT NULL
-);
-CREATE INDEX events_agents ON events (session, json_extract(data, '$.agent'), ts)
-    WHERE kind IN ('agent_start', 'agent_told', 'agent_tool');
-CREATE INDEX events_prompts ON events (ts) WHERE kind = 'prompt';
-CREATE INDEX events_session_ts ON events (session, ts);
-CREATE INDEX events_ts ON events (ts);
-CREATE TRIGGER event_facts_insert AFTER INSERT ON events BEGIN
-    INSERT INTO event_facts (ts, host, session, kind, data, event)
-        VALUES (new.ts, new.host, new.session, new.kind, CASE WHEN json_valid(new.data)
-            THEN json_remove(new.data, '$.text', '$.output', '$.command', '$.description', '$.message',
-                '$.error', '$.reason')
-            ELSE '{}' END, new.rowid);
-END;
-CREATE TRIGGER event_facts_update AFTER UPDATE OF kind, data ON events BEGIN
-    UPDATE event_facts SET kind = new.kind, data = CASE WHEN json_valid(new.data)
-            THEN json_remove(new.data, '$.text', '$.output', '$.command', '$.description', '$.message',
-                '$.error', '$.reason')
-            ELSE '{}' END
-        WHERE session = old.session AND ts = old.ts AND event = old.rowid;
-END;
+    agent TEXT,
+    tool TEXT,
+    ok INTEGER,
+    ms INTEGER,
+    state TEXT CHECK (state IN ('idle', 'working', 'permission', 'your_turn', 'parked', 'gone')),
+    summary TEXT,
+    data TEXT NOT NULL DEFAULT '{}'
+) STRICT;
+CREATE INDEX events_agent ON events (session_id, agent, at) WHERE agent IS NOT NULL;
+CREATE INDEX events_at ON events (at);
+CREATE INDEX events_prompts ON events (at) WHERE kind = 'prompt';
+CREATE INDEX events_session ON events (session_id, at);
 
 CREATE TABLE harness_contents (
     digest TEXT PRIMARY KEY,
@@ -465,8 +456,6 @@ CREATE TABLE settings_seeded (
     key TEXT NOT NULL UNIQUE,
     at INTEGER NOT NULL
 ) STRICT;
-
-CREATE TABLE sqlite_sequence(name,seq);
 
 CREATE TABLE sync_conflicts (
     id INTEGER PRIMARY KEY,

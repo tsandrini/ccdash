@@ -8,14 +8,14 @@
 //! this crate's files beside them.
 
 pub use ccdash_core::{
-    TS, actions, agent_message, ask, completion, config, db, directory, fsx, git, machine,
+    TS, actions, agent_message, ask, completion, config, db, directory, event, fsx, git, machine,
     markdown, model, paths, projects, protocol, report, state, task_notification, util, visibility,
     wire, worktrees, wrap_up,
 };
 pub use ccdash_data::{
-    analytics, attachments, claims, command, conversation, drafts, harness, history, knowledge,
-    list, messages, notify, permissions, push, replay, sessions, settings, store, time_range,
-    tokens, waits,
+    analytics, attachments, claims, command, conversation, drafts, events, harness, history,
+    knowledge, list, messages, notify, permissions, push, replay, sessions, settings, store,
+    time_range, tokens, waits,
 };
 
 pub mod api;

@@ -48,6 +48,27 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn an_empty_database_is_made_at_once_and_no_other() {
+    let conn = Connection::open_in_memory().unwrap();
+    let schema = "CREATE TABLE boxes (id INTEGER PRIMARY KEY, name TEXT NOT NULL, size INTEGER);";
+    let broken = format!("{schema}\nCREATE TABLE boxes (id);");
+    let error = create(&conn, &broken, &[ONE, FILL])
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("line 2: "), "{error}");
+    assert!(is_empty(&conn).unwrap(), "nothing is half made");
+
+    assert!(create(&conn, schema, &[ONE, FILL]).unwrap());
+    assert_eq!(version(&conn).unwrap(), 3);
+    assert_eq!(
+        run(&conn, &[ONE, FILL]).unwrap(),
+        0,
+        "nothing is left to run"
+    );
+    assert!(!create(&conn, schema, &[ONE, FILL]).unwrap());
+}
+
+#[test]
 fn a_new_database_runs_all_and_an_old_one_what_it_has_not() {
     let new = Connection::open_in_memory().unwrap();
     assert!(is_empty(&new).unwrap());

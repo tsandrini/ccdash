@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::{
     TS,
+    event::EventKind,
     model::{Activity, PARKED_AFTER_MS},
 };
 
@@ -90,10 +91,10 @@ pub struct Close {
 
 impl Close {
     /// From an event row of one of the `CLOSERS` kinds; `ms` is a tool call's.
-    pub fn new(kind: &str, ts: i64, ms: Option<i64>) -> Self {
+    pub fn new(kind: EventKind, ts: i64, ms: Option<i64>) -> Self {
         let by = match kind {
-            "prompt" => Closer::Prompt,
-            "end" => Closer::End,
+            EventKind::Prompt => Closer::Prompt,
+            EventKind::End => Closer::End,
             _ => Closer::Claude,
         };
         Self {
@@ -216,27 +217,27 @@ fn paint(segments: &mut Vec<Segment>, wait: &Wait) {
 /// last event that ended a wait (a reply that Claude sent by itself starts
 /// one too).
 fn handed_over_before(edges: &Edges) -> Result<Option<i64>> {
-    let last: Option<(i64, String)> = edges
+    let last: Option<(i64, EventKind)> = edges
         .conn
         .prepare_cached(&format!(
-            "SELECT ts, kind FROM event_facts WHERE session = ?1 AND ts < ?2 AND kind IN ({CLOSERS})
-                ORDER BY ts DESC, rowid DESC LIMIT 1"
+            "SELECT at, kind FROM events WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1)
+                AND at < ?2 AND kind IN ({CLOSERS}) ORDER BY at DESC, id DESC LIMIT 1"
         ))?
         .query_row(params![edges.session, edges.since], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
-    let after = last.as_ref().map_or(i64::MIN, |l| l.0);
+    let after = last.map_or(i64::MIN, |l| l.0);
     let handed: Option<i64> = edges
         .conn
         .prepare_cached(
-            "SELECT min(ts) FROM event_facts WHERE session = ?1 AND kind = 'activity'
-                AND ts >= ?2 AND ts < ?3 AND json_extract(data, '$.to') = 'your_turn'",
+            "SELECT min(at) FROM events WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1)
+                AND kind = 'activity' AND at >= ?2 AND at < ?3 AND state = 'your_turn'",
         )?
         .query_row(params![edges.session, after, edges.since], |r| r.get(0))?;
     Ok(handed.or_else(|| {
-        last.filter(|(_, kind)| matches!(kind.as_str(), "reply" | "error"))
-            .map(|(ts, _)| ts)
+        last.filter(|(_, kind)| matches!(kind, EventKind::Reply | EventKind::Error))
+            .map(|(at, _)| at)
     }))
 }
 
@@ -245,12 +246,13 @@ fn close_after(edges: &Edges) -> Result<Option<Close>> {
     Ok(edges
         .conn
         .prepare_cached(&format!(
-            "SELECT kind, ts, json_extract(data, '$.ms') FROM event_facts
-                WHERE session = ?1 AND ts >= ?2 AND kind IN ({CLOSERS})
-                ORDER BY ts, rowid LIMIT 1"
+            "SELECT kind, at, ms FROM events
+                WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1) AND at >= ?2
+                    AND kind IN ({CLOSERS})
+                ORDER BY at, id LIMIT 1"
         ))?
         .query_row(params![edges.session, edges.until], |r| {
-            Ok(Close::new(&r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+            Ok(Close::new(r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .optional()?)
 }

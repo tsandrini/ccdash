@@ -97,7 +97,7 @@ fn rewrite(conn: &Connection) -> Result<()> {
         tx.execute(
             "UPDATE events SET kind = ?1 WHERE kind = 'prompt'
                 AND ltrim(json_extract(data, '$.text'), char(9, 10, 13, 32)) LIKE '<task-notification>%'",
-            [task_notification::KIND],
+            ["task_notification"],
         )?;
         tx.pragma_update(None, "user_version", 1)?;
         tx.commit()?;
@@ -108,7 +108,7 @@ fn rewrite(conn: &Connection) -> Result<()> {
         tx.execute(
             "UPDATE events SET kind = ?1 WHERE kind = 'prompt'
                 AND ltrim(json_extract(data, '$.text'), char(9, 10, 13, 32)) LIKE '<agent-message from=%'",
-            [agent_message::KIND],
+            ["agent_message"],
         )?;
         name_agent_messages(&tx)?;
         // And Claude's text kept a notification that arrived while it wrote.

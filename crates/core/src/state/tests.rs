@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 use crate::wire::VERSION;
 
@@ -90,24 +92,23 @@ fn session(st: &State) -> &Session {
     st.session(SID).unwrap()
 }
 
+/// The events, each as its kind and its fields.
 fn events(fx: &Effects) -> Vec<(&'static str, Value)> {
+    let fields = |event: &Event| match serde_json::to_value(event).unwrap() {
+        Value::Object(mut tagged) => tagged.remove(event.kind().name()).unwrap(),
+        other => panic!("{other}"),
+    };
     fx.store
         .iter()
         .filter_map(|m| match m {
-            StoreMsg::Event { kind, data, .. } => Some((*kind, data.clone())),
+            StoreMsg::Event { event, .. } => Some((event.kind().name(), fields(event))),
             _ => None,
         })
         .collect()
 }
 
 fn kinds(fx: &Effects) -> Vec<&'static str> {
-    fx.store
-        .iter()
-        .filter_map(|m| match m {
-            StoreMsg::Event { kind, .. } => Some(*kind),
-            _ => None,
-        })
-        .collect()
+    events(fx).into_iter().map(|(kind, _)| kind).collect()
 }
 
 #[test]
@@ -154,9 +155,7 @@ fn full_turn() {
         json!({"tool_name": "Read", "tool_input": {}, "duration_ms": 47}),
     );
     assert!(session(&st).tool.is_none());
-    let StoreMsg::Event { data, .. } = &fx.store[0] else {
-        panic!()
-    };
+    let (_, data) = &events(&fx)[0];
     assert_eq!(data["ms"], 47);
     assert_eq!(data["summary"], "src/main.rs");
 
@@ -302,7 +301,7 @@ fn subagents_track_progress_without_moving_the_main_state() {
         events(&fx),
         [(
             "agent_tool",
-            json!({"agent": "a1", "name": "Grep", "summary": "parse(", "ms": 40, "ok": true})
+            json!({"agent": "a1", "tool": "Grep", "summary": "parse(", "ms": 40, "ok": true})
         )],
         "its own kind: it is no step of the session's"
     );
@@ -316,13 +315,11 @@ fn subagents_track_progress_without_moving_the_main_state() {
         json!({"agent_id": "a1", "agent_type": "Explore", "last_assistant_message": "3 callers"}),
     );
     assert!(!session(&st).subagents[0].runs());
-    let StoreMsg::Event { kind, data, .. } = &fx.store[0] else {
-        panic!()
-    };
+    let (kind, data) = &events(&fx)[0];
     assert_eq!(*kind, "subagent");
     assert_eq!(
         data,
-        &json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "ms": 6, "tools": 1, "text": "3 callers"})
+        &json!({"agent": "a1", "agent_type": "Explore", "description": "Find callers", "ms": 6, "tools": 1, "text": "3 callers"})
     );
 }
 
@@ -403,9 +400,7 @@ fn task_list_from_hooks_and_tools() {
         "TaskCompleted",
         json!({"task_id": "1", "task_subject": "Flash board"}),
     );
-    let StoreMsg::Event { data, .. } = &fx.store[0] else {
-        panic!()
-    };
+    let (_, data) = &events(&fx)[0];
     assert_eq!(data["status"], "completed");
     hook(
         &mut st,
@@ -896,13 +891,15 @@ fn your_turn_parks_after_an_hour() {
     let s = session(&st);
     assert_eq!((s.activity, s.activity_since), (Activity::Parked, 2_000));
     assert!(fx.touched.contains(SID));
-    let StoreMsg::Event { ts, data, .. } = fx.store.last().unwrap() else {
-        panic!("expected the transition");
+    let parked = StoreMsg::Event {
+        ts: 2_000 + PARKED_AFTER_MS,
+        session: SID.into(),
+        event: Event::Activity {
+            from: Activity::YourTurn,
+            to: Activity::Parked,
+        },
     };
-    assert_eq!(
-        (*ts, data["to"].as_str()),
-        (2_000 + PARKED_AFTER_MS, Some("parked"))
-    );
+    assert_eq!(fx.store.last(), Some(&parked));
 
     // The poll's view of an idle session doesn't unpark it; a prompt does.
     agents(
@@ -975,8 +972,8 @@ fn a_task_notification_is_no_prompt_of_yours() {
     assert!(s.prompt.is_none() && s.window.is_none());
     assert_eq!(s.activity, Activity::Working);
     assert_eq!(s.turn.as_ref().map(|t| t.started_at), Some(2));
-    assert!(fx.store.iter().any(|m| matches!(m,
-        StoreMsg::Event { kind: task_notification::KIND, data, .. } if data["text"] == note)));
+    let told = ("task_notification", json!({ "text": note }));
+    assert!(events(&fx).contains(&told));
     assert!(!kinds(&fx).contains(&"prompt"));
 
     hook(&mut st, 4, "UserPromptSubmit", json!({ "prompt": "typed" }));
@@ -1010,15 +1007,14 @@ fn a_subagent_message_is_named_and_a_glued_notification_stripped() {
         session(&st).reply.as_ref().unwrap().text,
         "Both are running."
     );
-    assert!(fx.store.iter().any(|m| matches!(m,
-        StoreMsg::Event { kind: "reply", data, .. } if data["text"] == "Both are running.")));
+    let reply = ("reply", json!({ "text": "Both are running." }));
+    assert!(events(&fx).contains(&reply));
 
     let report = "<agent-message from=\"af08\">\n[Subagent hand-back] The report follows:\n  done\n</agent-message>";
     let fx = hook(&mut st, 4, "UserPromptSubmit", json!({ "prompt": report }));
     assert!(session(&st).prompt.is_none());
-    assert!(fx.store.iter().any(|m| matches!(m,
-        StoreMsg::Event { kind: agent_message::KIND, data, .. }
-            if data["name"] == "Largest files" && data["agent_type"] == "Explore")));
+    let told = json!({ "text": report, "name": "Largest files", "agent_type": "Explore" });
+    assert!(events(&fx).contains(&("agent_message", told)));
 }
 
 #[test]
@@ -1082,9 +1078,7 @@ fn message_display_streams_and_records_whole_messages() {
     assert!(kinds(&fx).is_empty());
     assert_eq!(session(&st).message.as_ref().unwrap().text, "Let me check");
     let fx = hook(&mut st, 3, "MessageDisplay", delta(1, "the logs.", true));
-    let StoreMsg::Event { kind, data, .. } = &fx.store[0] else {
-        panic!()
-    };
+    let (kind, data) = &events(&fx)[0];
     assert_eq!(
         (*kind, data["text"].as_str()),
         ("message", Some("Let me check\nthe logs."))
@@ -1111,13 +1105,12 @@ fn long_prompts_are_previews_on_the_session() {
     assert!(session(&st).prompt.as_ref().unwrap().text.len() <= PREVIEW_LEN);
     let stored = fx.store.iter().find_map(|m| match m {
         StoreMsg::Event {
-            kind: "prompt",
-            data,
+            event: Event::Prompt { text, .. },
             ..
-        } => data["text"].as_str(),
+        } => Some(text.len()),
         _ => None,
     });
-    assert_eq!(stored.map(str::len), Some(PREVIEW_LEN * 3));
+    assert_eq!(stored, Some(PREVIEW_LEN * 3));
 }
 
 #[test]
@@ -1515,8 +1508,8 @@ fn channel_replies_queue_until_claude_takes_them() {
     let s = session(&st);
     assert!(s.outbox.is_empty());
     assert_eq!(s.prompt.as_ref().unwrap().text, "from the phone");
-    assert!(fx.store.iter().any(|m| matches!(m,
-        StoreMsg::Event { kind: "prompt", data, .. } if data["via"] == "ccdash")));
+    let prompt = json!({ "text": "from the phone", "via": "ccdash" });
+    assert!(events(&fx).contains(&("prompt", prompt)));
 
     st.sent_reply(SID, "lost", 5, &mut Effects::default());
     let mut fx = Effects::default();
@@ -1826,9 +1819,7 @@ fn a_tool_event_carries_the_description_claude_gave() {
         "PostToolUse",
         json!({"tool_name": "Bash", "tool_input": {"command": "cargo test\necho ok", "description": "Run the tests"}, "tool_response": {"stdout": "ok"}}),
     );
-    let StoreMsg::Event { kind, data, .. } = &fx.store[0] else {
-        panic!("{:?}", fx.store)
-    };
+    let (kind, data) = &events(&fx)[0];
     assert_eq!(*kind, "tool");
     assert_eq!(data["summary"], "cargo test");
     assert_eq!(data["description"], "Run the tests");
@@ -1838,9 +1829,7 @@ fn a_tool_event_carries_the_description_claude_gave() {
         "PostToolUse",
         json!({"tool_name": "Read", "tool_input": {"file_path": "/work/repo/a.rs"}}),
     );
-    let StoreMsg::Event { data, .. } = &fx.store[0] else {
-        panic!()
-    };
+    let (_, data) = &events(&fx)[0];
     assert!(data.get("description").is_none());
 }
 
@@ -1876,7 +1865,7 @@ fn a_subagent_is_kept_with_what_it_was_told() {
         events(&fx),
         [(
             "agent_start",
-            json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "text": "Do: Find callers"})
+            json!({"agent": "a1", "agent_type": "Explore", "description": "Find callers", "text": "Do: Find callers"})
         )]
     );
     let done = with(
@@ -1898,10 +1887,7 @@ fn a_subagent_is_kept_with_what_it_was_told() {
     let fx = hook(&mut st, 6, "PostToolUse", sent);
     assert_eq!(
         events(&fx)[0],
-        (
-            "agent_told",
-            json!({"agent": "a1", "by": null, "text": "Tests too"})
-        ),
+        ("agent_told", json!({"agent": "a1", "text": "Tests too"})),
         "it still runs: no start says so"
     );
 
@@ -1914,7 +1900,7 @@ fn a_subagent_is_kept_with_what_it_was_told() {
         events(&fx),
         [(
             "agent_start",
-            json!({"agent": "a1", "agent_type": "Explore", "by": null, "description": "Find callers", "text": "Once more"})
+            json!({"agent": "a1", "agent_type": "Explore", "description": "Find callers", "text": "Once more"})
         )],
         "woken: its name from before"
     );
@@ -1968,7 +1954,7 @@ fn subagents_that_started_in_another_order_get_their_own_task() {
             events(&fx)[0],
             (
                 "agent_told",
-                json!({"agent": agent, "by": null, "description": name, "text": format!("Do: {name}"), "first": true})
+                json!({"agent": agent, "description": name, "text": format!("Do: {name}"), "first": true})
             )
         );
     }
@@ -2429,23 +2415,22 @@ fn a_copy_is_linked_to_the_session_it_continues() {
     let seam = fx.store.iter().find_map(|m| match m {
         StoreMsg::Event {
             ts,
-            kind: "continues",
-            data,
+            event: event @ Event::Continues { .. },
             ..
-        } => Some((*ts, data.clone())),
+        } => Some((*ts, event.clone())),
         _ => None,
     });
     assert_eq!(
         seam,
         Some((
             100,
-            json!({
-                "session": "old",
-                "from_model": "Opus 5.5",
-                "from_effort": "high",
-                "model": "claude-fable-5-2",
-                "effort": "xhigh",
-            })
+            Event::Continues {
+                session: "old".into(),
+                from_model: Some("Opus 5.5".into()),
+                from_effort: Some("high".into()),
+                model: Some("claude-fable-5-2".into()),
+                effort: Some("xhigh".into()),
+            }
         )),
         "at the copy's start, with what each side ran on"
     );

@@ -996,15 +996,8 @@ fn recent_edits_match_absolute_paths() {
         (now - 3000, "s1", "src/b.rs"),
         (now - 2 * DAY_MS, "s2", "/w/repo/src/a.rs"),
     ] {
-        conn.execute(
-            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', ?2, 'tool', ?3)",
-            params![
-                ts,
-                session,
-                json!({"name": "Edit", "summary": summary, "ok": true}).to_string()
-            ],
-        )
-        .unwrap();
+        let call = json!({"tool": "Edit", "summary": summary, "ok": true});
+        crate::events::put_json(&conn, "h", session, ts, "tool", call);
     }
     let edits = recent_edits(
         &conn,
@@ -1036,14 +1029,9 @@ fn recent_edits_match_absolute_paths() {
     );
     assert!(edits.iter().all(|e| e.elsewhere.is_none()));
     // the same file in a worktree of the repository, asked from either side
-    conn.execute(
-        "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', 's2', 'tool', ?2)",
-        params![
-            now - 500,
-            json!({"name": "Edit", "summary": "/w/repo/.claude/worktrees/fix/src/b.rs", "ok": true}).to_string()
-        ],
-    )
-    .unwrap();
+    let file = "/w/repo/.claude/worktrees/fix/src/b.rs";
+    let call = json!({"tool": "Edit", "summary": file, "ok": true});
+    crate::events::put_json(&conn, "h", "s2", now - 500, "tool", call);
     let from_base = recent_edits(
         &conn,
         "me",

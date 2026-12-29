@@ -19,23 +19,35 @@ pub(crate) const MIGRATIONS: &[Migration] = migrations!(
     "0009-workspace-and-project-ids",
     "0010-machine-ids",
     "0011-session-ids",
+    "0012-events-with-a-type",
 );
 
 /// The whole schema as it was when the migrations became files.
 pub(crate) const BASELINE: Migration = MIGRATIONS[0];
 
-/// Brings the database at `path` up to date, one in use copied first.
+/// What the files add up to.
+const SCHEMA: &str = include_str!("../../schema.sql");
+
+/// Brings the database at `path` up to date, one in use copied first. A
+/// new one is made at once.
 ///
 /// # Errors
 ///
 /// As [`db::bring_up`].
 pub(super) fn bring_up(conn: &Connection, path: &Path) -> Result<()> {
+    if db::migrations::create(conn, SCHEMA, MIGRATIONS)? {
+        return Ok(());
+    }
     db::bring_up(conn, path, MIGRATIONS, legacy::upgrade)
 }
 
-/// Makes the tables of a new database.
+/// Makes the tables of a new database in memory.
+///
+/// # Errors
+///
+/// The database refuses them.
 pub(super) fn new(conn: &Connection) -> Result<()> {
-    db::migrations::run(conn, MIGRATIONS)?;
+    db::migrations::create(conn, SCHEMA, MIGRATIONS)?;
     Ok(())
 }
 

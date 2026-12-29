@@ -32,12 +32,14 @@ fn lf(text: &str) -> String {
 }
 
 /// The schema as SQL: every table and view by name, its indexes and
-/// triggers under it, as SQLite keeps them.
+/// triggers under it, as SQLite keeps them. Run on an empty database it
+/// makes the same one. In `\n`, whatever the files it was made from have.
 pub fn schema(conn: &Connection) -> rusqlite::Result<String> {
-    // NOTE: a full-text index keeps itself in tables of its own (`shadow`)
+    // NOTE: a full-text index keeps itself in tables of its own (`shadow`), AUTOINCREMENT its
+    // numbers in `sqlite_sequence`: SQLite makes both by itself
     let mut stmt = conn.prepare(
         "SELECT sql FROM sqlite_master m
-            WHERE sql IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pragma_table_list t
+            WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND NOT EXISTS (SELECT 1 FROM pragma_table_list t
                 WHERE t.name = m.name AND t.type = 'shadow')
             ORDER BY tbl_name, CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name",
     )?;
@@ -50,7 +52,7 @@ pub fn schema(conn: &Connection) -> rusqlite::Result<String> {
         }
         let _ = writeln!(out, "{sql};");
     }
-    Ok(out)
+    Ok(lf(&out))
 }
 
 /// `file` is the schema of `conn`, which every migration has run on.
@@ -59,7 +61,7 @@ pub fn schema(conn: &Connection) -> rusqlite::Result<String> {
 ///
 /// It is not, and says how it is written anew.
 pub fn written(conn: &Connection, file: &Path) {
-    let now = format!("{WRITTEN}{}", lf(&schema(conn).unwrap()));
+    let now = format!("{WRITTEN}{}", schema(conn).unwrap());
     if updating() {
         fs::write(file, &now).unwrap();
         return;

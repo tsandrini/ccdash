@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::{Bucket, Clock, SessionEvents};
 use crate::{
     TS,
+    event::Event,
     workspace::{IN_SCOPE, Scope},
 };
 
@@ -59,13 +60,16 @@ pub fn context(
         let compactions: Vec<_> = session
             .events
             .iter()
-            .filter(|e| e.kind == "compact")
+            .filter_map(|e| match &e.event {
+                Event::Compact { trigger, .. } => Some((e.at, trigger.as_deref())),
+                _ => None,
+            })
             .collect();
-        for ev in &compactions {
-            let bucket = &mut buckets[clock.index(ev.ts)];
+        for (at, trigger) in &compactions {
+            let bucket = &mut buckets[clock.index(*at)];
             bucket.compactions += 1;
             out.compactions += 1;
-            if ev.data["trigger"] == "auto" {
+            if *trigger == Some("auto") {
                 bucket.compactions_auto += 1;
                 out.compactions_auto += 1;
             }

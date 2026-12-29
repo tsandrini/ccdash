@@ -49,6 +49,7 @@ use super::{
 use crate::{
     attachments::{self as rows, Attachment, ID_LEN, Kind, Sent, Source},
     config::HubAttachments,
+    event::Event,
     fsx::{self, ModeExt},
     permissions::Permission,
     protocol::Who,
@@ -721,12 +722,11 @@ pub(crate) async fn put(
                 event: StoreMsg::Event {
                     ts: kept.created_at,
                     session,
-                    kind: "shown",
-                    data: json!({
-                        "file": kept.id,
-                        "name": kept.name,
-                        "caption": kept.caption,
-                    }),
+                    event: Event::Shown {
+                        file: kept.id.clone(),
+                        name: kept.name.clone(),
+                        caption: kept.caption.clone(),
+                    },
                 },
             })
             .await?;

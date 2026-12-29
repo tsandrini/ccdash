@@ -98,12 +98,8 @@ fn past_its_age_a_session_is_only_an_id_until_nothing_refers_to_it() {
     save(&conn, "desk", &said("alone", Some(20), None), 20).unwrap();
     save(&conn, "desk", &said("open", None, None), 20).unwrap();
     save(&conn, "desk", &said("copy", Some(200), Some("old")), 200).unwrap();
-    conn.execute(
-        "INSERT INTO event_facts (ts, host, session, kind, data, event)
-            VALUES (15, 'desk', 'open', 'prompt', '{}', 1)",
-        [],
-    )
-    .unwrap();
+    let prompt = serde_json::json!({ "text": "go" });
+    crate::events::put_json(&conn, "desk", "open", 15, "prompt", prompt);
     assert_eq!(expire(&conn, 100, 500).unwrap(), 2);
     release(&conn).unwrap();
     let old = row(&conn, "old").expect("its copy goes on from it");

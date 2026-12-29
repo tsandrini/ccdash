@@ -1,3 +1,5 @@
+use serde_json::{Value, json};
+
 use super::*;
 
 const H: i64 = PARKED_AFTER_MS;
@@ -6,12 +8,8 @@ fn db() -> Connection {
     crate::store::memory()
 }
 
-fn event(conn: &Connection, ts: i64, kind: &str, data: &str) {
-    conn.execute(
-        "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', 's', ?2, ?3)",
-        params![ts, kind, data],
-    )
-    .unwrap();
+fn event(conn: &Connection, ts: i64, kind: &str, data: Value) {
+    crate::events::put_json(conn, "h", "s", ts, kind, data);
 }
 
 fn run(
@@ -36,7 +34,7 @@ fn run(
 use Activity::{Idle, Parked, Working, YourTurn};
 
 fn prompt(ts: i64) -> Close {
-    Close::new("prompt", ts, None)
+    Close::new(EventKind::Prompt, ts, None)
 }
 
 #[test]
@@ -96,8 +94,8 @@ fn claude_carrying_on_by_itself_never_waited_on_you() {
         (800, 900, Working),
     ];
     let closes = [
-        Close::new("tool", 320, Some(20)),
-        Close::new("reply", 700, None),
+        Close::new(EventKind::Tool, 320, Some(20)),
+        Close::new(EventKind::Reply, 700, None),
         prompt(800),
     ];
     let waits = run(&conn, &mut segments, &closes, (0, 900), false, 0);
@@ -119,7 +117,7 @@ fn claude_carrying_on_by_itself_never_waited_on_you() {
 fn a_task_notification_resumes_rather_than_answers() {
     let conn = db();
     let mut segments = vec![(0, 100, Working), (100, 150, YourTurn)];
-    let closes = [Close::new(crate::task_notification::KIND, 150, None)];
+    let closes = [Close::new(EventKind::TaskNotification, 150, None)];
     let waits = run(&conn, &mut segments, &closes, (0, 150), false, 0);
     assert_eq!(waits[0].outcome, Outcome::Resumed);
 }
@@ -128,7 +126,7 @@ fn a_task_notification_resumes_rather_than_answers() {
 fn closed_or_left_open_is_parked() {
     let conn = db();
     let mut segments = vec![(0, 100, Working), (100, 150, YourTurn)];
-    let closes = [Close::new("end", 150, None)];
+    let closes = [Close::new(EventKind::End, 150, None)];
     let waits = run(&conn, &mut segments, &closes, (0, 150), false, 0);
     assert_eq!(waits[0].outcome, Outcome::Finished);
     assert_eq!(segments[1], (100, 150, Parked));
@@ -144,21 +142,21 @@ fn closed_or_left_open_is_parked() {
 #[test]
 fn waits_cut_by_the_range_look_past_it() {
     let conn = db();
-    event(&conn, 10, "prompt", "{}");
+    event(&conn, 10, "prompt", json!({}));
     event(
         &conn,
         50,
         "activity",
-        r#"{"from":"working","to":"your_turn"}"#,
+        json!({"from": "working", "state": "your_turn"}),
     );
-    event(&conn, 50, "reply", "{}");
+    event(&conn, 50, "reply", json!({}));
     event(
         &conn,
         50 + H,
         "activity",
-        r#"{"from":"your_turn","to":"parked"}"#,
+        json!({"from": "your_turn", "state": "parked"}),
     );
-    event(&conn, 60 + H, "prompt", "{}");
+    event(&conn, 60 + H, "prompt", json!({}));
     // Range 1000..2000 sits inside the wait 50..60 + H.
     let mut segments = vec![(1_000, 2_000, YourTurn)];
     let waits = run(&conn, &mut segments, &[], (1_000, 2_000), true, 70 + H);

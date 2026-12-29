@@ -17,11 +17,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
-use serde_json::Value;
 use tracing::{debug, info};
 
 use crate::{
     TS,
+    event::Event,
+    events::{self, Happened},
     history::lanes,
     model::{Activity, RateLimits, Session},
     waits,
@@ -326,20 +327,13 @@ impl Uses {
     }
 }
 
-/// One recorded event of a session.
-pub(crate) struct Ev {
-    pub ts: i64,
-    pub kind: String,
-    pub data: Value,
-}
-
-/// A session's events in the scope, oldest first.
+/// A session's events in the scope, oldest first, without their texts.
 pub(crate) struct SessionEvents {
     pub id: String,
     pub host: String,
     pub cwd: String,
     pub label: String,
-    pub events: Vec<Ev>,
+    pub events: Vec<Happened>,
 }
 
 /// Percentile of sorted values, nearest rank.
@@ -540,26 +534,27 @@ pub fn analytics(
     phases.done("waits");
     let mut heatmap = [[0; 24]; 7];
     let mut turn_lengths = Vec::new();
-    let mut open: HashMap<String, i64> = HashMap::new();
+    let mut open: HashMap<i64, i64> = HashMap::new();
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.session, e.ts, e.kind FROM event_facts e LEFT JOIN sessions x ON x.uuid = e.session
-            WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
+        "SELECT e.session_id, e.at, e.kind = 'prompt'
+            FROM events e JOIN sessions x ON x.id = e.session_id
+            WHERE e.at >= :since AND e.at < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'reply', 'error')
-            ORDER BY e.ts, e.rowid"
+            ORDER BY e.at, e.id"
     ))?;
     let rows = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok((
-                r.get::<_, String>(0)?,
+                r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
+                r.get::<_, bool>(2)?,
             ))
         },
     )?;
     for row in rows {
-        let (session, ts, kind) = row?;
-        if kind == "prompt" {
+        let (session, ts, prompt) = row?;
+        if prompt {
             buckets[clock.index(ts)].prompts += 1;
             let (weekday, hour) = clock.slot(ts);
             heatmap[weekday][hour] += 1;
@@ -574,12 +569,12 @@ pub fn analytics(
     phases.done("events");
     for session in &events {
         for ev in &session.events {
-            uses.each(&session.id, &session.host, |t| match ev.kind.as_str() {
-                "prompt" => t.prompts += 1,
-                "compact" => t.compactions += 1,
-                "tool" => {
+            uses.each(&session.id, &session.host, |t| match &ev.event {
+                Event::Prompt { .. } => t.prompts += 1,
+                Event::Compact { .. } => t.compactions += 1,
+                Event::Tool(call) => {
                     t.tools += 1;
-                    if ev.data["ok"] == false {
+                    if !call.ok {
                         t.tool_failures += 1;
                     }
                 }
@@ -655,13 +650,14 @@ fn session_events(
         .filter_map(|s| Some((s.id.as_str(), s.title.as_deref().or(s.name.as_deref())?)))
         .collect();
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.session, coalesce(x.cwd, '?'), coalesce(x.title, x.name), e.ts, e.kind, e.data,
-                coalesce(x.host, e.host)
-            FROM event_facts e LEFT JOIN sessions_named x ON x.uuid = e.session
-            WHERE e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
+        "SELECT x.uuid, coalesce(x.cwd, '?'), coalesce(x.title, x.name), coalesce(m.name, ''), {}
+            FROM events e JOIN sessions x ON x.id = e.session_id
+                LEFT JOIN machines m ON m.id = coalesce(x.machine_id, e.machine_id)
+            WHERE e.at >= :since AND e.at < :until AND {IN_SCOPE}
                 AND e.kind IN ('prompt', 'task_notification', 'agent_message', 'reply', 'error',
                     'tool', 'permission', 'activity', 'compact', 'denied')
-            ORDER BY e.session, e.ts, e.rowid"
+            ORDER BY e.session_id, e.at, e.id",
+        events::bare()
     ))?;
     let rows = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
@@ -670,20 +666,15 @@ fn session_events(
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
+                r.get::<_, String>(3)?,
+                events::read(r, 4)?,
             ))
         },
     )?;
     let mut out: Vec<SessionEvents> = Vec::new();
     for row in rows {
-        let (id, cwd, title, ts, kind, data, host) = row?;
-        let ev = Ev {
-            ts,
-            kind,
-            data: serde_json::from_str(&data).unwrap_or(Value::Null),
+        let (id, cwd, title, host, Some(ev)) = row? else {
+            continue;
         };
         match out.last_mut() {
             Some(last) if last.id == id => last.events.push(ev),

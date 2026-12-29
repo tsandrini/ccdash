@@ -6,8 +6,9 @@
 4. [What a table looks like](#4-what-a-table-looks-like)
 5. [Workspaces, projects, machines and sessions](#5-workspaces-projects-machines-and-sessions)
 6. [Records](#6-records)
-7. [What the tests hold to](#7-what-the-tests-hold-to)
-8. [An update, and going back](#8-an-update-and-going-back)
+7. [Events](#7-events)
+8. [What the tests hold to](#8-what-the-tests-hold-to)
+9. [An update, and going back](#9-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -28,7 +29,9 @@ user_version`). When the hub or a collector opens it, the newer files
 run, in order, each in a transaction of its own. The first file is the
 **baseline**, the whole schema as it was when the files began; the hub's
 has the number 8 because its databases were at 8 then. An older one is
-first brought to 8 by the code from before (`store/legacy.rs`).
+first brought to 8 by the code from before (`store/legacy.rs`). A new
+database of the hub, and that of a private chat in memory, is made at once
+from `schema.sql`, which a test holds to what the files make.
 
 The fourth, `catalog.db`, has no migrations: it is made from the synced
 transcripts, and a new version of it is built anew.
@@ -49,7 +52,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0012-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0013-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -136,8 +139,8 @@ row: where many rows are filtered, filter by id.
   and `machines::reserve` holds a name for what comes in before the
   machine's first report. A machine that is forgotten keeps its row
   (`removed_at` is set) for what happened there, and is the same one when
-  it reports again. The events, the samples and the two syncs still carry
-  its name, in a column `host`.
+  it reports again. The samples and the two syncs still carry its
+  name, in a column `host`.
 - **A session has two ids.** `sessions.id` is the row's, for what refers to
   it; `uuid` is the one Claude Code gave it, for the wire and the
   addresses. Mixing them up is no error to SQLite: `WHERE id = ?1` with a
@@ -145,8 +148,8 @@ row: where many rows are filtered, filter by id.
   before the session does, such as a claim made while the hub was away. A
   row that is only held has no `started_at`, so read `sessions_named`,
   which leaves it out, or ask for `started_at IS NOT NULL`. It goes once
-  nothing refers to it, and so does a session past its age. The events and
-  the samples still carry the uuid, in a column `session`.
+  nothing refers to it, and so does a session past its age. The samples
+  still carry the uuid, in a column `session`.
 
 ## 6. Records
 
@@ -187,7 +190,42 @@ save(conn, &draft)?;                    // over the row with the same key
   get are the types of `model.rs`, made from it with `From`: so a table
   can change without the protocol.
 
-## 7. What the tests hold to
+## 7. Events
+
+What happens in a session is an `Event` (`crates/core/src/event.rs`): a
+variant for every kind, with its fields. In the database it is two rows
+under one id:
+
+- `events`: when, whose, on which machine and of what `kind`; in columns
+  what is searched and counted (`agent`, `tool`, `ok`, `ms`, `state`,
+  `summary`), and as JSON in `data` whatever else the kind has.
+- `event_texts`: what was said (`text`, `description`, `command`,
+  `output`). These rows are nearly all of the size, and go after
+  `store.text_days` while the event stays.
+
+The name of a field decides where it is kept: one that is named as such a
+column goes there, every other into `data`. So **a new kind of event is a
+variant, its word in `EventKind` and a line in `Event::kind`, with no
+migration**, and what was said in it is named `text`. The word has no
+`CHECK` for the same reason. An example in `event/examples.rs` is what the
+tests store and read it by.
+
+`crates/data/src/events.rs` has the ways in and out:
+
+```rust
+events::put(conn, session, machine, at, &Event::Reply { text })?;
+let calls = events::without_texts(conn, "WHERE e.session_id = ?1 AND e.kind = 'tool'", [session])?;
+let chat = events::with_texts(conn, "WHERE e.session_id = ?1 ORDER BY e.at, e.id", [session])?;
+```
+
+- `without_texts` is for what sums up and lists (History, Analytics); the
+  texts in its events are empty. `with_texts` is for a chat, and has only
+  the events that still have theirs. A change of state (`activity`) never
+  has any, and no chat shows it.
+- A kind this ccdash does not know was written by a newer one, and is
+  passed over.
+
+## 8. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -208,7 +246,7 @@ the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.
 
-## 8. An update, and going back
+## 9. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes

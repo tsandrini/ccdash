@@ -10,6 +10,8 @@ use crate::{
         guard::{self, ran, source},
     },
     drafts::DraftRecord,
+    event::{Event, examples},
+    events::{self, EventRecord, EventTexts, Happened},
     fsx::Scratch,
     harness::{
         EntryRecord,
@@ -40,6 +42,8 @@ const RECORDS: &[(&str, Check)] = &[
     of::<DirRecord>(),
     of::<DraftRecord>(),
     of::<EntryRecord>(),
+    of::<EventRecord>(),
+    of::<EventTexts>(),
     of::<FoundOnRecord>(),
     of::<MachineRecord>(),
     of::<MessageRecord>(),
@@ -63,8 +67,6 @@ const fn of<T: Record>() -> (&'static str, Check) {
 /// Tables from before there were records, still read column by column. One
 /// goes from here when its code is next worked on; none is added.
 const WITHOUT_RECORD: &[&str] = &[
-    "event_facts",
-    "events",
     "harness_contents",
     "harness_files",
     "harness_found_files",
@@ -104,9 +106,32 @@ fn a_migration_that_landed_stays_as_it_is() {
     guard::landed(&at("migrations"), MIGRATIONS);
 }
 
+/// A database that ran every file, one after the other.
+fn migrated() -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, MIGRATIONS).unwrap();
+    conn
+}
+
 #[test]
 fn schema_sql_is_what_the_migrations_make() {
-    guard::written(&store::memory(), &at("schema.sql"));
+    guard::written(&migrated(), &at("schema.sql"));
+}
+
+#[test]
+fn a_new_database_is_as_one_that_ran_every_file() {
+    let (made, ran) = (store::memory(), migrated());
+    assert_eq!(guard::schema(&made).unwrap(), guard::schema(&ran).unwrap());
+    let version = |conn: &Connection| db::migrations::version(conn).unwrap();
+    assert_eq!(version(&made), version(&ran));
+    // what `schema.sql` cannot hold: rows of the files' own
+    let rows = |table: &String| {
+        let count = format!("SELECT count(*) FROM {table}");
+        ran.query_row(&count, [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    let mut tables = guard::tables(&ran);
+    tables.retain(|table| rows(table) > 0);
+    assert!(tables.is_empty(), "a new database has rows in {tables:?}");
 }
 
 #[test]
@@ -140,8 +165,6 @@ fn every_table_has_a_record_or_is_from_before_there_were_any() {
 /// from here when it is rebuilt; none is added.
 const NOT_STANDARD: &[&str] = &[
     "drafts",
-    "event_facts",
-    "events",
     "harness_contents",
     "harness_files",
     "harness_found",
@@ -629,4 +652,172 @@ fn sessions_are_told_by_their_ids_from_11_on() {
         of("first")
     );
     assert_eq!(told(&conn, &sql), ["copy"]);
+}
+
+/// Every kind of event as it was kept before 12, the fields that were null
+/// too; each says what the event of its kind in `event::examples` does.
+const AT_11: &[(&str, &str)] = &[
+    ("activity", r#"{"from":"working","to":"your_turn"}"#),
+    (
+        "agent_message",
+        r#"{"agent_type":"Explore","name":"Find callers","text":"<agent-message from=\"a1\">done</agent-message>"}"#,
+    ),
+    (
+        "agent_start",
+        r#"{"agent":"a1","agent_type":"Explore","by":"a0","description":"Find callers","text":"Who calls it?"}"#,
+    ),
+    (
+        "agent_told",
+        r#"{"agent":"a1","by":"a0","description":"Find callers","first":true,"text":"Who calls it?"}"#,
+    ),
+    (
+        "agent_tool",
+        r#"{"agent":"a1","command":"cargo test --all","description":"Run the tests","ms":1200,"name":"Bash","ok":false,"output":"1 failed","pictures":[{"height":null,"id":"0123456789abcdef01234567","name":"a.png","width":800}],"summary":"cargo test"}"#,
+    ),
+    (
+        "answered",
+        r#"{"action":"allow","tool":"Bash","via":"web"}"#,
+    ),
+    (
+        "compact",
+        r#"{"summary":"So far: everything","trigger":"auto"}"#,
+    ),
+    (
+        "continues",
+        r#"{"effort":"xhigh","from_effort":"high","from_model":"Opus 5.5","model":"claude-fable-5-2","session":"s0"}"#,
+    ),
+    (
+        "denied",
+        r#"{"reason":"not that","summary":"rm -rf /","tool":"Bash"}"#,
+    ),
+    ("end", r#"{"reason":"exited"}"#),
+    ("error", r#"{"error":"rate_limit"}"#),
+    ("interrupted", r#"{"via":"ccdash"}"#),
+    ("message", r#"{"text":"Let me look."}"#),
+    (
+        "moved",
+        r#"{"behind":["w/p"],"effort":"low","from":"navi","from_effort":"high","from_model":"Opus 5.5","model":"Fable 5.2","to":"flat"}"#,
+    ),
+    (
+        "notification",
+        r#"{"message":"Claude is waiting for your input","type":"idle_prompt"}"#,
+    ),
+    ("permission", r#"{"summary":"git push","tool":"Bash"}"#),
+    ("prompt", r#"{"text":"Fix it","via":"ccdash"}"#),
+    (
+        "proposal",
+        r#"{"entry":7,"kind":"skill","name":"ship","version":3,"workspace":"acme"}"#,
+    ),
+    ("reply", r#"{"text":"Fixed."}"#),
+    (
+        "report",
+        r#"{"bytes":10,"replaced":true,"slug":"x--2026-11-04","title":"X","workspace":"acme"}"#,
+    ),
+    ("resolved", r#"{"keep":true}"#),
+    (
+        "shown",
+        r#"{"caption":"the bug","file":"89abcdef0123456789abcdef","name":"clip.mp4"}"#,
+    ),
+    ("start", r#"{"source":"startup"}"#),
+    (
+        "subagent",
+        r#"{"agent":"a1","agent_type":"Explore","by":"a0","description":"Find callers","ms":60,"text":"3 callers","tools":7}"#,
+    ),
+    (
+        "task",
+        r#"{"active_form":"Shipping","id":"1","status":"deleted","subject":"Ship"}"#,
+    ),
+    (
+        "task_notification",
+        r#"{"text":"<task-notification>done</task-notification>"}"#,
+    ),
+    (
+        "tool",
+        r#"{"command":"cargo test --all","description":"Run the tests","ms":1200,"name":"Bash","ok":false,"output":"1 failed","pictures":[{"height":null,"id":"0123456789abcdef01234567","name":"a.png","width":800}],"summary":"cargo test"}"#,
+    ),
+];
+
+#[test]
+fn an_event_is_one_row_with_a_type_from_12_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..4]).unwrap();
+    let add = |at: i64, host: &str, session: &str, kind: &str, data: &str| {
+        conn.execute(
+            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![at, host, session, kind, data],
+        )
+        .unwrap();
+    };
+    conn.execute_batch(
+        "INSERT INTO sessions (uuid, cwd, kind, started_at, created_at, updated_at)
+            VALUES ('known', '/w', 'interactive', 1, 1, 1);",
+    )
+    .unwrap();
+    for (at, (kind, data)) in (0..).zip(AT_11) {
+        add(at, "desk", "known", kind, data);
+    }
+    // of a session and a machine that only events name; from a transcript that names no machine
+    add(100, "lap", "held", "interrupted", "{}");
+    add(
+        101,
+        "",
+        "held",
+        "subagent",
+        r#"{"agent_type":"","description":null,"ms":null,"text":""}"#,
+    );
+    // two whose texts are past their age, and a row number that was given again
+    add(50, "lap", "held", "error", r#"{"error":"overloaded"}"#);
+    add(
+        51,
+        "lap",
+        "held",
+        "tool",
+        r#"{"name":"Bash","ok":true,"output":"x","summary":"ls"}"#,
+    );
+    conn.execute("DELETE FROM events WHERE ts IN (50, 51)", [])
+        .unwrap();
+    add(102, "lap", "held", "prompt", r#"{"text":"again"}"#);
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..5]).unwrap(), 1);
+
+    let of = |session: &str| {
+        format!("JOIN sessions s ON s.id = e.session_id WHERE s.uuid = '{session}' ORDER BY e.id")
+    };
+    let rows = |happened: Vec<Happened>| -> Vec<(i64, Event)> {
+        happened.into_iter().map(|h| (h.at, h.event)).collect()
+    };
+    let expected: Vec<(i64, Event)> = (0..).zip(examples::all()).collect();
+    let whole = rows(events::with_texts(&conn, &of("known"), []).unwrap());
+    assert_eq!(whole, expected[1..], "a change of state has no texts");
+    let bare = rows(events::without_texts(&conn, &of("known"), []).unwrap());
+    assert_eq!(bare[0], expected[0]);
+    assert_eq!(bare.len(), expected.len());
+
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT e.at, m.name, e.kind, e.tool, e.ok, e.summary, e.data, t.id = e.id, t.text, t.output
+                FROM events e JOIN sessions s ON s.id = e.session_id
+                LEFT JOIN machines m ON m.id = e.machine_id
+                LEFT JOIN event_texts t ON t.id = e.id AND t.at = e.at
+                WHERE s.uuid = 'held' ORDER BY e.at"
+        ),
+        [
+            "50|lap|error|-|-|-|{\"error\":\"\"}|-|-|-",
+            "51|lap|tool|Bash|1|ls|{}|-|-|-",
+            "100|lap|interrupted|-|-|-|{}|1|-|-",
+            "101|-|subagent|-|-|-|{\"agent_type\":\"\"}|1||-",
+            "102|lap|prompt|-|-|-|{}|1|again|-",
+        ]
+    );
+    assert_eq!(
+        told(&conn, "SELECT uuid, started_at FROM sessions ORDER BY id"),
+        ["known|1", "held|-"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT name, removed_at IS NULL FROM machines ORDER BY id"
+        ),
+        ["desk|0", "lap|0"]
+    );
 }

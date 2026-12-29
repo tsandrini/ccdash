@@ -208,11 +208,8 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
         (now - 2 * HOUR_MS, "overloaded"),
         (now - 30 * 24 * HOUR_MS, "rate_limit"),
     ] {
-        conn.execute(
-            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, 'h', 's', 'error', ?2)",
-            params![ts, serde_json::json!({ "error": error }).to_string()],
-        )
-        .unwrap();
+        let error = serde_json::json!({ "error": error });
+        crate::events::put_json(&conn, "h", "s", ts, "error", error);
     }
     let live = RateLimits {
         seven_day: Some(Limit {

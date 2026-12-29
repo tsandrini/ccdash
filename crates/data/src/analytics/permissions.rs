@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::{SessionEvents, percentile};
-use crate::{TS, command, history::Transition, model::Activity};
+use crate::{TS, command, event::Event, model::Activity};
 
 const TOP_RULES: usize = 20;
 
@@ -45,7 +45,7 @@ pub struct RuleStat {
 }
 
 struct Ask {
-    ts: i64,
+    at: i64,
     tool: String,
     summary: String,
     answered_at: Option<i64>,
@@ -65,43 +65,38 @@ pub fn permissions(sessions: &[SessionEvents]) -> Permissions {
     for session in sessions {
         let mut pending: Option<Ask> = None;
         for ev in &session.events {
-            match ev.kind.as_str() {
-                "permission" => {
+            match &ev.event {
+                Event::Permission { tool, summary } => {
                     if let Some(ask) = pending.take() {
                         tally.finish(ask, false);
                     }
                     pending = Some(Ask {
-                        ts: ev.ts,
-                        tool: ev.data["tool"].as_str().unwrap_or_default().to_owned(),
-                        summary: ev.data["summary"].as_str().unwrap_or_default().to_owned(),
+                        at: ev.at,
+                        tool: tool.clone(),
+                        summary: summary.clone(),
                         answered_at: None,
                     });
                 }
-                "activity" => {
-                    if let Some(ask) = &mut pending
-                        && serde_json::from_value::<Transition>(ev.data.clone())
-                            .is_ok_and(|t| t.from == Activity::Permission)
-                    {
-                        ask.answered_at.get_or_insert(ev.ts);
+                Event::Activity {
+                    from: Activity::Permission,
+                    ..
+                } => {
+                    if let Some(ask) = &mut pending {
+                        ask.answered_at.get_or_insert(ev.at);
                     }
                 }
-                "tool" => {
-                    if pending
-                        .as_ref()
-                        .is_some_and(|a| ev.data["name"].as_str() == Some(a.tool.as_str()))
-                        && let Some(ask) = pending.take()
-                    {
+                Event::Tool(call) => {
+                    if let Some(ask) = pending.take_if(|ask| ask.tool == call.tool) {
                         tally.finish(ask, true);
                     }
                 }
-                "prompt" | "reply" | "error" => {
+                Event::Prompt { .. } | Event::Reply { .. } | Event::Error { .. } => {
                     if let Some(ask) = pending.take() {
                         tally.finish(ask, false);
                     }
                 }
-                "denied" => {
-                    let tool = ev.data["tool"].as_str().unwrap_or("?").to_owned();
-                    *tally.blocked.entry(tool).or_default() += 1;
+                Event::Denied { tool, .. } => {
+                    *tally.blocked.entry(tool.clone()).or_default() += 1;
                 }
                 _ => {}
             }
@@ -116,7 +111,7 @@ pub fn permissions(sessions: &[SessionEvents]) -> Permissions {
 
 impl Tally {
     fn finish(&mut self, ask: Ask, allowed: bool) {
-        let answer = ask.answered_at.map(|at| at - ask.ts);
+        let answer = ask.answered_at.map(|at| at - ask.at);
         match ask.tool.as_str() {
             "AskUserQuestion" => {
                 self.out.questions += 1;
@@ -151,8 +146,8 @@ impl Tally {
                 } else {
                     stat.denied += 1;
                 }
-                if ask.ts >= stat.last_at {
-                    stat.last_at = ask.ts;
+                if ask.at >= stat.last_at {
+                    stat.last_at = ask.at;
                     stat.example = ask.summary;
                 }
                 answers.extend(answer);

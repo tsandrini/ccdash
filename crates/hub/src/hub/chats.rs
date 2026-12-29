@@ -138,8 +138,11 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
 /// its numbers: the conversation, its title, drafts, messages and claim.
 pub fn purge_rows(conn: &Connection, id: &str) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM events WHERE session = ?1", [id])?;
-    tx.execute("DELETE FROM event_facts WHERE session = ?1", [id])?;
+    // its texts go with them
+    tx.execute(
+        "DELETE FROM events WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1)",
+        [id],
+    )?;
     tx.execute(
         "UPDATE sessions SET title = NULL, name = NULL, branch = NULL, continues_id = NULL,
                 parent_id = NULL, updated_at = ?2
@@ -162,10 +165,8 @@ pub fn purge_rows(conn: &Connection, id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-    use crate::model::Kind;
+    use crate::{event::Event, model::Kind};
 
     fn session(id: &str) -> StoreMsg {
         StoreMsg::Session {
@@ -189,14 +190,20 @@ mod tests {
         }
     }
 
+    fn said(ts: i64, text: &str) -> StoreMsg {
+        StoreMsg::Event {
+            ts,
+            session: "c".into(),
+            event: Event::Prompt {
+                text: text.into(),
+                via: None,
+            },
+        }
+    }
+
     #[test]
     fn only_numbers_reach_the_disk() {
-        let event = StoreMsg::Event {
-            ts: 1,
-            session: "c".into(),
-            kind: "prompt",
-            data: json!({ "text": "what do I ask for" }),
-        };
+        let event = said(1, "what do I ask for");
         assert!(on_disk(&event).is_none());
         let Some(StoreMsg::Session {
             title,
@@ -222,19 +229,7 @@ mod tests {
     #[test]
     fn a_chat_lives_in_memory_and_its_rows_are_purged() {
         let mut chats = Chats::default();
-        chats.write(
-            "c",
-            "navi",
-            vec![
-                session("c"),
-                StoreMsg::Event {
-                    ts: 2,
-                    session: "c".into(),
-                    kind: "prompt",
-                    data: json!({ "text": "hello" }),
-                },
-            ],
-        );
+        chats.write("c", "navi", vec![session("c"), said(2, "hello")]);
         let memory = chats.get("c").unwrap();
         let n: i64 = memory
             .lock()
@@ -250,27 +245,19 @@ mod tests {
             &mut disk,
             &[
                 ("navi".into(), session("c")),
-                (
-                    "navi".into(),
-                    StoreMsg::Event {
-                        ts: 2,
-                        session: "c".into(),
-                        kind: "prompt",
-                        data: json!({ "text": "hello" }),
-                    },
-                ),
+                ("navi".into(), said(2, "hello")),
             ],
         )
         .unwrap();
         purge_rows(&disk, "c").unwrap();
-        let (events, facts): (i64, i64) = disk
+        let (events, texts): (i64, i64) = disk
             .query_row(
-                "SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM event_facts)",
+                "SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM event_texts)",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!((events, facts), (0, 0));
+        assert_eq!((events, texts), (0, 0));
         let title: Option<String> = disk
             .query_row("SELECT title FROM sessions WHERE uuid = 'c'", [], |r| {
                 r.get(0)

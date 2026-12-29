@@ -35,6 +35,7 @@ use tracing::{info, warn};
 use self::hooks::{Cost, Read, Told, What};
 use crate::{
     catalog::{self, Catalog},
+    event::Event,
     model::Activity,
     sessions,
     state::{Effects, State, StoreMsg},
@@ -367,12 +368,11 @@ impl Replay {
         for msg in &mut fx.store {
             // NOTE: the reducer's word for a turn the panel stopped
             if let StoreMsg::Event {
-                kind: "interrupted",
-                data,
+                event: Event::Interrupted { panel },
                 ..
             } = msg
             {
-                *data = json!({});
+                *panel = false;
             }
         }
         fx.store
@@ -637,9 +637,9 @@ fn stored(conn: &Connection, db: &str, id: &str) -> Result<Stored> {
         .exists([id])?;
     let (first, hooked, started) = conn
         .prepare_cached(&format!(
-            "SELECT min(ts), min(CASE WHEN kind IN ({HOOKED}) THEN ts END),
-                    min(CASE WHEN kind = 'start' THEN ts END)
-                FROM {db}event_facts WHERE session = ?1"
+            "SELECT min(at), min(CASE WHEN kind IN ({HOOKED}) THEN at END),
+                    min(CASE WHEN kind = 'start' THEN at END)
+                FROM {db}events WHERE session_id = (SELECT id FROM {db}sessions WHERE uuid = ?1)"
         ))?
         .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let totals = conn
@@ -672,10 +672,10 @@ fn says_something(told: &Told) -> bool {
 /// where the hub's own record begins: it is only gone until then.
 fn fits(msg: &StoreMsg, stored: Stored) -> bool {
     match msg {
-        StoreMsg::Event { kind, ts, .. } => match *kind {
-            "end" => false,
-            "start" => stored.started.is_none_or(|at| at > *ts + SAME_START_MS),
-            "activity" => stored.first.is_none_or(|first| *ts < first),
+        StoreMsg::Event { event, ts, .. } => match event {
+            Event::End { .. } => false,
+            Event::Start { .. } => stored.started.is_none_or(|at| at > *ts + SAME_START_MS),
+            Event::Activity { .. } => stored.first.is_none_or(|first| *ts < first),
             _ => true,
         },
         // NOTE: the status line's totals count from the session's beginning
@@ -748,8 +748,13 @@ fn link(tx: &Transaction<'_>, host: &str, id: &str, from: &str) -> Result<()> {
         let msg = StoreMsg::Event {
             ts,
             session: id.to_owned(),
-            kind: "continues",
-            data: json!({ "session": from }),
+            event: Event::Continues {
+                session: from.to_owned(),
+                from_model: None,
+                from_effort: None,
+                model: None,
+                effort: None,
+            },
         };
         store::write_in(tx, &[(host.to_owned(), msg)])?;
     }

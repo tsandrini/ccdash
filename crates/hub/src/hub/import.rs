@@ -19,9 +19,9 @@ use crate::{
     util::{now_ms, truncate},
 };
 
-/// `(table, columns)` copied with duplicate rows skipped.
+/// `(table, columns)` copied with duplicate rows skipped. The events are
+/// told by ids, which are others here ([`add_events`]).
 const TABLES: &[(&str, &str)] = &[
-    ("events", "ts, host, session, kind, data"),
     (
         "samples",
         "ts, host, session, context_pct, cost_usd, five_hour, seven_day, model, lines_added, lines_removed",
@@ -68,7 +68,7 @@ fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
     tx.execute(
         "INSERT INTO machines (name, created_at, updated_at, removed_at)
             SELECT name, created_at, ?1, ?1 FROM src.machines
-                WHERE id IN (SELECT machine_id FROM src.sessions)
+                WHERE id IN (SELECT machine_id FROM src.sessions UNION SELECT machine_id FROM src.events)
                     AND name NOT IN (SELECT name FROM main.machines)",
         [now_ms()],
     )?;
@@ -86,6 +86,7 @@ fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
         [now_ms()],
     )?;
     added.push(("sessions".to_owned(), sessions));
+    added.push(("events".to_owned(), add_events(&tx)?));
     for (table, columns) in TABLES {
         let on = columns
             .split(", ")
@@ -106,12 +107,48 @@ fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
     Ok(added)
 }
 
+/// Adds the events, those of a session only they name too; the texts under
+/// the ids their events get here.
+fn add_events(conn: &Connection) -> Result<usize> {
+    conn.execute(
+        "INSERT INTO sessions (uuid, created_at, updated_at)
+            SELECT uuid, ?1, ?1 FROM src.sessions WHERE id IN (SELECT session_id FROM src.events)
+            ON CONFLICT (uuid) DO NOTHING",
+        [now_ms()],
+    )?;
+    let before: i64 = conn.query_row("SELECT coalesce(max(id), 0) FROM main.events", [], |r| {
+        r.get(0)
+    })?;
+    let added = conn.execute(
+        "INSERT INTO events (id, at, session_id, machine_id, kind, agent, tool, ok, ms, state, summary, data)
+            SELECT ?1 + e.id, e.at, s.id,
+                    (SELECT m.id FROM main.machines m JOIN src.machines o ON o.name = m.name
+                        WHERE o.id = e.machine_id),
+                    e.kind, e.agent, e.tool, e.ok, e.ms, e.state, e.summary, e.data
+                FROM src.events e JOIN src.sessions o ON o.id = e.session_id
+                    JOIN main.sessions s ON s.uuid = o.uuid
+                WHERE NOT EXISTS (SELECT 1 FROM main.events t
+                    WHERE t.session_id = s.id AND t.at = e.at AND t.kind = e.kind
+                        AND t.agent IS e.agent AND t.tool IS e.tool AND t.ok IS e.ok AND t.ms IS e.ms
+                        AND t.state IS e.state AND t.summary IS e.summary AND t.data = e.data)",
+        [before],
+    )?;
+    conn.execute(
+        "INSERT INTO event_texts (id, at, text, description, command, output)
+            SELECT ?1 + t.id, t.at, t.text, t.description, t.command, t.output
+                FROM src.event_texts t
+                WHERE ?1 + t.id IN (SELECT id FROM main.events WHERE id > ?1)",
+        [before],
+    )?;
+    Ok(added)
+}
+
 #[cfg(test)]
 mod tests {
     use rusqlite::params;
 
     use super::*;
-    use crate::sessions;
+    use crate::{events, sessions};
 
     #[test]
     fn imports_once() {
@@ -123,23 +160,29 @@ mod tests {
             let conn = store::open_writer(&src).unwrap();
             sessions::put(&conn, "s1", "navi", "/w", 10, "");
             sessions::put(&conn, "s2", "win", r"C:\Users\U\w", 10, "");
-            conn.execute(
-                "INSERT INTO events (ts, host, session, kind, data) VALUES (11, 'navi', 's1', 'prompt', '{}')",
-                [],
-            )
-            .unwrap();
+            for (at, host, session, text) in
+                [(11, "navi", "s1", "one"), (12, "far", "unheard", "two")]
+            {
+                events::put_json(&conn, host, session, at, "prompt", json!({ "text": text }));
+            }
             conn.execute(
                 "INSERT INTO samples (ts, host, session, context_pct) VALUES (12, 'navi', 's1', 3.5)",
                 [],
             )
             .unwrap();
         }
+        // the hub has rows of its own: under the ids of the source's are others here
+        {
+            let conn = store::open_writer(&dst).unwrap();
+            sessions::put(&conn, "own", "flat", "/w", 10, "");
+            events::put_json(&conn, "flat", "own", 10, "reply", json!({ "text": "mine" }));
+        }
         let first = import(&src, &dst).unwrap();
         assert_eq!(
             first,
             [
                 ("sessions".to_owned(), 2),
-                ("events".to_owned(), 1),
+                ("events".to_owned(), 2),
                 ("samples".to_owned(), 1),
                 ("proc_samples".to_owned(), 0),
                 ("telemetry".to_owned(), 0),
@@ -149,12 +192,28 @@ mod tests {
         let again = import(&src, &dst).unwrap();
         assert!(again.iter().all(|(_, n)| *n == 0), "{again:?}");
         let conn = Connection::open(&dst).unwrap();
-        let host: String = conn
-            .query_row("SELECT host FROM events WHERE session = 's1'", [], |r| {
-                r.get(0)
-            })
+        let events: Vec<(String, String, String)> = conn
+            .prepare(
+                "SELECT s.uuid, m.name, t.text FROM events e JOIN event_texts t ON t.id = e.id
+                    JOIN sessions s ON s.id = e.session_id JOIN machines m ON m.id = e.machine_id
+                    ORDER BY e.at",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(host, "navi");
+        let there = |session: &str, host: &str, text: &str| {
+            (session.to_owned(), host.to_owned(), text.to_owned())
+        };
+        assert_eq!(
+            events,
+            [
+                there("own", "flat", "mine"),
+                there("s1", "navi", "one"),
+                there("unheard", "far", "two"),
+            ]
+        );
         let n: i64 = conn
             .query_row(
                 "SELECT count(*) FROM samples WHERE context_pct = ?1",

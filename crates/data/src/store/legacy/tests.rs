@@ -4,6 +4,8 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    event::Event,
+    events,
     fsx::Scratch,
     hub::projects,
     store::{open_writer, schema::MIGRATIONS},
@@ -60,50 +62,37 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     drop(conn);
 
     let conn = open_writer(&path).unwrap();
-    let kinds: Vec<String> = conn
-        .prepare("SELECT kind FROM events ORDER BY rowid")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
+    let read = events::with_texts(&conn, "ORDER BY e.id", []).unwrap();
+    let kinds: Vec<&str> = read.iter().map(|h| h.event.kind().name()).collect();
     assert_eq!(
         kinds,
         [
-            task_notification::KIND,
+            "task_notification",
             "prompt",
-            agent_message::KIND,
-            agent_message::KIND,
+            "agent_message",
+            "agent_message",
             "subagent",
-            task_notification::KIND,
+            "task_notification",
             "reply"
         ]
     );
-    let names: Vec<(Option<String>, Option<String>)> = conn
-        .prepare(
-            "SELECT json_extract(data, '$.name'), json_extract(data, '$.agent_type') FROM events
-                    WHERE kind = 'agent_message' ORDER BY rowid",
-        )
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
+    let names: Vec<(Option<&str>, Option<&str>)> = read
+        .iter()
+        .filter_map(|h| match &h.event {
+            Event::AgentMessage {
+                name, agent_type, ..
+            } => Some((name.as_deref(), agent_type.as_deref())),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
         names,
-        [
-            (Some("Port W1".into()), None),
-            (Some("Map it".into()), Some("Explore".into()))
-        ]
+        [(Some("Port W1"), None), (Some("Map it"), Some("Explore"))]
     );
-    let reply: String = conn
-        .query_row(
-            "SELECT json_extract(data, '$.text') FROM events WHERE kind = 'reply'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(reply, "Running.");
+    let reply = Event::Reply {
+        text: "Running.".into(),
+    };
+    assert_eq!(read[6].event, reply);
     let done: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
@@ -112,29 +101,12 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     let named = ["/srv/w".to_owned()];
     let made = crate::hub::workspaces::migrate(&conn, &named, &[], 1).unwrap();
     assert_eq!(made.unwrap(), ["w"]);
-    // the numbers followed every rewrite, and hold no text
-    let facts: Vec<(String, String)> = conn
-        .prepare("SELECT kind, data FROM event_facts ORDER BY event")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    let fact_kinds: Vec<&str> = facts.iter().map(|(kind, _)| kind.as_str()).collect();
-    assert_eq!(fact_kinds, kinds);
-    assert!(
-        facts.iter().all(|(_, data)| !data.contains("text")),
-        "{facts:?}"
-    );
-    assert!(facts[4].1.contains("Explore"), "{facts:?}");
     drop(conn);
 
-    // opened again: nothing is copied twice
+    // opened again: nothing is changed twice
     let conn = open_writer(&path).unwrap();
-    let rows: i64 = conn
-        .query_row("SELECT count(*) FROM event_facts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(rows, 7);
+    let again = events::with_texts(&conn, "ORDER BY e.id", []).unwrap();
+    assert_eq!(again, read);
     drop(conn);
     std::fs::remove_dir_all(&dir).unwrap();
 }

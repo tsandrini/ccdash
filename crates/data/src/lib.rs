@@ -7,9 +7,9 @@
 //! reads here as it does there.
 
 pub use ccdash_core::{
-    TS, actions, agent_message, ask, config, db, fsx, git, machine, markdown, migrations, model,
-    paths, projects, protocol, record, report, state, sync, task_notification, terminal, text_enum,
-    util, visibility, wire, workspace, wrap_up,
+    TS, actions, agent_message, ask, config, db, event, fsx, git, machine, markdown, migrations,
+    model, paths, projects, protocol, record, report, state, sync, task_notification, terminal,
+    text_enum, util, visibility, wire, workspace, wrap_up,
 };
 
 pub mod analytics;
@@ -19,6 +19,7 @@ pub mod claims;
 pub mod command;
 pub mod conversation;
 pub mod drafts;
+pub mod events;
 pub mod harness;
 pub mod history;
 pub mod knowledge;

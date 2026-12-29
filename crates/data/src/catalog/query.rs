@@ -314,8 +314,8 @@ fn copies(conn: &Connection) -> Result<HashMap<String, String>> {
         // one that was asked something after its copy began went on by itself
         "SELECT o.uuid, s.uuid FROM store.sessions s
             JOIN store.sessions o ON o.id = s.continues_id
-            WHERE NOT EXISTS (SELECT 1 FROM store.event_facts f WHERE f.session = o.uuid
-                AND f.kind = 'prompt' AND f.ts > s.started_at)
+            WHERE NOT EXISTS (SELECT 1 FROM store.events e WHERE e.session_id = o.id
+                AND e.kind = 'prompt' AND e.at > s.started_at)
         ORDER BY s.started_at, s.uuid DESC",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;

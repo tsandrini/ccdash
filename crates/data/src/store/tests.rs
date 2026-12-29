@@ -1,6 +1,6 @@
 use super::*;
-use crate::model::TaskStatus;
-use serde_json::json;
+use crate::{fsx::Scratch, hub::workspaces, model::TaskStatus};
+use serde_json::{Value, json};
 
 #[test]
 fn a_resolved_mark_survives_a_restart_until_its_wrap_up_ends() {
@@ -8,11 +8,7 @@ fn a_resolved_mark_survives_a_restart_until_its_wrap_up_ends() {
     let _ = std::fs::remove_dir_all(&dir);
     let conn = open_writer(&dir.join("t.db")).unwrap();
     let add = |ts: i64, session: &str, kind: &str, data: Value| {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', ?2, ?3, ?4)",
-            params![ts, session, kind, data.to_string()],
-        )
-        .unwrap();
+        events::put_json(&conn, "h", session, ts, kind, data);
     };
     let mark = json!({ "keep": false });
     let wrap = json!({ "text": wrap_up::PROMPT, "via": "ccdash" });
@@ -27,7 +23,10 @@ fn a_resolved_mark_survives_a_restart_until_its_wrap_up_ends() {
     add(2, "typed", "prompt", json!({ "text": "one more" }));
     add(2, "kept", "resolved", json!({ "keep": true }));
     add(2, "ended", "end", json!({ "reason": "other" }));
-    let at = |s: &str| last_resolved(&conn, s).unwrap();
+    let at = |s: &str| {
+        let session = sessions::reserve(&conn, s, 0).unwrap();
+        last_resolved(&conn, session).unwrap()
+    };
     assert_eq!(
         at("asked"),
         Some(Resolved {
@@ -46,45 +45,6 @@ fn a_resolved_mark_survives_a_restart_until_its_wrap_up_ends() {
         assert_eq!(at(s), None, "{s}");
     }
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn an_event_is_kept_whole_and_without_its_texts() {
-    let conn = memory();
-    let output = "x".repeat(5000);
-    conn.execute(
-        "INSERT INTO events VALUES (10, 'h', 's', 'tool', ?1)",
-        [
-            json!({ "name": "Bash", "summary": "cargo test", "ms": 1200, "ok": false,
-            "command": "cargo test --all", "output": output })
-            .to_string(),
-        ],
-    )
-    .unwrap();
-    // NOTE: what is no JSON must not stop the event from being stored
-    conn.execute(
-        "INSERT INTO events VALUES (11, 'h', 's', 'prompt', 'not json')",
-        [],
-    )
-    .unwrap();
-    let facts: Vec<(i64, String, String)> = conn
-        .prepare("SELECT ts, kind, data FROM event_facts ORDER BY ts")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    assert_eq!(facts.len(), 2);
-    let tool: Value = serde_json::from_str(&facts[0].2).unwrap();
-    assert_eq!(
-        tool,
-        json!({ "name": "Bash", "summary": "cargo test", "ms": 1200, "ok": false })
-    );
-    assert_eq!((facts[1].1.as_str(), facts[1].2.as_str()), ("prompt", "{}"));
-    let whole: String = conn
-        .query_row("SELECT data FROM events WHERE ts = 10", [], |r| r.get(0))
-        .unwrap();
-    assert!(whole.len() > 5000);
 }
 
 #[test]
@@ -127,14 +87,10 @@ fn what_is_dropped_makes_the_file_smaller() {
     let path = dir.join("t.db");
     let conn = open_writer(&path).unwrap();
     let now = 1_000 * 86_400_000;
-    let text = json!({ "text": "x".repeat(4000) }).to_string();
+    let text = json!({ "text": "x".repeat(4000) });
     let tx = conn.unchecked_transaction().unwrap();
     for i in 0..2000 {
-        tx.execute(
-            "INSERT INTO events VALUES (?1, 'h', 's', 'reply', ?2)",
-            params![i, text],
-        )
-        .unwrap();
+        events::put_json(&tx, "h", "s", i, "reply", text.clone());
     }
     tx.commit().unwrap();
     let pages = |conn: &Connection| -> i64 {
@@ -171,11 +127,8 @@ fn nothing_goes_by_age_unless_an_age_is_set() {
             (now - 40 * DAY, "mid"),
             (now - DAY, "new"),
         ] {
-            conn.execute(
-                "INSERT INTO events VALUES (?1, 'h', ?2, 'reply', '{\"text\":\"words\"}')",
-                params![ts, session],
-            )
-            .unwrap();
+            let reply = json!({ "text": "words" });
+            events::put_json(&conn, "h", session, ts, "reply", reply);
             conn.execute(
                 "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', ?2, 1.0)",
                 params![ts, session],
@@ -186,7 +139,7 @@ fn nothing_goes_by_age_unless_an_age_is_set() {
         conn
     };
     let counts = |conn: &Connection| {
-        ["events", "event_facts", "samples", "sessions"].map(|table| {
+        ["event_texts", "events", "samples", "sessions"].map(|table| {
             conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
                 r.get::<_, i64>(0)
             })
@@ -307,7 +260,7 @@ fn writes_and_restores() {
         (
             4,
             "tool",
-            json!({ "name": "Edit", "summary": "a.rs", "ok": true }),
+            json!({ "tool": "Edit", "summary": "a.rs", "ok": true }),
         ),
         (
             5,
@@ -335,8 +288,7 @@ fn writes_and_restores() {
             StoreMsg::Event {
                 ts: t + dt,
                 session: "s1".into(),
-                kind,
-                data,
+                event: serde_json::from_value(json!({ kind: data })).unwrap(),
             },
         );
     }
@@ -452,13 +404,9 @@ fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
     const HOUR: i64 = 3_600_000;
     let conn = memory();
     let add = |ts: i64, session: &str, kind: &str, data: Value| {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', ?2, ?3, ?4)",
-            params![ts, session, kind, data.to_string()],
-        )
-        .unwrap();
+        events::put_json(&conn, "h", session, ts, kind, data);
     };
-    let to = |from: &str, to: &str| json!({ "from": from, "to": to });
+    let to = |from: &str, to: &str| json!({ "from": from, "state": to });
     let (prompted, handed_over) = (10 * HOUR, 11 * HOUR);
     let turn = |session: &str| {
         add(prompted, session, "prompt", json!({ "text": "go" }));
@@ -502,8 +450,12 @@ fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
         (Some(handed_over), Some((Activity::Parked, handed_over)))
     );
     // the texts gone by age: the times are read from what outlives them
-    conn.execute("DELETE FROM events WHERE session = 'stamped'", [])
-        .unwrap();
+    conn.execute(
+        "DELETE FROM event_texts WHERE id IN (SELECT e.id FROM events e
+            JOIN sessions s ON s.id = e.session_id WHERE s.uuid = 'stamped')",
+        [],
+    )
+    .unwrap();
     assert_eq!(
         read("stamped"),
         (Some(handed_over), Some((Activity::Parked, handed_over)))
@@ -527,13 +479,9 @@ fn a_session_s_own_times_are_read_past_what_the_hub_wrote_of_it() {
 
     // resumed on another machine: this one's copy stays where it was
     turn("moved");
-    conn.execute(
-        "INSERT INTO events VALUES
-            (?1, 'other', 'moved', 'prompt', '{}'),
-            (?1, 'other', 'moved', 'activity', ?2)",
-        params![20 * HOUR, to("idle", "working").to_string()],
-    )
-    .unwrap();
+    for (kind, fields) in [("prompt", json!({})), ("activity", to("idle", "working"))] {
+        events::put_json(&conn, "other", "moved", 20 * HOUR, kind, fields);
+    }
     assert_eq!(
         read("moved"),
         (Some(handed_over), Some((Activity::YourTurn, handed_over)))
@@ -629,29 +577,30 @@ fn a_session_is_on_the_machine_it_was_opened_on_last() {
 fn the_subagents_a_session_had_are_read_back() {
     let conn = memory();
     let start = |agent: &str, name: &str, by: Option<&str>| json!({"agent": agent, "agent_type": "Explore", "description": name, "by": by, "text": "t"});
+    let call = |agent: &str| json!({"agent": agent, "tool": "Read", "summary": "x", "ok": true});
     let mut events = vec![
         (1, "agent_start", start("old", "Old", None)),
         (2, "end", json!({"reason": "exit"})),
         (3, "agent_start", start("a1", "One", None)),
-        (4, "agent_tool", json!({"agent": "a1"})),
-        (5, "subagent", json!({"agent": "a1"})),
+        (4, "agent_tool", call("a1")),
+        (
+            5,
+            "subagent",
+            json!({"agent": "a1", "agent_type": "Explore"}),
+        ),
         (6, "agent_start", start("a2", "Two", None)),
         (
             7,
             "agent_told",
             json!({"agent": "a2", "description": "Three", "by": "a1", "first": true}),
         ),
-        (8, "agent_tool", json!({"agent": "a2"})),
+        (8, "agent_tool", call("a2")),
         // woken: its tool calls count anew, as they do live
         (9, "agent_start", start("a1", "One", None)),
     ];
-    events.extend((10..13).map(|ts| (ts, "agent_tool", json!({"agent": "a1"}))));
+    events.extend((10..13).map(|ts| (ts, "agent_tool", call("a1"))));
     for (ts, kind, data) in events {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', 's', ?2, ?3)",
-            params![ts, kind, data.to_string()],
-        )
-        .unwrap();
+        events::put_json(&conn, "h", "s", ts, kind, data);
     }
     let called = restored(&conn, "h", "s").unwrap().called;
     let read: Vec<_> = called
@@ -673,4 +622,24 @@ fn the_subagents_a_session_had_are_read_back() {
             ("a1", "One", None, (9, 3, false)),
         ]
     );
+}
+
+#[test]
+fn the_texts_begin_where_the_first_event_without_them_ends() {
+    let dir = Scratch::new("kept");
+    let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+    let conn = open_writer(&dir.join("t.db")).unwrap();
+    let to = json!({ "from": "idle", "state": "working" });
+    events::put_json(&conn, "h", "s", 1, "activity", to);
+    for ts in 2..5 {
+        events::put_json(&conn, "h", "s", ts, "prompt", json!({ "text": "go" }));
+    }
+    let since = || {
+        let kept = store.kept(false).unwrap();
+        (kept.events, kept.since, kept.texts_since)
+    };
+    assert_eq!(since(), (4, Some(1), None), "all there: no text is missing");
+    conn.execute("DELETE FROM event_texts WHERE at < 4", [])
+        .unwrap();
+    assert_eq!(since(), (4, Some(1), Some(4)));
 }

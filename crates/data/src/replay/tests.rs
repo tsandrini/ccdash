@@ -1,7 +1,7 @@
 use std::fs;
 
 use super::*;
-use crate::{config::HubConfig, conversation, hub::projects};
+use crate::{config::HubConfig, conversation, events, hub::projects};
 
 const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -94,10 +94,10 @@ impl Fixture {
     }
 
     fn event(&self, id: &str, ts: i64, kind: &'static str, data: Value) {
-        self.sql(
-            "INSERT INTO events VALUES (?1, 'desk', ?2, ?3, ?4)",
-            (ts, id.to_owned(), kind, data.to_string()),
-        );
+        let id = id.to_owned();
+        self.store
+            .exec_waiting(move |conn| events::put_json(conn, "desk", &id, ts, kind, data))
+            .unwrap();
     }
 
     fn row(&self, id: &str, started_at: i64) {
@@ -132,7 +132,10 @@ impl Fixture {
     fn events(&self, id: &str) -> Vec<(i64, String)> {
         let conn = self.store.reader().unwrap();
         let mut stmt = conn
-            .prepare("SELECT ts, kind FROM events WHERE session = ?1 ORDER BY ts, rowid")
+            .prepare(
+                "SELECT e.at, e.kind FROM events e JOIN sessions s ON s.id = e.session_id
+                    WHERE s.uuid = ?1 ORDER BY e.at, e.id",
+            )
             .unwrap();
         let rows = stmt.query_map([id], |r| {
             Ok(((r.get::<_, i64>(0)? - start()) / MINUTE, r.get(1)?))
@@ -239,7 +242,7 @@ fn a_session_seen_from_the_middle_gets_its_beginning() {
         A,
         seen - 10 * MINUTE,
         "activity",
-        json!({ "from": "gone", "to": "idle" }),
+        json!({ "from": "gone", "state": "idle" }),
     );
     // the hook ran a moment after the line was written
     f.event(A, seen + 40, "prompt", json!({ "text": "Seen" }));
@@ -448,7 +451,8 @@ fn a_copy_is_known_by_its_lines_whatever_stands_before_them() {
     f.pass();
     assert_eq!(f.session(B).2.as_deref(), Some(A));
     let conn = f.store.reader().unwrap();
-    let count = "SELECT count(*) FROM events WHERE kind = 'prompt' AND session = ?1";
+    let count = "SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id
+        WHERE e.kind = 'prompt' AND s.uuid = ?1";
     let prompts: i64 = conn.query_row(count, [B], |r| r.get(0)).unwrap();
     assert_eq!(prompts, 1, "the shared one is the first's");
 }

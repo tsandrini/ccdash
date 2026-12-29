@@ -1,5 +1,7 @@
+use serde_json::json;
+
 use super::*;
-use crate::sessions::put;
+use crate::{events::put_json, sessions::put};
 
 fn scope(since: i64, until: i64) -> Scope {
     Scope {
@@ -25,11 +27,8 @@ fn session(conn: &Connection, id: &str, started_at: i64, ended_at: Option<i64>) 
 }
 
 fn transition(conn: &Connection, id: &str, ts: i64, from: &str, to: &str) {
-    conn.execute(
-        "INSERT INTO events VALUES (?1, 'h', ?2, 'activity', ?3)",
-        params![ts, id, format!(r#"{{"from":"{from}","to":"{to}"}}"#)],
-    )
-    .unwrap();
+    let went = json!({ "from": from, "state": to });
+    put_json(conn, "h", id, ts, "activity", went);
 }
 
 #[test]
@@ -105,11 +104,8 @@ fn usage_buckets_and_cost() {
         (160, "Bash", false),
         (170, "Read", true),
     ] {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', 'new', 'tool', ?2)",
-            params![ts, format!(r#"{{"name":"{name}","ok":{ok}}}"#)],
-        )
-        .unwrap();
+        let call = json!({ "tool": name, "summary": "", "ok": ok });
+        put_json(&conn, "h", "new", ts, "tool", call);
     }
     let h = history(&conn, &scope(100, 100 + 288 * 60_000), &[]).unwrap();
     assert_eq!(
@@ -141,16 +137,9 @@ fn totals_split_by_host() {
     session(&conn, "a", 0, None);
     put(&conn, "b", "other", "/w", 0, "title = 'b'");
     transition(&conn, "a", 100, "idle", "working");
-    conn.execute(
-        "INSERT INTO events VALUES (100, 'other', 'b', 'activity', '{\"from\":\"idle\",\"to\":\"working\"}')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO events VALUES (100, 'other', 'b', 'prompt', '{\"text\":\"x\"}')",
-        [],
-    )
-    .unwrap();
+    let went = json!({ "from": "idle", "state": "working" });
+    put_json(&conn, "other", "b", 100, "activity", went);
+    put_json(&conn, "other", "b", 100, "prompt", json!({ "text": "x" }));
     let h = history(&conn, &scope(0, 1_000), &[]).unwrap();
     assert_eq!(h.lanes.len(), 2);
     assert_eq!(h.prompts, 1);

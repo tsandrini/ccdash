@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, named_params, params};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{
     TS,
@@ -85,11 +85,24 @@ pub struct UsagePoint {
     pub seven_day: Option<f64>,
 }
 
-/// Data of an `activity` event.
-#[derive(Deserialize)]
+/// What an `activity` event says.
+#[derive(Debug, Clone, Copy)]
 pub struct Transition {
     pub from: Activity,
     pub to: Activity,
+}
+
+impl Transition {
+    /// Its columns, for [`Self::read_at`].
+    pub const COLUMNS: &str = "e.data ->> 'from', e.state";
+
+    /// From the row's column `first` on.
+    pub fn read_at(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            from: row.get(first)?,
+            to: row.get(first + 1)?,
+        })
+    }
 }
 
 struct Row {
@@ -165,9 +178,10 @@ pub fn history(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<His
 
 fn prompts_by_host(conn: &Connection, scope: &Scope) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT coalesce(x.host, e.host), count(*)
-            FROM event_facts e LEFT JOIN sessions_named x ON x.uuid = e.session
-            WHERE e.kind = 'prompt' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
+        "SELECT coalesce(m.name, ''), count(*)
+            FROM events e JOIN sessions x ON x.id = e.session_id
+                LEFT JOIN machines m ON m.id = coalesce(x.machine_id, e.machine_id)
+            WHERE e.kind = 'prompt' AND e.at >= :since AND e.at < :until AND {IN_SCOPE}
             GROUP BY 1"
     ))?;
     let rows = stmt.query_map(
@@ -255,12 +269,10 @@ pub fn lanes(conn: &Connection, scope: &Scope, live: &[Session]) -> Result<Vec<L
 
 fn tools(conn: &Connection, scope: &Scope) -> Result<Vec<ToolCount>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT json_extract(e.data, '$.name') AS tool, count(*),
-                coalesce(sum(json_extract(e.data, '$.ok') = 0), 0)
-            FROM event_facts e LEFT JOIN sessions x ON x.uuid = e.session
-            WHERE e.kind = 'tool' AND e.ts >= :since AND e.ts < :until AND {IN_SCOPE}
-                AND tool IS NOT NULL
-            GROUP BY tool ORDER BY 2 DESC, tool LIMIT 12"
+        "SELECT e.tool, count(*), coalesce(sum(NOT e.ok), 0)
+            FROM events e JOIN sessions x ON x.id = e.session_id
+            WHERE e.kind = 'tool' AND e.at >= :since AND e.at < :until AND {IN_SCOPE}
+            GROUP BY e.tool ORDER BY 2 DESC, e.tool LIMIT 12"
     ))?;
     let rows = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
@@ -342,19 +354,22 @@ fn transitions_in(
     conn: &Connection,
     scope: &Scope,
 ) -> Result<HashMap<String, Vec<(i64, Transition)>>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT session, ts, data FROM event_facts
-            WHERE kind = 'activity' AND ts >= ?1 AND ts < ?2 ORDER BY ts",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT x.uuid, e.at, {} FROM events e JOIN sessions x ON x.id = e.session_id
+            WHERE e.kind = 'activity' AND e.at >= ?1 AND e.at < ?2 ORDER BY e.at, e.id",
+        Transition::COLUMNS
+    ))?;
     let mut out: HashMap<String, Vec<(i64, Transition)>> = HashMap::new();
     let rows = stmt.query_map(params![scope.since, scope.until], |r| {
-        Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get(1)?,
+            Transition::read_at(r, 2)?,
+        ))
     })?;
     for row in rows {
-        let (session, ts, data) = row?;
-        if let Ok(transition) = serde_json::from_str(&data) {
-            out.entry(session).or_default().push((ts, transition));
-        }
+        let (session, at, transition) = row?;
+        out.entry(session).or_default().push((at, transition));
     }
     Ok(out)
 }
@@ -362,53 +377,45 @@ fn transitions_in(
 /// Events that can end a wait, per session, in order.
 fn closes_in(conn: &Connection, scope: &Scope) -> Result<HashMap<String, Vec<Close>>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT session, kind, ts, json_extract(data, '$.ms') FROM event_facts
-            WHERE kind IN ({CLOSERS}) AND ts >= ?1 AND ts < ?2 ORDER BY ts, rowid"
+        "SELECT x.uuid, e.kind, e.at, e.ms FROM events e JOIN sessions x ON x.id = e.session_id
+            WHERE e.kind IN ({CLOSERS}) AND e.at >= ?1 AND e.at < ?2 ORDER BY e.at, e.id"
     ))?;
     let mut out: HashMap<String, Vec<Close>> = HashMap::new();
     let rows = stmt.query_map(params![scope.since, scope.until], |r| {
         Ok((
             r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-            r.get::<_, Option<i64>>(3)?,
+            Close::new(r.get(1)?, r.get(2)?, r.get(3)?),
         ))
     })?;
     for row in rows {
-        let (session, kind, ts, ms) = row?;
-        out.entry(session)
-            .or_default()
-            .push(Close::new(&kind, ts, ms));
+        let (session, close) = row?;
+        out.entry(session).or_default().push(close);
     }
     Ok(out)
 }
 
 fn state_before(conn: &Connection, session: &str, since: i64) -> Result<Option<Activity>> {
-    let data: Option<String> = conn
+    Ok(conn
         .prepare_cached(
-            "SELECT data FROM event_facts WHERE session = ?1 AND kind = 'activity' AND ts < ?2
-                ORDER BY ts DESC LIMIT 1",
+            "SELECT e.state FROM events e JOIN sessions s ON s.id = e.session_id
+                WHERE s.uuid = ?1 AND e.kind = 'activity' AND e.at < ?2
+                ORDER BY e.at DESC, e.id DESC LIMIT 1",
         )?
         .query_row(params![session, since], |r| r.get(0))
-        .optional()?;
-    Ok(data
-        .and_then(|d| serde_json::from_str::<Transition>(&d).ok())
-        .map(|t| t.to))
+        .optional()?)
 }
 
 /// The state a session left at its first transition after `until`, for
 /// sessions that did not change state inside the window.
 fn state_after(conn: &Connection, session: &str, until: i64) -> Result<Option<Activity>> {
-    let data: Option<String> = conn
+    Ok(conn
         .prepare_cached(
-            "SELECT data FROM event_facts WHERE session = ?1 AND kind = 'activity' AND ts >= ?2
-                ORDER BY ts LIMIT 1",
+            "SELECT e.data ->> 'from' FROM events e JOIN sessions s ON s.id = e.session_id
+                WHERE s.uuid = ?1 AND e.kind = 'activity' AND e.at >= ?2
+                ORDER BY e.at, e.id LIMIT 1",
         )?
         .query_row(params![session, until], |r| r.get(0))
-        .optional()?;
-    Ok(data
-        .and_then(|d| serde_json::from_str::<Transition>(&d).ok())
-        .map(|t| t.from))
+        .optional()?)
 }
 
 /// Rate limits are account-wide, so the workspace does not apply.

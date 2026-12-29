@@ -2,12 +2,9 @@
 //! every row tagged with the host it came from. The hub is the only writer
 //! (one thread); readers open their own read-only connections.
 //!
-//! Every event is kept twice: whole in `events`, which the conversation
-//! reads, and without its long texts in `event_facts`, which History and
-//! Analytics sum up. The second is a fraction of the first, so a year of
-//! it is quick to read, and it stays when the texts are given an age
-//! (`store.text_days`). Nothing is deleted by age unless the configuration
-//! says so.
+//! Nothing is deleted by age unless the configuration says so; what was
+//! said can be given a shorter age than the numbers
+//! ([`events`](crate::events)).
 
 pub use ccdash_core::store::*;
 
@@ -27,18 +24,20 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::Serialize;
-use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::{
     TS, claims, db,
+    db::Id,
+    event::{Event, EventKind},
+    events,
     fsx::{self, ModeExt},
-    hub::{machines, workspaces},
+    hub::machines,
     messages,
     model::{Activity, Kind, Resolved, Session, Stamped, Turn},
     paths,
-    sessions::{self, Place},
-    state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
+    sessions::{self, Place, SessionRecord},
+    state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, TaskChange, apply_task},
     tokens,
     util::{now_ms, truncate},
     workspace::Workspaces,
@@ -114,8 +113,8 @@ pub struct TableSize {
 /// What a table is part of, as [`TableSize::part`] names it.
 fn part_of(table: &str) -> &'static str {
     match table {
-        "events" | "session_messages" => "texts",
-        "event_facts" | "samples" | "proc_samples" | "telemetry" | "limit_samples" | "sessions" => {
+        "event_texts" | "session_messages" => "texts",
+        "events" | "samples" | "proc_samples" | "telemetry" | "limit_samples" | "sessions" => {
             "numbers"
         }
         t if t.starts_with("notes") || t == "links" => "knowledge",
@@ -130,7 +129,7 @@ fn part_of(table: &str) -> &'static str {
 /// logged earlier.
 pub fn oldest(conn: &Connection) -> Result<Option<i64>> {
     Ok(conn.query_row(
-        "SELECT min(at) FROM (SELECT min(ts) AS at FROM event_facts
+        "SELECT min(at) FROM (SELECT min(at) AS at FROM events
             UNION ALL SELECT min(first_at) FROM worktree_log
             UNION ALL SELECT min(ts) FROM samples
             UNION ALL SELECT min(ts) FROM limit_samples)",
@@ -204,17 +203,20 @@ impl Store {
                 conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
             Ok(u64::try_from(n).unwrap_or(0))
         };
-        // NOTE: an event has its text unless the texts were given an age: a day's slack
-        let texts_since: Option<i64> = conn
+        // NOTE: an event has its texts unless they were given an age; a change of state never has any
+        let texts_gone = conn
             .query_row(
-                "SELECT e.at FROM (SELECT min(ts) AS at FROM events) e,
-                    (SELECT min(ts) AS at FROM event_facts) f
-                WHERE e.at IS NULL OR e.at > f.at + 86400000",
+                "SELECT t.id IS NULL FROM events e LEFT JOIN event_texts t ON t.id = e.id
+                    WHERE e.kind <> 'activity' ORDER BY e.at, e.id LIMIT 1",
                 [],
-                |r| r.get::<_, Option<i64>>(0),
+                |r| r.get(0),
             )
             .optional()?
-            .flatten();
+            .unwrap_or(false);
+        let texts_since: Option<i64> = match texts_gone {
+            true => conn.query_row("SELECT min(at) FROM event_texts", [], |r| r.get(0))?,
+            false => None,
+        };
         Ok(Kept {
             since: oldest(&conn)?,
             texts_since,
@@ -222,7 +224,7 @@ impl Store {
             text_days: self.keep.text_days,
             bytes: size("") + size("-wal"),
             sessions: count("sessions_named")?,
-            events: count("event_facts")?,
+            events: count("events")?,
             measured_at: measured.as_ref().map(|(at, _)| *at),
             tables: measured.map(|(_, tables)| tables),
         })
@@ -318,7 +320,7 @@ pub fn memory() -> Connection {
 /// its name where there is none.
 #[cfg(any(test, feature = "testing"))]
 pub fn put_in(conn: &Connection, session: &str, workspace: &str, project: Option<&str>) {
-    let workspace = workspaces::reserve(conn, workspace, 0).expect("a workspace");
+    let workspace = crate::hub::workspaces::reserve(conn, workspace, 0).expect("a workspace");
     let place = Place::of(conn, workspace, project, false).expect("a place");
     place.write(conn, session, 0).expect("the session's row");
 }
@@ -383,16 +385,11 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
 pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Result<()> {
     for (host, msg) in batch {
         match msg {
-            StoreMsg::Event {
-                ts,
-                session,
-                kind,
-                data,
-            } => {
-                tx.execute(
-                    "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![ts, host, session, kind, data.to_string()],
-                )?;
+            StoreMsg::Event { ts, session, event } => {
+                let now = now_ms();
+                let session = sessions::reserve(tx, session, now)?;
+                let machine = machines::reserve_any(tx, host, now)?;
+                events::put(tx, session, machine, *ts, event)?;
             }
             StoreMsg::Sample {
                 ts,
@@ -495,12 +492,13 @@ const PRUNE_ROWS: usize = 50_000;
 /// How soon the next pass follows one that left rows behind.
 const PRUNE_AGAIN_MS: i64 = 5_000;
 
-/// Deletes the rows of `table` older than `cutoff`, `PRUNE_ROWS` at most.
-fn drop_before(conn: &Connection, table: &str, cutoff: i64) -> Result<usize> {
+/// Deletes the rows of `table` whose time, in its column `at`, is before
+/// `cutoff`, `PRUNE_ROWS` at most.
+fn drop_before(conn: &Connection, table: &str, at: &str, cutoff: i64) -> Result<usize> {
     Ok(conn.execute(
         &format!(
             "DELETE FROM {table} WHERE rowid IN
-                (SELECT rowid FROM {table} WHERE ts < ?1 ORDER BY ts LIMIT {PRUNE_ROWS})"
+                (SELECT rowid FROM {table} WHERE {at} < ?1 ORDER BY {at} LIMIT {PRUNE_ROWS})"
         ),
         [cutoff],
     )?)
@@ -516,20 +514,20 @@ fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
     let mut dropped = 0;
     let mut more = false;
     if let Some(cutoff) = keep.text_cutoff(now) {
-        let events = drop_before(conn, "events", cutoff)?;
-        more |= events == PRUNE_ROWS;
-        dropped += events;
+        let texts = drop_before(conn, "event_texts", "at", cutoff)?;
+        more |= texts == PRUNE_ROWS;
+        dropped += texts;
         messages::prune(conn, cutoff)?;
     }
     if let Some(cutoff) = keep.cutoff(now) {
-        for table in [
-            "event_facts",
-            "samples",
-            "proc_samples",
-            "telemetry",
-            "limit_samples",
+        for (table, at) in [
+            ("events", "at"),
+            ("samples", "ts"),
+            ("proc_samples", "ts"),
+            ("telemetry", "ts"),
+            ("limit_samples", "ts"),
         ] {
-            let rows = drop_before(conn, table, cutoff)?;
+            let rows = drop_before(conn, table, at, cutoff)?;
             more |= rows == PRUNE_ROWS;
             dropped += rows;
         }
@@ -605,22 +603,22 @@ pub(crate) fn make_private(path: &Path) -> Result<()> {
 /// The database cannot be read.
 pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored> {
     let conn = conn.unchecked_transaction()?;
-    let last_text = |kind: &str| -> Result<Option<Stamped>> {
-        let row = conn
+    let Some(id) = sessions::id_of(&conn, session)? else {
+        return Ok(Restored::default());
+    };
+    let last_text = |kind: EventKind| -> Result<Option<Stamped>> {
+        Ok(conn
             .prepare_cached(
-                "SELECT ts, data FROM events WHERE session = ?1 AND kind = ?2 ORDER BY ts DESC LIMIT 1",
+                "SELECT e.at, coalesce(t.text, '') FROM events e JOIN event_texts t ON t.id = e.id
+                    WHERE e.session_id = ?1 AND e.kind = ?2 ORDER BY e.at DESC, e.id DESC LIMIT 1",
             )?
-            .query_row(params![session, kind], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            .query_row(params![id, kind], |r| {
+                Ok(Stamped {
+                    at: r.get(0)?,
+                    text: truncate(r.get_ref(1)?.as_str()?, PREVIEW_LEN),
+                })
             })
-            .optional()?;
-        Ok(row.and_then(|(at, data)| {
-            let data: Value = serde_json::from_str(&data).ok()?;
-            Some(Stamped {
-                at,
-                text: truncate(data.get("text")?.as_str()?, PREVIEW_LEN),
-            })
-        }))
+            .optional()?)
     };
     let (title, started_at, branch, launched, pinned, place, continues, ran_on, on, parent) = conn
         .query_row(
@@ -653,69 +651,58 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
         .optional()?
         .unwrap_or_default();
     let hooked = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM events WHERE session = ?1 AND kind != 'activity')",
-        [session],
+        "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND kind <> 'activity')",
+        [id],
         |r| r.get(0),
     )?;
     let mut tasks = Vec::new();
     let mut called = Vec::new();
-    for row in conn
-        .prepare_cached(
-            "SELECT ts, kind, data FROM events WHERE session = ?1
-                AND kind IN ('task', 'agent_start', 'agent_told', 'subagent', 'end')
-                ORDER BY ts, rowid",
-        )?
-        .query_map([session], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-    {
-        let (ts, kind, data) = row?;
-        let Ok(data) = serde_json::from_str::<Value>(&data) else {
-            continue;
-        };
-        if kind == "task" {
-            apply_task(&mut tasks, &data);
-        } else {
-            apply_call(&mut called, ts, &kind, &data);
+    let told = events::with_texts(
+        &conn,
+        "WHERE e.session_id = ?1
+            AND e.kind IN ('task', 'agent_start', 'agent_told', 'subagent', 'end')
+            ORDER BY e.at, e.id",
+        [id],
+    )?;
+    for told in told {
+        match told.event {
+            task @ Event::Task { .. } => {
+                TaskChange::told(task).and_then(|change| apply_task(&mut tasks, change));
+            }
+            event => apply_call(&mut called, told.at, event),
         }
     }
     for agent in called.iter_mut().filter(|c| !c.ended) {
         agent.tools = conn
             .prepare_cached(
-                "SELECT COUNT(*) FROM events
-                    WHERE session = ?1 AND json_extract(data, '$.agent') = ?2 AND ts >= ?3
-                        AND kind IN ('agent_start', 'agent_told', 'agent_tool')
-                        AND kind = 'agent_tool'",
+                "SELECT count(*) FROM events
+                    WHERE session_id = ?1 AND agent = ?2 AND at >= ?3 AND kind = 'agent_tool'",
             )?
-            .query_row(params![session, agent.id, agent.started_at], |r| r.get(0))?;
+            .query_row(params![id, agent.id, agent.started_at], |r| r.get(0))?;
     }
     let now = now_ms();
     let restored = Restored {
         host: on,
-        prompt: last_text("prompt")?,
-        reply: last_text("reply")?,
+        prompt: last_text(EventKind::Prompt)?,
+        reply: last_text(EventKind::Reply)?,
         title,
         started_at,
         hooked,
-        turn: last_turn(&conn, session)?,
+        turn: last_turn(&conn, id)?,
         tasks,
         inbox: messages::previews(&messages::pending(&conn, session)?, PREVIEW_LEN),
         claim: claims::load(&conn, session, now)?,
         branch,
         launched,
-        resolved: last_resolved(&conn, session)?,
+        resolved: last_resolved(&conn, id)?,
         place,
         pinned,
         continues,
         continued_as: continued_as(&conn, session)?,
         parent,
         ran_on,
-        last_event_at: last_own_event(&conn, host, session)?,
-        waiting: waiting_since(&conn, host, session)?,
+        last_event_at: last_own_event(&conn, host, id)?,
+        waiting: waiting_since(&conn, host, id)?,
         called,
     };
     conn.finish()?;
@@ -723,36 +710,33 @@ pub fn restored(conn: &Connection, host: &str, session: &str) -> Result<Restored
 }
 
 /// What an event says of the subagents a session had.
-fn apply_call(called: &mut Vec<CalledAgent>, ts: i64, kind: &str, data: &Value) {
-    if kind == "end" {
-        called.iter_mut().for_each(|c| c.ended = true);
-        return;
-    }
-    let owned = |key: &str| data[key].as_str().map(str::to_owned);
-    let Some(id) = owned("agent") else { return };
-    let i = called.iter().position(|c| c.id == id);
-    match kind {
-        "agent_start" => {
+fn apply_call(called: &mut Vec<CalledAgent>, at: i64, event: Event) {
+    match event {
+        Event::End { .. } => called.iter_mut().for_each(|c| c.ended = true),
+        Event::AgentStart { agent_type, told } => {
+            let i = called.iter().position(|c| c.id == told.agent);
             let before = i.map(|i| called.remove(i)).unwrap_or_default();
             called.push(CalledAgent {
-                id,
-                agent_type: owned("agent_type").unwrap_or(before.agent_type),
-                description: owned("description").or(before.description),
-                by: owned("by").or(before.by),
-                started_at: ts,
+                id: told.agent,
+                agent_type,
+                description: told.description.or(before.description),
+                by: told.by.or(before.by),
+                started_at: at,
                 ended: false,
                 ..CalledAgent::default()
             });
         }
-        "agent_told" if data["first"] == true => {
-            if let Some(agent) = i.map(|i| &mut called[i]) {
-                agent.description = owned("description").or(agent.description.take());
-                agent.by = owned("by");
+        Event::AgentTold { first: true, told } => {
+            if let Some(agent) = called.iter_mut().find(|c| c.id == told.agent) {
+                agent.description = told.description.or(agent.description.take());
+                agent.by = told.by;
             }
         }
-        "subagent" => {
-            if let Some(i) = i {
-                called[i].ended = true;
+        Event::Subagent {
+            agent: Some(id), ..
+        } => {
+            if let Some(agent) = called.iter_mut().find(|c| c.id == id) {
+                agent.ended = true;
             }
         }
         _ => {}
@@ -767,14 +751,19 @@ const HUB_KINDS: &str =
 
 /// When the session itself last did something on `host` that the store
 /// kept: its newest event written by one of its own hooks, none without
-/// one. Read from `event_facts`, which outlives the texts.
-fn last_own_event(conn: &Connection, host: &str, session: &str) -> Result<Option<i64>> {
+/// one.
+fn last_own_event(
+    conn: &Connection,
+    host: &str,
+    session: Id<SessionRecord>,
+) -> Result<Option<i64>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT max(ts) FROM event_facts
-                WHERE session = ?1 AND host = ?2 AND kind NOT IN ({HUB_KINDS})"
+            "SELECT max(at) FROM events
+                WHERE session_id = ?1 AND machine_id IS (SELECT id FROM machines WHERE name = ?2)
+                    AND kind NOT IN ({HUB_KINDS})"
         ))?
-        .query_row([session, host], |r| r.get(0))?)
+        .query_row(params![session, host], |r| r.get(0))?)
 }
 
 /// The waiting state the transitions stored for `host`'s copy end in, and
@@ -790,21 +779,24 @@ fn last_own_event(conn: &Connection, host: &str, session: &str) -> Result<Option
 ///
 /// None when the last transition is to another state (it works, it
 /// ended), or when the store has none.
-fn waiting_since(conn: &Connection, host: &str, session: &str) -> Result<Option<(Activity, i64)>> {
+fn waiting_since(
+    conn: &Connection,
+    host: &str,
+    session: Id<SessionRecord>,
+) -> Result<Option<(Activity, i64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT ts, json_extract(data, '$.to') FROM event_facts
-            WHERE session = ?1 AND host = ?2 AND kind = 'activity' ORDER BY ts DESC, event DESC",
+        "SELECT at, state FROM events
+            WHERE session_id = ?1 AND machine_id IS (SELECT id FROM machines WHERE name = ?2)
+                AND kind = 'activity' ORDER BY at DESC, id DESC",
     )?;
-    let mut rows = stmt.query([session, host])?;
+    let mut rows = stmt.query(params![session, host])?;
     let mut found = None;
     while let Some(row) = rows.next()? {
-        let (ts, to): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
-        let to = match to.as_deref() {
-            Some("your_turn") => Activity::YourTurn,
-            Some("parked") => Activity::Parked,
-            _ => break,
+        let (at, to): (i64, Option<Activity>) = (row.get(0)?, row.get(1)?);
+        let Some(to) = to.filter(|to| matches!(to, Activity::YourTurn | Activity::Parked)) else {
+            break;
         };
-        found = Some((found.map_or(to, |(last, _)| last), ts));
+        found = Some((found.map_or(to, |(last, _)| last), at));
     }
     Ok(found)
 }
@@ -838,8 +830,8 @@ pub fn continued_as(conn: &Connection, session: &str) -> Result<Option<String>> 
         .prepare_cached(
             "SELECT s.uuid FROM sessions s
                 WHERE s.continues_id = (SELECT id FROM sessions WHERE uuid = ?1)
-                AND NOT EXISTS (SELECT 1 FROM event_facts f WHERE f.session = ?1
-                    AND f.kind = 'prompt' AND f.ts > s.started_at)
+                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.continues_id
+                    AND e.kind = 'prompt' AND e.at > s.started_at)
                 ORDER BY s.started_at DESC, s.uuid LIMIT 1",
         )?
         .query_row([session], |r| r.get(0))
@@ -850,42 +842,30 @@ pub fn continued_as(conn: &Connection, session: &str) -> Result<Option<String>> 
 /// have it from the events: none once the owner took it back, typed on
 /// or the session ended, or once its wrap-up turn ended (the hub went
 /// down while closing it).
-fn last_resolved(conn: &Connection, session: &str) -> Result<Option<Resolved>> {
-    let Some((at, mark)) = conn
-        .prepare_cached(
-            "SELECT ts, data FROM events WHERE session = ?1 AND kind = 'resolved'
-                ORDER BY ts DESC, rowid DESC LIMIT 1",
-        )?
-        .query_row([session], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })
-        .optional()?
-    else {
+fn last_resolved(conn: &Connection, session: Id<SessionRecord>) -> Result<Option<Resolved>> {
+    let mark = events::with_texts(
+        conn,
+        "WHERE e.session_id = ?1 AND e.kind = 'resolved' ORDER BY e.at DESC, e.id DESC LIMIT 1",
+        [session],
+    )?;
+    let Some((at, Event::Resolved { keep: false })) = mark.first().map(|m| (m.at, &m.event)) else {
         return Ok(None);
     };
-    let data = |raw: &str| serde_json::from_str::<Value>(raw).unwrap_or_default();
-    if data(&mark)["keep"].as_bool() == Some(true) {
-        return Ok(None);
-    }
     let mut wrapping_up = false;
-    let mut stmt = conn.prepare_cached(
-        "SELECT kind, data FROM events WHERE session = ?1 AND ts >= ?2
-            AND kind IN ('prompt', 'reply', 'error', 'end') ORDER BY ts, rowid",
+    let since = events::with_texts(
+        conn,
+        "WHERE e.session_id = ?1 AND e.at >= ?2 AND e.kind IN ('prompt', 'reply', 'error', 'end')
+            ORDER BY e.at, e.id",
+        params![session, at],
     )?;
-    let rows = stmt.query_map(params![session, at], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    for row in rows {
-        let (kind, raw) = row?;
-        let event = data(&raw);
-        match kind.as_str() {
-            "prompt"
-                if event["via"] == "ccdash"
-                    && event["text"].as_str().is_some_and(wrap_up::asked) =>
+    for told in since {
+        match told.event {
+            Event::Prompt { text, via }
+                if via.as_deref() == Some("ccdash") && wrap_up::asked(&text) =>
             {
                 wrapping_up = true;
             }
-            "reply" if !wrapping_up => {}
+            Event::Reply { .. } if !wrapping_up => {}
             _ => return Ok(None),
         }
     }
@@ -942,8 +922,8 @@ pub fn ended_session(
     };
     let (id, host, cwd, name, title, kind, started_at) = found;
     let (ended_at, last_stored): (Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT (SELECT ended_at FROM sessions WHERE uuid = ?1),
-                (SELECT max(ts) FROM events WHERE session = ?1)",
+        "SELECT s.ended_at, (SELECT max(e.at) FROM events e WHERE e.session_id = s.id)
+            FROM sessions s WHERE s.uuid = ?1",
         [&id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -985,10 +965,10 @@ pub fn ended_session(
 }
 
 /// Rebuilds the progress of a session's last turn from its events.
-fn last_turn(conn: &Connection, session: &str) -> Result<Option<Turn>> {
+fn last_turn(conn: &Connection, session: Id<SessionRecord>) -> Result<Option<Turn>> {
     let started_at: Option<i64> = conn.query_row(
-        "SELECT max(ts) FROM events
-            WHERE session = ?1 AND kind IN ('prompt', 'task_notification', 'agent_message')",
+        "SELECT max(at) FROM events
+            WHERE session_id = ?1 AND kind IN ('prompt', 'task_notification', 'agent_message')",
         [session],
         |r| r.get(0),
     )?;
@@ -999,32 +979,17 @@ fn last_turn(conn: &Connection, session: &str) -> Result<Option<Turn>> {
         started_at,
         ..Turn::default()
     };
-    let mut stmt = conn.prepare_cached(
-        "SELECT ts, kind, data FROM events
-            WHERE session = ?1 AND ts >= ?2 AND kind IN ('tool', 'subagent', 'reply', 'error')
-            ORDER BY ts, rowid",
+    let since = events::without_texts(
+        conn,
+        "WHERE e.session_id = ?1 AND e.at >= ?2 AND e.kind IN ('tool', 'subagent', 'reply', 'error')
+            ORDER BY e.at, e.id",
+        params![session, started_at],
     )?;
-    let rows = stmt.query_map(params![session, started_at], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (ts, kind, data) = row?;
-        let data: Value = serde_json::from_str(&data).unwrap_or_default();
-        match kind.as_str() {
-            "tool" => turn.note_tool(
-                data["name"].as_str().unwrap_or_default(),
-                data["summary"].as_str().unwrap_or_default(),
-                data["ok"].as_bool().unwrap_or(true),
-            ),
-            "subagent" => {
-                let tools = data["tools"].as_u64().unwrap_or(0);
-                turn.subagent_tools += u32::try_from(tools).unwrap_or(u32::MAX);
-            }
-            _ => turn.ended_at = Some(ts),
+    for done in since {
+        match done.event {
+            Event::Tool(call) => turn.note_tool(&call.tool, &call.summary, call.ok),
+            Event::Subagent { tools, .. } => turn.subagent_tools += tools.unwrap_or(0),
+            _ => turn.ended_at = Some(done.at),
         }
     }
     Ok(Some(turn))

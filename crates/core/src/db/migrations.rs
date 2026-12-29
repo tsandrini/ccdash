@@ -67,6 +67,32 @@ pub fn is_empty(conn: &Connection) -> Result<bool> {
     )
 }
 
+/// Makes the tables of a database that holds nothing, at once, from
+/// `schema`: what `all` add up to, written out. False for one that holds
+/// something, which is left as it is.
+///
+/// # Errors
+///
+/// The SQL failed; nothing is made then.
+pub fn create(conn: &Connection, schema: &str, all: &[Migration]) -> Result<bool> {
+    if !is_empty(conn)? {
+        return Ok(false);
+    }
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    // NOTE: read once more, as in `apply`
+    if !is_empty(&tx)? {
+        return Ok(false);
+    }
+    tx.execute_batch(schema).map_err(|e| told(e, schema))?;
+    tx.pragma_update(
+        None,
+        "user_version",
+        all.last().map_or(0, Migration::number),
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
 /// What of `all` has not run on the database yet.
 ///
 /// # Errors

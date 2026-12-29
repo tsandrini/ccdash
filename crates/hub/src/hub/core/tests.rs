@@ -925,7 +925,12 @@ async fn a_private_chat_lives_in_memory_and_leaves_its_numbers() {
     written(&hub).await;
     let disk = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     let on_disk = |sql: &str| -> i64 { disk.query_row(sql, [CHAT], |r| r.get(0)).unwrap() };
-    assert_eq!(on_disk("SELECT count(*) FROM events WHERE session = ?1"), 0);
+    assert_eq!(
+        on_disk(
+            "SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.uuid = ?1"
+        ),
+        0
+    );
     assert_eq!(
         on_disk("SELECT count(*) FROM sessions WHERE uuid = ?1"),
         1,
@@ -2634,7 +2639,8 @@ async fn a_hub_restart_keeps_when_a_session_last_spoke_and_was_handed_over() {
             .reader()
             .unwrap()
             .query_row(
-                "SELECT count(*) FROM events WHERE kind = 'activity' AND session IN (?1, ?2)",
+                "SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id
+                    WHERE e.kind = 'activity' AND s.uuid IN (?1, ?2)",
                 [job, desk],
                 |r| r.get(0),
             )

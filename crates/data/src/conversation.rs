@@ -12,16 +12,19 @@ use std::{
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::{
     TS,
     agent_message::{self, AgentMessage},
     attachments::Picture,
+    db::Id,
+    event::{Event, Told},
+    events::{self, EventRecord, Happened},
     history::{Transition, segments},
     list::{self, List, Order, Spec, like_words},
     markdown,
     model::Activity,
+    sessions::SessionRecord,
     store,
     task_notification::{self, TaskNotification},
     util::truncate,
@@ -35,9 +38,6 @@ const MAX_TOOLS_PER_EXCHANGE: usize = 200;
 const SUBAGENT_TEXT_LEN: usize = 4096;
 /// The sessions one chat reaches back over: a chain of copies.
 const MAX_PARTS: usize = 32;
-
-/// The event a proposal of a session leaves (`harness::machines::event`).
-pub const PROPOSAL_EVENT: &str = "proposal";
 
 #[derive(Debug, Serialize, TS)]
 #[ts(export_to = "types.ts")]
@@ -103,21 +103,26 @@ impl Exchange {
         }
     }
 
-    fn push(&mut self, kind: &str, data: &Value, item: Item) {
-        match kind {
-            "message" => self.last_message = Some((self.items.len(), text(data, "text"))),
-            "reply" => {
-                if let Some((i, said)) = self.last_message.take()
-                    && same_text(&said, &text(data, "text"))
+    /// Adds what an event shows as; `said`: Claude's text in it.
+    fn push(&mut self, said: Option<String>, item: Item) {
+        match &item {
+            Item::Message { .. } => {
+                self.last_message = said.map(|said| (self.items.len(), said));
+            }
+            Item::Reply { .. } => {
+                if let Some((i, before)) = self.last_message.take()
+                    && said.is_some_and(|said| same_text(&before, &said))
                 {
                     self.items.remove(i);
                 }
             }
             // NOTE: the seam is the copy's start; "Session resumed" beside it says it twice
-            "continues" | "moved" if matches!(self.items.last(), Some(Item::Start { .. })) => {
+            Item::Continued { .. } | Item::Moved { .. }
+                if matches!(self.items.last(), Some(Item::Start { .. })) =>
+            {
                 self.items.pop();
             }
-            "start"
+            Item::Start { .. }
                 if matches!(
                     self.items.last(),
                     Some(Item::Continued { .. } | Item::Moved { .. })
@@ -328,6 +333,7 @@ pub struct Stats {
 
 /// One session's share of a chat: its events before `until`.
 struct Part {
+    id: Id<SessionRecord>,
     session: String,
     until: i64,
 }
@@ -336,30 +342,27 @@ struct Part {
 /// itself, then each session continued as a copy, up to when its copy
 /// started (the original may have gone on by itself after that).
 fn parts(conn: &Connection, session: &str) -> Result<Vec<Part>> {
-    let mut parts = vec![Part {
-        session: session.to_owned(),
-        until: i64::MAX,
-    }];
-    let mut stmt =
-        conn.prepare_cached("SELECT continues, started_at FROM sessions_named WHERE uuid = ?1")?;
-    while parts.len() < MAX_PARTS {
-        let last = parts.last().expect("starts with one");
-        let row = stmt
-            .query_row([&last.session], |r| {
-                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
-            })
-            .optional()?;
-        let Some((Some(from), started_at)) = row else {
-            break;
-        };
-        if parts.iter().any(|p| p.session == from) {
+    let mut parts: Vec<Part> = Vec::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT s.id, o.uuid, coalesce(s.started_at, ?2)
+            FROM sessions s LEFT JOIN sessions o ON o.id = s.continues_id WHERE s.uuid = ?1",
+    )?;
+    let mut next = Some(session.to_owned());
+    let mut until = i64::MAX;
+    while let Some(session) = next.take().filter(|_| parts.len() < MAX_PARTS) {
+        if parts.iter().any(|p| p.session == session) {
             break;
         }
-        let until = started_at.min(last.until);
-        parts.push(Part {
-            session: from,
-            until,
-        });
+        let row = stmt
+            .query_row(params![session, until], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?))
+            })
+            .optional()?;
+        let Some((id, from, started_at)) = row else {
+            break;
+        };
+        parts.push(Part { id, session, until });
+        (next, until) = (from, started_at.min(until));
     }
     Ok(parts)
 }
@@ -384,13 +387,13 @@ pub fn conversation(
     for (i, part) in parts(conn, session)?.iter().enumerate() {
         let until = before.min(part.until);
         if left == 0 {
-            more = has_events(conn, &part.session, until)?;
+            more = has_events(conn, part.id, until)?;
             if more {
                 break;
             }
             continue;
         }
-        let mut page = page_of(conn, &part.session, until, left)?;
+        let mut page = page_of(conn, part.id, until, left)?;
         if i > 0 {
             for exchange in &mut page.exchanges {
                 exchange.session = Some(part.session.clone());
@@ -404,14 +407,13 @@ pub fn conversation(
             break;
         }
     }
-    // NOTE: the numbers of an event outlive its text where the texts have an age
+    // NOTE: an event outlives its texts where those have an age
     let texts_gone = !more && {
         let oldest = exchanges.first().map_or(before, |first| first.at);
         conn.prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM event_facts f WHERE f.session = ?1 AND f.ts < ?2
-                AND f.kind IN ('prompt', 'reply', 'tool')
-                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.rowid = f.event
-                    AND e.session = f.session AND e.ts = f.ts))",
+            "SELECT EXISTS (SELECT 1 FROM events e JOIN sessions s ON s.id = e.session_id
+                WHERE s.uuid = ?1 AND e.at < ?2 AND e.kind IN ('prompt', 'reply', 'tool')
+                    AND NOT EXISTS (SELECT 1 FROM event_texts t WHERE t.id = e.id))",
         )?
         .query_row(params![session, oldest], |r| r.get(0))?
     };
@@ -465,10 +467,17 @@ pub struct AgentRound {
     pub result_html: Option<String>,
 }
 
-/// The steps of a subagent, by the index `events_agents`.
-const AGENT_EVENTS: &str = "SELECT rowid, ts, kind, data FROM events
-    WHERE session = ?1 AND json_extract(data, '$.agent') = ?2 AND ts < ?3
-        AND kind IN ('agent_start', 'agent_told', 'agent_tool')";
+/// The steps of a subagent, by the index `events_agent`.
+const AGENT_EVENTS: &str = "WHERE e.session_id = ?1 AND e.agent = ?2 AND e.at < ?3
+    AND e.kind IN ('agent_start', 'agent_told', 'agent_tool') ORDER BY e.at, e.id";
+
+/// What it was told, of its steps.
+const AGENT_CALLS: &str = "WHERE e.session_id = ?1 AND e.agent = ?2 AND e.at < ?3
+    AND e.kind IN ('agent_start', 'agent_told') ORDER BY e.at, e.id";
+
+/// What it came back with, and the subagents of its own that are done.
+const AGENT_ENDS: &str = "WHERE e.session_id = ?1 AND e.kind = 'subagent' AND e.at < ?3
+    AND ?2 IN (e.agent, e.data ->> 'by') ORDER BY e.at, e.id";
 
 /// The run of one subagent, rebuilt from its events: those of `session`,
 /// after those of the sessions it continues as a copy. None for one the
@@ -480,26 +489,15 @@ const AGENT_EVENTS: &str = "SELECT rowid, ts, kind, data FROM events
 pub fn agent_run(conn: &Connection, session: &str, agent: &str) -> Result<Option<AgentRun>> {
     let mut parts = parts(conn, session)?;
     parts.reverse();
-    let mut stmt = conn.prepare_cached(&format!(
-        "{AGENT_EVENTS}
-            UNION ALL SELECT rowid, ts, kind, data FROM events
-                WHERE session = ?1 AND ts < ?3 AND kind = 'subagent'
-                    AND ?2 IN (json_extract(data, '$.agent'), json_extract(data, '$.by'))
-            ORDER BY ts, rowid",
-    ))?;
-    let mut rows = Vec::new();
+    let mut found: Vec<Happened> = Vec::new();
     for part in &parts {
-        let of = params![part.session, agent, part.until];
-        for row in stmt.query_map(of, |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })? {
-            rows.push(row?);
+        let mut of_part = Vec::new();
+        for which in [AGENT_EVENTS, AGENT_ENDS] {
+            let of = params![part.id, agent, part.until];
+            of_part.append(&mut events::with_texts(conn, which, of)?);
         }
+        of_part.sort_by_key(|told| (told.at, told.id.get()));
+        found.append(&mut of_part);
     }
     let mut run = AgentRun {
         id: agent.to_owned(),
@@ -509,41 +507,51 @@ pub fn agent_run(conn: &Connection, session: &str, agent: &str) -> Result<Option
         rounds: Vec::new(),
     };
     let mut by = None;
-    let mut task = None;
-    for (id, at, kind, data) in rows {
-        let data: Value = serde_json::from_str(&data).unwrap_or_default();
-        let own = data["agent"].as_str() == Some(agent);
-        if own && let Some(agent_type) = data["agent_type"].as_str() {
-            agent_type.clone_into(&mut run.agent_type);
-        }
-        if data["first"] == true {
-            task = Some(data);
-            continue;
-        }
-        if own && kind != "agent_tool" {
-            if run.description.is_none() {
-                run.description = data["description"].as_str().map(str::to_owned);
+    let mut task: Option<Told> = None;
+    for Happened { id, at, event } in found {
+        match event {
+            Event::AgentTold { first: true, told } => task = Some(told),
+            Event::AgentTold { first: false, told } => {
+                run.description = run.description.or(told.description);
+                tell(&mut run.rounds, at, &told.text);
             }
-            if by.is_none() && kind != "agent_told" {
-                by = data["by"].as_str().map(str::to_owned);
+            Event::AgentStart { agent_type, told } => {
+                run.agent_type = agent_type;
+                run.description = run.description.or(told.description);
+                by = by.or(told.by);
+                tell(&mut run.rounds, at, &told.text);
             }
-        }
-        match kind.as_str() {
-            "agent_start" | "agent_told" => tell(&mut run.rounds, at, &text(&data, "text")),
-            _ => {
-                let began = at - data["ms"].as_i64().unwrap_or(0);
-                if run.rounds.is_empty() && own {
-                    tell(&mut run.rounds, began, "");
+            Event::AgentTool { call, .. } => {
+                if run.rounds.is_empty() {
+                    tell(&mut run.rounds, at - call.ms.unwrap_or(0), "");
                 }
-                let Some(round) = run.rounds.last_mut() else {
-                    continue;
-                };
-                if own && kind == "subagent" {
+                if let Some(round) = run.rounds.last_mut() {
+                    round.items.extend(item(id, at, Event::Tool(call)));
+                }
+            }
+            Event::Subagent {
+                agent: Some(ended),
+                agent_type,
+                description,
+                by: its,
+                ms,
+                text,
+                ..
+            } if ended == agent => {
+                run.agent_type = agent_type;
+                run.description = run.description.or(description);
+                by = by.or(its);
+                if run.rounds.is_empty() {
+                    tell(&mut run.rounds, at - ms.unwrap_or(0), "");
+                }
+                if let Some(round) = run.rounds.last_mut() {
                     round.ended_at = Some(at);
-                    round.result_html = Some(markdown::render(&text(&data, "text")));
-                } else {
-                    let kind = if own { "tool" } else { "subagent" };
-                    round.items.extend(item(id, at, kind, &data));
+                    round.result_html = Some(markdown::render(&text));
+                }
+            }
+            below => {
+                if let Some(round) = run.rounds.last_mut() {
+                    round.items.extend(item(id, at, below));
                 }
             }
         }
@@ -553,11 +561,9 @@ pub fn agent_run(conn: &Connection, session: &str, agent: &str) -> Result<Option
     };
     // NOTE: what its own call said, over what its start was taken to be about
     if let Some(task) = task {
-        first.told_html = markdown::render(&text(&task, "text"));
-        if let Some(description) = task["description"].as_str() {
-            run.description = Some(description.to_owned());
-        }
-        by = task["by"].as_str().map(str::to_owned);
+        first.told_html = markdown::render(&task.text);
+        run.description = task.description.or(run.description);
+        by = task.by;
     }
     for round in &mut run.rounds {
         round.omitted = cap_tools(&mut round.items);
@@ -596,7 +602,6 @@ fn above(
     agent: &str,
     mut by: Option<String>,
 ) -> Result<Vec<AgentName>> {
-    let mut stmt = conn.prepare_cached(&format!("{AGENT_EVENTS} ORDER BY ts, rowid"))?;
     let mut names: Vec<AgentName> = Vec::new();
     while let Some(id) = by.take() {
         if id == agent || names.len() >= MAX_PARTS || names.iter().any(|n| n.id == id) {
@@ -605,21 +610,22 @@ fn above(
         let mut name = None;
         let mut agent_type = None;
         for part in parts {
-            let mut rows = stmt.query(params![part.session, id, part.until])?;
-            while let Some(row) = rows.next()? {
-                if row.get_ref(2)?.as_str()? == "agent_tool" {
-                    continue;
-                }
-                let data: Value =
-                    serde_json::from_str(row.get_ref(3)?.as_str()?).unwrap_or_default();
-                let first = data["first"] == true;
-                let owned = |key: &str| data[key].as_str().map(str::to_owned);
-                if name.is_none() || first {
-                    name = owned("description").or(name);
-                }
-                agent_type = agent_type.or(owned("agent_type"));
-                if first || (by.is_none() && data.get("agent_type").is_some()) {
-                    by = owned("by");
+            for told in events::with_texts(conn, AGENT_CALLS, params![part.id, id, part.until])? {
+                match told.event {
+                    Event::AgentTold { first: true, told } => {
+                        name = told.description.or(name);
+                        by = told.by;
+                    }
+                    Event::AgentTold { first: false, told } => name = name.or(told.description),
+                    Event::AgentStart {
+                        agent_type: is,
+                        told,
+                    } => {
+                        name = name.or(told.description);
+                        agent_type = agent_type.or(Some(is));
+                        by = by.or(told.by);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -630,12 +636,12 @@ fn above(
     Ok(names)
 }
 
-fn has_events(conn: &Connection, session: &str, before: i64) -> Result<bool> {
+fn has_events(conn: &Connection, session: Id<SessionRecord>, before: i64) -> Result<bool> {
     Ok(conn
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM events WHERE session = ?1 AND ts < ?2
-                AND kind NOT IN ('activity', 'notification', 'agent_start', 'agent_told',
-                    'agent_tool'))",
+            "SELECT EXISTS (SELECT 1 FROM events e JOIN event_texts t ON t.id = e.id
+                WHERE e.session_id = ?1 AND e.at < ?2
+                    AND e.kind NOT IN ('notification', 'agent_start', 'agent_told', 'agent_tool'))",
         )?
         .query_row(params![session, before], |r| r.get(0))?)
 }
@@ -650,13 +656,18 @@ struct Page {
 }
 
 /// The newest `limit` exchanges of one session before `before`, oldest first.
-fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Result<Page> {
+fn page_of(
+    conn: &Connection,
+    session: Id<SessionRecord>,
+    before: i64,
+    limit: usize,
+) -> Result<Page> {
     let prompts: Vec<i64> = conn
         .prepare_cached(
-            "SELECT ts FROM events
-                WHERE session = ?1 AND kind IN ('prompt', 'task_notification', 'agent_message')
-                    AND ts < ?2
-                ORDER BY ts DESC LIMIT ?3",
+            "SELECT e.at FROM events e JOIN event_texts t ON t.id = e.id
+                WHERE e.session_id = ?1 AND e.at < ?2
+                    AND e.kind IN ('prompt', 'task_notification', 'agent_message')
+                ORDER BY e.at DESC LIMIT ?3",
         )?
         .query_map(params![session, before, i64::try_from(limit)? + 1], |r| {
             r.get(0)
@@ -665,72 +676,75 @@ fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Resul
     let more = prompts.len() > limit;
     let from = if more { prompts[limit - 1] } else { i64::MIN };
 
-    let mut stmt = conn.prepare_cached(
-        "SELECT rowid, ts, kind, data FROM events
-            WHERE session = ?1 AND ts >= ?2 AND ts < ?3
-                AND (kind NOT IN ('activity', 'notification', 'agent_start', 'agent_told',
-                    'agent_tool')
-                    OR (kind = 'agent_told' AND json_extract(data, '$.first')))
-            ORDER BY ts, rowid",
+    let told = events::with_texts(
+        conn,
+        "WHERE e.session_id = ?1 AND e.at >= ?2 AND e.at < ?3
+            AND (e.kind NOT IN ('notification', 'agent_start', 'agent_told', 'agent_tool')
+                OR (e.kind = 'agent_told' AND e.data ->> 'first'))
+            ORDER BY e.at, e.id",
+        params![session, from, before],
     )?;
-    let rows = stmt.query_map(params![session, from, before], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    })?;
     let mut exchanges: Vec<Exchange> = Vec::new();
     // NOTE: a subagent's own call tells its name after its end, when it waited for it
     let mut names: HashMap<String, String> = HashMap::new();
-    for row in rows {
-        let (id, at, kind, data) = row?;
-        let data: Value = serde_json::from_str(&data).unwrap_or_default();
-        if kind == "agent_told" {
-            if let (Some(agent), Some(name)) =
-                (data["agent"].as_str(), data["description"].as_str())
-            {
-                names.insert(agent.to_owned(), name.to_owned());
+    for Happened { id, at, event } in told {
+        let begun = |prompt| Exchange::new(id.get(), at, prompt);
+        match event {
+            Event::AgentTold { told, .. } => {
+                if let Some(name) = told.description {
+                    names.insert(told.agent, name);
+                }
             }
-        } else if kind == "prompt" {
-            let mut exchange = Exchange::new(id, at, Some(text(&data, "text")));
-            exchange.via = data.get("via").and_then(Value::as_str).map(str::to_owned);
-            exchanges.push(exchange);
-        } else if kind == task_notification::KIND {
-            let raw = text(&data, "text");
-            let mut exchange = Exchange::new(id, at, None);
-            match task_notification::parse(&raw) {
-                Some(task) => exchange.task = Some(task),
-                None => exchange.prompt = Some(raw),
+            Event::Prompt { text, via } => exchanges.push(Exchange {
+                via,
+                ..begun(Some(text))
+            }),
+            Event::TaskNotification { text } => {
+                exchanges.push(match task_notification::parse(&text) {
+                    Some(task) => Exchange {
+                        task: Some(task),
+                        ..begun(None)
+                    },
+                    None => begun(Some(text)),
+                });
             }
-            exchanges.push(exchange);
-        } else if kind == agent_message::KIND {
-            let raw = text(&data, "text");
-            let mut exchange = Exchange::new(id, at, None);
-            match agent_message::parse(&raw, data["name"].as_str(), data["agent_type"].as_str()) {
-                Some(agent) => exchange.agent = Some(agent),
-                None => exchange.prompt = Some(raw),
+            Event::AgentMessage {
+                text,
+                name,
+                agent_type,
+            } => {
+                let agent = agent_message::parse(&text, name.as_deref(), agent_type.as_deref());
+                exchanges.push(match agent {
+                    Some(agent) => Exchange {
+                        agent: Some(agent),
+                        ..begun(None)
+                    },
+                    None => begun(Some(text)),
+                });
             }
-            exchanges.push(exchange);
-        } else if let Some(mut item) = item(id, at, &kind, &data) {
-            if let Item::Continued {
-                session,
-                title,
-                known,
-                ..
-            } = &mut item
-                && let Some((stored, _)) = store::brief(conn, session)?
-            {
-                (*known, *title) = (true, stored);
+            event => {
+                let said = match &event {
+                    Event::Message { text } | Event::Reply { text } => Some(text.clone()),
+                    _ => None,
+                };
+                let Some(mut item) = item(id, at, event) else {
+                    continue;
+                };
+                if let Item::Continued {
+                    session,
+                    title,
+                    known,
+                    ..
+                } = &mut item
+                    && let Some((stored, _)) = store::brief(conn, session)?
+                {
+                    (*known, *title) = (true, stored);
+                }
+                if exchanges.is_empty() {
+                    exchanges.push(begun(None));
+                }
+                exchanges.last_mut().expect("pushed above").push(said, item);
             }
-            if exchanges.is_empty() {
-                exchanges.push(Exchange::new(id, at, None));
-            }
-            exchanges
-                .last_mut()
-                .expect("pushed above")
-                .push(&kind, &data, item);
         }
     }
     for exchange in &mut exchanges {
@@ -754,152 +768,174 @@ fn page_of(conn: &Connection, session: &str, before: i64, limit: usize) -> Resul
     })
 }
 
-fn item(id: i64, at: i64, kind: &str, data: &Value) -> Option<Item> {
-    Some(match kind {
-        "tool" => Item::Tool {
+/// What an event shows as in a chat; none for what begins an exchange, and
+/// for what no chat shows.
+fn item(id: Id<EventRecord>, at: i64, event: Event) -> Option<Item> {
+    let id = id.get();
+    Some(match event {
+        Event::Tool(call) => Item::Tool {
             id,
             at,
-            name: text(data, "name"),
-            summary: text(data, "summary"),
-            ms: data["ms"].as_i64(),
-            ok: data["ok"].as_bool().unwrap_or(true),
-            description: data["description"].as_str().map(str::to_owned),
-            command: data["command"].as_str().map(str::to_owned),
-            output: data["output"].as_str().map(str::to_owned),
-            pictures: serde_json::from_value(data["pictures"].clone()).unwrap_or_default(),
+            name: call.tool,
+            summary: call.summary,
+            ms: call.ms,
+            ok: call.ok,
+            description: call.description,
+            command: call.command,
+            output: call.output,
+            pictures: call.pictures,
         },
-        "shown" => Item::Shown {
+        Event::Shown {
+            file,
+            name,
+            caption,
+        } => Item::Shown {
             id,
             at,
-            file: text(data, "file"),
-            name: text(data, "name"),
-            caption: data["caption"].as_str().map(str::to_owned),
+            file,
+            name,
+            caption,
         },
-        "permission" => Item::Permission {
+        Event::Permission { tool, summary } => Item::Permission {
             id,
             at,
-            tool: text(data, "tool"),
-            summary: text(data, "summary"),
+            tool,
+            summary,
         },
-        "answered" => Item::Answered {
+        Event::Answered { tool, action, via } => Item::Answered {
             id,
             at,
-            tool: text(data, "tool"),
-            action: text(data, "action"),
-            via: text(data, "via"),
+            tool,
+            action,
+            via,
         },
-        "message" => Item::Message {
+        Event::Message { text } => Item::Message {
             id,
             at,
-            html: markdown::render(&text(data, "text")),
+            html: markdown::render(&text),
         },
-        "reply" => {
-            let reply = text(data, "text");
-            if reply.is_empty() {
-                return None;
-            }
-            Item::Reply {
-                id,
-                at,
-                html: markdown::render(&reply),
-            }
-        }
-        "error" => Item::Error {
+        Event::Reply { text } if text.is_empty() => return None,
+        Event::Reply { text } => Item::Reply {
             id,
             at,
-            error: text(data, "error"),
+            html: markdown::render(&text),
         },
-        PROPOSAL_EVENT => Item::Proposal {
+        Event::Error { error } => Item::Error { id, at, error },
+        Event::Proposal {
+            entry,
+            version,
+            kind,
+            name,
+            workspace,
+        } => Item::Proposal {
             id,
             at,
-            entry: data["entry"].as_i64()?,
-            version: u32::try_from(data["version"].as_u64()?).ok()?,
-            entry_kind: crate::harness::Kind::parse(&text(data, "kind"))?,
-            name: text(data, "name"),
-            workspace: data["workspace"].as_str().map(str::to_owned),
+            entry,
+            version,
+            entry_kind: kind,
+            name,
+            workspace,
         },
-        "report" => Item::Report {
+        Event::Report {
+            workspace,
+            slug,
+            title,
+            replaced,
+            ..
+        } => Item::Report {
             id,
             at,
-            workspace: text(data, "workspace"),
-            slug: text(data, "slug"),
-            title: text(data, "title"),
-            replaced: data["replaced"].as_bool().unwrap_or(false),
+            workspace,
+            slug,
+            title,
+            replaced,
         },
-        "subagent" => Item::Subagent {
+        Event::Subagent {
+            agent,
+            agent_type,
+            description,
+            ms,
+            tools,
+            text,
+            ..
+        } => Item::Subagent {
             id,
             at,
-            agent: data["agent"].as_str().map(str::to_owned),
-            agent_type: text(data, "agent_type"),
-            description: data["description"].as_str().map(str::to_owned),
-            ms: data["ms"].as_i64(),
-            tools: data["tools"].as_u64(),
-            html: markdown::render(&truncate(&text(data, "text"), SUBAGENT_TEXT_LEN)),
+            agent,
+            agent_type,
+            description,
+            ms,
+            tools: tools.map(u64::from),
+            html: markdown::render(&truncate(&text, SUBAGENT_TEXT_LEN)),
         },
-        "compact" => Item::Compact {
+        Event::Compact { trigger, text } => Item::Compact {
             id,
             at,
-            trigger: data["trigger"].as_str().map(str::to_owned),
-            html: markdown::render(&text(data, "summary")),
+            trigger,
+            html: markdown::render(&text),
         },
-        "task" => Item::Task {
+        Event::Task {
+            subject, status, ..
+        } => Item::Task {
             id,
             at,
-            subject: text(data, "subject"),
-            status: text(data, "status"),
+            subject,
+            status: status.name().to_owned(),
         },
-        "start" => Item::Start {
+        Event::Start { source } => Item::Start { id, at, source },
+        Event::End { reason } => Item::End { id, at, reason },
+        Event::Continues {
+            session,
+            from_model,
+            from_effort,
+            model,
+            effort,
+        } => Item::Continued {
             id,
             at,
-            source: text(data, "source"),
-        },
-        "end" => Item::End {
-            id,
-            at,
-            reason: text(data, "reason"),
-        },
-        "continues" => Item::Continued {
-            id,
-            at,
-            session: text(data, "session"),
+            session,
             title: None,
             known: false,
-            from_model: data["from_model"].as_str().map(str::to_owned),
-            from_effort: data["from_effort"].as_str().map(str::to_owned),
-            model: data["model"].as_str().map(str::to_owned),
-            effort: data["effort"].as_str().map(str::to_owned),
+            from_model,
+            from_effort,
+            model,
+            effort,
         },
-        "moved" => Item::Moved {
+        Event::Moved {
+            from,
+            to,
+            from_model,
+            from_effort,
+            model,
+            effort,
+            behind,
+        } => Item::Moved {
             id,
             at,
-            from: text(data, "from"),
-            to: text(data, "to"),
-            from_model: data["from_model"].as_str().map(str::to_owned),
-            from_effort: data["from_effort"].as_str().map(str::to_owned),
-            model: data["model"].as_str().map(str::to_owned),
-            effort: data["effort"].as_str().map(str::to_owned),
-            behind: data["behind"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|unit| unit.as_str().map(str::to_owned))
-                .collect(),
+            from,
+            to,
+            from_model,
+            from_effort,
+            model,
+            effort,
+            behind,
         },
-        "interrupted" => Item::Interrupted {
-            id,
-            at,
-            panel: data["via"] == "ccdash",
-        },
-        _ => return None,
+        Event::Interrupted { panel } => Item::Interrupted { id, at, panel },
+        Event::Activity { .. }
+        | Event::AgentMessage { .. }
+        | Event::AgentStart { .. }
+        | Event::AgentTold { .. }
+        | Event::AgentTool { .. }
+        | Event::Denied { .. }
+        | Event::Notification { .. }
+        | Event::Prompt { .. }
+        | Event::Resolved { .. }
+        | Event::TaskNotification { .. } => return None,
     })
 }
 
 fn same_text(a: &str, b: &str) -> bool {
     a.split_whitespace().eq(b.split_whitespace())
-}
-
-fn text(data: &Value, key: &str) -> String {
-    data[key].as_str().unwrap_or_default().to_owned()
 }
 
 fn cap_tools(items: &mut Vec<Item>) -> u32 {
@@ -958,24 +994,25 @@ pub fn prompts(
         None => Vec::new(),
     };
     let sessions = session
-        .map(|_| serde_json::to_string(&parts.iter().map(|p| &p.session).collect::<Vec<_>>()))
+        .map(|_| serde_json::to_string(&parts.iter().map(|p| p.id.get()).collect::<Vec<_>>()))
         .transpose()?;
     // NOTE: written only when asked for: behind an OR it would not be read by its index
     let of_sessions = match sessions {
-        Some(_) => "AND e.session IN (SELECT value FROM json_each(:sessions))",
+        Some(_) => "AND e.session_id IN (SELECT value FROM json_each(:sessions))",
         None => "",
     };
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.ts, e.session, json_extract(e.data, '$.text'), COALESCE(x.title, x.name)
+        "SELECT e.at, x.uuid, coalesce(t.text, ''), COALESCE(x.title, x.name)
             FROM events e
-            JOIN sessions x ON x.uuid = e.session
+            JOIN event_texts t ON t.id = e.id
+            JOIN sessions x ON x.id = e.session_id
             WHERE e.kind = 'prompt'
                 {of_sessions}
                 AND NOT EXISTS (SELECT 1 FROM json_each(:words) w
-                    WHERE json_extract(e.data, '$.text') NOT LIKE w.value ESCAPE '\\')
+                    WHERE t.text NOT LIKE w.value ESCAPE '\\')
                 AND {IN_SCOPE}
                 AND {SQL_SESSION_SEEN}
-            ORDER BY e.ts DESC, e.rowid DESC"
+            ORDER BY e.at DESC, e.id DESC"
     ))?;
     let sight = sight.sql();
     let mut bound: Vec<(&str, &dyn ToSql)> = vec![
@@ -1044,10 +1081,10 @@ pub fn stats(
         "SELECT
             coalesce(sum(kind = 'prompt'), 0),
             coalesce(sum(kind = 'tool'), 0),
-            coalesce(sum(kind = 'tool' AND json_extract(data, '$.ok') = 0), 0),
+            coalesce(sum(kind = 'tool' AND NOT ok), 0),
             coalesce(sum(kind = 'subagent'), 0),
             coalesce(sum(kind = 'compact'), 0)
-            FROM events WHERE session = ?1",
+            FROM events WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1)",
         [session],
         |r| {
             Ok(Stats {
@@ -1061,32 +1098,31 @@ pub fn stats(
         },
     )?;
     stats.files = conn.query_row(
-        "SELECT count(DISTINCT json_extract(data, '$.summary')) FROM events
-            WHERE session = ?1 AND kind = 'tool' AND json_extract(data, '$.ok') = 1
-                AND json_extract(data, '$.name') IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')",
+        "SELECT count(DISTINCT summary) FROM events
+            WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1) AND kind = 'tool' AND ok
+                AND tool IN ('Edit', 'Write', 'MultiEdit', 'NotebookEdit')",
         [session],
         |r| r.get(0),
     )?;
 
     let transitions: Vec<(i64, Transition)> = conn
-        .prepare_cached(
-            "SELECT ts, data FROM events WHERE session = ?1 AND kind = 'activity' ORDER BY ts, rowid",
-        )?
-        .query_map([session], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-        .filter_map(|row| {
-            let (ts, data) = row.ok()?;
-            Some((ts, serde_json::from_str(&data).ok()?))
-        })
-        .collect();
+        .prepare_cached(&format!(
+            "SELECT e.at, {} FROM events e JOIN sessions s ON s.id = e.session_id
+                WHERE s.uuid = ?1 AND e.kind = 'activity' ORDER BY e.at, e.id",
+            Transition::COLUMNS
+        ))?
+        .query_map([session], |r| Ok((r.get(0)?, Transition::read_at(r, 1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     if let Some((_, first)) = transitions.first() {
         let mut segments = segments(started_at, end, first.from, &transitions);
         let closes: Vec<Close> = conn
             .prepare_cached(&format!(
-                "SELECT kind, ts, json_extract(data, '$.ms') FROM events
-                    WHERE session = ?1 AND kind IN ({CLOSERS}) ORDER BY ts, rowid"
+                "SELECT kind, at, ms FROM events
+                    WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1)
+                        AND kind IN ({CLOSERS}) ORDER BY at, id"
             ))?
             .query_map([session], |r| {
-                Ok(Close::new(&r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+                Ok(Close::new(r.get(0)?, r.get(1)?, r.get(2)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let edges = Edges {

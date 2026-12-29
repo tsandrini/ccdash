@@ -311,7 +311,7 @@ async fn a_private_chat_shows_its_files_while_it_runs_and_keeps_none() {
         .reader()
         .unwrap()
         .query_row(
-            "SELECT COUNT(*) FROM events WHERE session = 'p1'",
+            "SELECT count(*) FROM events WHERE session_id = (SELECT id FROM sessions WHERE uuid = 'p1')",
             [],
             |r| r.get(0),
         )

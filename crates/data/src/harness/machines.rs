@@ -73,17 +73,16 @@ pub struct OnMachine {
     pub at: i64,
 }
 
-/// The conversation event a session's proposal leaves
-/// (`conversation::Item::Proposal`), with what the item says.
-pub fn event(made: &Written) -> serde_json::Value {
+/// The event a session's proposal leaves in its conversation.
+pub fn event(made: &Written) -> crate::event::Event {
     let Written { entry, version, .. } = made;
-    serde_json::json!({
-        "entry": entry.id,
-        "version": version.version,
-        "kind": entry.kind.name(),
-        "name": entry.name,
-        "workspace": entry.scope.of_workspace(),
-    })
+    crate::event::Event::Proposal {
+        entry: entry.id,
+        version: version.version,
+        kind: entry.kind,
+        name: entry.name.clone(),
+        workspace: entry.scope.of_workspace().map(str::to_owned),
+    }
 }
 
 /// A draft of a session's or a machine's that waits for the owner.

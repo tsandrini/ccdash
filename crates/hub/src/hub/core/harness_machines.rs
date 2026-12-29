@@ -19,7 +19,6 @@ use tracing::{info, warn};
 
 use super::{Caller, Cmd, Core};
 use crate::{
-    conversation::PROPOSAL_EVENT,
     harness::{
         self, Body, Change, Kind, On, OriginKind, Proposal, Refused, Scope, WANTED_SINCE,
         machines::{self, Decided, Proposed, Stuck},
@@ -234,8 +233,7 @@ impl Core {
                 let event = StoreMsg::Event {
                     ts: made.version.created_at,
                     session: by,
-                    kind: PROPOSAL_EVENT,
-                    data: machines::event(&made),
+                    event: machines::event(&made),
                 };
                 store.send(&host, event);
             }

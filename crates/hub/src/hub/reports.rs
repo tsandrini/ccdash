@@ -42,6 +42,7 @@ use super::{
     projects as registry,
 };
 use crate::{
+    event::Event,
     fsx,
     knowledge::{self, NoteKind, Status, Upsert, slugify, valid_slug},
     protocol::Who,
@@ -374,14 +375,13 @@ pub(crate) async fn upload(
             StoreMsg::Event {
                 ts: now,
                 session: session.clone(),
-                kind: EVENT,
-                data: json!({
-                    "workspace": workspace,
-                    "slug": slug,
-                    "title": written.title,
-                    "bytes": bytes,
-                    "replaced": !written.created,
-                }),
+                event: Event::Report {
+                    workspace: workspace.clone(),
+                    slug: slug.clone(),
+                    title: written.title.clone(),
+                    bytes: bytes as u64,
+                    replaced: !written.created,
+                },
             },
         );
     }

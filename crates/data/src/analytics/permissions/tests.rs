@@ -1,13 +1,13 @@
 use serde_json::json;
 
 use super::*;
-use crate::analytics::Ev;
+use crate::{db::Id, events::Happened};
 
-fn ev(ts: i64, kind: &str, data: serde_json::Value) -> Ev {
-    Ev {
-        ts,
-        kind: kind.into(),
-        data,
+fn ev(at: i64, kind: &str, fields: serde_json::Value) -> Happened {
+    Happened {
+        id: Id::new(at),
+        at,
+        event: serde_json::from_value(json!({ kind: fields })).unwrap(),
     }
 }
 
@@ -33,7 +33,7 @@ fn answers_are_inferred_from_what_follows() {
         ev(
             ts,
             "activity",
-            json!({"from": "permission", "to": "working"}),
+            json!({"from": "permission", "state": "working"}),
         )
     };
     let session = SessionEvents {
@@ -44,13 +44,17 @@ fn answers_are_inferred_from_what_follows() {
         events: vec![
             perm(0, "Bash", "git push origin main"),
             left(4_000),
-            ev(5_000, "tool", json!({"name": "Bash", "ok": true})),
+            ev(
+                5_000,
+                "tool",
+                json!({"tool": "Bash", "summary": "", "ok": true}),
+            ),
             perm(10_000, "Bash", "git push --force"),
             left(12_000),
             ev(13_000, "reply", json!({})),
             perm(20_000, "AskUserQuestion", ""),
             left(50_000),
-            ev(60_000, "denied", json!({"tool": "Bash"})),
+            ev(60_000, "denied", json!({"tool": "Bash", "summary": ""})),
             perm(70_000, "Bash", "rm -rf /"),
         ],
     };

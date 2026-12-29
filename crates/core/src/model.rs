@@ -10,22 +10,24 @@ use crate::{
     workspace::Place,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Activity {
-    /// Started, no prompt yet; or resolved, its wrap-up done, while the
-    /// hub closes it.
-    Idle,
-    Working,
-    /// Blocked on a permission prompt.
-    Permission,
-    /// Turn finished; waiting for the next prompt.
-    YourTurn,
-    /// Your turn for over `PARKED_AFTER_MS`: most likely done, not counted as
-    /// waiting on you.
-    Parked,
-    Gone,
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Activity {
+        /// Started, no prompt yet; or resolved, its wrap-up done, while the
+        /// hub closes it.
+        Idle = "idle",
+        Working = "working",
+        /// Blocked on a permission prompt.
+        Permission = "permission",
+        /// Turn finished; waiting for the next prompt.
+        YourTurn = "your_turn",
+        /// Your turn for over `PARKED_AFTER_MS`: most likely done, not counted as
+        /// waiting on you.
+        Parked = "parked",
+        Gone = "gone",
+    }
 }
 
 /// How long an interactive session stays "your turn" before it is parked.

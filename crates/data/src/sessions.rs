@@ -172,10 +172,7 @@ pub(crate) fn save(conn: &Connection, host: &str, said: &StoreMsg, now: i64) -> 
     conn.prepare_cached(UPSERT)?.execute(params![
         id,
         // NOTE: a transcript that came from no known machine is replayed under an empty name
-        match host {
-            "" => None,
-            host => Some(machines::reserve(conn, host, now)?),
-        },
+        machines::reserve_any(conn, host, now)?,
         cwd,
         name,
         title,
@@ -223,7 +220,8 @@ pub(crate) fn expire(conn: &Connection, cutoff: i64, now: i64) -> Result<usize> 
                 metadata = '{}', updated_at = ?2
             WHERE started_at < ?1
                 AND (ended_at < ?1
-                    OR (ended_at IS NULL AND uuid NOT IN (SELECT session FROM event_facts)))",
+                    OR (ended_at IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = sessions.id)))",
         [cutoff, now],
     )?)
 }
@@ -239,7 +237,7 @@ pub(crate) fn release(conn: &Connection) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     let mut sql = "DELETE FROM sessions WHERE started_at IS NULL".to_owned();
     for (table, column) in referring {
-        sql += &format!(" AND id NOT IN (SELECT {column} FROM {table} WHERE {column} IS NOT NULL)");
+        sql += &format!(" AND NOT EXISTS (SELECT 1 FROM {table} r WHERE r.{column} = sessions.id)");
     }
     conn.execute(&sql, [])?;
     Ok(())
@@ -382,14 +380,17 @@ pub fn open_background(conn: &Connection, host: &str) -> Result<HashSet<String>>
     .map_err(Into::into)
 }
 
-/// Stores the session `uuid` as one the hub has heard of; `set` is what
-/// else its row has, as `UPDATE … SET` takes it.
+/// Stores the session `uuid`, held or not there yet, as one the hub has
+/// heard of; `set` is what else its row has, as `UPDATE … SET` takes it.
 #[cfg(any(test, feature = "testing"))]
 pub fn put(conn: &Connection, uuid: &str, host: &str, cwd: &str, started_at: i64, set: &str) {
     let machine = machines::reserve(conn, host, started_at).expect("a machine");
     conn.execute(
         "INSERT INTO sessions (uuid, machine_id, cwd, kind, started_at, created_at, updated_at)
-            VALUES (?1, ?2, ?3, 'interactive', ?4, ?4, ?4)",
+            VALUES (?1, ?2, ?3, 'interactive', ?4, ?4, ?4)
+            ON CONFLICT (uuid) DO UPDATE SET machine_id = excluded.machine_id, cwd = excluded.cwd,
+                kind = excluded.kind, started_at = excluded.started_at, updated_at = excluded.updated_at
+                WHERE started_at IS NULL",
         params![uuid, machine, cwd, started_at],
     )
     .expect("a session's row");

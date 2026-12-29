@@ -8,9 +8,6 @@ use serde::Serialize;
 
 use crate::{TS, markdown};
 
-/// The event kind they are recorded as.
-pub const KIND: &str = "task_notification";
-
 const OPEN: &str = "<task-notification>";
 
 /// Words that follow the quoted name in a summary (`Agent "x" finished`).

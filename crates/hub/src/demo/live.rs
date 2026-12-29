@@ -390,10 +390,10 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
         let pid = 41_000 + n as u32;
         let mut shown = std::mem::take(&mut built.shown).into_iter().peekable();
         for mut env in built.envelopes.drain(..) {
-            while let Some((ts, data)) = shown.next_if(|(ts, _)| *ts <= env.ts) {
+            while let Some((ts, file)) = shown.next_if(|(ts, _)| *ts <= env.ts) {
                 tx.send(Cmd::ChatEvent {
                     host: s.host.to_owned(),
-                    event: timeline::shown(s.id, ts, data),
+                    event: timeline::shown(s.id, ts, file),
                 })
                 .await?;
             }

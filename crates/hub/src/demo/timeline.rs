@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::script::{self, Now, ROOT, Session, Step};
 use crate::{
     attachments,
+    event::Event,
     state::{ProcPoll, StoreMsg},
     wire::{Envelope, Source},
 };
@@ -27,7 +28,7 @@ const WEEK_USD: f64 = 40.0;
 pub struct Built {
     pub envelopes: Vec<Envelope>,
     /// What the chat says of the files Claude showed, and when.
-    pub shown: Vec<(i64, Value)>,
+    pub shown: Vec<(i64, Event)>,
     /// When Claude worked, and whether a shell command ran then.
     pub busy: Vec<(i64, i64, bool)>,
     pub start: i64,
@@ -239,7 +240,11 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
                         continue;
                     };
                     t += 1_000;
-                    let shown = json!({"file": file.id(), "name": name, "caption": caption});
+                    let shown = Event::Shown {
+                        file: file.id(),
+                        name: (*name).to_owned(),
+                        caption: Some((*caption).to_owned()),
+                    };
                     out.shown.push((t, shown));
                     let tool = "mcp__plugin_ccdash_ccdash__file_show";
                     out.envelopes.push(hook(
@@ -362,12 +367,11 @@ pub fn build(s: &Session, start: i64, now: Option<&Now>) -> Built {
 }
 
 /// The event of a file `session` showed.
-pub fn shown(session: &str, ts: i64, data: Value) -> StoreMsg {
+pub fn shown(session: &str, ts: i64, event: Event) -> StoreMsg {
     StoreMsg::Event {
         ts,
         session: session.to_owned(),
-        kind: "shown",
-        data,
+        event,
     }
 }
 

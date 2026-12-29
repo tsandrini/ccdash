@@ -12,6 +12,7 @@ pub mod completion;
 pub mod config;
 pub mod db;
 pub mod directory;
+pub mod event;
 pub mod fsx;
 pub mod git;
 pub mod harness;

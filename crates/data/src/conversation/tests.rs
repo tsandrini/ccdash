@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::*;
 use crate::sessions;
 
@@ -28,11 +30,7 @@ fn chain() -> Connection {
         }
     }
     let put = |session: &str, ts: i64, kind: &str, data: Value| {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', ?2, ?3, ?4)",
-            params![ts, session, kind, data.to_string()],
-        )
-        .unwrap();
+        events::put_json(&conn, "h", session, ts, kind, data);
     };
     put("a", 1, "start", json!({"source": "startup"}));
     put("a", 2, "prompt", json!({"text": "a1"}));
@@ -200,11 +198,7 @@ fn asked(pairs: &[(&str, &str)]) -> List {
 }
 
 fn event(conn: &Connection, ts: i64, kind: &str, data: Value) {
-    conn.execute(
-        "INSERT INTO events VALUES (?1, 'h', 's', ?2, ?3)",
-        params![ts, kind, data.to_string()],
-    )
-    .unwrap();
+    events::put_json(conn, "h", "s", ts, kind, data);
 }
 
 fn seed(conn: &Connection) {
@@ -214,40 +208,40 @@ fn seed(conn: &Connection) {
         conn,
         2,
         "activity",
-        json!({"from": "idle", "to": "working"}),
+        json!({"from": "idle", "state": "working"}),
     );
     event(conn, 2, "prompt", json!({"text": "first"}));
     event(
         conn,
         3,
         "tool",
-        json!({"name": "Edit", "summary": "a.rs", "ms": 5, "ok": true}),
+        json!({"tool": "Edit", "summary": "a.rs", "ms": 5, "ok": true}),
     );
     event(
         conn,
         4,
         "tool",
-        json!({"name": "Bash", "summary": "make", "ms": 9, "ok": false}),
+        json!({"tool": "Bash", "summary": "make", "ms": 9, "ok": false}),
     );
     event(conn, 5, "reply", json!({"text": "**done**"}));
     event(
         conn,
         5,
         "activity",
-        json!({"from": "working", "to": "your_turn"}),
+        json!({"from": "working", "state": "your_turn"}),
     );
     event(conn, 10, "prompt", json!({"text": "second"}));
     event(
         conn,
         10,
         "activity",
-        json!({"from": "your_turn", "to": "working"}),
+        json!({"from": "your_turn", "state": "working"}),
     );
     event(
         conn,
         11,
         "tool",
-        json!({"name": "Edit", "summary": "a.rs", "ms": 5, "ok": true}),
+        json!({"tool": "Edit", "summary": "a.rs", "ms": 5, "ok": true}),
     );
     event(
         conn,
@@ -261,13 +255,7 @@ fn seed(conn: &Connection) {
 fn a_conversation_says_when_its_texts_are_past_their_age() {
     use serde_json::json;
     let conn = db();
-    let put = |ts: i64, kind: &str, data: Value| {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', 's', ?2, ?3)",
-            params![ts, kind, data.to_string()],
-        )
-        .unwrap();
-    };
+    let put = |ts: i64, kind: &str, data: Value| event(&conn, ts, kind, data);
     put(10, "prompt", json!({ "text": "first" }));
     put(11, "reply", json!({ "text": "one" }));
     put(20, "prompt", json!({ "text": "second" }));
@@ -279,7 +267,7 @@ fn a_conversation_says_when_its_texts_are_past_their_age() {
     assert_eq!((page.more, page.texts_gone), (true, false));
 
     // the first exchange's texts are dropped; its numbers stay
-    conn.execute("DELETE FROM events WHERE ts < 20", [])
+    conn.execute("DELETE FROM event_texts WHERE at < 20", [])
         .unwrap();
     let rest = conversation(&conn, "s", None, 10).unwrap();
     assert_eq!(
@@ -287,7 +275,7 @@ fn a_conversation_says_when_its_texts_are_past_their_age() {
         (1, false, true)
     );
     // and all of them
-    conn.execute("DELETE FROM events", []).unwrap();
+    conn.execute("DELETE FROM event_texts", []).unwrap();
     let none = conversation(&conn, "s", None, 10).unwrap();
     assert_eq!((none.exchanges.len(), none.texts_gone), (0, true));
     // a session that never said anything has nothing gone
@@ -348,7 +336,7 @@ fn messages_between_tools_and_no_duplicate_reply() {
         &conn,
         3,
         "tool",
-        json!({"name": "Read", "summary": "a", "ok": true}),
+        json!({"tool": "Read", "summary": "a", "ok": true}),
     );
     event(&conn, 4, "message", json!({"text": "All  done.\n"}));
     event(&conn, 5, "reply", json!({"text": "All done."}));
@@ -376,7 +364,7 @@ fn parallel_calls_in_one_millisecond_keep_their_own_ids() {
             &conn,
             2,
             "tool",
-            json!({"name": "Bash", "summary": summary, "ok": true}),
+            json!({"tool": "Bash", "summary": summary, "ok": true}),
         );
     }
     let c = conversation(&conn, "s", None, 10).unwrap();
@@ -399,7 +387,7 @@ fn a_report_is_an_item_of_the_exchange_that_made_it() {
     event(
         &conn,
         2,
-        crate::hub::reports::EVENT,
+        "report",
         json!({ "workspace": "ws", "slug": "x--2026-11-04", "title": "X", "bytes": 10, "replaced": true }),
     );
     event(&conn, 3, "reply", json!({ "text": "done" }));
@@ -420,7 +408,7 @@ fn a_task_notification_starts_an_exchange_and_a_page() {
     event(&conn, 1, "prompt", json!({"text": "go"}));
     event(&conn, 2, "reply", json!({"text": "started it"}));
     let note = "<task-notification>\n<status>completed</status>\n<summary>Agent \"Map it\" finished</summary>\n</task-notification>";
-    event(&conn, 3, task_notification::KIND, json!({ "text": note }));
+    event(&conn, 3, "task_notification", json!({ "text": note }));
     event(&conn, 4, "reply", json!({"text": "it is mapped"}));
 
     let newest = conversation(&conn, "s", None, 1).unwrap();
@@ -447,7 +435,7 @@ fn a_subagent_message_starts_an_exchange_with_its_name() {
     event(
         &conn,
         2,
-        agent_message::KIND,
+        "agent_message",
         json!({ "text": report, "name": "Map it", "agent_type": "Explore" }),
     );
     let c = conversation(&conn, "s", None, 1).unwrap();
@@ -473,7 +461,7 @@ fn caps_tools_in_long_exchanges() {
             &conn,
             ts,
             "tool",
-            json!({"name": "Read", "summary": ts.to_string(), "ok": true}),
+            json!({"tool": "Read", "summary": ts.to_string(), "ok": true}),
         );
     }
     let c = conversation(&conn, "s", None, 10).unwrap();
@@ -491,7 +479,7 @@ fn tool_output_and_command_ride_along() {
         &conn,
         2,
         "tool",
-        json!({"name": "Bash", "summary": "make", "ok": false, "command": "make\nmake test", "output": "Exit code 2"}),
+        json!({"tool": "Bash", "summary": "make", "ok": false, "command": "make\nmake test", "output": "Exit code 2"}),
     );
     let c = conversation(&conn, "s", None, 10).unwrap();
     assert_eq!(
@@ -536,9 +524,9 @@ fn a_described_call_and_an_interrupt_show_in_the_exchange() {
         &conn,
         2,
         "tool",
-        json!({"name": "Bash", "summary": "cargo test", "description": "Run the tests", "ok": true, "ms": 1200}),
+        json!({"tool": "Bash", "summary": "cargo test", "description": "Run the tests", "ok": true, "ms": 1200}),
     );
-    event(&conn, 3, "interrupted", json!({"via": "ccdash"}));
+    event(&conn, 3, "interrupted", json!({"panel": true}));
     let c = conversation(&conn, "s", None, 10).unwrap();
     let items = &c.exchanges[0].items;
     assert!(matches!(&items[0], Item::Tool { description: Some(d), .. } if d == "Run the tests"));
@@ -564,11 +552,8 @@ fn prompts_are_distinct_and_scoped() {
     event(&conn, 1, "prompt", json!({"text": "first"}));
     event(&conn, 2, "prompt", json!({"text": "second"}));
     event(&conn, 3, "prompt", json!({"text": "first "}));
-    conn.execute(
-        "INSERT INTO events VALUES (4, 'h', 't', 'prompt', ?1)",
-        [json!({"text": "elsewhere"}).to_string()],
-    )
-    .unwrap();
+    let elsewhere = json!({"text": "elsewhere"});
+    events::put_json(&conn, "h", "t", 4, "prompt", elsewhere);
     conn.execute(
         "UPDATE sessions SET title = 'Elsewhere, named' WHERE uuid = 't'",
         [],
@@ -649,7 +634,7 @@ fn a_calls_pictures_and_a_shown_file_are_in_the_exchange() {
         &conn,
         2,
         "tool",
-        json!({"name": "Read", "summary": "a.png", "ok": true, "pictures": [
+        json!({"tool": "Read", "summary": "a.png", "ok": true, "pictures": [
             {"id": "0123456789abcdef01234567", "name": "a.png", "width": 800, "height": 450}]}),
     );
     event(
@@ -733,7 +718,7 @@ fn rounds(run: &AgentRun) -> Vec<(&str, Vec<&str>, Option<&str>)> {
 fn a_subagents_run_is_what_it_was_told_did_and_said() {
     use serde_json::json;
     let conn = db();
-    let tool = |agent: &str, summary: &str| json!({"agent": agent, "name": "Read", "summary": summary, "ms": 1, "ok": true});
+    let tool = |agent: &str, summary: &str| json!({"agent": agent, "tool": "Read", "summary": summary, "ms": 1, "ok": true});
     put(
         &conn,
         &[
@@ -872,7 +857,7 @@ fn a_run_whose_start_was_not_seen_has_what_there_is() {
             (
                 50,
                 "agent_tool",
-                json!({"agent": "a1", "name": "Read", "summary": "x.rs", "ms": 10, "ok": true}),
+                json!({"agent": "a1", "tool": "Read", "summary": "x.rs", "ms": 10, "ok": true}),
             ),
             (
                 60,
@@ -907,25 +892,15 @@ fn a_run_whose_start_was_not_seen_has_what_there_is() {
 fn a_copy_finds_the_subagents_of_what_it_continues() {
     use serde_json::json;
     let conn = chain();
-    conn.execute(
-        "INSERT INTO events VALUES (4, 'h', 'a', 'agent_start', ?1)",
-        [json!({"agent": "a1", "agent_type": "Explore", "text": "Look"}).to_string()],
-    )
-    .unwrap();
+    let start = json!({"agent": "a1", "agent_type": "Explore", "text": "Look"});
+    events::put_json(&conn, "h", "a", 4, "agent_start", start);
     assert!(agent_run(&conn, "c", "a1").unwrap().is_some());
     assert!(agent_run(&conn, "d", "a1").unwrap().is_none());
 
     // both go on with it: each has its own, after what they share
     for (ts, session, text) in [(1000, "a", "There"), (1001, "c", "Here")] {
-        conn.execute(
-            "INSERT INTO events VALUES (?1, 'h', ?2, 'agent_told', ?3)",
-            params![
-                ts,
-                session,
-                json!({"agent": "a1", "text": text}).to_string()
-            ],
-        )
-        .unwrap();
+        let told = json!({"agent": "a1", "text": text});
+        events::put_json(&conn, "h", session, ts, "agent_told", told);
     }
     put_tool(&conn, "a", 5);
     let told = |session: &str| {
@@ -940,23 +915,21 @@ fn a_copy_finds_the_subagents_of_what_it_continues() {
 }
 
 fn put_tool(conn: &Connection, session: &str, ts: i64) {
-    let data = serde_json::json!({"agent": "a1", "name": "Read", "summary": "x", "ok": true});
-    conn.execute(
-        "INSERT INTO events VALUES (?1, 'h', ?2, 'agent_tool', ?3)",
-        params![ts, session, data.to_string()],
-    )
-    .unwrap();
+    let call = serde_json::json!({"agent": "a1", "tool": "Read", "summary": "x", "ok": true});
+    events::put_json(conn, "h", session, ts, "agent_tool", call);
 }
 
 #[test]
 fn a_subagents_steps_are_found_by_an_index() {
     let conn = db();
     let plan: Vec<String> = conn
-        .prepare(&format!("EXPLAIN QUERY PLAN {AGENT_EVENTS}"))
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN SELECT e.id FROM events e {AGENT_EVENTS}"
+        ))
         .unwrap()
         .query_map(params!["s", "a1", i64::MAX], |r| r.get(3))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert!(plan[0].contains("events_agents"), "{plan:?}");
+    assert!(plan[0].contains("events_agent"), "{plan:?}");
 }

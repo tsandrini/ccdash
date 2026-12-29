@@ -491,12 +491,9 @@ async fn a_session_proposes_and_the_machine_is_told_once_it_is_published() {
     let mut items = Vec::new();
     for _ in 0..500 {
         let read = hub.store.exec(|conn| {
-            let sql = "SELECT data FROM events WHERE session = ?1 AND kind = ?2";
-            conn.query_row(
-                sql,
-                [SESSION, ccdash_hub::conversation::PROPOSAL_EVENT],
-                |row| row.get::<_, String>(0),
-            )
+            let sql = "SELECT e.data FROM events e JOIN sessions s ON s.id = e.session_id
+                WHERE s.uuid = ?1 AND e.kind = 'proposal'";
+            conn.query_row(sql, [SESSION], |row| row.get::<_, String>(0))
         });
         items.extend(read.await.unwrap());
         if !items.is_empty() {

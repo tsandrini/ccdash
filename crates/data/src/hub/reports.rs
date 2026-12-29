@@ -21,9 +21,6 @@ use crate::{
     visibility::Sight,
 };
 
-/// The conversation event a session's publish leaves (`conversation::Item::Report`).
-pub const EVENT: &str = "report";
-
 /// A workspace name as a directory name: nothing that walks.
 pub fn plain(name: &str) -> bool {
     !name.is_empty()

@@ -11,6 +11,7 @@ use super::{
     *,
 };
 use crate::{
+    events,
     model::{HostModel, LaunchState, MoveStep},
     protocol::{RESTARTS, Was},
     state::AgentEntry,
@@ -159,20 +160,22 @@ impl Fleet {
     }
 
     /// The events of the session's chat, by kind, from the store.
-    async fn events(&self, kinds: &[&str]) -> Vec<(String, Value)> {
+    async fn events(&self, kinds: &[&str]) -> Vec<(&'static str, Value)> {
         written(&self.hub).await;
         let conn = rusqlite::Connection::open(self.dir.join("t.db")).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT kind, data FROM events WHERE session = ?1 ORDER BY ts, rowid")
-            .unwrap();
-        stmt.query_map([SID], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|(kind, _)| kinds.contains(&kind.as_str()))
-        .map(|(kind, data)| (kind, serde_json::from_str(&data).unwrap()))
-        .collect()
+        let of = "JOIN sessions s ON s.id = e.session_id WHERE s.uuid = ?1 ORDER BY e.at, e.id";
+        let events = events::without_texts(&conn, of, [SID]).unwrap();
+        events
+            .into_iter()
+            .map(|h| {
+                (
+                    h.event.kind().name(),
+                    serde_json::to_value(h.event).unwrap(),
+                )
+            })
+            .filter(|(kind, _)| kinds.contains(kind))
+            .map(|(kind, mut tagged)| (kind, tagged[kind].take()))
+            .collect()
     }
 
     fn row(&self) -> (String, Option<i64>) {
@@ -334,7 +337,7 @@ async fn a_session_moves_to_another_machine_and_stays_one_conversation() {
 
     // the chat has the seam, and no end; the session is flat's now
     let events = fleet.events(&["moved", "end", "prompt"]).await;
-    let kinds: Vec<&str> = events.iter().map(|(kind, _)| kind.as_str()).collect();
+    let kinds: Vec<&str> = events.iter().map(|(kind, _)| *kind).collect();
     assert_eq!(kinds, ["prompt", "moved"], "{events:?}");
     let moved = &events[1].1;
     assert_eq!(
@@ -483,7 +486,7 @@ async fn a_prompt_the_guard_turned_away_is_not_in_the_chat() {
     fleet.hook("flat", None, SID, prompt("Here")).await;
     let s = fleet.now().await;
     assert_eq!((s.host.as_str(), s.activity), ("flat", Activity::Working));
-    let kinds: Vec<String> = fleet
+    let kinds: Vec<&str> = fleet
         .events(&["prompt", "moved"])
         .await
         .into_iter()

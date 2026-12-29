@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result};
 use ccdash_data::hub::{machines, workspaces as rows};
 use ring::digest;
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::{
@@ -25,12 +25,14 @@ use super::{
 };
 use crate::{
     attachments::{self, Attachment},
-    conversation::PROPOSAL_EVENT,
+    event::Event,
+    events,
     fsx::ModeExt,
     harness,
     hub::{projects as registry, reports::Reports},
     knowledge::{self, NoteKind, NoteOp, Status, Upsert},
     report::{self, Meta},
+    sessions,
     state::{Effects, ProcPoll, State},
     store::Store,
     wire::{Envelope, Source},
@@ -49,7 +51,7 @@ const BETWEEN: i64 = 19 * 60 * MINUTE;
 enum Item {
     Hook(Envelope),
     /// A file its session (the id) showed.
-    Shown(&'static str, Value),
+    Shown(&'static str, Event),
     Polls(Vec<ProcPoll>),
 }
 
@@ -132,7 +134,7 @@ pub async fn seed(
                 state.apply(&env, &mut fx);
             }
             Item::Polls(polls) => state.resources(polls, ts, &mut fx),
-            Item::Shown(session, data) => fx.store.push(timeline::shown(session, ts, data)),
+            Item::Shown(session, file) => fx.store.push(timeline::shown(session, ts, file)),
         }
         for msg in fx.store {
             store.send(host, msg);
@@ -446,7 +448,7 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
     let sight = crate::visibility::Sight::everything();
     let bounds = harness::Bounds::HUB;
     let owner = harness::Origin::panel(None, HARNESS_OWNER);
-    let mut proposed: Vec<(i64, &str, Value)> = Vec::new();
+    let mut proposed: Vec<(i64, &str, Event)> = Vec::new();
     for entry in HARNESS {
         let scope = match entry.workspace {
             Some(workspace) => harness::Scope::workspace(workspace),
@@ -529,15 +531,19 @@ pub(super) fn keep_harness(conn: &Connection, now: i64) -> Result<()> {
         }
     }
     // the chats of the sessions that proposed say so, as the hub's core has them say it
-    let sessions = HISTORY.iter().chain(LIVE.iter().map(|live| &live.session));
-    let hosts: HashMap<&str, &str> = sessions.map(|s| (s.id, s.host)).collect();
-    for (at, session, data) in proposed {
+    let all = HISTORY.iter().chain(LIVE.iter().map(|live| &live.session));
+    let hosts: HashMap<&str, &str> = all.map(|s| (s.id, s.host)).collect();
+    for (at, session, event) in proposed {
         let Some(host) = hosts.get(session) else {
             anyhow::bail!("the demo's harness: no session {session}");
         };
-        conn.execute(
-            "INSERT INTO events (ts, host, session, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![at, host, session, PROPOSAL_EVENT, data.to_string()],
+        let session = sessions::reserve(conn, session, now)?;
+        events::put(
+            conn,
+            session,
+            machines::reserve_any(conn, host, now)?,
+            at,
+            &event,
         )?;
     }
     super::found::keep(conn, now)

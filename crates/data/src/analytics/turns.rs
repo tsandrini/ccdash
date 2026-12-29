@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::{Bucket, Clock, SessionEvents, percentile};
-use crate::{TS, command, history::Transition, model::Activity};
+use crate::{TS, command, event::Event, model::Activity};
 
 const TOP_TOOLS: usize = 15;
 const TOP_COMMANDS: usize = 15;
@@ -69,7 +69,7 @@ impl Calls {
         self.durations.push(ms);
         if !ok {
             self.failed += 1;
-            self.last_failed_at = Some(ts);
+            self.last_failed_at = self.last_failed_at.max(Some(ts));
         }
     }
 
@@ -105,10 +105,12 @@ pub fn anatomy(sessions: &[SessionEvents], clock: &Clock, buckets: &mut [Bucket]
         let mut turn: Option<Turn> = None;
         let mut asked_at: Option<i64> = None;
         for ev in &session.events {
-            let ts = ev.ts;
-            match ev.kind.as_str() {
+            let ts = ev.at;
+            match &ev.event {
                 // NOTE: notifications and subagents' messages are no prompts of yours, but turns
-                "prompt" | "task_notification" | "agent_message" => {
+                Event::Prompt { .. }
+                | Event::TaskNotification { .. }
+                | Event::AgentMessage { .. } => {
                     if let Some(t) = turn.take() {
                         out.close(t, ts, clock, buckets);
                     }
@@ -118,29 +120,24 @@ pub fn anatomy(sessions: &[SessionEvents], clock: &Clock, buckets: &mut [Bucket]
                         asks: Vec::new(),
                     });
                 }
-                "reply" | "error" | "interrupted" => {
+                Event::Reply { .. } | Event::Error { .. } => {
                     if let Some(t) = turn.take() {
                         out.close(t, ts, clock, buckets);
                     }
                 }
-                "activity" => {
-                    let Ok(t) = serde_json::from_value::<Transition>(ev.data.clone()) else {
-                        continue;
-                    };
-                    if t.to == Activity::Permission {
+                Event::Activity { from, to } => {
+                    if *to == Activity::Permission {
                         asked_at = Some(ts);
-                    } else if t.from == Activity::Permission
+                    } else if *from == Activity::Permission
                         && let Some(from) = asked_at.take()
                         && let Some(turn) = &mut turn
                     {
                         turn.asks.push((from, ts));
                     }
                 }
-                "tool" => {
-                    let name = ev.data["name"].as_str().unwrap_or_default();
-                    let ms = ev.data["ms"].as_i64().unwrap_or(0).max(0);
-                    let ok = ev.data["ok"] != false;
-                    let summary = ev.data["summary"].as_str().unwrap_or_default();
+                Event::Tool(call) => {
+                    let (name, summary, ok) = (&call.tool, &call.summary, call.ok);
+                    let ms = call.ms.unwrap_or(0).max(0);
                     if let Some(turn) = &mut turn {
                         turn.tools.push((ts - ms, ts));
                     }

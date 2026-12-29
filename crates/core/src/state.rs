@@ -3,13 +3,14 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     actions::valid_model,
     agent_message,
     ask::Answer,
     attachments,
+    event::{Event, TaskState, Told, ToolCall},
     model::{
         Activity, Ask, AskKind, Claim, HostStatus, Kind, Limit, Message, MoveStep, Moving,
         PARKED_AFTER_MS, ProcInfo, RateLimits, Resolved, Resources, ScopedLimit, Session, Stamped,
@@ -126,8 +127,7 @@ pub enum StoreMsg {
     Event {
         ts: i64,
         session: String,
-        kind: &'static str,
-        data: Value,
+        event: Event,
     },
     Sample {
         ts: i64,
@@ -565,7 +565,8 @@ impl State {
                 s.activity = activity;
                 s.activity_since = since;
                 fx.store.retain(|msg| {
-                    !matches!(msg, StoreMsg::Event { session, kind: "activity", .. } if session == id)
+                    !matches!(msg, StoreMsg::Event { session, event: Event::Activity { .. }, .. }
+                        if session == id)
                 });
             }
             s.hooked |= saved.hooked;
@@ -590,19 +591,25 @@ impl State {
                 if let StoreMsg::Event {
                     ts,
                     session,
-                    kind: "subagent",
-                    data,
-                    ..
+                    event:
+                        Event::Subagent {
+                            agent: Some(agent),
+                            description,
+                            by,
+                            ms,
+                            tools,
+                            ..
+                        },
                 } = msg
                     && session == id
-                    && let Some(known) = called.iter_mut().find(|c| data["agent"] == *c.id)
+                    && let Some(known) = called.iter_mut().find(|c| c.id == *agent)
                     && !known.ended
                 {
                     known.ended = true;
-                    data["description"] = json!(known.description);
-                    data["by"] = json!(known.by);
-                    data["ms"] = (*ts - known.started_at).into();
-                    data["tools"] = known.tools.into();
+                    description.clone_from(&known.description);
+                    by.clone_from(&known.by);
+                    *ms = Some(*ts - known.started_at);
+                    *tools = Some(known.tools);
                 }
             }
             called.append(&mut aux.called);
@@ -776,14 +783,13 @@ impl State {
             &mut fx.store,
             s.started_at,
             id,
-            "continues",
-            json!({
-                "session": from,
-                "from_model": ran_on.model,
-                "from_effort": ran_on.effort,
-                "model": s.model,
-                "effort": s.effort,
-            }),
+            Event::Continues {
+                session: from.to_owned(),
+                from_model: ran_on.model.clone(),
+                from_effort: ran_on.effort.clone(),
+                model: s.model.clone(),
+                effort: s.effort.clone(),
+            },
         );
         fx.store.push(session_row(s, None));
         fx.touched.insert(id.to_owned());
@@ -954,16 +960,15 @@ impl State {
             &mut fx.store,
             ts,
             id,
-            "moved",
-            json!({
-                "from": from.host,
-                "to": s.host,
-                "from_model": ran_on.model,
-                "from_effort": ran_on.effort,
-                "model": model,
-                "effort": effort,
-                "behind": behind,
-            }),
+            Event::Moved {
+                from: from.host.clone(),
+                to: s.host.clone(),
+                from_model: ran_on.model.clone(),
+                from_effort: ran_on.effort.clone(),
+                model,
+                effort,
+                behind: behind.to_vec(),
+            },
         );
         if let Some((activity, since)) = from.waiting
             && matches!(s.activity, Activity::Idle | Activity::Parked)
@@ -1184,8 +1189,9 @@ impl State {
                     parent = Some(self.spawns.remove(i).0);
                 }
                 spawned = parent.is_some();
-                record(store, ts, id, "start", json!({ "source": source }));
                 focus_candidate = matches!(source, "startup" | "resume");
+                let source = source.to_owned();
+                record(store, ts, id, Event::Start { source });
             }
             "UserPromptSubmit" => {
                 let raw = str_of(p, "prompt").unwrap_or_default();
@@ -1237,27 +1243,25 @@ impl State {
                     title_changed = true;
                 }
                 set_activity(s, Activity::Working, ts, store);
-                let (kind, data) = match (sender, relayed.is_some()) {
-                    _ if notice => (
-                        task_notification::KIND,
-                        json!({ "text": truncate(raw, MESSAGE_MAX) }),
-                    ),
+                let event = match sender {
+                    _ if notice => Event::TaskNotification {
+                        text: truncate(raw, MESSAGE_MAX),
+                    },
                     // NOTE: named now: a report arrives just before its SubagentStop
-                    (Some(from), _) => {
+                    Some(from) => {
                         let agent = s.subagents.iter().find(|a| a.id == from);
-                        (
-                            agent_message::KIND,
-                            json!({
-                                "text": truncate(raw, MESSAGE_MAX),
-                                "name": agent.and_then(|a| a.description.as_deref()),
-                                "agent_type": agent.map(|a| a.agent_type.as_str()),
-                            }),
-                        )
+                        Event::AgentMessage {
+                            text: truncate(raw, MESSAGE_MAX),
+                            name: agent.and_then(|a| a.description.clone()),
+                            agent_type: agent.map(|a| a.agent_type.clone()),
+                        }
                     }
-                    (None, true) => ("prompt", json!({ "text": text, "via": "ccdash" })),
-                    (None, false) => ("prompt", json!({ "text": text })),
+                    None => Event::Prompt {
+                        text: text.to_owned(),
+                        via: relayed.is_some().then(|| "ccdash".to_owned()),
+                    },
                 };
-                record(store, ts, id, kind, data);
+                record(store, ts, id, event);
                 focus_candidate = typed;
             }
             "PreToolUse" => {
@@ -1341,13 +1345,8 @@ impl State {
                     aux.permission_agent = agent_id.map(str::to_owned);
                     set_activity(s, Activity::Permission, ts, store);
                 }
-                record(
-                    store,
-                    ts,
-                    id,
-                    "permission",
-                    json!({ "tool": tool_name, "summary": summary }),
-                );
+                let tool = tool_name.to_owned();
+                record(store, ts, id, Event::Permission { tool, summary });
             }
             "Notification" => {
                 let kind = str_of(p, "notification_type").unwrap_or_default();
@@ -1365,8 +1364,10 @@ impl State {
                     store,
                     ts,
                     id,
-                    "notification",
-                    json!({ "type": kind, "message": str_of(p, "message") }),
+                    Event::Notification {
+                        about: kind.to_owned(),
+                        text: str_of(p, "message").map(str::to_owned),
+                    },
                 );
             }
             "PostToolUse" | "PostToolUseFailure" => {
@@ -1374,8 +1375,8 @@ impl State {
                 aux.resolved_at.insert(agent_id.map(str::to_owned), ts);
                 close_asks(s, agent_id, Some(tool_name));
                 if ok {
-                    for delta in task_deltas(&s.tasks, tool_name, tool_input, p, aux) {
-                        apply_and_record_task(s, &delta, ts, store);
+                    for change in task_changes(&s.tasks, tool_name, tool_input, p, aux) {
+                        apply_and_record_task(s, change, ts, store);
                     }
                 }
                 let response = p.get("tool_response").unwrap_or(&Value::Null);
@@ -1410,7 +1411,8 @@ impl State {
                             by: agent_id.map(str::to_owned),
                             ..AgentCall::default()
                         };
-                        record(store, ts, id, "agent_told", told(agent, &exact, true));
+                        let told = told(agent, &exact);
+                        record(store, ts, id, Event::AgentTold { first: true, told });
                         let before = known.cloned().unwrap_or(CalledAgent {
                             id: agent.to_owned(),
                             started_at: ts,
@@ -1436,7 +1438,8 @@ impl State {
                             .or(message.to.as_deref())
                             .filter(|a| aux.called.iter().any(|c| c.id == *a))
                     {
-                        record(store, ts, id, "agent_told", told(agent, &message, false));
+                        let told = told(agent, &message);
+                        record(store, ts, id, Event::AgentTold { first: false, told });
                     }
                 }
                 if let Some(agent) = agent_id {
@@ -1448,31 +1451,30 @@ impl State {
                             sub.tools += 1;
                             sub.tool.take_if(|t| t.name == tool_name)
                         });
-                    let mut data = tool_data(p, ts, running, &s.cwd, self.tool_output_bytes);
-                    data["agent"] = agent.into();
-                    record(store, ts, id, "agent_tool", data);
+                    let call = tool_call(p, ts, running, &s.cwd, self.tool_output_bytes);
+                    let agent = agent.to_owned();
+                    record(store, ts, id, Event::AgentTool { agent, call });
                     if let Some(turn) = &mut s.turn {
                         turn.subagent_tools += 1;
                     }
                 } else {
                     let running = s.tool.take_if(|t| t.name == tool_name);
-                    let data = tool_data(p, ts, running, &s.cwd, self.tool_output_bytes);
+                    let call = tool_call(p, ts, running, &s.cwd, self.tool_output_bytes);
                     if let Some(turn) = &mut s.turn {
-                        let summary = data["summary"].as_str().unwrap_or_default();
-                        turn.note_tool(tool_name, summary, ok);
+                        turn.note_tool(tool_name, &call.summary, ok);
                         turn.note_step(Step {
                             name: tool_name.to_owned(),
-                            summary: summary.to_owned(),
-                            description: data["description"].as_str().map(str::to_owned),
+                            summary: call.summary.clone(),
+                            description: call.description.clone(),
                             at: ts,
-                            ms: data["ms"].as_i64(),
+                            ms: call.ms,
                             error: (!ok).then(|| {
-                                let text = data["output"].as_str().unwrap_or_default().trim();
+                                let text = call.output.as_deref().unwrap_or_default().trim();
                                 truncate(text.lines().next().unwrap_or_default(), SUMMARY_LEN)
                             }),
                         });
                     }
-                    record(store, ts, id, "tool", data);
+                    record(store, ts, id, Event::Tool(call));
                 }
                 if s.activity == Activity::Permission && aux.permission_agent.as_deref() == agent_id
                 {
@@ -1489,12 +1491,11 @@ impl State {
                     store,
                     ts,
                     id,
-                    "denied",
-                    json!({
-                        "tool": tool_name,
-                        "summary": tool_summary(tool_name, tool_input, &s.cwd),
-                        "reason": str_of(p, "reason"),
-                    }),
+                    Event::Denied {
+                        tool: tool_name.to_owned(),
+                        summary: tool_summary(tool_name, tool_input, &s.cwd),
+                        text: str_of(p, "reason").map(str::to_owned),
+                    },
                 );
                 if agent_id.is_none() {
                     s.tool = None;
@@ -1533,7 +1534,8 @@ impl State {
                     Activity::YourTurn
                 };
                 set_activity(s, next, ts, store);
-                record(store, ts, id, "reply", json!({ "text": text }));
+                let text = text.to_owned();
+                record(store, ts, id, Event::Reply { text });
             }
             "StopFailure" => {
                 let error = str_of(p, "error")
@@ -1546,7 +1548,8 @@ impl State {
                     turn.ended_at = Some(ts);
                 }
                 set_activity(s, Activity::YourTurn, ts, store);
-                record(store, ts, id, "error", json!({ "error": error }));
+                let error = error.to_owned();
+                record(store, ts, id, Event::Error { error });
             }
             "SubagentStart" => {
                 let agent_type = str_of(p, "agent_type").unwrap_or_default();
@@ -1586,9 +1589,9 @@ impl State {
                     );
                     let runs = listed.is_some_and(|i| s.subagents[i].runs());
                     if !runs || sent.is_some() {
-                        let mut data = told(agent, &call, false);
-                        data["agent_type"] = agent_type.into();
-                        record(store, ts, id, "agent_start", data);
+                        let told = told(agent, &call);
+                        let agent_type = agent_type.to_owned();
+                        record(store, ts, id, Event::AgentStart { agent_type, told });
                     }
                     if let Some(sub) = listed.map(|i| &mut s.subagents[i]) {
                         // NOTE: a finished one that got another message: a run of its own
@@ -1634,16 +1637,15 @@ impl State {
                         store,
                         ts,
                         id,
-                        "subagent",
-                        json!({
-                            "agent": agent_id,
-                            "agent_type": agent_type,
-                            "description": done.as_ref().and_then(|a| a.description.as_deref()),
-                            "by": done.as_ref().and_then(|a| a.parent.as_deref()),
-                            "ms": done.as_ref().map(|a| ts - a.started_at),
-                            "tools": done.as_ref().map(|a| a.tools),
-                            "text": truncate(text, MESSAGE_MAX),
-                        }),
+                        Event::Subagent {
+                            agent: agent_id.map(str::to_owned),
+                            agent_type: agent_type.to_owned(),
+                            description: done.as_ref().and_then(|a| a.description.clone()),
+                            by: done.as_ref().and_then(|a| a.parent.clone()),
+                            ms: done.as_ref().map(|a| ts - a.started_at),
+                            tools: done.as_ref().map(|a| a.tools),
+                            text: truncate(text, MESSAGE_MAX),
+                        },
                     );
                 }
             }
@@ -1651,14 +1653,13 @@ impl State {
                 if let (Some(task), Some(subject)) =
                     (str_of(p, "task_id"), str_of(p, "task_subject"))
                 {
-                    let mut delta = json!({ "id": task, "subject": subject });
-                    if let Some(form) = aux.task_forms.remove(subject) {
-                        delta["active_form"] = form.into();
-                    }
-                    if event == "TaskCompleted" {
-                        delta["status"] = "completed".into();
-                    }
-                    apply_and_record_task(s, &delta, ts, store);
+                    let change = TaskChange {
+                        id: task.to_owned(),
+                        subject: Some(subject.to_owned()),
+                        active_form: aux.task_forms.remove(subject),
+                        status: (event == "TaskCompleted").then_some(TaskState::Completed),
+                    };
+                    apply_and_record_task(s, change, ts, store);
                 }
             }
             "MessageDisplay" => {
@@ -1679,13 +1680,8 @@ impl State {
                         let text = aux.streams.remove(message).unwrap_or_default();
                         let text = task_notification::strip_trailing(&text).trim();
                         if !text.is_empty() {
-                            record(
-                                store,
-                                ts,
-                                id,
-                                "message",
-                                json!({ "text": truncate(text, MESSAGE_MAX) }),
-                            );
+                            let text = truncate(text, MESSAGE_MAX);
+                            record(store, ts, id, Event::Message { text });
                         }
                     }
                     if aux.streams.len() > MAX_STREAMS {
@@ -1699,11 +1695,10 @@ impl State {
                     store,
                     ts,
                     id,
-                    "compact",
-                    json!({
-                        "trigger": str_of(p, "trigger"),
-                        "summary": truncate(summary, COMPACT_SUMMARY_LEN),
-                    }),
+                    Event::Compact {
+                        trigger: str_of(p, "trigger").map(str::to_owned),
+                        text: truncate(summary, COMPACT_SUMMARY_LEN),
+                    },
                 );
             }
             _ => {}
@@ -2000,7 +1995,7 @@ impl State {
             at: now,
             wrapping_up: false,
         });
-        record(&mut fx.store, now, id, "resolved", json!({ "keep": false }));
+        record(&mut fx.store, now, id, Event::Resolved { keep: false });
         fx.touched.insert(id.to_owned());
     }
 
@@ -2011,7 +2006,7 @@ impl State {
             return false;
         };
         s.resolved = None;
-        record(&mut fx.store, now, id, "resolved", json!({ "keep": true }));
+        record(&mut fx.store, now, id, Event::Resolved { keep: true });
         fx.touched.insert(id.to_owned());
         true
     }
@@ -2078,13 +2073,7 @@ impl State {
         if let Some(turn) = &mut s.turn {
             turn.ended_at = Some(at);
         }
-        record(
-            &mut fx.store,
-            at,
-            id,
-            "interrupted",
-            json!({ "via": "ccdash" }),
-        );
+        record(&mut fx.store, at, id, Event::Interrupted { panel: true });
         set_activity(s, Activity::YourTurn, at, &mut fx.store);
         fx.touched.insert(id.to_owned());
     }
@@ -2164,8 +2153,11 @@ impl State {
             store,
             now,
             session,
-            "answered",
-            json!({ "tool": ask_tool(&ask.kind), "action": answer.name(), "via": via }),
+            Event::Answered {
+                tool: ask_tool(&ask.kind).to_owned(),
+                action: answer.name().to_owned(),
+                via: via.to_owned(),
+            },
         );
         if answer.interrupts()
             && let Some(s) = self.sessions.get_mut(session)
@@ -2556,7 +2548,8 @@ impl State {
         s.asleep = false;
         s.moving = None;
         set_activity(s, Activity::Gone, ts, &mut fx.store);
-        record(&mut fx.store, ts, id, "end", json!({ "reason": reason }));
+        let reason = reason.to_owned();
+        record(&mut fx.store, ts, id, Event::End { reason });
         fx.store.push(session_row(s, Some(ts)));
         fx.touched.insert(id.to_owned());
         self.set_claim(id, None, fx);
@@ -2879,30 +2872,61 @@ fn relist(s: &mut Session, called: &[CalledAgent], agent: &str) {
 }
 
 /// What a subagent is told, as kept: its task, or another message.
-/// `first`: this is its task, whatever its start was taken to be about.
-fn told(agent: &str, call: &AgentCall, first: bool) -> Value {
-    let mut data = json!({ "agent": agent, "by": call.by, "text": call.prompt });
-    if let Some(description) = &call.description {
-        data["description"] = description.as_str().into();
+fn told(agent: &str, call: &AgentCall) -> Told {
+    Told {
+        agent: agent.to_owned(),
+        by: call.by.clone(),
+        description: call.description.clone(),
+        text: call.prompt.clone(),
     }
-    if first {
-        data["first"] = true.into();
+}
+
+/// A change to one entry of the task list; what is none stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskChange {
+    pub id: String,
+    pub subject: Option<String>,
+    pub active_form: Option<String>,
+    pub status: Option<TaskState>,
+}
+
+impl TaskChange {
+    /// What an event says of the task list; none for another kind.
+    pub fn told(event: Event) -> Option<Self> {
+        match event {
+            Event::Task {
+                id,
+                subject,
+                active_form,
+                status,
+            } => Some(Self {
+                id,
+                subject: Some(subject),
+                active_form,
+                status: Some(status),
+            }),
+            _ => None,
+        }
     }
-    data
 }
 
 /// Task-list changes made by a successful TaskCreate, TaskUpdate or TodoWrite call.
-fn task_deltas(
+fn task_changes(
     tasks: &[Task],
     tool: &str,
     input: &Value,
     payload: &Value,
     aux: &mut Aux,
-) -> Vec<Value> {
+) -> Vec<TaskChange> {
+    let of = |input: &Value, id: String, subject: &str| TaskChange {
+        id,
+        subject: str_of(input, subject).map(str::to_owned),
+        active_form: str_of(input, "activeForm").map(str::to_owned),
+        status: str_of(input, "status").and_then(TaskState::parse),
+    };
     match tool {
         "TaskCreate" => {
-            let subject = str_of(input, "subject");
-            if let Some(subject) = subject {
+            if let Some(subject) = str_of(input, "subject") {
                 aux.task_forms.remove(subject);
             }
             if aux.task_forms.len() > MAX_TASK_FORMS {
@@ -2911,12 +2935,9 @@ fn task_deltas(
             payload
                 .pointer("/tool_response/task/id")
                 .and_then(id_of)
-                .map(|id| {
-                    json!({
-                        "id": id,
-                        "subject": subject,
-                        "active_form": str_of(input, "activeForm"),
-                    })
+                .map(|id| TaskChange {
+                    status: None,
+                    ..of(input, id, "subject")
                 })
                 .into_iter()
                 .collect()
@@ -2924,14 +2945,7 @@ fn task_deltas(
         "TaskUpdate" => input
             .get("taskId")
             .and_then(id_of)
-            .map(|id| {
-                json!({
-                    "id": id,
-                    "subject": str_of(input, "subject"),
-                    "active_form": str_of(input, "activeForm"),
-                    "status": str_of(input, "status"),
-                })
-            })
+            .map(|id| of(input, id, "subject"))
             .into_iter()
             .collect(),
         "TodoWrite" => {
@@ -2939,19 +2953,19 @@ fn task_deltas(
                 return Vec::new();
             };
             let listed = |t: &Task| todos.iter().any(|d| str_of(d, "content") == Some(&t.id));
-            let mut out: Vec<Value> = tasks
+            let mut out: Vec<TaskChange> = tasks
                 .iter()
                 .filter(|t| !listed(t))
-                .map(|t| json!({ "id": t.id, "status": "deleted" }))
+                .map(|t| TaskChange {
+                    id: t.id.clone(),
+                    subject: None,
+                    active_form: None,
+                    status: Some(TaskState::Deleted),
+                })
                 .collect();
             out.extend(todos.iter().filter_map(|d| {
                 let content = str_of(d, "content")?;
-                Some(json!({
-                    "id": content,
-                    "subject": content,
-                    "active_form": str_of(d, "activeForm"),
-                    "status": str_of(d, "status"),
-                }))
+                Some(of(d, content.to_owned(), "content"))
             }));
             out
         }
@@ -2959,60 +2973,65 @@ fn task_deltas(
     }
 }
 
-fn apply_and_record_task(s: &mut Session, delta: &Value, ts: i64, store: &mut Vec<StoreMsg>) {
-    if let Some(entry) = apply_task(&mut s.tasks, delta) {
-        record(store, ts, &s.id, "task", entry);
+fn apply_and_record_task(s: &mut Session, change: TaskChange, ts: i64, store: &mut Vec<StoreMsg>) {
+    if let Some(event) = apply_task(&mut s.tasks, change) {
+        record(store, ts, &s.id, event);
     }
 }
 
-/// Applies one task-list change (`{id, subject?, active_form?, status?}`,
-/// status `deleted` removes). Returns the resulting entry when anything
-/// changed; replaying those entries rebuilds the list.
-pub fn apply_task(tasks: &mut Vec<Task>, delta: &Value) -> Option<Value> {
-    let id = str_of(delta, "id")?;
-    let status = str_of(delta, "status");
-    if status == Some("deleted") {
-        let i = tasks.iter().position(|t| t.id == id)?;
-        let gone = tasks.remove(i);
-        return Some(json!({ "id": id, "subject": gone.subject, "status": "deleted" }));
+/// Applies one change to the task list. Returns the [`Event::Task`] of the
+/// entry as it is now when anything changed; replaying those rebuilds the
+/// list ([`TaskChange::told`]).
+pub fn apply_task(tasks: &mut Vec<Task>, change: TaskChange) -> Option<Event> {
+    let TaskChange {
+        id,
+        subject,
+        active_form,
+        status,
+    } = change;
+    let at = tasks.iter().position(|t| t.id == id);
+    if status == Some(TaskState::Deleted) {
+        let gone = tasks.remove(at?);
+        return Some(Event::Task {
+            id,
+            subject: gone.subject,
+            active_form: None,
+            status: TaskState::Deleted,
+        });
     }
-    let (i, created) = match tasks.iter().position(|t| t.id == id) {
-        Some(i) => (i, false),
+    let i = match at {
+        Some(i) => i,
         None => {
-            let subject = str_of(delta, "subject")?;
+            let subject = subject.clone()?;
             if tasks.len() >= MAX_TASKS {
                 return None;
             }
             tasks.push(Task {
-                id: id.to_owned(),
-                subject: subject.to_owned(),
+                id,
+                subject,
                 active_form: None,
                 status: TaskStatus::Pending,
             });
-            (tasks.len() - 1, true)
+            tasks.len() - 1
         }
     };
     let task = &mut tasks[i];
     let before = task.clone();
-    if let Some(subject) = str_of(delta, "subject") {
-        task.subject = subject.to_owned();
+    if let Some(subject) = subject {
+        task.subject = subject;
     }
-    if let Some(form) = str_of(delta, "active_form") {
-        task.active_form = Some(form.to_owned());
+    if active_form.is_some() {
+        task.active_form = active_form;
     }
-    if let Some(status) = status.and_then(task_status) {
+    if let Some(status) = status.and_then(TaskState::status) {
         task.status = status;
     }
-    (created || *task != before).then(|| serde_json::to_value(&*task).unwrap_or_default())
-}
-
-fn task_status(s: &str) -> Option<TaskStatus> {
-    match s {
-        "pending" => Some(TaskStatus::Pending),
-        "in_progress" => Some(TaskStatus::InProgress),
-        "completed" => Some(TaskStatus::Completed),
-        _ => None,
-    }
+    (at.is_none() || *task != before).then(|| Event::Task {
+        id: task.id.clone(),
+        subject: task.subject.clone(),
+        active_form: task.active_form.clone(),
+        status: task.status.into(),
+    })
 }
 
 fn remote_url(remote_id: &str) -> String {
@@ -3021,7 +3040,13 @@ fn remote_url(remote_id: &str) -> String {
 
 /// What is kept of a tool call that ended: `running` is what was told of it
 /// when it began.
-fn tool_data(p: &Value, ts: i64, running: Option<ToolRun>, cwd: &str, output_max: usize) -> Value {
+fn tool_call(
+    p: &Value,
+    ts: i64,
+    running: Option<ToolRun>,
+    cwd: &str,
+    output_max: usize,
+) -> ToolCall {
     let name = str_of(p, "tool_name").unwrap_or("?");
     let input = p.get("tool_input").unwrap_or(&Value::Null);
     let ok = str_of(p, "hook_event_name") == Some("PostToolUse");
@@ -3036,31 +3061,24 @@ fn tool_data(p: &Value, ts: i64, running: Option<ToolRun>, cwd: &str, output_max
             tool_description(name, input),
         ),
     };
-    let mut data = json!({ "name": name, "summary": summary, "ms": ms, "ok": ok });
-    if let Some(description) = description {
-        data["description"] = description.into();
+    let command = str_of(input, "command").filter(|_| name == "Bash");
+    ToolCall {
+        tool: name.to_owned(),
+        summary,
+        ms,
+        ok,
+        description,
+        command: command.map(|command| truncate(command, COMMAND_LEN)),
+        output: tool_output(ok, p, output_max),
+        pictures: attachments::pictures(p),
     }
-    if name == "Bash"
-        && let Some(command) = str_of(input, "command")
-    {
-        data["command"] = truncate(command, COMMAND_LEN).into();
-    }
-    if let Some(output) = tool_output(ok, p, output_max) {
-        data["output"] = output.into();
-    }
-    let pictures = attachments::pictures(p);
-    if !pictures.is_empty() {
-        data["pictures"] = json!(pictures);
-    }
-    data
 }
 
-fn record(store: &mut Vec<StoreMsg>, ts: i64, session: &str, kind: &'static str, data: Value) {
+fn record(store: &mut Vec<StoreMsg>, ts: i64, session: &str, event: Event) {
     store.push(StoreMsg::Event {
         ts,
         session: session.to_owned(),
-        kind,
-        data,
+        event,
     });
 }
 
@@ -3072,13 +3090,8 @@ fn set_activity(s: &mut Session, to: Activity, ts: i64, store: &mut Vec<StoreMsg
         s.asks.retain(|a| a.kind.held_by_hub());
         s.interrupting = None;
     }
-    record(
-        store,
-        ts,
-        &s.id,
-        "activity",
-        json!({ "from": s.activity, "to": to }),
-    );
+    let from = s.activity;
+    record(store, ts, &s.id, Event::Activity { from, to });
     s.activity = to;
     s.activity_since = ts;
 }

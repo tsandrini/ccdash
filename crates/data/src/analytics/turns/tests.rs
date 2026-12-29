@@ -1,13 +1,13 @@
 use serde_json::json;
 
 use super::*;
-use crate::analytics::Ev;
+use crate::{db::Id, events::Happened};
 
-fn ev(ts: i64, kind: &str, data: serde_json::Value) -> Ev {
-    Ev {
-        ts,
-        kind: kind.into(),
-        data,
+fn ev(at: i64, kind: &str, fields: serde_json::Value) -> Happened {
+    Happened {
+        id: Id::new(at),
+        at,
+        event: serde_json::from_value(json!({ kind: fields })).unwrap(),
     }
 }
 
@@ -39,28 +39,28 @@ fn turns_split_into_claude_tools_and_permission() {
             ev(
                 30,
                 "tool",
-                json!({"name": "Read", "summary": "x", "ms": 20, "ok": true}),
+                json!({"tool": "Read", "summary": "x", "ms": 20, "ok": true}),
             ),
             ev(
                 40,
                 "tool",
-                json!({"name": "Read", "summary": "y", "ms": 20, "ok": true}),
+                json!({"tool": "Read", "summary": "y", "ms": 20, "ok": true}),
             ),
             ev(
                 50,
                 "activity",
-                json!({"from": "working", "to": "permission"}),
+                json!({"from": "working", "state": "permission"}),
             ),
             ev(
                 70,
                 "activity",
-                json!({"from": "permission", "to": "working"}),
+                json!({"from": "permission", "state": "working"}),
             ),
             ev(
                 90,
                 "tool",
                 json!({
-                    "name": "Bash", "summary": "direnv exec . cargo test", "ms": 20, "ok": false
+                    "tool": "Bash", "summary": "direnv exec . cargo test", "ms": 20, "ok": false
                 }),
             ),
             ev(100, "reply", json!({})),
@@ -101,4 +101,33 @@ fn a_task_notification_starts_a_turn() {
     };
     let a = anatomy(&[session], &clock, &mut buckets);
     assert_eq!((a.turns, a.claude_ms), (2, 40));
+}
+
+#[test]
+fn the_last_failure_is_the_latest_of_all_the_sessions() {
+    let clock = Clock {
+        offset_ms: 0,
+        bucket_ms: 1_000_000,
+        origin_ms: 0,
+        first: 0,
+        count: 1,
+    };
+    let mut buckets = vec![Bucket::default()];
+    let failed = |id: &str, at: i64| SessionEvents {
+        id: id.into(),
+        host: "h".into(),
+        cwd: "/w".into(),
+        label: id.into(),
+        events: vec![ev(
+            at,
+            "tool",
+            json!({"tool": "Read", "summary": "x", "ms": 1, "ok": false}),
+        )],
+    };
+    let a = anatomy(
+        &[failed("later", 70), failed("earlier", 30)],
+        &clock,
+        &mut buckets,
+    );
+    assert_eq!(a.tools[0].last_failed_at, Some(70));
 }
