@@ -1,6 +1,26 @@
 -- The schema as every migration leaves it. Written by `just schema`, never by hand:
 -- a change is a new file in `migrations/` (docs/database.md).
 
+CREATE TABLE api_requests (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    model TEXT,
+    source TEXT,
+    ok INTEGER NOT NULL,
+    status TEXT,
+    ms INTEGER,
+    ttft_ms INTEGER,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL
+) STRICT;
+CREATE INDEX api_requests_at ON api_requests (at);
+CREATE INDEX api_requests_session ON api_requests (session_id, at);
+
 CREATE TABLE "attachments" (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,
@@ -188,13 +208,15 @@ CREATE UNIQUE INDEX harness_versions_published
 CREATE INDEX harness_versions_waiting
     ON harness_versions (entry) WHERE state = 'draft';
 
-CREATE TABLE limit_samples (
-    ts INTEGER NOT NULL,
-    label TEXT NOT NULL,
+CREATE TABLE limit_readings (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    key TEXT NOT NULL,
     used_pct REAL NOT NULL,
-    resets_at INTEGER NOT NULL
-);
-CREATE INDEX limit_samples_ts ON limit_samples (ts);
+    resets_at INTEGER
+) STRICT;
+CREATE INDEX limit_readings_at ON limit_readings (at);
 
 CREATE TABLE machines (
     id INTEGER PRIMARY KEY,
@@ -206,6 +228,21 @@ CREATE TABLE machines (
     removed_at INTEGER,
     metadata TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
+
+CREATE TABLE metrics (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    kind TEXT NOT NULL,
+    value REAL NOT NULL,
+    tool TEXT,
+    decision TEXT,
+    source TEXT,
+    language TEXT
+) STRICT;
+CREATE INDEX metrics_at ON metrics (at);
+CREATE INDEX metrics_session ON metrics (session_id, at);
 
 CREATE TABLE note_links (
     id INTEGER PRIMARY KEY,
@@ -308,16 +345,17 @@ CREATE VIEW notes_named AS
         LEFT JOIN reports r ON r.id = n.id
         LEFT JOIN machines m ON m.id = r.machine_id;
 
-CREATE TABLE proc_samples (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
+CREATE TABLE "proc_samples" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
     cpu_pct REAL NOT NULL,
     mem_bytes INTEGER NOT NULL,
     procs INTEGER NOT NULL
-);
-CREATE INDEX proc_samples_session_ts ON proc_samples (session, ts);
-CREATE INDEX proc_samples_ts ON proc_samples (ts);
+) STRICT;
+CREATE INDEX proc_samples_at ON proc_samples (at);
+CREATE INDEX proc_samples_session ON proc_samples (session_id, at);
 
 CREATE TABLE "project_aliases" (
     id INTEGER PRIMARY KEY,
@@ -422,19 +460,19 @@ CREATE TABLE reports (
     updated_at INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE samples (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
+CREATE TABLE "samples" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    model TEXT,
     context_pct REAL,
     cost_usd REAL,
-    five_hour REAL,
-    seven_day REAL,
-    model TEXT,
     lines_added INTEGER,
     lines_removed INTEGER
-);
-CREATE INDEX samples_ts ON samples (ts);
+) STRICT;
+CREATE INDEX samples_at ON samples (at);
+CREATE INDEX samples_session ON samples (session_id, at);
 
 CREATE TABLE "session_messages" (
     id INTEGER PRIMARY KEY,
@@ -553,15 +591,6 @@ CREATE TABLE sync_history (
     line TEXT NOT NULL,
     at INTEGER NOT NULL
 );
-
-CREATE TABLE telemetry (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    name TEXT NOT NULL,
-    data TEXT NOT NULL
-);
-CREATE INDEX telemetry_ts ON telemetry (ts);
 
 CREATE TABLE ui_tokens (
     id INTEGER PRIMARY KEY,

@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use crate::{
     TS,
-    model::{Activity, Session},
+    model::{Activity, FIVE_HOUR, SEVEN_DAY, Session},
+    samples::HOST,
     waits::{self, CLOSERS, Close, Edges, Wait},
     workspace::{IN_SCOPE, Scope},
 };
@@ -421,11 +422,14 @@ fn state_after(conn: &Connection, session: &str, until: i64) -> Result<Option<Ac
 /// Rate limits are account-wide, so the workspace does not apply.
 fn usage(conn: &Connection, scope: &Scope, bucket_ms: i64) -> Result<Vec<UsagePoint>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT (ts / ?3) * ?3 AS bucket, max(five_hour), max(seven_day) FROM samples
-            WHERE ts >= ?1 AND ts < ?2 AND (five_hour IS NOT NULL OR seven_day IS NOT NULL)
+        "SELECT (at / ?3) * ?3 AS bucket, max(used_pct) FILTER (WHERE key = ?4),
+                max(used_pct) FILTER (WHERE key = ?5)
+            FROM limit_readings WHERE at >= ?1 AND at < ?2 AND key IN (?4, ?5)
             GROUP BY bucket ORDER BY bucket",
     )?;
-    let rows = stmt.query_map(params![scope.since, scope.until, bucket_ms], |r| {
+    let keys = (FIVE_HOUR, SEVEN_DAY);
+    let of = params![scope.since, scope.until, bucket_ms, keys.0, keys.1];
+    let rows = stmt.query_map(of, |r| {
         Ok(UsagePoint {
             ts: r.get(0)?,
             five_hour: r.get(1)?,
@@ -439,11 +443,10 @@ fn usage(conn: &Connection, scope: &Scope, bucket_ms: i64) -> Result<Vec<UsagePo
 /// reports a running total per session.
 fn cost_by_host(conn: &Connection, scope: &Scope) -> Result<BTreeMap<String, f64>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0),
-                coalesce(x.host, s.host)
-            FROM samples s LEFT JOIN sessions_named x ON x.uuid = s.session
-            WHERE s.ts >= :since AND s.ts < :until AND s.cost_usd IS NOT NULL AND {IN_SCOPE}
-            GROUP BY s.session"
+        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), {HOST}
+            FROM samples s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND s.cost_usd IS NOT NULL AND {IN_SCOPE}
+            GROUP BY s.session_id"
     ))?;
     let rows = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},

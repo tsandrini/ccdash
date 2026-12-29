@@ -25,10 +25,13 @@ use crate::{
         workspaces::{DirRecord, OwedRecord, WorkspaceRecord},
     },
     knowledge::records::{LinkRecord, NoteRecord, ReportRecord, VersionRecord},
+    limit_readings::ReadingRecord,
     messages::MessageRecord,
+    samples::{ProcSampleRecord, SampleRecord},
     sessions::SessionRecord,
     settings::{SeededRecord, SettingRecord},
     store,
+    telemetry::{ApiRequestRecord, MetricRecord},
     worktrees::log::WorktreeRecord,
 };
 
@@ -37,6 +40,7 @@ type Check = fn(&Connection) -> Vec<String>;
 /// Every record of the hub's database. A new one is added here.
 const RECORDS: &[(&str, Check)] = &[
     of::<AliasRecord>(),
+    of::<ApiRequestRecord>(),
     of::<AttachmentRecord>(),
     of::<ClaimRecord>(),
     of::<CopyRecord>(),
@@ -49,14 +53,18 @@ const RECORDS: &[(&str, Check)] = &[
     of::<LinkRecord>(),
     of::<MachineRecord>(),
     of::<MessageRecord>(),
+    of::<MetricRecord>(),
     of::<NoteRecord>(),
     of::<OnRecord>(),
     of::<OwedRecord>(),
+    of::<ProcSampleRecord>(),
     of::<ProjectRecord>(),
+    of::<ReadingRecord>(),
     of::<RemovalRecord>(),
     of::<RenameRecord>(),
     of::<ReportRecord>(),
     of::<RequestRecord>(),
+    of::<SampleRecord>(),
     of::<SeededRecord>(),
     of::<SessionRecord>(),
     of::<SettingRecord>(),
@@ -77,16 +85,12 @@ const WITHOUT_RECORD: &[&str] = &[
     "harness_found_files",
     "harness_log",
     "harness_versions",
-    "limit_samples",
-    "proc_samples",
     "push_subscriptions",
     "replayed",
-    "samples",
     "sync_conflicts",
     "sync_files",
     "sync_growth",
     "sync_history",
-    "telemetry",
     "ui_tokens",
     "workspace_config",
     "workspace_conflicts",
@@ -174,16 +178,12 @@ const NOT_STANDARD: &[&str] = &[
     "harness_found_files",
     "harness_log",
     "harness_versions",
-    "limit_samples",
-    "proc_samples",
     "push_subscriptions",
     "replayed",
-    "samples",
     "sync_conflicts",
     "sync_files",
     "sync_growth",
     "sync_history",
-    "telemetry",
     "ui_tokens",
     "workspace_config",
     "workspace_conflicts",
@@ -324,6 +324,7 @@ fn told(conn: &Connection, sql: &str) -> Vec<String> {
             rusqlite::types::Value::Null => Ok("-".to_owned()),
             rusqlite::types::Value::Integer(n) => Ok(n.to_string()),
             rusqlite::types::Value::Text(text) => Ok(text),
+            rusqlite::types::Value::Real(n) => Ok(format!("{n:?}")),
             other => panic!("{other:?}"),
         };
         let cells = (0..columns)
@@ -936,4 +937,116 @@ fn a_note_has_columns_for_what_is_asked_of_it_from_13_on() {
     assert_eq!(told(&conn, found), ["3"]);
     conn.execute_batch("INSERT INTO notes_fts (notes_fts, rank) VALUES ('integrity-check', 1)")
         .unwrap();
+}
+
+/// Numbers as version 13 had them. `a` works, `b` repeats the limits of
+/// its last request, `c` has no cost, but its limits change; nobody heard
+/// of `held`, and `poll` is ccdash's own question for the limits.
+const AT_13: &str = r#"
+INSERT INTO machines (id, name, created_at, updated_at) VALUES (1, 'desk', 1, 1);
+INSERT INTO sessions (id, uuid, machine_id, cwd, kind, started_at, created_at, updated_at)
+    VALUES (1, 'a', 1, '/w', 'interactive', 1, 1, 1), (2, 'b', 1, '/w', 'interactive', 1, 1, 1),
+        (3, 'c', NULL, '/w', 'interactive', 1, 1, 1);
+INSERT INTO samples (ts, host, session, context_pct, cost_usd, five_hour, seven_day, model, lines_added, lines_removed)
+    VALUES (10, 'desk', 'a', 5.0, 1.0, 1.0, 20.0, 'Opus 5.5', 3, 1), (10, 'desk', 'b', 5.0, 5.0, 90.0, 50.0, NULL, 0, 0),
+        (10, 'lap', 'c', NULL, NULL, NULL, 30.0, NULL, NULL, NULL), (20, 'desk', 'a', 6.0, 1.5, 1.0, 20.0, 'Opus 5.5', 4, 1),
+        (20, 'desk', 'b', 5.0, 5.0, 90.0, 50.0, NULL, 0, 0), (30, 'lap', 'c', NULL, NULL, NULL, 31.0, NULL, NULL, NULL),
+        (40, 'desk', 'a', 7.0, NULL, NULL, NULL, 'Opus 5.5', NULL, NULL);
+INSERT INTO limit_samples VALUES (15, 'Fable', 40.0, 1792026000), (25, 'Fable', 41.0, 0);
+INSERT INTO proc_samples VALUES (11, 'desk', 'a', 50.0, 1048576, 3), (12, '', 'held', 1.0, 2, 1);
+INSERT INTO telemetry (ts, host, session, name, data) VALUES
+    (1, 'desk', 'a', 'api_request', '{"model":"opus","source":"compact","ms":2300.0,"ttft":null,"cost":0.5,"input":120.0,"output":7.0,"cache_read":48000.0}'),
+    (2, 'desk', 'a', 'api_error', '{"model":"opus","status":"529","ms":10.0}'),
+    (3, 'desk', 'a', 'tool_decision', '{"tool":"Bash","decision":"accept","source":"config"}'),
+    (4, 'desk', 'a', 'edit_decision', '{"tool":"Edit","decision":"accept","source":"config","language":"Rust","n":2.0}'),
+    (5, 'desk', 'a', 'commit', '{"n":2.0}'), (5, 'desk', 'a', 'commit', 'no JSON'),
+    (6, 'desk', 'a', 'active_time', '{"type":"cli","secs":1.5}'),
+    (7, 'desk', 'poll', 'active_time', '{"type":"cli","secs":0.7}'),
+    (8, 'desk', 'held', 'active_time', '{"type":"cli","secs":4.0}'), (9, 'desk', 'held', 'active_time', '{"type":"cli","secs":5.0}');
+"#;
+
+#[test]
+fn numbers_go_by_ids_and_limits_are_their_own_from_14_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..6]).unwrap();
+    conn.execute_batch(AT_13).unwrap();
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..7]).unwrap(), 1);
+
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT id, uuid, started_at FROM sessions ORDER BY id"
+        ),
+        ["1|a|1", "2|b|1", "3|c|1", "4|held|-"],
+        "what asked for the limits is no session"
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT name, created_at, removed_at IS NULL FROM machines ORDER BY id"
+        ),
+        ["desk|1|1", "lap|10|0"]
+    );
+    // not `b`'s, and nobody's first
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT r.at, m.name, r.key, r.used_pct, r.resets_at FROM limit_readings r
+                LEFT JOIN machines m ON m.id = r.machine_id ORDER BY r.id"
+        ),
+        [
+            "15|-|Fable|40.0|1792026000000",
+            "20|desk|five_hour|1.0|-",
+            "20|desk|seven_day|20.0|-",
+            "25|-|Fable|41.0|-",
+            "30|lap|seven_day|31.0|-",
+        ]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT at, session_id, machine_id, model, context_pct, cost_usd, lines_added, lines_removed
+                FROM samples WHERE session_id <> 2 ORDER BY id"
+        ),
+        [
+            "10|1|1|Opus 5.5|5.0|1.0|3|1",
+            "10|3|2|-|-|-|-|-",
+            "20|1|1|Opus 5.5|6.0|1.5|4|1",
+            "30|3|2|-|-|-|-|-",
+            "40|1|1|Opus 5.5|7.0|-|-|-",
+        ]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT at, session_id, machine_id, cpu_pct, mem_bytes, procs FROM proc_samples ORDER BY id"
+        ),
+        ["11|1|1|50.0|1048576|3", "12|4|-|1.0|2|1"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT at, session_id, machine_id, model, source, ok, status, ms, ttft_ms, input_tokens,
+                    output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+                FROM api_requests ORDER BY id"
+        ),
+        [
+            "1|1|1|opus|compact|1|-|2300|-|120|7|48000|0|0.5",
+            "2|1|1|opus|-|0|529|10|-|0|0|0|0|-",
+        ]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT at, session_id, kind, value, tool, decision, source, language FROM metrics ORDER BY id"
+        ),
+        [
+            "3|1|tool_decision|1.0|Bash|accept|config|-",
+            "4|1|edit_decision|2.0|Edit|accept|config|Rust",
+            "5|1|commit|2.0|-|-|-|-",
+            "6|1|active_time|1.5|-|-|cli|-",
+            "8|4|active_time|4.0|-|-|cli|-",
+            "9|4|active_time|5.0|-|-|cli|-",
+        ]
+    );
 }

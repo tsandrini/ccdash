@@ -28,32 +28,22 @@ use tracing::{info, warn};
 
 use crate::{
     TS, claims, db,
-    db::Id,
+    db::{Id, record::insert},
     event::{Event, EventKind},
     events,
     fsx::{self, ModeExt},
-    hub::machines,
-    messages,
+    hub::machines::{self, MachineRecord},
+    limit_readings, messages,
     model::{Activity, Kind, Resolved, Session, Stamped, Turn},
     paths,
+    samples::{ProcSampleRecord, SampleRecord},
     sessions::{self, Place, SessionRecord},
     state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, TaskChange, apply_task},
-    tokens,
+    telemetry, tokens,
     util::{now_ms, truncate},
     workspace::Workspaces,
     wrap_up,
 };
-
-const INSERT_SAMPLE: &str = "
-INSERT INTO samples (ts, host, session, context_pct, cost_usd, five_hour, seven_day, model,
-    lines_added, lines_removed)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-";
-
-const INSERT_PROC_SAMPLE: &str = "
-INSERT INTO proc_samples (ts, host, session, cpu_pct, mem_bytes, procs)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-";
 
 const PRUNE_EVERY_MS: i64 = 3_600_000;
 
@@ -114,9 +104,8 @@ pub struct TableSize {
 fn part_of(table: &str) -> &'static str {
     match table {
         "event_texts" | "session_messages" => "texts",
-        "events" | "samples" | "proc_samples" | "telemetry" | "limit_samples" | "sessions" => {
-            "numbers"
-        }
+        "events" | "samples" | "proc_samples" | "api_requests" | "metrics" | "limit_readings"
+        | "sessions" => "numbers",
         t if t.starts_with("note") || t == "reports" => "knowledge",
         t if t.starts_with("sync_") || t.starts_with("workspace_") => "sync",
         t if t.starts_with("harness_") => "harness",
@@ -131,8 +120,8 @@ pub fn oldest(conn: &Connection) -> Result<Option<i64>> {
     Ok(conn.query_row(
         "SELECT min(at) FROM (SELECT min(at) AS at FROM events
             UNION ALL SELECT min(first_at) FROM worktree_log
-            UNION ALL SELECT min(ts) FROM samples
-            UNION ALL SELECT min(ts) FROM limit_samples)",
+            UNION ALL SELECT min(at) FROM samples
+            UNION ALL SELECT min(at) FROM limit_readings)",
         [],
         |r| r.get(0),
     )?)
@@ -381,14 +370,26 @@ pub fn write_batch(conn: &mut Connection, batch: &[(String, StoreMsg)]) -> Resul
     Ok(())
 }
 
+/// The ids of `session` and of the machine `host` it was on; both are held
+/// where there is none.
+fn whose(
+    conn: &Connection,
+    host: &str,
+    session: &str,
+) -> Result<(Id<SessionRecord>, Option<Id<MachineRecord>>)> {
+    let now = now_ms();
+    Ok((
+        sessions::reserve(conn, session, now)?,
+        machines::reserve_any(conn, host, now)?,
+    ))
+}
+
 /// Writes `batch` in the transaction `tx`.
 pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Result<()> {
     for (host, msg) in batch {
         match msg {
             StoreMsg::Event { ts, session, event } => {
-                let now = now_ms();
-                let session = sessions::reserve(tx, session, now)?;
-                let machine = machines::reserve_any(tx, host, now)?;
+                let (session, machine) = whose(tx, host, session)?;
                 events::put(tx, session, machine, *ts, event)?;
             }
             StoreMsg::Sample {
@@ -399,23 +400,21 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
                 cost_usd,
                 lines_added,
                 lines_removed,
-                five_hour,
-                seven_day,
             } => {
-                tx.execute(
-                    INSERT_SAMPLE,
-                    params![
-                        ts,
-                        host,
-                        session,
-                        context_pct,
-                        cost_usd,
-                        five_hour,
-                        seven_day,
-                        model,
-                        lines_added.map(|n| n as i64),
-                        lines_removed.map(|n| n as i64),
-                    ],
+                let (session, machine) = whose(tx, host, session)?;
+                insert(
+                    tx,
+                    &SampleRecord {
+                        id: Id::NEW,
+                        at: *ts,
+                        session_id: session,
+                        machine_id: machine,
+                        model: model.clone(),
+                        context_pct: *context_pct,
+                        cost_usd: *cost_usd,
+                        lines_added: lines_added.map(|n| n as i64),
+                        lines_removed: lines_removed.map(|n| n as i64),
+                    },
                 )?;
             }
             StoreMsg::ProcSample {
@@ -425,16 +424,23 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
                 mem_bytes,
                 procs,
             } => {
-                tx.execute(
-                    INSERT_PROC_SAMPLE,
-                    params![ts, host, session, cpu_pct, *mem_bytes as i64, procs],
+                let (session, machine) = whose(tx, host, session)?;
+                insert(
+                    tx,
+                    &ProcSampleRecord {
+                        id: Id::NEW,
+                        at: *ts,
+                        session_id: session,
+                        machine_id: machine,
+                        cpu_pct: *cpu_pct,
+                        mem_bytes: *mem_bytes as i64,
+                        procs: i64::from(*procs),
+                    },
                 )?;
             }
-            StoreMsg::Limit { ts, limit } => {
-                tx.execute(
-                    "INSERT INTO limit_samples (ts, label, used_pct, resets_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![ts, limit.label, limit.used_pct, limit.resets_at],
-                )?;
+            StoreMsg::Limit { ts, key, limit } => {
+                let machine = machines::reserve_any(tx, host, now_ms())?;
+                limit_readings::put(tx, machine, *ts, key, limit)?;
             }
             StoreMsg::Telemetry {
                 ts,
@@ -442,10 +448,8 @@ pub(crate) fn write_in(tx: &Transaction<'_>, batch: &[(String, StoreMsg)]) -> Re
                 name,
                 data,
             } => {
-                tx.execute(
-                    "INSERT INTO telemetry (ts, host, session, name, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![ts, host, session, name, data.to_string()],
-                )?;
+                let (session, machine) = whose(tx, host, session)?;
+                telemetry::put(tx, session, machine, *ts, name, data)?;
             }
             StoreMsg::Session { .. } => sessions::save(tx, host, msg, now_ms())?,
             StoreMsg::Adopted { session } => {
@@ -492,13 +496,12 @@ const PRUNE_ROWS: usize = 50_000;
 /// How soon the next pass follows one that left rows behind.
 const PRUNE_AGAIN_MS: i64 = 5_000;
 
-/// Deletes the rows of `table` whose time, in its column `at`, is before
-/// `cutoff`, `PRUNE_ROWS` at most.
-fn drop_before(conn: &Connection, table: &str, at: &str, cutoff: i64) -> Result<usize> {
+/// Deletes the rows of `table` from before `cutoff`, `PRUNE_ROWS` at most.
+fn drop_before(conn: &Connection, table: &str, cutoff: i64) -> Result<usize> {
     Ok(conn.execute(
         &format!(
-            "DELETE FROM {table} WHERE rowid IN
-                (SELECT rowid FROM {table} WHERE {at} < ?1 ORDER BY {at} LIMIT {PRUNE_ROWS})"
+            "DELETE FROM {table} WHERE id IN
+                (SELECT id FROM {table} WHERE at < ?1 ORDER BY at LIMIT {PRUNE_ROWS})"
         ),
         [cutoff],
     )?)
@@ -514,20 +517,21 @@ fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
     let mut dropped = 0;
     let mut more = false;
     if let Some(cutoff) = keep.text_cutoff(now) {
-        let texts = drop_before(conn, "event_texts", "at", cutoff)?;
+        let texts = drop_before(conn, "event_texts", cutoff)?;
         more |= texts == PRUNE_ROWS;
         dropped += texts;
         messages::prune(conn, cutoff)?;
     }
     if let Some(cutoff) = keep.cutoff(now) {
-        for (table, at) in [
-            ("events", "at"),
-            ("samples", "ts"),
-            ("proc_samples", "ts"),
-            ("telemetry", "ts"),
-            ("limit_samples", "ts"),
+        for table in [
+            "events",
+            "samples",
+            "proc_samples",
+            "api_requests",
+            "metrics",
+            "limit_readings",
         ] {
-            let rows = drop_before(conn, table, at, cutoff)?;
+            let rows = drop_before(conn, table, cutoff)?;
             more |= rows == PRUNE_ROWS;
             dropped += rows;
         }

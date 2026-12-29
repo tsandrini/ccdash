@@ -212,7 +212,8 @@ fn a_session_nobody_saw_comes_in_whole_and_once() {
     let conn = f.store.reader().unwrap();
     let tokens: i64 = conn
         .query_row(
-            "SELECT sum(json_extract(data, '$.output')) FROM telemetry WHERE session = ?1",
+            "SELECT sum(r.output_tokens) FROM api_requests r JOIN sessions s ON s.id = r.session_id
+                WHERE s.uuid = ?1",
             [A],
             |r| r.get(0),
         )
@@ -397,7 +398,8 @@ fn spent(f: &Fixture, id: &str) -> Vec<f64> {
     let conn = f.store.reader().unwrap();
     let mut stmt = conn
         .prepare(
-            "SELECT cost_usd FROM samples WHERE session = ?1 AND cost_usd IS NOT NULL ORDER BY ts",
+            "SELECT m.cost_usd FROM samples m JOIN sessions s ON s.id = m.session_id
+                WHERE s.uuid = ?1 AND m.cost_usd IS NOT NULL ORDER BY m.at",
         )
         .unwrap();
     let rows = stmt.query_map([id], |r| r.get(0)).unwrap();

@@ -25,6 +25,7 @@ use crate::{
     events::{self, Happened},
     history::lanes,
     model::{Activity, RateLimits, Session},
+    samples::HOST,
     waits,
     workspace::{IN_SCOPE, Scope},
 };
@@ -726,12 +727,11 @@ fn sample_deltas(
     uses: &mut Uses,
 ) -> Result<Vec<ModelCost>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT s.session, s.ts, s.cost_usd, s.lines_added, s.lines_removed,
-                coalesce(s.model, 'unknown'), coalesce(x.started_at, 0) >= :since,
-                coalesce(x.host, s.host)
-            FROM samples s LEFT JOIN sessions_named x ON x.uuid = s.session
-            WHERE s.ts >= :since AND s.ts < :until AND {IN_SCOPE}
-            ORDER BY s.session, s.ts"
+        "SELECT x.uuid, s.at, s.cost_usd, s.lines_added, s.lines_removed,
+                coalesce(s.model, 'unknown'), coalesce(x.started_at, 0) >= :since, {HOST}
+            FROM samples s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE}
+            ORDER BY s.session_id, s.at"
     ))?;
     let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
     let rows = stmt.query_map(params, |r| {
@@ -825,10 +825,9 @@ fn resources(
     uses: &mut Uses,
 ) -> Result<Vec<(i64, u64)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT p.ts, p.cpu_pct, p.mem_bytes, p.session, coalesce(m.name, p.host)
-            FROM proc_samples p LEFT JOIN sessions x ON x.uuid = p.session
-                LEFT JOIN machines m ON m.id = x.machine_id
-            WHERE p.ts >= :since AND p.ts < :until AND {IN_SCOPE} ORDER BY p.ts"
+        "SELECT s.at, s.cpu_pct, s.mem_bytes, x.uuid, {HOST}
+            FROM proc_samples s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE} ORDER BY s.at"
     ))?;
     let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
     let rows = stmt.query_map(params, |r| {

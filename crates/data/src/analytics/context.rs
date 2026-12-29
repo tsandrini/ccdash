@@ -91,9 +91,9 @@ pub fn context(
     }
 
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT s.session, max(s.context_pct) FROM samples s LEFT JOIN sessions x ON x.uuid = s.session
-            WHERE s.ts >= :since AND s.ts < :until AND s.context_pct IS NOT NULL AND {IN_SCOPE}
-            GROUP BY s.session"
+        "SELECT x.uuid, max(s.context_pct) FROM samples s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND s.context_pct IS NOT NULL AND {IN_SCOPE}
+            GROUP BY s.session_id"
     ))?;
     let peaks = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},

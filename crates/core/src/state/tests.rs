@@ -509,7 +509,10 @@ fn scoped_limits_survive_statusline_updates() {
     let mut fx = Effects::default();
     st.usage(vec![fable.clone()], 500, &mut fx);
     assert!(fx.rate_limits);
-    assert!(matches!(&fx.store[..], [StoreMsg::Limit { ts: 500, .. }]));
+    assert!(
+        matches!(&fx.store[..], [StoreMsg::Limit { ts: 500, key, limit }]
+        if key == "Fable" && limit.resets_at == 1_792_026_000)
+    );
 
     statusline(&mut st, 1_000, "Fix the parser");
     let limits = st.rate_limits().unwrap();
@@ -563,6 +566,63 @@ fn statusline_sets_stats_and_throttles_samples() {
             .iter()
             .any(|m| matches!(m, StoreMsg::Sample { .. }))
     );
+}
+
+#[test]
+fn a_status_line_tells_of_the_limits_only_when_they_are_news() {
+    let mut st = state();
+    // the minute, the session, its cost, its 5-hour and 7-day limit
+    let mut told =
+        |minute: i64, id: &str, cost: Option<f64>, five: Option<f64>, week: Option<f64>| {
+            let mut fx = Effects::default();
+            let mut payload = json!({
+                "session_id": id,
+                "cwd": "/work/repo",
+                "cost": {"total_cost_usd": cost},
+            });
+            if let Some(week) = week {
+                payload["rate_limits"]["seven_day"] =
+                    json!({"used_percentage": week, "resets_at": 1_792_026_000});
+            }
+            if let Some(five) = five {
+                payload["rate_limits"]["five_hour"] = json!({"used_percentage": five});
+            }
+            let line = envelope(Source::Statusline, minute * SAMPLE_EVERY_MS, payload);
+            st.apply(&line, &mut fx);
+            fx.store
+                .into_iter()
+                .filter_map(|m| match m {
+                    StoreMsg::Limit { key, limit, .. } => {
+                        Some((key, limit.used_pct, limit.resets_at))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+    let week = |pct| (SEVEN_DAY.to_owned(), pct, 1_792_026_000);
+    let five = |pct| (FIVE_HOUR.to_owned(), pct, 0);
+    let (works, idle) = (Some(1.0), Some(5.0));
+    // the first ones have nothing to compare with
+    assert_eq!(told(1, "works", works, Some(3.0), Some(20.0)), []);
+    assert_eq!(told(1, "idle", idle, Some(90.0), Some(50.0)), []);
+    assert_eq!(told(1, "unpriced", None, None, Some(30.0)), []);
+    // the cost rose: also for the same numbers
+    let same = [five(3.0), week(20.0)];
+    assert_eq!(told(2, "works", Some(1.5), Some(3.0), Some(20.0)), same);
+    assert_eq!(
+        told(2, "idle", idle, Some(90.0), Some(50.0)),
+        [],
+        "it repeats"
+    );
+    // a sample is not due yet, but the news are not lost
+    assert_eq!(told(2, "works", Some(1.6), Some(4.0), Some(21.0)), []);
+    let news = [five(4.0), week(21.0)];
+    assert_eq!(told(3, "works", Some(1.6), Some(4.0), Some(21.0)), news);
+    assert_eq!(told(3, "unpriced", None, None, Some(31.0)), [week(31.0)]);
+    // a new one has none before its first request, so its first are news
+    assert_eq!(told(4, "new", Some(0.0), None, None), []);
+    let first = [five(5.0), week(22.0)];
+    assert_eq!(told(5, "new", Some(0.0), Some(5.0), Some(22.0)), first);
 }
 
 #[test]

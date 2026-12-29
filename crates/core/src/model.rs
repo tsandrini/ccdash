@@ -301,6 +301,11 @@ pub struct WindowRef {
     pub title: String,
 }
 
+/// The key of the account's 5-hour limit among its others.
+pub const FIVE_HOUR: &str = "five_hour";
+/// The key of the account's weekly limit.
+pub const SEVEN_DAY: &str = "seven_day";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct Limit {

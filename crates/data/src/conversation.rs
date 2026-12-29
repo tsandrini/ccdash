@@ -1060,7 +1060,8 @@ pub fn prompts(
 /// The session's process samples since `since`: `[ts, cpu %, memory bytes]`.
 pub fn resources(conn: &Connection, session: &str, since: i64) -> Result<Vec<(i64, f64, i64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT ts, cpu_pct, mem_bytes FROM proc_samples WHERE session = ?1 AND ts >= ?2 ORDER BY ts",
+        "SELECT at, cpu_pct, mem_bytes FROM proc_samples
+            WHERE session_id = (SELECT id FROM sessions WHERE uuid = ?1) AND at >= ?2 ORDER BY at",
     )?;
     let rows = stmt.query_map(params![session, since], |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?))

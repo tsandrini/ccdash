@@ -4,9 +4,14 @@
 //! 5-hour windows that reach 100 % on busy afternoons.
 
 use anyhow::Result;
-use rusqlite::{Connection, params};
+use ccdash_data::hub::machines;
+use rusqlite::Connection;
 
 use super::timeline::noise;
+use crate::{
+    limit_readings,
+    model::{FIVE_HOUR, Limit, SEVEN_DAY},
+};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -158,21 +163,24 @@ fn weight(ts: i64) -> f64 {
     day_factor * hour_factor * (0.4 + jitter) * crunch
 }
 
-/// Writes `made` as samples of `session` on `host` (no cost: the
-/// readings are all they carry) and as Fable's `/usage` readings.
-pub fn keep(conn: &Connection, made: &Made, session: &str, host: &str) -> Result<()> {
+/// Writes `made` as `host` told of it: the limits of the status line and
+/// Fable's from `/usage`.
+pub fn keep(conn: &Connection, made: &Made, host: &str, now: i64) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    {
-        let mut sample = tx.prepare(
-            "INSERT INTO samples (ts, host, session, five_hour, seven_day) VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?;
-        for (ts, five, week) in &made.samples {
-            sample.execute(params![ts, host, session, five, week])?;
-        }
-        let mut usage = tx.prepare("INSERT INTO limit_samples VALUES (?1, 'Fable', ?2, ?3)")?;
-        for (ts, pct, resets_at) in &made.fable {
-            usage.execute(params![ts, pct, resets_at])?;
-        }
+    let machine = machines::reserve_any(&tx, host, now)?;
+    let put = |at: i64, key: &str, used_pct: f64, resets_at: i64| {
+        let limit = Limit {
+            used_pct,
+            resets_at,
+        };
+        limit_readings::put(&tx, machine, at, key, &limit)
+    };
+    for &(at, five, week) in &made.samples {
+        put(at, FIVE_HOUR, five, 0)?;
+        put(at, SEVEN_DAY, week, 0)?;
+    }
+    for &(at, pct, resets_at) in &made.fable {
+        put(at, "Fable", pct, resets_at)?;
     }
     tx.commit()?;
     Ok(())

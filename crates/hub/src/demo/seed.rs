@@ -184,8 +184,7 @@ pub async fn seed(
             keep_files(conn, &files, now)?;
             keep_harness(conn, now)?;
             keep_away(conn, now)?;
-            // NOTE: on the earliest session, which no figure counts twice
-            usage::keep(conn, &usage, earliest.id, earliest.host)?;
+            usage::keep(conn, &usage, earliest.host, now)?;
             let mut slugs = HashMap::new();
             for note in NOTES {
                 let op: NoteOp = serde_json::from_str(note.op)
@@ -592,13 +591,13 @@ mod tests {
                     n("SELECT count(*) FROM sessions WHERE ended_at IS NOT NULL"),
                     n("SELECT count(*) FROM notes"),
                     n("SELECT count(*) FROM events WHERE kind = 'permission'"),
-                    n("SELECT count(*) FROM samples WHERE five_hour IS NOT NULL"),
+                    n("SELECT count(*) FROM limit_readings WHERE key = 'five_hour'"),
                     n("SELECT count(*) FROM proc_samples"),
                 ]
             })
             .await
             .unwrap();
-        let [sessions, ended, notes, asks, samples, procs] = counts;
+        let [sessions, ended, notes, asks, readings, procs] = counts;
         assert_eq!(sessions, HISTORY.len() as i64);
         assert_eq!(ended, sessions, "every past session ends");
         assert_eq!(
@@ -610,7 +609,7 @@ mod tests {
                 + ARCHIVED_NOTES.len()) as i64,
             "the notes, the older progress, the reports and what a removed project and an archived workspace left"
         );
-        assert!(asks > 0 && samples > 0 && procs > 0, "{counts:?}");
+        assert!(asks > 0 && readings > 0 && procs > 0, "{counts:?}");
         assert!(
             dir.join("reports/acme/dependency-audit--2026-11.html")
                 .is_file()

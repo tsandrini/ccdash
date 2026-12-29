@@ -1,5 +1,4 @@
 use super::*;
-use rusqlite::params;
 use serde_json::{Value, json};
 
 fn db() -> Connection {
@@ -167,15 +166,14 @@ fn turns_responses_cost_and_lines() {
         (t0 + 90_000, 1.25, 25, "Opus 5.5"),
         (t0 + 200_000, 1.5, 20, "Sonnet 5.5"),
     ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, cost_usd, model, lines_added, lines_removed)
-                    VALUES (?1, 'h', 'a', ?2, ?3, ?4, 0)",
-            params![ts, cost, model, added],
-        )
-        .unwrap();
+        let set = format!(
+            "cost_usd = {cost}, model = '{model}', lines_added = {added}, lines_removed = 0"
+        );
+        crate::samples::put(&conn, "h", "a", ts, &set);
     }
     conn.execute(
-        "INSERT INTO proc_samples VALUES (?1, 'h', 'a', 50.0, 1048576, 3)",
+        "INSERT INTO proc_samples (at, session_id, cpu_pct, mem_bytes, procs)
+            SELECT ?1, id, 50.0, 1048576, 3 FROM sessions WHERE uuid = 'a'",
         [t0 + 60_000],
     )
     .unwrap();

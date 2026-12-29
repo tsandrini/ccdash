@@ -92,12 +92,14 @@ fn usage_buckets_and_cost() {
         (160, "new", 0.2, 11.0),
         (190, "new", 0.4, 13.0),
     ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, cost_usd, five_hour, seven_day)
-                    VALUES (?1, 'h', ?2, ?3, ?4, 30.0)",
-            params![ts, session, cost, five],
-        )
-        .unwrap();
+        crate::samples::put(&conn, "h", session, ts, &format!("cost_usd = {cost}"));
+        for (key, used_pct) in [(FIVE_HOUR, five), (SEVEN_DAY, 30.0), ("Fable", 90.0)] {
+            let limit = crate::model::Limit {
+                used_pct,
+                resets_at: 0,
+            };
+            crate::limit_readings::put(&conn, None, ts, key, &limit).unwrap();
+        }
     }
     for (ts, name, ok) in [
         (150, "Bash", true),
@@ -125,7 +127,10 @@ fn usage_buckets_and_cost() {
     );
     assert!((h.cost_usd - 0.9).abs() < 1e-9);
     assert_eq!(h.usage.len(), 1);
-    assert_eq!(h.usage[0].five_hour, Some(13.0));
+    assert_eq!(
+        (h.usage[0].five_hour, h.usage[0].seven_day),
+        (Some(13.0), Some(30.0))
+    );
     assert_eq!(h.hosts.len(), 1);
     assert_eq!(h.hosts[0].host, "h");
     assert!((h.hosts[0].cost_usd - 0.9).abs() < 1e-9);

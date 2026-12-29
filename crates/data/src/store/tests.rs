@@ -52,14 +52,14 @@ fn a_first_large_clean_up_goes_in_passes() {
     let conn = memory();
     let now = 1_000 * 86_400_000;
     let tx = conn.unchecked_transaction().unwrap();
+    sessions::put(&tx, "s", "h", "/w", 0, "ended_at = 1");
     for i in 0..=PRUNE_ROWS {
         tx.execute(
-            "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', 's', 1.0)",
+            "INSERT INTO samples (at, session_id, cost_usd) SELECT ?1, id, 1.0 FROM sessions",
             [i64::try_from(i).unwrap()],
         )
         .unwrap();
     }
-    sessions::put(&tx, "s", "h", "/w", 0, "ended_at = 1");
     tx.commit().unwrap();
     let keep = Keep {
         days: 30,
@@ -129,11 +129,7 @@ fn nothing_goes_by_age_unless_an_age_is_set() {
         ] {
             let reply = json!({ "text": "words" });
             events::put_json(&conn, "h", session, ts, "reply", reply);
-            conn.execute(
-                "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', ?2, 1.0)",
-                params![ts, session],
-            )
-            .unwrap();
+            crate::samples::put(&conn, "h", session, ts, "cost_usd = 1.0");
             sessions::put(&conn, session, "h", "/w", ts, "ended_at = started_at");
         }
         conn

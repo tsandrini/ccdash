@@ -13,7 +13,8 @@ use serde::Serialize;
 
 use crate::{
     TS,
-    model::{Limit, RateLimits},
+    model::{FIVE_HOUR, Limit, RateLimits, SEVEN_DAY},
+    samples::HOST,
     workspace::Scope,
 };
 
@@ -113,9 +114,8 @@ pub fn limits(
     live: Option<&RateLimits>,
 ) -> Result<Limits> {
     let now = scope.now;
-    let recent = readings(conn, now - SEVEN_DAYS_MS, now)?;
-    let five: Vec<(i64, f64)> = recent.iter().filter_map(|r| Some((r.0, r.1?))).collect();
-    let seven: Vec<(i64, f64)> = recent.iter().filter_map(|r| Some((r.0, r.2?))).collect();
+    let five = readings(conn, FIVE_HOUR, now - SEVEN_DAYS_MS, now)?;
+    let seven = readings(conn, SEVEN_DAY, now - SEVEN_DAYS_MS, now)?;
     let mut out = Limits::default();
     if let Some(live) = live {
         out.five_hour = live.five_hour.as_ref().and_then(|l| {
@@ -144,7 +144,7 @@ pub fn limits(
         .as_ref()
         .map_or(now - SEVEN_DAYS_MS, |f| f.resets_at - f.window_ms);
     for limit in live.map_or(&[][..], |l| &l.scoped) {
-        let readings = scoped_readings(conn, &limit.label, now - SEVEN_DAYS_MS, now)?;
+        let readings = readings(conn, &limit.label, now - SEVEN_DAYS_MS, now)?;
         // NOTE: scoped rows are weekly ones (`weekly_scoped` in `/usage`)
         let forecast = forecast(
             &Limit {
@@ -184,64 +184,33 @@ fn histories(
     let ends = |limit: Option<&Limit>| limit.map(|l| l.resets_at * 1000).filter(|&e| e > 0);
     let anchor = ends(live.and_then(|l| l.seven_day.as_ref()));
     let five_ends = ends(live.and_then(|l| l.five_hour.as_ref()));
-    let fetched = readings(conn, from, to)?;
-    let seven: Vec<Reading> = fetched
-        .iter()
-        .filter_map(|r| {
-            Some(Reading {
-                ts: r.0,
-                pct: r.2?,
-                ends: anchor.map(|a| next_reset(a, r.0, SEVEN_DAYS_MS)),
-            })
-        })
-        .collect();
-    let five: Vec<Reading> = fetched
-        .iter()
-        .filter_map(|r| {
-            Some(Reading {
-                ts: r.0,
-                pct: r.1?,
-                ends: five_ends.filter(|&e| (e - FIVE_HOURS_MS..e).contains(&r.0)),
-            })
-        })
-        .collect();
-    let mut out = Vec::new();
-    out.extend(history::history(
-        "seven_day",
-        SEVEN_DAYS_MS,
-        &seven,
-        span,
-        tz_min,
-    ));
-    for (label, readings) in scoped_history(conn, from, to)? {
-        // NOTE: scoped rows are weekly ones (`weekly_scoped` in `/usage`)
-        out.extend(history::history(
-            &label,
-            SEVEN_DAYS_MS,
-            &readings,
-            span,
-            tz_min,
-        ));
+    let mut told = told(conn, from, to)?;
+    let mut five = told.remove(FIVE_HOUR).unwrap_or_default();
+    let mut seven = told.remove(SEVEN_DAY).unwrap_or_default();
+    // NOTE: older readings name no reset, so all of these two go by the live one
+    for reading in &mut seven {
+        reading.ends = anchor.map(|a| next_reset(a, reading.ts, SEVEN_DAYS_MS));
     }
-    out.extend(history::history(
-        "five_hour",
-        FIVE_HOURS_MS,
-        &five,
-        span,
-        tz_min,
-    ));
+    for reading in &mut five {
+        reading.ends = five_ends.filter(|&e| (e - FIVE_HOURS_MS..e).contains(&reading.ts));
+    }
+    let mut out = Vec::new();
+    // NOTE: the others are weekly ones (`weekly_scoped` in `/usage`)
+    let weekly = std::iter::once((SEVEN_DAY.to_owned(), seven)).chain(told);
+    let all = weekly
+        .map(|(key, readings)| (key, readings, SEVEN_DAYS_MS))
+        .chain([(FIVE_HOUR.to_owned(), five, FIVE_HOURS_MS)]);
+    for (key, readings, len) in all {
+        out.extend(history::history(&key, len, &readings, span, tz_min));
+    }
     Ok(out)
 }
 
-/// Every scoped limit's readings, highest per minute, by label.
-fn scoped_history(
-    conn: &Connection,
-    since: i64,
-    until: i64,
-) -> Result<BTreeMap<String, Vec<Reading>>> {
+/// Every limit's readings, highest per minute, by its key.
+fn told(conn: &Connection, since: i64, until: i64) -> Result<BTreeMap<String, Vec<Reading>>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT label, ts / ?3 * ?3 AS minute, max(used_pct), max(resets_at) FROM limit_samples
-            WHERE ts >= ?1 AND ts < ?2 GROUP BY label, minute ORDER BY label, minute",
+        "SELECT key, at / ?3 * ?3 AS minute, max(used_pct), max(resets_at) FROM limit_readings
+            WHERE at >= ?1 AND at < ?2 GROUP BY key, minute ORDER BY key, minute",
     )?;
     let rows = stmt.query_map(params![since, until, MINUTE_MS], |r| {
         Ok((
@@ -249,14 +218,14 @@ fn scoped_history(
             Reading {
                 ts: r.get(1)?,
                 pct: r.get(2)?,
-                ends: Some(r.get::<_, i64>(3)? * 1000).filter(|&e| e > 0),
+                ends: r.get(3)?,
             },
         ))
     })?;
     let mut out: BTreeMap<String, Vec<Reading>> = BTreeMap::new();
     for row in rows {
-        let (label, reading) = row?;
-        out.entry(label).or_default().push(reading);
+        let (key, reading) = row?;
+        out.entry(key).or_default().push(reading);
     }
     Ok(out)
 }
@@ -276,9 +245,8 @@ fn stops(conn: &Connection, since: i64, until: i64) -> Result<Vec<i64>> {
 /// Every live limit's current window, without what `limits` adds for a
 /// range: cheap enough for a page that stays open.
 pub fn tracks(conn: &Connection, live: &RateLimits, now: i64) -> Result<LimitTracks> {
-    let recent = readings(conn, now - SEVEN_DAYS_MS, now)?;
-    let five: Vec<(i64, f64)> = recent.iter().filter_map(|r| Some((r.0, r.1?))).collect();
-    let seven: Vec<(i64, f64)> = recent.iter().filter_map(|r| Some((r.0, r.2?))).collect();
+    let five = readings(conn, FIVE_HOUR, now - SEVEN_DAYS_MS, now)?;
+    let seven = readings(conn, SEVEN_DAY, now - SEVEN_DAYS_MS, now)?;
     let start = |f: &Forecast| f.resets_at - f.window_ms;
     let mut out = Vec::new();
     if let Some(limit) = &live.five_hour {
@@ -293,7 +261,7 @@ pub fn tracks(conn: &Connection, live: &RateLimits, now: i64) -> Result<LimitTra
         let from = forecast.as_ref().map_or(now, start);
         let points = five.into_iter().filter(|p| p.0 >= from).collect();
         out.push(LimitTrack {
-            key: "five_hour".into(),
+            key: FIVE_HOUR.into(),
             forecast,
             points,
         });
@@ -309,13 +277,13 @@ pub fn tracks(conn: &Connection, live: &RateLimits, now: i64) -> Result<LimitTra
         );
         let points = hourly_peaks(&seven, forecast.as_ref().map_or(now, start));
         out.push(LimitTrack {
-            key: "seven_day".into(),
+            key: SEVEN_DAY.into(),
             forecast,
             points,
         });
     }
     for limit in &live.scoped {
-        let readings = scoped_readings(conn, &limit.label, now - SEVEN_DAYS_MS, now)?;
+        let readings = readings(conn, &limit.label, now - SEVEN_DAYS_MS, now)?;
         // NOTE: scoped rows are weekly ones (`weekly_scoped` in `/usage`)
         let forecast = forecast(
             &Limit {
@@ -348,47 +316,14 @@ fn hourly_peaks(readings: &[(i64, f64)], from: i64) -> Vec<(i64, f64)> {
     peaks.into_iter().collect()
 }
 
-/// `(minute, percent)` of one scoped limit, highest per minute.
-fn scoped_readings(
-    conn: &Connection,
-    label: &str,
-    since: i64,
-    until: i64,
-) -> Result<Vec<(i64, f64)>> {
+/// `(minute, percent)` of the limit `key`, highest per minute.
+fn readings(conn: &Connection, key: &str, since: i64, until: i64) -> Result<Vec<(i64, f64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT ts / ?4 * ?4 AS minute, max(used_pct) FROM limit_samples
-            WHERE label = ?1 AND ts >= ?2 AND ts < ?3 GROUP BY minute ORDER BY minute",
+        "SELECT at / ?4 * ?4 AS minute, max(used_pct) FROM limit_readings
+            WHERE key = ?1 AND at >= ?2 AND at < ?3 GROUP BY minute ORDER BY minute",
     )?;
-    let rows = stmt.query_map(params![label, since, until, MINUTE_MS], |r| {
+    let rows = stmt.query_map(params![key, since, until, MINUTE_MS], |r| {
         Ok((r.get(0)?, r.get(1)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-/// `(minute, 5-hour, 7-day)`, highest per minute.
-type Minute = (i64, Option<f64>, Option<f64>);
-
-/// The 5-hour and 7-day readings of `since..until`, highest per minute.
-/// A statusline repeats the numbers of its session's last request, so a
-/// sample counts only when its session asked the server something since
-/// its sample before (the cost rose) or its numbers changed: an idle
-/// session's would otherwise pull a window down, or after a reset back up
-/// to the window before. A session's first sample in the span has nothing
-/// to compare with and is left out.
-fn readings(conn: &Connection, since: i64, until: i64) -> Result<Vec<Minute>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT ts / ?3 * ?3 AS minute, max(five_hour), max(seven_day) FROM (
-            SELECT ts, five_hour, seven_day,
-                lag(ts) OVER w IS NOT NULL AND (cost_usd > lag(cost_usd) OVER w
-                    OR five_hour IS NOT lag(five_hour) OVER w
-                    OR seven_day IS NOT lag(seven_day) OVER w) AS fresh
-            FROM samples
-            WHERE ts >= ?1 AND ts < ?2 AND (five_hour IS NOT NULL OR seven_day IS NOT NULL)
-            WINDOW w AS (PARTITION BY session ORDER BY ts)
-        ) WHERE fresh GROUP BY minute ORDER BY minute",
-    )?;
-    let rows = stmt.query_map(params![since, until, MINUTE_MS], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -436,13 +371,13 @@ fn forecast(
 }
 
 fn shares(conn: &Connection, scope: &Scope, since: i64) -> Result<Vec<Share>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), coalesce(x.host, ''),
-            x.workspace
-            FROM samples s LEFT JOIN sessions_named x ON x.uuid = s.session
-            WHERE s.ts >= ?1 AND s.ts < ?2 AND s.cost_usd IS NOT NULL
-            GROUP BY s.session",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), {HOST},
+                (SELECT w.identifier FROM workspaces w WHERE w.id = x.workspace_id)
+            FROM samples s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= ?1 AND s.at < ?2 AND s.cost_usd IS NOT NULL
+            GROUP BY s.session_id"
+    ))?;
     let rows = stmt.query_map(params![since, scope.now], |r| {
         Ok((
             r.get::<_, f64>(0)?,

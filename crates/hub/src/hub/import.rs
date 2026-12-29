@@ -19,20 +19,45 @@ use crate::{
     util::{now_ms, truncate},
 };
 
-/// `(table, columns)` copied with duplicate rows skipped. The events are
-/// told by ids, which are others here ([`add_events`]).
-const TABLES: &[(&str, &str)] = &[
+/// The tables of a session's numbers, with their columns beside `at` and
+/// the ids: a row that is there already is skipped.
+const NUMBERS: &[(&str, &[&str])] = &[
     (
         "samples",
-        "ts, host, session, context_pct, cost_usd, five_hour, seven_day, model, lines_added, lines_removed",
+        &[
+            "model",
+            "context_pct",
+            "cost_usd",
+            "lines_added",
+            "lines_removed",
+        ],
+    ),
+    ("proc_samples", &["cpu_pct", "mem_bytes", "procs"]),
+    (
+        "api_requests",
+        &[
+            "model",
+            "source",
+            "ok",
+            "status",
+            "ms",
+            "ttft_ms",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "cost_usd",
+        ],
     ),
     (
-        "proc_samples",
-        "ts, host, session, cpu_pct, mem_bytes, procs",
+        "metrics",
+        &["kind", "value", "tool", "decision", "source", "language"],
     ),
-    ("telemetry", "ts, host, session, name, data"),
-    ("limit_samples", "ts, label, used_pct, resets_at"),
 ];
+
+/// The id here of the machine a row of the source names.
+const MACHINE: &str = "(SELECT m.id FROM main.machines m JOIN src.machines o ON o.name = m.name
+    WHERE o.id = r.machine_id)";
 
 /// Imports `source`, of whatever version, into the hub database at `dest`;
 /// returns the rows added per table.
@@ -65,13 +90,7 @@ fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
     .with_context(|| format!("attaching {}", source.display()))?;
     let tx = conn.transaction()?;
     let mut added = Vec::new();
-    tx.execute(
-        "INSERT INTO machines (name, created_at, updated_at, removed_at)
-            SELECT name, created_at, ?1, ?1 FROM src.machines
-                WHERE id IN (SELECT machine_id FROM src.sessions UNION SELECT machine_id FROM src.events)
-                    AND name NOT IN (SELECT name FROM main.machines)",
-        [now_ms()],
-    )?;
+    add_machines(&tx)?;
     let sessions = tx.execute(
         "INSERT INTO sessions (uuid, machine_id, cwd, name, title, kind, started_at, ended_at,
                 created_at, updated_at)
@@ -86,51 +105,116 @@ fn add(conn: &mut Connection, source: &Path) -> Result<Vec<(String, usize)>> {
         [now_ms()],
     )?;
     added.push(("sessions".to_owned(), sessions));
+    hold_sessions(&tx)?;
     added.push(("events".to_owned(), add_events(&tx)?));
-    for (table, columns) in TABLES {
-        let on = columns
-            .split(", ")
-            .map(|c| format!("t.{c} IS s.{c}"))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        let n = tx.execute(
-            &format!(
-                "INSERT INTO {table} ({columns}) SELECT {columns} FROM src.{table} s
-                    WHERE NOT EXISTS (SELECT 1 FROM main.{table} t WHERE {on})"
-            ),
-            [],
-        )?;
-        added.push(((*table).to_owned(), n));
+    for (table, columns) in NUMBERS {
+        added.push(((*table).to_owned(), add_numbers(&tx, table, columns)?));
     }
+    added.push(("limit_readings".to_owned(), add_readings(&tx)?));
     tx.commit()?;
     conn.execute_batch("DETACH DATABASE src")?;
     Ok(added)
 }
 
-/// Adds the events, those of a session only they name too; the texts under
-/// the ids their events get here.
-fn add_events(conn: &Connection) -> Result<usize> {
+/// Whether a row of the source, `o`, is named in the column `column` of any
+/// table there.
+fn named_in(column: &str) -> String {
+    let mut tables: Vec<&str> = NUMBERS.iter().map(|(table, _)| *table).collect();
+    tables.push("events");
+    if column == "machine_id" {
+        tables.extend(["sessions", "limit_readings"]);
+    }
+    tables
+        .iter()
+        .map(|table| format!("EXISTS (SELECT 1 FROM src.{table} r WHERE r.{column} = o.id)"))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+/// Holds the machines the source's rows name and nobody here knows.
+fn add_machines(conn: &Connection) -> Result<()> {
     conn.execute(
-        "INSERT INTO sessions (uuid, created_at, updated_at)
-            SELECT uuid, ?1, ?1 FROM src.sessions WHERE id IN (SELECT session_id FROM src.events)
-            ON CONFLICT (uuid) DO NOTHING",
+        &format!(
+            "INSERT INTO machines (name, created_at, updated_at, removed_at)
+                SELECT name, created_at, ?1, ?1 FROM src.machines o
+                    WHERE ({}) AND name NOT IN (SELECT name FROM main.machines)",
+            named_in("machine_id")
+        ),
         [now_ms()],
     )?;
+    Ok(())
+}
+
+/// Holds the sessions that only an event or a number of the source names.
+fn hold_sessions(conn: &Connection) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO sessions (uuid, created_at, updated_at)
+                SELECT uuid, ?1, ?1 FROM src.sessions o WHERE {}
+                ON CONFLICT (uuid) DO NOTHING",
+            named_in("session_id")
+        ),
+        [now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Adds the rows of `table`, which are told by when they were taken, of
+/// which session, and their `columns`.
+fn add_numbers(conn: &Connection, table: &str, columns: &[&str]) -> Result<usize> {
+    let names = columns.join(", ");
+    let theirs: Vec<String> = columns.iter().map(|c| format!("r.{c}")).collect();
+    let same: Vec<String> = columns.iter().map(|c| format!("t.{c} IS r.{c}")).collect();
+    Ok(conn.execute(
+        &format!(
+            "INSERT INTO {table} (at, session_id, machine_id, {names})
+                SELECT r.at, s.id, {MACHINE}, {}
+                    FROM src.{table} r JOIN src.sessions o ON o.id = r.session_id
+                        JOIN main.sessions s ON s.uuid = o.uuid
+                    WHERE NOT EXISTS (SELECT 1 FROM main.{table} t
+                        WHERE t.session_id = s.id AND t.at = r.at AND {})
+                    ORDER BY r.id",
+            theirs.join(", "),
+            same.join(" AND ")
+        ),
+        [],
+    )?)
+}
+
+/// Adds the readings of the account's limits.
+fn add_readings(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        &format!(
+            "INSERT INTO limit_readings (at, machine_id, key, used_pct, resets_at)
+                SELECT r.at, {MACHINE}, r.key, r.used_pct, r.resets_at FROM src.limit_readings r
+                    WHERE NOT EXISTS (SELECT 1 FROM main.limit_readings t
+                        WHERE t.at = r.at AND t.key = r.key AND t.used_pct = r.used_pct
+                            AND t.resets_at IS r.resets_at)
+                    ORDER BY r.id"
+        ),
+        [],
+    )?)
+}
+
+/// Adds the events; the texts under the ids their events get here.
+fn add_events(conn: &Connection) -> Result<usize> {
     let before: i64 = conn.query_row("SELECT coalesce(max(id), 0) FROM main.events", [], |r| {
         r.get(0)
     })?;
     let added = conn.execute(
-        "INSERT INTO events (id, at, session_id, machine_id, kind, agent, tool, ok, ms, state, summary, data)
-            SELECT ?1 + e.id, e.at, s.id,
-                    (SELECT m.id FROM main.machines m JOIN src.machines o ON o.name = m.name
-                        WHERE o.id = e.machine_id),
-                    e.kind, e.agent, e.tool, e.ok, e.ms, e.state, e.summary, e.data
-                FROM src.events e JOIN src.sessions o ON o.id = e.session_id
-                    JOIN main.sessions s ON s.uuid = o.uuid
-                WHERE NOT EXISTS (SELECT 1 FROM main.events t
-                    WHERE t.session_id = s.id AND t.at = e.at AND t.kind = e.kind
-                        AND t.agent IS e.agent AND t.tool IS e.tool AND t.ok IS e.ok AND t.ms IS e.ms
-                        AND t.state IS e.state AND t.summary IS e.summary AND t.data = e.data)",
+        &format!(
+            "INSERT INTO events (id, at, session_id, machine_id, kind, agent, tool, ok, ms, state,
+                    summary, data)
+                SELECT ?1 + r.id, r.at, s.id, {MACHINE}, r.kind, r.agent, r.tool, r.ok, r.ms,
+                        r.state, r.summary, r.data
+                    FROM src.events r JOIN src.sessions o ON o.id = r.session_id
+                        JOIN main.sessions s ON s.uuid = o.uuid
+                    WHERE NOT EXISTS (SELECT 1 FROM main.events t
+                        WHERE t.session_id = s.id AND t.at = r.at AND t.kind = r.kind
+                            AND t.agent IS r.agent AND t.tool IS r.tool AND t.ok IS r.ok
+                            AND t.ms IS r.ms AND t.state IS r.state AND t.summary IS r.summary
+                            AND t.data = r.data)"
+        ),
         [before],
     )?;
     conn.execute(
@@ -145,10 +229,11 @@ fn add_events(conn: &Connection) -> Result<usize> {
 
 #[cfg(test)]
 mod tests {
+    use ccdash_data::hub::machines;
     use rusqlite::params;
 
     use super::*;
-    use crate::{events, sessions};
+    use crate::{events, limit_readings, model::Limit, samples, sessions, telemetry};
 
     #[test]
     fn imports_once() {
@@ -165,11 +250,26 @@ mod tests {
             {
                 events::put_json(&conn, host, session, at, "prompt", json!({ "text": text }));
             }
+            samples::put(&conn, "navi", "s1", 12, "context_pct = 3.5");
+            // a machine and a session that only a number names
             conn.execute(
-                "INSERT INTO samples (ts, host, session, context_pct) VALUES (12, 'navi', 's1', 3.5)",
-                [],
+                "INSERT INTO proc_samples (at, session_id, machine_id, cpu_pct, mem_bytes, procs)
+                    VALUES (13, ?1, ?2, 1.0, 2, 3)",
+                params![
+                    sessions::reserve(&conn, "number", 13).unwrap(),
+                    machines::reserve(&conn, "lone", 13).unwrap()
+                ],
             )
             .unwrap();
+            let request = json!({ "output": 7, "cost": 0.5 });
+            telemetry::put_json(&conn, "navi", "s1", 14, "api_request", request);
+            telemetry::put_json(&conn, "navi", "s1", 15, "commit", json!({ "n": 2 }));
+            let limit = Limit {
+                used_pct: 40.0,
+                resets_at: 0,
+            };
+            let navi = machines::reserve_any(&conn, "navi", 16).unwrap();
+            limit_readings::put(&conn, navi, 16, "Fable", &limit).unwrap();
         }
         // the hub has rows of its own: under the ids of the source's are others here
         {
@@ -184,9 +284,10 @@ mod tests {
                 ("sessions".to_owned(), 2),
                 ("events".to_owned(), 2),
                 ("samples".to_owned(), 1),
-                ("proc_samples".to_owned(), 0),
-                ("telemetry".to_owned(), 0),
-                ("limit_samples".to_owned(), 0),
+                ("proc_samples".to_owned(), 1),
+                ("api_requests".to_owned(), 1),
+                ("metrics".to_owned(), 1),
+                ("limit_readings".to_owned(), 1),
             ]
         );
         let again = import(&src, &dst).unwrap();
@@ -214,14 +315,35 @@ mod tests {
                 there("unheard", "far", "two"),
             ]
         );
-        let n: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM samples WHERE context_pct = ?1",
-                params![3.5],
-                |r| r.get(0),
+        let numbers: Vec<(String, String, f64)> = conn
+            .prepare(
+                "SELECT s.uuid, m.name, n.number FROM (
+                        SELECT at, session_id, machine_id, context_pct AS number FROM samples
+                        UNION ALL SELECT at, session_id, machine_id, cpu_pct FROM proc_samples
+                        UNION ALL SELECT at, session_id, machine_id, cost_usd FROM api_requests
+                        UNION ALL SELECT at, session_id, machine_id, value FROM metrics
+                        UNION ALL SELECT r.at, s.id, r.machine_id, r.used_pct FROM limit_readings r
+                            JOIN sessions s ON s.uuid = 's1'
+                    ) n JOIN sessions s ON s.id = n.session_id JOIN machines m ON m.id = n.machine_id
+                    ORDER BY n.at",
             )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(n, 1);
+        let of =
+            |session: &str, host: &str, number: f64| (session.to_owned(), host.to_owned(), number);
+        assert_eq!(
+            numbers,
+            [
+                of("s1", "navi", 3.5),
+                of("number", "lone", 1.0),
+                of("s1", "navi", 0.5),
+                of("s1", "navi", 2.0),
+                of("s1", "navi", 40.0),
+            ]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

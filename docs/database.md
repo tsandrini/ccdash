@@ -7,9 +7,10 @@
 5. [Workspaces, projects, machines and sessions](#5-workspaces-projects-machines-and-sessions)
 6. [Records](#6-records)
 7. [Events](#7-events)
-8. [Notes](#8-notes)
-9. [What the tests hold to](#9-what-the-tests-hold-to)
-10. [An update, and going back](#10-an-update-and-going-back)
+8. [Numbers](#8-numbers)
+9. [Notes](#9-notes)
+10. [What the tests hold to](#10-what-the-tests-hold-to)
+11. [An update, and going back](#11-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -53,7 +54,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0014-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0015-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -140,8 +141,8 @@ row: where many rows are filtered, filter by id.
   and `machines::reserve` holds a name for what comes in before the
   machine's first report. A machine that is forgotten keeps its row
   (`removed_at` is set) for what happened there, and is the same one when
-  it reports again. The samples and the two syncs still carry its
-  name, in a column `host`.
+  it reports again. The two syncs still carry its name, in a column
+  `host`.
 - **A session has two ids.** `sessions.id` is the row's, for what refers to
   it; `uuid` is the one Claude Code gave it, for the wire and the
   addresses. Mixing them up is no error to SQLite: `WHERE id = ?1` with a
@@ -149,8 +150,7 @@ row: where many rows are filtered, filter by id.
   before the session does, such as a claim made while the hub was away. A
   row that is only held has no `started_at`, so read `sessions_named`,
   which leaves it out, or ask for `started_at IS NOT NULL`. It goes once
-  nothing refers to it, and so does a session past its age. The samples
-  still carry the uuid, in a column `session`.
+  nothing refers to it, and so does a session past its age.
 
 ## 6. Records
 
@@ -226,7 +226,43 @@ let chat = events::with_texts(conn, "WHERE e.session_id = ?1 ORDER BY e.at, e.id
 - A kind this ccdash does not know was written by a newer one, and is
   passed over.
 
-## 8. Notes
+## 8. Numbers
+
+What is measured has a table for each thing measured. A row says when
+(`at`), of which session and on which machine, and is never changed:
+
+| Table            | A row for                                                                       | From                    |
+| ---------------- | ------------------------------------------------------------------------------- | ----------------------- |
+| `samples`        | a minute of a session: context, and cost and lines so far                       | its status line         |
+| `proc_samples`   | a minute of a session: CPU, memory, processes                                   | the collector           |
+| `api_requests`   | a request to the API: model, what asked, tokens, cost, how long; or its failure | Claude Code's telemetry |
+| `metrics`        | what Claude Code counts: decisions, commits, active time, by `kind`             | Claude Code's telemetry |
+| `limit_readings` | how much of a limit of the account was used; no session's                       | status lines, `/usage`  |
+
+```sql
+SELECT date(r.at / 1000, 'unixepoch') AS day, r.model, sum(r.output_tokens), sum(r.cost_usd)
+    FROM api_requests r GROUP BY day, r.model;
+SELECT datetime(at / 1000, 'unixepoch'), used_pct FROM limit_readings WHERE key = 'seven_day';
+```
+
+- **Cost comes twice.** `samples.cost_usd` is a running total, there with or
+  without telemetry: a period is the rise in it. `api_requests.cost_usd` is
+  that one request's. Never add the two.
+- **A session can move**, so a row has the machine it was taken on, while
+  History and Analytics count it where the session is now (`samples::HOST`).
+- **A limit is told by `key`**: `five_hour`, `seven_day`, or the label of a
+  weekly limit of one model (`Fable`). A status line repeats the limits of
+  its session's last request for as long as the session is open, so only
+  what is news in it is stored (`Used::news` in `state.rs`).
+- `resets_at` is empty in the 5-hour and 7-day readings from before
+  version 14.
+- **Something new to measure** of a session is a column or a table of its
+  own. Something new that Claude Code counts is a `MetricKind`, with no
+  migration while the columns of `metrics` do.
+- What ccdash itself asks Claude Code (`crates/collector/src/claude.rs`)
+  is kept out of its telemetry.
+
+## 9. Notes
 
 Memories, issues, progress entries, documents and the abstracts of reports
 are rows of one table, `notes`: they share the slugs, the search, the links
@@ -271,7 +307,7 @@ DELETE FROM note_versions WHERE note_id = (SELECT id FROM notes WHERE slug = 'th
 - `notes_fts` is the search index. Triggers keep it, and every night it is
   held against the notes and made anew where it differs.
 
-## 9. What the tests hold to
+## 10. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -292,7 +328,7 @@ the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.
 
-## 10. An update, and going back
+## 11. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes

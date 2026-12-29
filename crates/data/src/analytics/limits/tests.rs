@@ -1,5 +1,14 @@
 use super::*;
 
+/// Stores a reading of the limit `key`; `resets_at` in ms, 0 for none told.
+fn told(conn: &Connection, at: i64, key: &str, used_pct: f64, resets_at: i64) {
+    let limit = Limit {
+        used_pct,
+        resets_at: resets_at / 1000,
+    };
+    crate::limit_readings::put(conn, None, at, key, &limit).unwrap();
+}
+
 #[test]
 fn forecasts_both_paces() {
     let now = 100 * HOUR_MS;
@@ -40,11 +49,7 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
         if !workspace.is_empty() {
             crate::store::put_in(&conn, id, workspace, None);
         }
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', ?2, ?3)",
-            params![now - 1000, id, cost],
-        )
-        .unwrap();
+        crate::samples::put(&conn, "h", id, now - 1000, &format!("cost_usd = {cost}"));
     }
     let scope = |workspaces: Option<Vec<String>>| Scope {
         since: now - HOUR_MS,
@@ -81,11 +86,7 @@ fn scoped_limits_get_a_forecast_and_a_week() {
     // Opened 2 days ago, resets in 5; 40 % after 2 days, 30 % a day ago.
     let resets_at = now + 5 * 24 * HOUR_MS;
     for (ts, pct) in [(now - 24 * HOUR_MS, 30.0), (now, 40.0)] {
-        conn.execute(
-            "INSERT INTO limit_samples VALUES (?1, 'Fable', ?2, ?3)",
-            params![ts, pct, resets_at / 1000],
-        )
-        .unwrap();
+        told(&conn, ts, "Fable", pct, resets_at);
     }
     let live = RateLimits {
         scoped: vec![crate::model::ScopedLimit {
@@ -124,19 +125,14 @@ fn scoped_limits_get_a_forecast_and_a_week() {
 fn tracks_cover_the_open_window_only() {
     let conn = crate::store::memory();
     let now = 1_000 * HOUR_MS;
-    // Opened 2 h ago: the reading before that is the previous window's
-    // (and the session's first sample has nothing to compare with).
+    // Opened 2 h ago: the reading before that is the previous window's.
     for (ts, five, seven) in [
-        (now - 4 * HOUR_MS, 85.0, 9.0),
         (now - 3 * HOUR_MS, 90.0, 10.0),
         (now - HOUR_MS, 5.0, 11.0),
         (now - 10 * MINUTE_MS, 20.0, 12.0),
     ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, five_hour, seven_day) VALUES (?1, 'h', 's', ?2, ?3)",
-            params![ts, five, seven],
-        )
-        .unwrap();
+        told(&conn, ts, FIVE_HOUR, five, 0);
+        told(&conn, ts, SEVEN_DAY, seven, 0);
     }
     let live = RateLimits {
         five_hour: Some(Limit {
@@ -187,22 +183,14 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
     // a week ago, in the window before; then in this one, with the
     // 5-hour limit at 100 % in the 5-hour window before the last
     for (ts, five, seven) in [
-        (now - 9 * 24 * HOUR_MS, 9.0, 39.0),
         (now - 8 * 24 * HOUR_MS, 10.0, 40.0),
         (now - 6 * HOUR_MS, 100.0, 20.0),
         (now - HOUR_MS, 5.0, 25.0),
     ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, five_hour, seven_day) VALUES (?1, 'h', 's', ?2, ?3)",
-            params![ts, five, seven],
-        )
-        .unwrap();
+        told(&conn, ts, FIVE_HOUR, five, 0);
+        told(&conn, ts, SEVEN_DAY, seven, 0);
     }
-    conn.execute(
-        "INSERT INTO limit_samples VALUES (?1, 'Fable', 50.0, ?2)",
-        params![now - HOUR_MS, resets / 1000],
-    )
-    .unwrap();
+    told(&conn, now - HOUR_MS, "Fable", 50.0, resets);
     for (ts, error) in [
         (now - 3 * HOUR_MS, "rate_limit"),
         (now - 2 * HOUR_MS, "overloaded"),
@@ -254,36 +242,6 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
 }
 
 #[test]
-fn readings_leave_out_an_idle_sessions_repeated_numbers() {
-    let conn = crate::store::memory();
-    let m = MINUTE_MS;
-    // `a` works (its cost rises), `b` sits idle on the numbers of its last
-    // request, `c` has no cost but its numbers change
-    for (ts, session, cost, seven) in [
-        (0, "a", 1.0, 20.0),
-        (0, "b", 5.0, 50.0),
-        (0, "c", f64::NAN, 30.0),
-        (m, "a", 1.5, 21.0),
-        (m, "b", 5.0, 50.0),
-        (2 * m, "a", 2.0, 21.0),
-        (2 * m, "c", f64::NAN, 31.0),
-        (3 * m, "b", 5.0, 50.0),
-    ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, cost_usd, seven_day) VALUES (?1, 'h', ?2, ?3, ?4)",
-            params![ts, session, (!cost.is_nan()).then_some(cost), seven],
-        )
-        .unwrap();
-    }
-    let seven: Vec<(i64, f64)> = readings(&conn, 0, 4 * m)
-        .unwrap()
-        .into_iter()
-        .filter_map(|r| Some((r.0, r.2?)))
-        .collect();
-    assert_eq!(seven, [(m, 21.0), (2 * m, 31.0)]);
-}
-
-#[test]
 fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
     let conn = crate::store::memory();
     let week = 7 * 24 * HOUR_MS;
@@ -292,16 +250,11 @@ fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
     // the week before this one: 20 % by the range's end, 100 % after it
     let opened = resets - 2 * week;
     for (ts, seven) in [
-        (opened + 30 * MINUTE_MS, 0.0),
         (opened + HOUR_MS, 1.0),
         (opened + 2 * 24 * HOUR_MS, 20.0),
         (opened + 5 * 24 * HOUR_MS, 100.0),
     ] {
-        conn.execute(
-            "INSERT INTO samples (ts, host, session, seven_day) VALUES (?1, 'h', 's', ?2)",
-            params![ts, seven],
-        )
-        .unwrap();
+        told(&conn, ts, SEVEN_DAY, seven, 0);
     }
     let live = RateLimits {
         seven_day: Some(Limit {

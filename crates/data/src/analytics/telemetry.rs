@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Result;
 use rusqlite::{Connection, named_params};
 use serde::Serialize;
-use serde_json::Value;
 
 use super::{Bucket, Clock, Uses, percentile};
 use crate::{
     TS,
+    db::{Record, record::columns},
+    samples::HOST,
+    telemetry::{ApiRequestRecord, MetricKind, MetricRecord},
     workspace::{IN_SCOPE, Scope},
 };
 
@@ -88,7 +90,12 @@ pub fn telemetry(
     buckets: &mut [Bucket],
     uses: &mut Uses,
 ) -> Result<Option<Telemetry>> {
-    let last_at: Option<i64> = conn.query_row("SELECT max(ts) FROM telemetry", [], |r| r.get(0))?;
+    let last_at: Option<i64> = conn.query_row(
+        "SELECT max(at) FROM (SELECT max(at) AS at FROM api_requests
+            UNION ALL SELECT max(at) FROM metrics)",
+        [],
+        |r| r.get(0),
+    )?;
     let Some(last_at) = last_at else {
         return Ok(None);
     };
@@ -96,130 +103,95 @@ pub fn telemetry(
         last_at,
         ..Telemetry::default()
     };
+    requests(conn, scope, clock, buckets, uses, &mut out)?;
+    metrics(conn, scope, clock, buckets, &mut out)?;
+    Ok(Some(out))
+}
+
+/// Adds the requests to the API: the tokens, the models, what failed.
+fn requests(
+    conn: &Connection,
+    scope: &Scope,
+    clock: &Clock,
+    buckets: &mut [Bucket],
+    uses: &mut Uses,
+    out: &mut Telemetry,
+) -> Result<()> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.ts, t.name, t.data, t.session, coalesce(m.name, t.host)
-            FROM telemetry t LEFT JOIN sessions x ON x.uuid = t.session
-                LEFT JOIN machines m ON m.id = x.machine_id
-            WHERE t.ts >= :since AND t.ts < :until AND {IN_SCOPE}
-            ORDER BY t.ts"
+        "SELECT x.uuid, {HOST}, {of}
+            FROM api_requests s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE}
+            ORDER BY s.at",
+        of = columns::<ApiRequestRecord>("s")
     ))?;
     let rows = stmt.query_map(
         named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
         |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
+                ApiRequestRecord::read_at(r, 2)?,
             ))
         },
     )?;
+    let named = |name: Option<String>| name.unwrap_or_else(|| "unknown".to_owned());
     let mut models: HashMap<String, (ModelUse, Vec<i64>, Vec<i64>)> = HashMap::new();
     let mut sources: BTreeMap<String, (u32, u64)> = BTreeMap::new();
     let mut statuses: BTreeMap<String, u32> = BTreeMap::new();
-    let mut edits: BTreeMap<String, EditUse> = BTreeMap::new();
-    let mut decisions: BTreeMap<(String, String), u32> = BTreeMap::new();
     for row in rows {
-        let (ts, name, data, session, host) = row?;
-        let Ok(data) = serde_json::from_str::<Value>(&data) else {
+        let (session, host, request) = row?;
+        let bucket = &mut buckets[clock.index(request.at)];
+        if !request.ok {
+            bucket.api_errors += 1;
+            out.errors += 1;
+            *statuses.entry(named(request.status)).or_default() += 1;
             continue;
-        };
-        let text = |key: &str| data[key].as_str().unwrap_or("unknown").to_owned();
-        let count = |key: &str| data[key].as_f64().unwrap_or(0.0).max(0.0);
-        let bucket = &mut buckets[clock.index(ts)];
-        match name.as_str() {
-            "api_request" => {
-                let tokens = [
-                    count("input"),
-                    count("output"),
-                    count("cache_read"),
-                    count("cache_write"),
-                ]
-                .map(|n| n as u64);
-                let [input, output, cache_read, cache_write] = tokens;
-                let total: u64 = tokens.iter().sum();
-                bucket.api_requests += 1;
-                bucket.tokens_input += input;
-                bucket.tokens_output += output;
-                bucket.tokens_cache_read += cache_read;
-                bucket.tokens_cache_write += cache_write;
-                out.requests += 1;
-                out.tokens_input += input;
-                out.tokens_output += output;
-                out.tokens_cache_read += cache_read;
-                out.tokens_cache_write += cache_write;
-                out.cost_usd += count("cost");
-                uses.each(&session, &host, |t| t.tokens += total);
-                uses.host(&host).api_requests += 1;
-                let model = text("model");
-                let (m, latencies, ttfts) = models.entry(model.clone()).or_insert_with(|| {
-                    (
-                        ModelUse {
-                            model,
-                            ..ModelUse::default()
-                        },
-                        Vec::new(),
-                        Vec::new(),
-                    )
-                });
-                m.requests += 1;
-                m.tokens_input += input;
-                m.tokens_output += output;
-                m.tokens_cache_read += cache_read;
-                m.tokens_cache_write += cache_write;
-                m.cost_usd += count("cost");
-                if let Some(ms) = data["ms"].as_f64() {
-                    latencies.push(ms as i64);
-                }
-                if let Some(ms) = data["ttft"].as_f64() {
-                    ttfts.push(ms as i64);
-                }
-                let source = sources.entry(text("source")).or_default();
-                source.0 += 1;
-                source.1 += total;
-            }
-            "api_error" => {
-                bucket.api_errors += 1;
-                out.errors += 1;
-                *statuses.entry(text("status")).or_default() += 1;
-            }
-            "tool_decision" => {
-                *decisions
-                    .entry((text("source"), text("decision")))
-                    .or_default() += 1;
-            }
-            "commit" => {
-                let n = count("n") as u32;
-                bucket.commits += n;
-                out.commits += n;
-            }
-            "pull_request" => {
-                let n = count("n") as u32;
-                bucket.pull_requests += n;
-                out.pull_requests += n;
-            }
-            "edit_decision" => {
-                let n = count("n") as u32;
-                let edit = edits.entry(text("language")).or_default();
-                if data["decision"] == "reject" {
-                    edit.rejected += n;
-                } else {
-                    edit.accepted += n;
-                }
-            }
-            "active_time" => {
-                let secs = count("secs");
-                if data["type"] == "user" {
-                    bucket.active_user_secs += secs;
-                    out.active_user_secs += secs;
-                } else {
-                    bucket.active_cli_secs += secs;
-                    out.active_cli_secs += secs;
-                }
-            }
-            _ => {}
         }
+        let tokens = [
+            request.input_tokens,
+            request.output_tokens,
+            request.cache_read_tokens,
+            request.cache_write_tokens,
+        ]
+        .map(|n| u64::try_from(n).unwrap_or(0));
+        let [input, output, cache_read, cache_write] = tokens;
+        let total: u64 = tokens.iter().sum();
+        let cost = request.cost_usd.unwrap_or(0.0).max(0.0);
+        bucket.api_requests += 1;
+        bucket.tokens_input += input;
+        bucket.tokens_output += output;
+        bucket.tokens_cache_read += cache_read;
+        bucket.tokens_cache_write += cache_write;
+        out.requests += 1;
+        out.tokens_input += input;
+        out.tokens_output += output;
+        out.tokens_cache_read += cache_read;
+        out.tokens_cache_write += cache_write;
+        out.cost_usd += cost;
+        uses.each(&session, &host, |t| t.tokens += total);
+        uses.host(&host).api_requests += 1;
+        let model = named(request.model);
+        let (m, latencies, ttfts) = models.entry(model.clone()).or_insert_with(|| {
+            (
+                ModelUse {
+                    model,
+                    ..ModelUse::default()
+                },
+                Vec::new(),
+                Vec::new(),
+            )
+        });
+        m.requests += 1;
+        m.tokens_input += input;
+        m.tokens_output += output;
+        m.tokens_cache_read += cache_read;
+        m.tokens_cache_write += cache_write;
+        m.cost_usd += cost;
+        latencies.extend(request.ms);
+        ttfts.extend(request.ttft_ms);
+        let source = sources.entry(named(request.source)).or_default();
+        source.0 += 1;
+        source.1 += total;
     }
     let total = |m: &ModelUse| {
         m.tokens_input + m.tokens_output + m.tokens_cache_read + m.tokens_cache_write
@@ -246,6 +218,71 @@ pub fn telemetry(
         .collect();
     out.sources.sort_by_key(|s| std::cmp::Reverse(s.tokens));
     out.errors_by_status = statuses.into_iter().collect();
+    Ok(())
+}
+
+/// Adds what is counted beside the requests: decisions, commits, time.
+fn metrics(
+    conn: &Connection,
+    scope: &Scope,
+    clock: &Clock,
+    buckets: &mut [Bucket],
+    out: &mut Telemetry,
+) -> Result<()> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {of} FROM metrics s JOIN sessions x ON x.id = s.session_id
+            WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE}
+            ORDER BY s.at",
+        of = columns::<MetricRecord>("s")
+    ))?;
+    let rows = stmt.query_map(
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        |r| MetricRecord::read_at(r, 0),
+    )?;
+    let named = |name: Option<String>| name.unwrap_or_else(|| "unknown".to_owned());
+    let mut edits: BTreeMap<String, EditUse> = BTreeMap::new();
+    let mut decisions: BTreeMap<(String, String), u32> = BTreeMap::new();
+    for row in rows {
+        let metric = row?;
+        let bucket = &mut buckets[clock.index(metric.at)];
+        let value = metric.value.max(0.0);
+        let n = value as u32;
+        // NOTE: a kind only a newer ccdash knows counts nowhere
+        let Some(kind) = MetricKind::parse(&metric.kind) else {
+            continue;
+        };
+        match kind {
+            MetricKind::ToolDecision => {
+                *decisions
+                    .entry((named(metric.source), named(metric.decision)))
+                    .or_default() += 1;
+            }
+            MetricKind::EditDecision => {
+                let edit = edits.entry(named(metric.language)).or_default();
+                if metric.decision.as_deref() == Some("reject") {
+                    edit.rejected += n;
+                } else {
+                    edit.accepted += n;
+                }
+            }
+            MetricKind::Commit => {
+                bucket.commits += n;
+                out.commits += n;
+            }
+            MetricKind::PullRequest => {
+                bucket.pull_requests += n;
+                out.pull_requests += n;
+            }
+            MetricKind::ActiveTime if metric.source.as_deref() == Some("user") => {
+                bucket.active_user_secs += value;
+                out.active_user_secs += value;
+            }
+            MetricKind::ActiveTime => {
+                bucket.active_cli_secs += value;
+                out.active_cli_secs += value;
+            }
+        }
+    }
     out.edits = edits
         .into_iter()
         .map(|(language, e)| EditUse { language, ..e })
@@ -261,7 +298,7 @@ pub fn telemetry(
         })
         .collect();
     out.decisions.sort_by_key(|d| std::cmp::Reverse(d.count));
-    Ok(Some(out))
+    Ok(())
 }
 
 #[cfg(test)]

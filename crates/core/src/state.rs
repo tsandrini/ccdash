@@ -12,9 +12,9 @@ use crate::{
     attachments,
     event::{Event, TaskState, Told, ToolCall},
     model::{
-        Activity, Ask, AskKind, Claim, HostStatus, Kind, Limit, Message, MoveStep, Moving,
-        PARKED_AFTER_MS, ProcInfo, RateLimits, Resolved, Resources, ScopedLimit, Session, Stamped,
-        Step, Subagent, Task, TaskStatus, ToolRun, Turn, WindowRef,
+        Activity, Ask, AskKind, Claim, FIVE_HOUR, HostStatus, Kind, Limit, Message, MoveStep,
+        Moving, PARKED_AFTER_MS, ProcInfo, RateLimits, Resolved, Resources, SEVEN_DAY, ScopedLimit,
+        Session, Stamped, Step, Subagent, Task, TaskStatus, ToolRun, Turn, WindowRef,
     },
     task_notification,
     util::{tail, truncate},
@@ -137,8 +137,6 @@ pub enum StoreMsg {
         cost_usd: Option<f64>,
         lines_added: Option<u64>,
         lines_removed: Option<u64>,
-        five_hour: Option<f64>,
-        seven_day: Option<f64>,
     },
     /// Process tree usage, averaged (CPU) or peaked (memory) over a minute.
     ProcSample {
@@ -188,10 +186,12 @@ pub enum StoreMsg {
         project: Option<String>,
         pinned: bool,
     },
-    /// A scoped limit read from `/usage`.
+    /// How much of one of the account's limits was used.
     Limit {
         ts: i64,
-        limit: ScopedLimit,
+        /// [`FIVE_HOUR`], [`SEVEN_DAY`], or a scoped limit's label.
+        key: String,
+        limit: Limit,
     },
     /// The session's claim changed; None drops it.
     Claim {
@@ -351,6 +351,7 @@ struct Aux {
     missing_polls: u8,
     pending_window: Option<(u64, i64)>,
     last_sample: Option<(i64, Option<f64>)>,
+    last_used: Option<Used>,
     /// `agent_id` of the pending permission request (None = main thread).
     permission_agent: Option<String>,
     /// When each agent (None = main thread) last got a tool result: a
@@ -384,12 +385,66 @@ struct Aux {
     left: Option<(u32, i64)>,
 }
 
+/// The account's limits as a session's status line told of them, and what
+/// the session had cost by then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Used {
+    cost_usd: Option<f64>,
+    five_hour: Option<f64>,
+    seven_day: Option<f64>,
+}
+
+impl Used {
+    /// Whether these are news after what the same session told `before`. A
+    /// status line repeats the limits of its session's last request for as
+    /// long as the session is there: they are news when the session asked
+    /// the server something since (it cost more), or when they changed. An
+    /// idle session would otherwise pull a window down, or after a reset
+    /// back up to the window before.
+    fn news(self, before: Self) -> bool {
+        self.cost_usd > before.cost_usd && before.cost_usd.is_some()
+            || (self.five_hour, self.seven_day) != (before.five_hour, before.seven_day)
+    }
+}
+
 impl Aux {
     /// Forgets the calls of one that is done (none: the main thread): one
     /// refused in the terminal is told by no hook.
     fn drop_calls_of(&mut self, by: Option<&str>) {
         self.pending_agents.retain(|c| c.by.as_deref() != by);
         self.sent.retain(|c| c.by.as_deref() != by);
+    }
+
+    /// Stores the limits this session's status line has, if they are news.
+    /// It has none before the session's first request. Those of the first
+    /// line heard of a session have nothing to compare with and are left
+    /// out: they may be old.
+    fn tell_limits(
+        &mut self,
+        limits: Option<RateLimits>,
+        cost_usd: Option<f64>,
+        ts: i64,
+        fx: &mut Effects,
+    ) {
+        let limits = limits.unwrap_or_default();
+        let pct = |limit: &Option<Limit>| limit.as_ref().map(|l| l.used_pct);
+        let used = Used {
+            cost_usd,
+            five_hour: pct(&limits.five_hour),
+            seven_day: pct(&limits.seven_day),
+        };
+        let before = self.last_used.replace(used);
+        if before.is_some_and(|before| used.news(before)) {
+            let keyed = [(FIVE_HOUR, limits.five_hour), (SEVEN_DAY, limits.seven_day)];
+            fx.store
+                .extend(keyed.into_iter().filter_map(|(key, limit)| {
+                    Some(StoreMsg::Limit {
+                        ts,
+                        key: key.to_owned(),
+                        limit: limit?,
+                    })
+                }));
+        }
     }
 
     /// Its process is gone, and what ran in it.
@@ -1837,7 +1892,8 @@ impl State {
         let (context_pct, cost_usd, model) = (s.context_pct, s.cost_usd, s.model.clone());
         let (lines_added, lines_removed) = (s.lines_added, s.lines_removed);
 
-        if let Some(mut limits) = parse_rate_limits(p, ts) {
+        let limits = parse_rate_limits(p, ts);
+        if let Some(mut limits) = limits.clone() {
             let old = self.rate_limits.take().unwrap_or_default();
             fx.rate_limits |=
                 old.five_hour != limits.five_hour || old.seven_day != limits.seven_day;
@@ -1851,7 +1907,6 @@ impl State {
         });
         if due {
             aux.last_sample = Some((ts, context_pct));
-            let limits = self.rate_limits.as_ref();
             fx.store.push(StoreMsg::Sample {
                 ts,
                 session: id.to_owned(),
@@ -1860,13 +1915,8 @@ impl State {
                 cost_usd,
                 lines_added,
                 lines_removed,
-                five_hour: limits
-                    .and_then(|l| l.five_hour.as_ref())
-                    .map(|l| l.used_pct),
-                seven_day: limits
-                    .and_then(|l| l.seven_day.as_ref())
-                    .map(|l| l.used_pct),
             });
+            aux.tell_limits(limits, cost_usd, ts, fx);
         }
         if title_changed {
             self.match_titles(fx);
@@ -2346,7 +2396,11 @@ impl State {
             || limits.scoped.iter().zip(&scoped).any(|(a, b)| !same(a, b));
         fx.store.extend(scoped.iter().map(|limit| StoreMsg::Limit {
             ts: now,
-            limit: limit.clone(),
+            key: limit.label.clone(),
+            limit: Limit {
+                used_pct: limit.used_pct,
+                resets_at: limit.resets_at,
+            },
         }));
         limits.scoped = scoped;
     }
@@ -3177,8 +3231,8 @@ fn parse_rate_limits(p: &Value, ts: i64) -> Option<RateLimits> {
         })
     };
     Some(RateLimits {
-        five_hour: limit("five_hour"),
-        seven_day: limit("seven_day"),
+        five_hour: limit(FIVE_HOUR),
+        seven_day: limit(SEVEN_DAY),
         updated_at: ts,
         scoped: Vec::new(),
     })

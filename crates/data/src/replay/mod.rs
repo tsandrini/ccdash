@@ -356,8 +356,6 @@ impl Replay {
                     cost_usd: Some(cost.usd),
                     lines_added: Some(cost.added),
                     lines_removed: Some(cost.removed),
-                    five_hour: None,
-                    seven_day: None,
                 }),
             }
         }
@@ -644,7 +642,9 @@ fn stored(conn: &Connection, db: &str, id: &str) -> Result<Stored> {
         .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let totals = conn
         .prepare_cached(&format!(
-            "SELECT 1 FROM {db}samples WHERE session = ?1 AND cost_usd IS NOT NULL LIMIT 1"
+            "SELECT 1 FROM {db}samples
+                WHERE session_id = (SELECT id FROM {db}sessions WHERE uuid = ?1)
+                    AND cost_usd IS NOT NULL LIMIT 1"
         ))?
         .exists([id])?;
     Ok(Stored {

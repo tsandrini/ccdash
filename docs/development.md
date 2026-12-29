@@ -524,7 +524,7 @@ just rig up          # a hub, a collector and the built panel to try the change 
   fails.
 - Without a filter the tests also write down the SQL they run, and a
   statement of the source that none ran fails at the end
-  ([what the tests hold to](database.md#9-what-the-tests-hold-to)).
+  ([what the tests hold to](database.md#10-what-the-tests-hold-to)).
 - `just test [FILTER…] [-- ARGS…]`: a test runs when its path contains
   one of the filters, and what follows `--` goes to every test binary as
   `cargo test` hands it on (`-- --nocapture`, `-- --ignored`,

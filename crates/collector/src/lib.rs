@@ -16,6 +16,7 @@ pub mod actions;
 pub mod agents;
 pub mod ask;
 pub mod channel;
+pub mod claude;
 pub mod client;
 pub mod collector;
 pub mod emit;

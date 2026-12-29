@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use tokio::{process::Command, sync::mpsc};
+use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::{
+    claude,
     collector::LocalCmd,
     model::ScopedLimit,
     util::{now_ms, parse_rfc3339},
@@ -51,15 +52,8 @@ pub async fn run(command: Vec<String>, every: Duration, tx: mpsc::Sender<LocalCm
 }
 
 async fn poll(command: &[String]) -> Result<Vec<ScopedLimit>> {
-    let (program, args) = command.split_first().context("empty usage command")?;
     let output = crate::util::output_within(
-        Command::new(crate::util::program(program))
-            .args(args)
-            .args(ARGS)
-            .current_dir(std::env::temp_dir())
-            .env("CLAUDE_CODE_SAFE_MODE", "1")
-            .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
-            .env_remove("CLAUDECODE"),
+        &mut claude::question(command, &ARGS)?,
         Duration::from_secs(60),
     )
     .await

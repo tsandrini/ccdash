@@ -29,7 +29,7 @@ directory. Links inside the selection stay `[[slug]]`; a link out of it
 becomes that note's title.
 
 An edit loses nothing: the hub keeps what a note said before, every version
-of it. The panel does not show them yet; [the database](database.md#8-notes)
+of it. The panel does not show them yet; [the database](database.md#9-notes)
 says how to read one, and how to take a secret out of them.
 
 ## 2. Tools
