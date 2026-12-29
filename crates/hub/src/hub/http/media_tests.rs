@@ -147,6 +147,8 @@ impl Rig {
                 .put(url)
                 .header("Authorization", &token)
                 .header(SENT_HEADER, &B64.encode(about.to_string()))
+                // NOTE: as in `routes::fetch`: a refused body is not sent
+                .header("Expect", "100-continue")
                 .send(&body[..])
                 .unwrap();
             let status = res.status().as_u16();

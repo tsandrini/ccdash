@@ -256,17 +256,22 @@ async fn fetch(
             .timeout_global(Some(std::time::Duration::from_secs(30)))
             .build()
             .into();
+        let empty = matches!(method, Method::POST | Method::PUT | Method::PATCH);
         let mut request = axum::http::Request::builder().method(method).uri(url);
         if let Some(bearer) = bearer {
             request = request.header("Authorization", format!("Bearer {bearer}"));
         }
+        // NOTE: nothing goes out behind the head unasked: a hub that refuses on the head has
+        // closed by then, and Windows drops an answer whose connection is reset
         let response = match body {
             Some(body) => agent.run(
                 request
                     .header("Content-Type", "application/json")
+                    .header("Expect", "100-continue")
                     .body(body.to_string())
                     .unwrap(),
             ),
+            None if empty => agent.run(request.header("Content-Length", "0").body(()).unwrap()),
             None => agent.run(request.body(()).unwrap()),
         }
         .unwrap();
