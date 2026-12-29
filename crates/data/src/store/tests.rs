@@ -512,7 +512,7 @@ fn the_sizes_give_the_harness_s_tables_as_a_part_of_their_own() {
     // the others where they were
     assert_eq!(part("notes"), Some("knowledge"));
     assert_eq!(part("sync_files"), Some("sync"));
-    assert_eq!(part("ui_tokens"), Some("other"));
+    assert_eq!(part("tokens"), Some("other"));
 }
 
 #[test]

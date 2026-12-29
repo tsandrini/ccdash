@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::{
+    actors::Actor,
     catalog::Catalog,
     directory::{self, DirectoryOp},
     hub::{
@@ -291,7 +292,14 @@ impl World {
         self.store
             .exec(move |conn| {
                 let scope = settings::Scope::project("acme", project);
-                settings::set(conn, "private.project", &scope, json!(true), None, 1)
+                settings::set(
+                    conn,
+                    "private.project",
+                    &scope,
+                    json!(true),
+                    &Actor::Panel(None),
+                    1,
+                )
             })
             .await
             .unwrap()
@@ -522,7 +530,7 @@ async fn a_rename_changes_what_it_is_called_and_nothing_else() {
     w.note("acme", "plan", "doc").await;
     w.hide("secret").await;
     let limited = key(&w.store, Grant::OWNER).await;
-    w.run(r#"UPDATE ui_tokens SET workspaces = '["acme"]'"#)
+    w.run(r#"UPDATE tokens SET workspaces = '["acme"]', updated_at = 2"#)
         .await;
 
     let rename = "/manage/workspaces/acme/rename";
@@ -655,7 +663,15 @@ async fn a_deletion_says_what_is_left_on_the_machines() {
     w.store
         .exec(|conn| {
             for name in ["shop", "secret"] {
-                registry::add(conn, "acme", name, "panel", registry::Origin::Created, 1).unwrap();
+                registry::add(
+                    conn,
+                    "acme",
+                    name,
+                    &Actor::Panel(None),
+                    registry::Origin::Created,
+                    1,
+                )
+                .unwrap();
             }
         })
         .await
@@ -1167,4 +1183,113 @@ async fn a_note_that_waited_lands_in_an_archived_workspace_or_is_told_of() {
         .await
         .unwrap();
     assert!(said.recv().await.unwrap().is_err(), "told once");
+}
+
+#[tokio::test]
+async fn what_someone_does_is_noted_with_who_it_was() {
+    let w = World::new("actors").await;
+    let _welcomes = w.machine("desk").await;
+    w.make("~/code/acme").await;
+    let at = w.home("desk").join("code/acme");
+    w.session(ONE, &at.to_string_lossy(), "SessionStart").await;
+    let phone = key(&w.store, Grant::OWNER).await;
+    let send = |method: Method, path: &'static str, body: Value| {
+        let (w, phone) = (&w, phone.clone());
+        async move {
+            let (status, said) = w.send(&phone, method, path, body).await;
+            assert!(status < 300, "{path}: {status} {said}");
+            said
+        }
+    };
+    // who the row `t` of a table says did it
+    let by = |table: &str, column: &str| {
+        w.sql(&format!(
+            "SELECT group_concat(a.kind || coalesce(':' || a.name, ''), ' ' ORDER BY t.id) FROM {table} t
+                JOIN actors_named a ON a.id = t.{column}"
+        ))
+    };
+
+    // a note: the panel's to whoever reads it, the device's in its row
+    let body = json!({ "kind": "issue", "title": "Plan", "body": "do it" });
+    let said = send(Method::PUT, "/notes/acme/plan", body).await;
+    assert_eq!(
+        (&said["note"]["created_by"], &said["note"]["updated_by"]),
+        (&json!("panel"), &json!("panel"))
+    );
+    let op = json!({ "op": "issue_update", "slug": "plan", "status": "closed" });
+    send(Method::POST, "/notes/acme/plan/op", op).await;
+    assert_eq!(by("notes", "created_by_id"), "panel:test");
+    assert_eq!(by("notes", "archived_by_id"), "panel:test");
+
+    // a project, its notes and its return, a setting, a message, the workspace
+    let make = json!({ "workspace": "acme", "name": "shop", "machines": { "desk": "make" } });
+    send(Method::POST, "/manage/projects", make).await;
+    assert_eq!(by("projects", "created_by_id"), "panel:test");
+    let body = json!({ "kind": "memory", "title": "Till", "body": "x", "project": "shop" });
+    let (status, _) = w.send("boot", Method::PUT, "/notes/acme/till", body).await;
+    assert_eq!(status, 200);
+    let remove = json!({ "confirm": "shop", "notes": { "action": "archive" }, "directory": { "where": "keep" } });
+    send(Method::POST, "/manage/projects/acme/shop/remove", remove).await;
+    assert_eq!(by("notes", "created_by_id"), "panel:test panel");
+    assert_eq!(by("notes", "archived_by_id"), "panel:test panel:test");
+    send(
+        Method::PUT,
+        "/settings/composer.wrap",
+        json!({ "value": false }),
+    )
+    .await;
+    assert_eq!(by("settings", "updated_by_id"), "panel:test");
+    let told = format!("/sessions/{ONE}/messages");
+    let (status, said) = w
+        .send(
+            &phone,
+            Method::POST,
+            &told,
+            json!({ "text": "look at the till" }),
+        )
+        .await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(by("session_messages", "sent_by_id"), "panel:test");
+    assert_eq!(said["message"]["from_session"], Value::Null);
+    w.session(ONE, &at.to_string_lossy(), "SessionEnd").await;
+    let typed = json!({ "confirm": "acme" });
+    send(Method::POST, "/manage/workspaces/acme/archive", typed).await;
+    assert_eq!(by("workspaces", "archived_by_id"), "panel:test");
+}
+
+#[tokio::test]
+async fn a_note_from_a_shell_is_the_machine_s_and_names_no_one() {
+    let w = World::new("shell").await;
+    let (_welcomes, mut said) = w.connect("desk", HostFeatures::default()).await;
+    w.make("~/code/acme").await;
+    let at = w.home("desk").join("code/acme");
+    let who = Who {
+        session: None,
+        pid: None,
+        cwd: Some(at.to_string_lossy().into_owned()),
+    };
+    let op = NoteOp::IssueAdd {
+        title: "From the shell".into(),
+        body: None,
+        project: None,
+        priority: None,
+    };
+    w.hub
+        .send(Cmd::Call {
+            host: "desk".into(),
+            id: 1,
+            call: Call::Note { who, op },
+        })
+        .await
+        .unwrap();
+    said.recv().await.unwrap().unwrap();
+    let (_, note) = w.get("/notes/acme/from-the-shell").await;
+    assert_eq!(note["title"], "From the shell", "{note}");
+    assert_eq!(note["created_by"], Value::Null);
+    assert_eq!(
+        w.sql(
+            "SELECT a.kind || ' ' || a.name FROM notes n JOIN actors_named a ON a.id = n.created_by_id"
+        ),
+        "machine desk"
+    );
 }

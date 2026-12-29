@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TS,
+    actors::{Actor, ActorKind},
     db::{
         Id,
         record::{first, insert, save},
@@ -33,16 +34,10 @@ use crate::{
     worktrees,
 };
 
-/// What a write is signed with that no session made: the owner's in the
-/// panel, an import's, the hub's own.
-pub const PANEL: &str = "panel";
-pub const IMPORT: &str = "import";
-const HUB: &str = "ccdash";
-
-/// The session that signed a write; none where [`PANEL`], [`IMPORT`] or the
-/// hub did.
+/// The session that wrote a note, of what the note says of it: that is its
+/// id, or the word of who else it was ([`ActorKind`]).
 fn by_session(by: Option<&str>) -> Option<&str> {
-    by.filter(|by| ![PANEL, IMPORT, HUB].contains(by))
+    by.filter(|by| ActorKind::parse(by).is_none())
 }
 
 /// The project's notes by kind and status, for the removal dialog.
@@ -80,7 +75,7 @@ pub fn retire_project(
     workspace: &str,
     project: &str,
     action: &ProjectNotes,
-    by: &str,
+    by: &Actor,
     now: i64,
 ) -> Result<Retired> {
     let mut out = Retired::default();
@@ -100,10 +95,10 @@ pub fn retire_project(
                     AND status IN ('active', 'stale') ORDER BY slug",
             )?;
             conn.execute(
-                "UPDATE notes SET status = 'archived', archived_at = ?2, archived_by = ?3,
-                    updated_at = ?2, updated_by = ?3, version = version + 1
+                "UPDATE notes SET status = 'archived', archived_at = ?2, archived_by_id = ?3,
+                    updated_at = ?2, updated_by_id = ?3, version = version + 1
                     WHERE project_id = ?1 AND status IN ('active', 'stale')",
-                params![id, now, by],
+                params![id, now, by.id(conn, now)?],
             )?
         }
         ProjectNotes::Move { to } => {
@@ -115,10 +110,10 @@ pub fn retire_project(
                 .map(|to| registry::reserve(conn, workspace, to, now))
                 .transpose()?;
             conn.execute(
-                "UPDATE notes SET project_id = ?2, updated_at = ?3, updated_by = ?4,
+                "UPDATE notes SET project_id = ?2, updated_at = ?3, updated_by_id = ?4,
                     version = version + 1
                     WHERE project_id = ?1",
-                params![id, to, now, by],
+                params![id, to, now, by.id(conn, now)?],
             )?
         }
         ProjectNotes::Delete => {
@@ -220,7 +215,7 @@ pub fn upsert(
     conn: &Connection,
     workspace: &str,
     up: &Upsert,
-    by: Option<&str>,
+    by: &Actor,
     now: i64,
 ) -> Result<Written> {
     check(up)?;
@@ -264,7 +259,7 @@ pub fn upsert(
     };
     let mut note = match &old {
         Some(old) => old.clone(),
-        None => NoteRecord::new(workspaces::reserve(&conn, workspace, now)?, up, by, now),
+        None => NoteRecord::new(workspaces::reserve(&conn, workspace, now)?, up, now),
     };
     note.project_id = match &up.project {
         None => None,
@@ -290,7 +285,10 @@ pub fn upsert(
         Some(_) => up.updated_at.unwrap_or(now),
         None => up.updated_at.unwrap_or(note.created_at),
     };
-    note.updated_by = by.map(str::to_owned);
+    note.updated_by_id = Some(by.id(&conn, now)?);
+    if old.is_none() {
+        note.created_by_id = note.updated_by_id;
+    }
     if up.verified {
         note.verified_at = Some(now);
     }
@@ -299,10 +297,10 @@ pub fn upsert(
     }
     let was = old.as_ref().map(|old| old.status);
     if note.status != Status::Archived {
-        (note.archived_at, note.archived_by) = (None, None);
-    } else if was != Some(Status::Archived) && (was.is_some() || by != Some(IMPORT)) {
+        (note.archived_at, note.archived_by_id) = (None, None);
+    } else if was != Some(Status::Archived) && (was.is_some() || *by != Actor::Import) {
         // NOTE: a box that was ticked when its plan was imported was done at a time nobody knows
-        (note.archived_at, note.archived_by) = (Some(note.updated_at), note.updated_by.clone());
+        (note.archived_at, note.archived_by_id) = (Some(note.updated_at), note.updated_by_id);
     }
     if old.is_some() {
         save(&conn, &note)?;
@@ -394,9 +392,9 @@ fn relink(
     Ok(())
 }
 
-/// Applies a session's write; `by` names the session for `created_by`.
-/// A note out of the session's `sight` is as good as missing, and what it
-/// writes must stay where its sight allows ([`Sight::may_write`]).
+/// Applies a session's write, or one like it, that `by` makes. A note out of
+/// the session's `sight` is as good as missing, and what it writes must stay
+/// where its sight allows ([`Sight::may_write`]).
 ///
 /// # Errors
 ///
@@ -406,7 +404,7 @@ pub fn apply(
     conn: &Connection,
     workspace: &str,
     project: Option<&str>,
-    by: Option<&str>,
+    by: &Actor,
     op: &NoteOp,
     sight: &Sight,
     now: i64,
@@ -421,7 +419,7 @@ fn apply_in(
     conn: &Connection,
     workspace: &str,
     project: Option<&str>,
-    by: Option<&str>,
+    by: &Actor,
     op: &NoteOp,
     sight: &Sight,
     now: i64,
@@ -507,10 +505,10 @@ fn apply_in(
             let written = upsert(conn, workspace, &up, by, now)?;
             if let Some((target, _)) = up.links.first() {
                 conn.execute(
-                    "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by = ?3,
+                    "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by_id = ?3,
                         version = version + 1
                         WHERE id = ?1 AND status IN ('active', 'stale')",
-                    params![id_of(conn, workspace, target)?, now, by],
+                    params![id_of(conn, workspace, target)?, now, by.id(conn, now)?],
                 )?;
             }
             Ok(written)
@@ -596,7 +594,7 @@ fn apply_in(
             };
             let mut text = body.clone().unwrap_or(old.body.clone());
             if let Some(c) = comment.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
-                let who = by.map_or(String::new(), |b| format!(" ({b})"));
+                let who = by.signed().map_or(String::new(), |by| format!(" ({by})"));
                 text = format!("{}\n\n— {}{who}: {c}", text.trim_end(), ymd(now));
             }
             let up = Upsert {
@@ -1116,9 +1114,9 @@ pub fn reflect(
         .collect::<rusqlite::Result<_>>()?;
     for (id, ws, slug) in superseded {
         conn.execute(
-            "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by = ?3,
+            "UPDATE notes SET status = 'superseded', updated_at = ?2, updated_by_id = ?3,
                 version = version + 1 WHERE id = ?1",
-            params![id, now, HUB],
+            params![id, now, Actor::Hub.id(conn, now)?],
         )?;
         flagged.push((ws, slug, "superseded".to_owned()));
     }

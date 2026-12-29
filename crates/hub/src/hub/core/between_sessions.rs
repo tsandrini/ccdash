@@ -13,6 +13,7 @@ use tracing::warn;
 
 use super::{Caller, ClaimSpec, Cmd, Core, MINUTE_MS, session_ref};
 use crate::{
+    actors::Actor,
     claims, messages,
     model::{Activity, Claim, Message},
     protocol::Reply,
@@ -45,7 +46,7 @@ impl Core {
                         conn,
                         &messages::Outgoing {
                             workspace: &out.workspace,
-                            from_session: out.from_session.as_deref(),
+                            by: &out.by,
                             from_host: out.from_host.as_deref(),
                             from_label: &out.from_label,
                             to_session: &id,
@@ -274,7 +275,7 @@ impl Core {
         };
         let out = Stored {
             workspace: c.workspace.clone(),
-            from_session: c.session.clone(),
+            by: Actor::on(&c.host, c.session.as_deref()),
             from_host: Some(c.host.clone()),
             from_label: c.label(),
             text: text.to_owned(),
@@ -318,6 +319,7 @@ impl Core {
         &mut self,
         key: &str,
         text: &str,
+        by: Actor,
         reply: oneshot::Sender<Result<Message, String>>,
     ) {
         let found = self
@@ -347,7 +349,7 @@ impl Core {
         };
         let out = Stored {
             workspace,
-            from_session: None,
+            by,
             from_host: None,
             from_label: messages::OWNER.into(),
             text: text.to_owned(),
@@ -362,7 +364,7 @@ impl Core {
     pub(super) fn tell_from_hub(&self, workspace: &str, session: &str, host: &str, text: &str) {
         let out = Stored {
             workspace: workspace.to_owned(),
-            from_session: None,
+            by: Actor::Hub,
             from_host: None,
             from_label: "ccdash".into(),
             text: text.to_owned(),
@@ -394,7 +396,7 @@ impl Core {
 /// A message before its recipient is settled.
 struct Stored {
     workspace: String,
-    from_session: Option<String>,
+    by: Actor,
     from_host: Option<String>,
     from_label: String,
     text: String,

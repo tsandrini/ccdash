@@ -29,6 +29,7 @@ use super::{
 };
 use crate::{
     TS,
+    actors::Actor,
     knowledge::{self, ProjectNotes, export::NoteRef},
     model::Activity,
     permissions::Permission,
@@ -356,7 +357,7 @@ async fn create(
         return Err(refuse(status, why));
     }
     let private = private == Some(true);
-    let by = caller.signed();
+    let by = caller.actor();
     let making: Vec<String> = machines
         .iter()
         .filter(|(_, part)| **part == ProjectDo::Make)
@@ -375,7 +376,7 @@ async fn create(
     if !results.is_empty() {
         // NOTE: private before it is a project, so no device or session sees it for a moment
         if private {
-            let scope = Scope::project(&workspace, &name);
+            let (scope, by) = (Scope::project(&workspace, &name), by.clone());
             app.store
                 .exec(move |conn| {
                     settings::set(
@@ -383,7 +384,7 @@ async fn create(
                         visibility::SETTING,
                         &scope,
                         json!(true),
-                        None,
+                        &by,
                         now_ms(),
                     )
                 })
@@ -401,7 +402,7 @@ async fn create(
             workspace: workspace.clone(),
             name: name.clone(),
             hosts: making.clone(),
-            private: private && results.is_empty(),
+            private: (private && results.is_empty()).then(|| by.clone()),
             by,
             unit,
         };
@@ -455,10 +456,10 @@ async fn list(
     app: &App,
     workspace: &str,
     name: &str,
-    by: &str,
+    by: &Actor,
     origin: Origin,
 ) -> Result<(), ApiError> {
-    let (ws, n, by) = (workspace.to_owned(), name.to_owned(), by.to_owned());
+    let (ws, n, by) = (workspace.to_owned(), name.to_owned(), by.clone());
     app.store
         .exec(move |conn| -> anyhow::Result<()> {
             // NOTE: a directory made again where one was removed "everywhere" stays
@@ -651,7 +652,7 @@ async fn restore(
             Err(why) => return Err(refuse(StatusCode::CONFLICT, format!("{host}: {why}"))),
         }
     }
-    let (ws, n, by, notes) = (workspace.clone(), name.clone(), caller.signed(), body.notes);
+    let (ws, n, by, notes) = (workspace.clone(), name.clone(), caller.actor(), body.notes);
     let back = app
         .store
         .exec(move |conn| -> anyhow::Result<usize> {
@@ -947,7 +948,7 @@ async fn remove(
         }
     }
     let (ws, n, action) = (workspace.clone(), name.clone(), body.notes.clone());
-    let by = caller.signed();
+    let by = caller.actor();
     let retired = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
@@ -955,7 +956,7 @@ async fn remove(
             let tx = conn.unchecked_transaction()?;
             let retired = knowledge::retire_project(&tx, &ws, &n, &action, &by, now)?;
             settings::clear_project(&tx, &ws, &n)?;
-            registry::remove(&tx, &ws, &n, &retired.archived, now)?;
+            registry::remove(&tx, &ws, &n, &retired.archived, &by, now)?;
             tx.commit()?;
             Ok(retired)
         })

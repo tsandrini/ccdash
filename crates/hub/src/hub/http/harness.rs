@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, App, Caller, Seen, unknown_workspace};
 use crate::{
     TS,
+    actors::HUBS_TOKEN,
     harness::{
         self, Bounds, Change, Draft, Entry, FileBody, Kind, NewEntry, Origin, Publish, Refused,
         Restore, Scope, View, Written,
@@ -191,7 +192,7 @@ pub(crate) struct HarnessRemovedAll {
 /// and label.
 pub(super) fn origin(caller: &Caller) -> Origin {
     match caller.token.as_deref() {
-        None => Origin::panel(None, "the hub's token"),
+        None => Origin::panel(None, HUBS_TOKEN),
         Some(token) => Origin::panel(Some(token.id), token.label.as_str()),
     }
 }

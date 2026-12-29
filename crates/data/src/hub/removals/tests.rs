@@ -1,10 +1,10 @@
 use super::*;
-use crate::{hub::projects::Origin, store};
+use crate::{actors::Actor, hub::projects::Origin, store};
 
 #[test]
 fn a_rename_moves_what_the_hub_keeps() {
     let conn = crate::store::memory();
-    projects::add(&conn, "w", "old", "panel", Origin::Created, 1).unwrap();
+    projects::add(&conn, "w", "old", &Actor::Panel(None), Origin::Created, 1).unwrap();
     conn.execute_batch(
         "INSERT INTO notes (workspace_id, project_id, slug, kind, title, created_at, updated_at, body)
             SELECT workspace_id, id, 'n', 'memory', 'N', 1, 1, 'x' FROM projects;
@@ -49,7 +49,7 @@ fn a_removal_waits_for_each_machine() {
     let conn = crate::store::memory();
     assert!(add(&conn, "w", "p", "flat", true, 1).is_err());
     for name in ["p", "q", "new"] {
-        projects::add(&conn, "w", name, "panel", Origin::Created, 1).unwrap();
+        projects::add(&conn, "w", name, &Actor::Panel(None), Origin::Created, 1).unwrap();
     }
     add(&conn, "w", "p", "flat", false, 1).unwrap();
     add(&conn, "w", "p", "flat", true, 1).unwrap();

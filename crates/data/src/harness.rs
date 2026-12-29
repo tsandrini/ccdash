@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     TS,
+    actors::{Actor, ActorKind, ActorRecord},
     db::{Id, record::insert},
     hub::workspaces::{self, WorkspaceRecord},
     nested, record,
@@ -74,10 +75,7 @@ record! {
         pub created_at: i64,
         pub updated_at: i64,
         pub removed_at: Option<i64>,
-        pub removed_by_kind: Option<OriginKind>,
-        pub removed_by: Option<String>,
-        /// The token it was removed with.
-        pub removed_by_id: Option<i64>,
+        pub removed_by_id: Option<Id<ActorRecord>>,
     }
 }
 
@@ -495,13 +493,16 @@ macro_rules! accept {
     };
 }
 
-/// A version's columns, of `harness_versions v`, as [`version_of`] reads
-/// them.
+/// A version's columns, of `harness_versions v` with [`BY_WHOM`], as
+/// [`version_of`] reads them.
 const VERSION_COLUMNS: &str = "v.version, v.state, v.base,
-    v.origin, v.origin_detail, v.origin_token, v.note, v.bytes, v.lines,
+    o.kind, o.name, o.token_id, v.note, v.bytes, v.lines,
     (SELECT count(*) FROM harness_files f WHERE f.entry = v.entry AND f.version = v.version),
-    v.created_at, v.decided_at, v.decided_by_kind, v.decided_by, v.decided_by_id, v.applies, v.found,
-    v.merged";
+    v.created_at, v.decided_at, d.kind, d.name, d.token_id, v.applies, v.found, v.merged";
+
+/// Who made the version `v`, and who decided it.
+const BY_WHOM: &str = "LEFT JOIN actors_named o ON o.id = v.created_by_id
+    LEFT JOIN actors_named d ON d.id = v.decided_by_id";
 
 /// What a stored name stands for. None for one this version of the code
 /// does not know, as a later one may have written: the row is then left
@@ -522,30 +523,19 @@ fn known<T>(what: &str, name: &str, parse: impl Fn(&str) -> Option<T>) -> Option
     parsed
 }
 
-/// Who the three columns from `at` of `row` name (a kind, a detail, a
-/// token's id): `Some(None)` where no one is noted, None for a kind this
-/// version does not know.
-fn who_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Option<Origin>>> {
-    let Some(kind) = row.get::<_, Option<String>>(at)? else {
-        return Ok(Some(None));
-    };
-    let Some(kind) = known("origin", &kind, OriginKind::parse) else {
-        return Ok(None);
-    };
-    Ok(Some(Some(Origin {
-        kind,
-        detail: Some(row.get::<_, Option<String>>(at + 1)?.unwrap_or_default()),
-        token: row.get(at + 2)?,
-    })))
+/// Who the three columns from `at` of `row` name, which are `kind`, `name`
+/// and `token_id` of `actors_named`; None where no one is noted.
+fn who_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Origin>> {
+    let kind: Option<ActorKind> = row.get(at)?;
+    let (name, token) = (row.get(at + 1)?, row.get(at + 2)?);
+    Ok(kind.map(|kind| kind.origin(name, token)))
 }
 
 /// The version whose [`VERSION_COLUMNS`] start at column `at` of `row`;
 /// None for one this version of the code does not know ([`known`]).
 fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
     let state = known("state", &row.get::<_, String>(at + 1)?, State::parse);
-    let (Some(state), Some(Some(origin)), Some(decided_by)) =
-        (state, who_of(row, at + 3)?, who_of(row, at + 12)?)
-    else {
+    let (Some(state), Some(origin)) = (state, who_of(row, at + 3)?) else {
         return Ok(None);
     };
     Ok(Some(Version {
@@ -562,7 +552,7 @@ fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
         merged: merging::onto(row.get(at + 17)?),
         created_at: row.get(at + 10)?,
         decided_at: row.get(at + 11)?,
-        decided_by,
+        decided_by: who_of(row, at + 12)?,
     }))
 }
 
@@ -612,7 +602,7 @@ fn entry_at(
 /// `only`, or of all.
 fn waiting(conn: &Connection, only: Option<i64>) -> Result<HashMap<i64, Vec<Version>>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT v.entry, {VERSION_COLUMNS} FROM harness_versions v
+        "SELECT v.entry, {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
             WHERE v.state = 'draft' AND (?1 IS NULL OR v.entry = ?1)
             ORDER BY v.entry, v.version DESC"
     ))?;
@@ -636,11 +626,11 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
     let mut drafts = waiting(conn, only)?;
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.id, e.kind, w.identifier, e.name, e.created_at, e.updated_at,
-            e.removed_at, e.removed_by_kind, e.removed_by, e.removed_by_id,
-            {VERSION_COLUMNS}
+            e.removed_at, r.kind, r.name, r.token_id, {VERSION_COLUMNS}
         FROM harness_entries e
         LEFT JOIN workspaces w ON w.id = e.workspace_id
-        LEFT JOIN harness_versions v ON v.entry = e.id AND v.state = 'published'
+        LEFT JOIN actors_named r ON r.id = e.removed_by_id
+        LEFT JOIN harness_versions v ON v.entry = e.id AND v.state = 'published' {BY_WHOM}
         WHERE (?1 IS NULL OR e.id = ?1)
             AND (?2 OR e.removed_at IS NULL OR EXISTS (SELECT 1 FROM harness_versions d
                 WHERE d.entry = e.id AND d.state = 'draft'))
@@ -651,9 +641,7 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
             Some(_) => version_of(row, 10)?.map(Some),
             None => Some(None),
         };
-        let (Some((kind, scope)), Some(removed_by), Some(published)) =
-            (place_of(row, 1)?, who_of(row, 7)?, published)
-        else {
+        let (Some((kind, scope)), Some(published)) = (place_of(row, 1)?, published) else {
             return Ok(None);
         };
         Ok(Some(Entry {
@@ -664,7 +652,7 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
             created_at: row.get(4)?,
             updated_at: row.get(5)?,
             removed_at: row.get(6)?,
-            removed_by,
+            removed_by: who_of(row, 7)?,
             published,
             drafts: Vec::new(),
         }))
@@ -690,7 +678,7 @@ fn seen_entry(conn: &Connection, id: i64, sight: &Sight) -> Result<Result<Entry,
 /// Every version of the entry `id`, the newest first.
 fn versions(conn: &Connection, id: i64) -> Result<Vec<Version>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {VERSION_COLUMNS} FROM harness_versions v
+        "SELECT {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
             WHERE v.entry = ?1 ORDER BY v.version DESC"
     ))?;
     let rows = stmt.query_map([id], |row| version_of(row, 0))?;
@@ -701,7 +689,8 @@ fn versions(conn: &Connection, id: i64) -> Result<Vec<Version>> {
 /// One version of the entry `id`.
 fn version(conn: &Connection, id: i64, version: u32) -> Result<Option<Version>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {VERSION_COLUMNS} FROM harness_versions v WHERE v.entry = ?1 AND v.version = ?2"
+        "SELECT {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
+            WHERE v.entry = ?1 AND v.version = ?2"
     ))?;
     let read = stmt
         .query_row(params![id, version], |row| version_of(row, 0))
@@ -760,8 +749,8 @@ fn published(conn: &Connection, id: i64) -> Result<Option<u32>> {
 fn log(conn: &Connection, id: i64, event: &Event) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO harness_log (entry, at, what, version, from_version, replaced,
-            was_over, brought_back, by_kind, by_detail, by_token)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            was_over, brought_back, by_id)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         id,
@@ -772,9 +761,7 @@ fn log(conn: &Connection, id: i64, event: &Event) -> Result<()> {
         event.replaced,
         event.over,
         event.back,
-        event.by.kind.name(),
-        event.by.detail.as_deref().unwrap_or_default(),
-        event.by.token
+        Actor::from(&event.by).id(conn, event.at)?
     ])?;
     Ok(())
 }
@@ -784,13 +771,14 @@ fn log(conn: &Connection, id: i64, event: &Event) -> Result<()> {
 fn log_of(conn: &Connection, id: i64) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare_cached(
         "SELECT l.at, l.what, l.version, l.from_version, l.replaced, l.was_over, l.brought_back,
-            l.by_kind, l.by_detail, l.by_token, (SELECT v.found FROM harness_versions v
+            a.kind, a.name, a.token_id, (SELECT v.found FROM harness_versions v
                 WHERE v.entry = l.entry AND v.version = l.version AND l.what IN ('made', 'draft'))
-            FROM harness_log l WHERE l.entry = ?1 ORDER BY l.id DESC LIMIT ?2",
+            FROM harness_log l JOIN actors_named a ON a.id = l.by_id
+            WHERE l.entry = ?1 ORDER BY l.id DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![id, i64::try_from(MAX_LOG)?], |row| {
         let what = known("log line", &row.get::<_, String>(1)?, What::parse);
-        let (Some(what), Some(Some(by))) = (what, who_of(row, 7)?) else {
+        let (Some(what), Some(by)) = (what, who_of(row, 7)?) else {
             return Ok(None);
         };
         Ok(Some(Event {
@@ -887,22 +875,19 @@ fn add(
             String::from_utf8_lossy(&file.content).lines().count()
         });
     let applies = serde_json::to_string(&Applies::of(kind, name, files))?;
-    let origin = adding.origin;
     conn.execute(
-        "INSERT INTO harness_versions (entry, version, state, base, origin, origin_detail,
-            origin_token, note, bytes, lines, created_at, applies)
-            VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO harness_versions (entry, version, state, base, note, bytes, lines, created_at,
+            created_by_id, applies)
+            VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             id,
             number,
             adding.base,
-            origin.kind.name(),
-            origin.detail.as_deref().unwrap_or_default(),
-            origin.token,
             note,
             i64::try_from(bytes)?,
             i64::try_from(lines)?,
             now,
+            Actor::from(adding.origin).id(conn, now)?,
             applies
         ],
     )?;
@@ -1042,8 +1027,6 @@ pub fn create(
                 created_at: now,
                 updated_at: now,
                 removed_at: None,
-                removed_by_kind: None,
-                removed_by: None,
                 removed_by_id: None,
             };
             (insert(&tx, &entry)?.get(), What::Made)
@@ -1258,8 +1241,8 @@ pub fn publish(
     )?;
     decide(&tx, id, number, State::Published, by, now)?;
     tx.execute(
-        "UPDATE harness_entries SET removed_at = NULL, removed_by_kind = NULL,
-            removed_by = NULL, removed_by_id = NULL, updated_at = ?2 WHERE id = ?1",
+        "UPDATE harness_entries SET removed_at = NULL, removed_by_id = NULL, updated_at = ?2
+            WHERE id = ?1",
         params![id, now],
     )?;
     let event = Event {
@@ -1286,16 +1269,14 @@ fn decide(
     now: i64,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE harness_versions SET state = ?3, decided_at = ?4, decided_by_kind = ?5,
-            decided_by = ?6, decided_by_id = ?7 WHERE entry = ?1 AND version = ?2",
+        "UPDATE harness_versions SET state = ?3, decided_at = ?4, decided_by_id = ?5
+            WHERE entry = ?1 AND version = ?2",
         params![
             id,
             number,
             state.name(),
             now,
-            by.kind.name(),
-            by.detail.as_deref().unwrap_or_default(),
-            by.token
+            Actor::from(by).id(conn, now)?
         ],
     )?;
     conn.execute(
@@ -1393,15 +1374,9 @@ pub fn remove(
         ))));
     }
     tx.execute(
-        "UPDATE harness_entries SET removed_at = ?2, updated_at = ?2, removed_by_kind = ?3,
-            removed_by = ?4, removed_by_id = ?5 WHERE id = ?1",
-        params![
-            id,
-            now,
-            by.kind.name(),
-            by.detail.as_deref().unwrap_or_default(),
-            by.token
-        ],
+        "UPDATE harness_entries SET removed_at = ?2, updated_at = ?2, removed_by_id = ?3
+            WHERE id = ?1",
+        params![id, now, Actor::from(by).id(&tx, now)?],
     )?;
     log(&tx, id, &Event::new(What::Removed, None, by, now))?;
     let removed = accept!(seen_entry(&tx, id, sight)?);

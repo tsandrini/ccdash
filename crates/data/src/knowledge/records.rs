@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::{LinkKind, Note, NoteKind, Priority, Status, Upsert};
 use crate::{
+    actors::ActorRecord,
     db::{Id, Json, Metadata, Record, record},
     hub::{machines::MachineRecord, projects::ProjectRecord, workspaces::WorkspaceRecord},
     record,
@@ -37,18 +38,17 @@ record! {
         /// puts the row as it was into `note_versions`.
         pub version: u32,
         pub created_at: i64,
-        /// A session's uuid, `panel`, `import`, or none.
-        pub created_by: Option<String>,
+        pub created_by_id: Option<Id<ActorRecord>>,
         /// When and by whom this version was written.
         pub updated_at: i64,
-        pub updated_by: Option<String>,
+        pub updated_by_id: Option<Id<ActorRecord>>,
         pub verified_at: Option<i64>,
         pub recalls: u32,
         pub recalled_at: Option<i64>,
         /// When it was archived, an issue closed; none too for an issue that
         /// was done when it was imported.
         pub archived_at: Option<i64>,
-        pub archived_by: Option<String>,
+        pub archived_by_id: Option<Id<ActorRecord>>,
         pub metadata: Metadata,
         pub body: String,
     }
@@ -56,12 +56,7 @@ record! {
 
 impl NoteRecord {
     /// What `up` makes by its slug before its first version is written.
-    pub(super) fn new(
-        workspace: Id<WorkspaceRecord>,
-        up: &Upsert,
-        by: Option<&str>,
-        now: i64,
-    ) -> Self {
+    pub(super) fn new(workspace: Id<WorkspaceRecord>, up: &Upsert, now: i64) -> Self {
         let created_at = up.created_at.unwrap_or(now);
         Self {
             id: Id::NEW,
@@ -77,14 +72,14 @@ impl NoteRecord {
             issue_id: None,
             version: 0,
             created_at,
-            created_by: by.map(str::to_owned),
+            created_by_id: None,
             updated_at: created_at,
-            updated_by: None,
+            updated_by_id: None,
             verified_at: None,
             recalls: 0,
             recalled_at: None,
             archived_at: None,
-            archived_by: None,
+            archived_by_id: None,
             metadata: Metadata::default(),
             body: String::new(),
         }
@@ -100,7 +95,7 @@ record! {
         pub version: u32,
         /// When this version was written.
         pub at: i64,
-        pub written_by: Option<String>,
+        pub written_by_id: Option<Id<ActorRecord>>,
         /// Where the note was then: a private project may be among them.
         pub project_id: Option<Id<ProjectRecord>>,
         pub title: String,
@@ -237,7 +232,7 @@ impl Said {
 }
 
 /// What `notes_named` has of a note beside its row.
-const BESIDE: [&str; 10] = [
+const BESIDE: [&str; 13] = [
     "workspace",
     "project",
     "issue",
@@ -248,6 +243,9 @@ const BESIDE: [&str; 10] = [
     "host",
     "path",
     "rebuilt_at",
+    "created_by",
+    "updated_by",
+    "archived_by",
 ];
 
 /// How many columns [`columns`] are: where one the caller adds stands.
@@ -281,7 +279,8 @@ pub(crate) fn row_note(r: &Row<'_>) -> rusqlite::Result<Note> {
     say("priority", row.priority.map(|p| p.name().into()));
     if row.kind == NoteKind::Issue {
         say("closed_at", row.archived_at.map(Value::from));
-        say("closed_by", row.archived_by.map(Value::from));
+        let by: Option<String> = r.get(beside + 12)?;
+        say("closed_by", by.map(Value::from));
     }
     say(
         "issue",
@@ -313,8 +312,8 @@ pub(crate) fn row_note(r: &Row<'_>) -> rusqlite::Result<Note> {
         version: row.version,
         created_at: row.created_at,
         updated_at: row.updated_at,
-        created_by: row.created_by,
-        updated_by: row.updated_by,
+        created_by: r.get(beside + 10)?,
+        updated_by: r.get(beside + 11)?,
         verified_at: row.verified_at,
         expires_at: None,
         recalls: row.recalls,

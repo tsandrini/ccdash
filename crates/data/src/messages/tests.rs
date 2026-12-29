@@ -4,12 +4,13 @@ fn db() -> Connection {
     crate::store::memory()
 }
 
-fn out<'a>(from: Option<&'a str>, to: &'a str, text: &'a str) -> Outgoing<'a> {
+fn out<'a>(from: &'a Actor, to: &'a str, text: &'a str) -> Outgoing<'a> {
+    let session = matches!(from, Actor::Session(_));
     Outgoing {
         workspace: "ws",
-        from_session: from,
-        from_host: from.map(|_| "navi"),
-        from_label: from.map_or(OWNER, |_| "Sender"),
+        by: from,
+        from_host: session.then_some("navi"),
+        from_label: if session { "Sender" } else { OWNER },
         to_session: to,
         to_host: Some("flat"),
         text,
@@ -19,10 +20,20 @@ fn out<'a>(from: Option<&'a str>, to: &'a str, text: &'a str) -> Outgoing<'a> {
 #[test]
 fn sent_delivered_read() {
     let conn = db();
-    let m = send(&conn, &out(Some("aaaa1111"), "bbbb2222", " hello \n"), 10).unwrap();
+    let m = send(
+        &conn,
+        &out(&Actor::Session("aaaa1111".into()), "bbbb2222", " hello \n"),
+        10,
+    )
+    .unwrap();
     assert_eq!((m.id, m.text.as_str(), m.sent_at), (1, "hello", 10));
-    assert!(send(&conn, &out(None, "bbbb2222", "  "), 11).is_err());
-    send(&conn, &out(None, "bbbb2222", "from the panel"), 12).unwrap();
+    assert!(send(&conn, &out(&Actor::Panel(None), "bbbb2222", "  "), 11).is_err());
+    send(
+        &conn,
+        &out(&Actor::Panel(None), "bbbb2222", "from the panel"),
+        12,
+    )
+    .unwrap();
     assert_eq!(pending(&conn, "bbbb2222").unwrap().len(), 2);
     assert!(pending(&conn, "aaaa1111").unwrap().is_empty());
     assert_eq!(acknowledge(&conn, "bbbb2222", 13).unwrap(), 0);
@@ -61,12 +72,17 @@ fn sent_delivered_read() {
 fn pending_is_capped() {
     let conn = db();
     for i in 0..MAX_PENDING {
-        send(&conn, &out(None, "x", &format!("m{i}")), i as i64).unwrap();
+        send(
+            &conn,
+            &out(&Actor::Panel(None), "x", &format!("m{i}")),
+            i as i64,
+        )
+        .unwrap();
     }
-    let e = send(&conn, &out(None, "x", "one more"), 99).unwrap_err();
+    let e = send(&conn, &out(&Actor::Panel(None), "x", "one more"), 99).unwrap_err();
     assert!(e.to_string().contains("undelivered"), "{e}");
     deliver(&conn, "x", 100).unwrap();
-    send(&conn, &out(None, "x", "one more"), 101).unwrap();
+    send(&conn, &out(&Actor::Panel(None), "x", "one more"), 101).unwrap();
     let p = previews(&pending(&conn, "x").unwrap(), 6);
     assert_eq!(p[0].text, "one…");
 }

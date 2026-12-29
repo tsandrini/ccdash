@@ -3666,8 +3666,8 @@ export type SettingHeld = { value: unknown,
  */
 from: SettingScope | null, updated_at: number | null, 
 /**
- * The device that set it, by its label; none for the default, for the
- * hub's own token and for a device that is gone.
+ * The device that set it, by its label; none for the default, and for
+ * the hub's own token.
  */
 updated_by: string | null, };
 

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
+    actors::Actor,
     attachments::{SENT_HEADER, picture_id},
     hub::core::{Cmd, Input},
     model::HostFeatures,
@@ -174,7 +175,16 @@ impl Rig {
 
     async fn set(&self, key: &'static str, value: Value) {
         self.store
-            .exec(move |conn| settings::set(conn, key, &Scope::everywhere(), value, None, 1))
+            .exec(move |conn| {
+                settings::set(
+                    conn,
+                    key,
+                    &Scope::everywhere(),
+                    value,
+                    &Actor::Panel(None),
+                    1,
+                )
+            })
             .await
             .unwrap()
             .unwrap()

@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     hub::projects as registry,
     knowledge::{self, Upsert},
     time_range::RangeParams,
@@ -32,7 +33,7 @@ fn note(conn: &Connection, slug: &str, kind: NoteKind, project: &str, body: &str
         updated_at: Some(at),
         verified: false,
     };
-    knowledge::upsert(conn, "ws", &up, None, at).unwrap();
+    knowledge::upsert(conn, "ws", &up, &Actor::Hub, at).unwrap();
 }
 
 fn ws() -> Covers {
@@ -214,9 +215,10 @@ fn who_logged_an_entry_is_told_as_far_as_the_session_is_in_sight() {
     }
     for (slug, by) in [("a", "session-of-ws"), ("b", "session-hidden")] {
         note(&conn, slug, NoteKind::Progress, "app", "", 1);
+        let by = Actor::Session(by.into()).id(&conn, 1).unwrap();
         conn.execute(
-            "UPDATE notes SET created_by = ?2 WHERE slug = ?1",
-            [slug, by],
+            "UPDATE notes SET created_by_id = ?2 WHERE slug = ?1",
+            rusqlite::params![slug, by],
         )
         .unwrap();
     }

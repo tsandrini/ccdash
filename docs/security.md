@@ -90,8 +90,11 @@ same choice and the workspaces, with what would be added and taken
 away counted against what is saved; "Renew" gives a key a new life from
 now. A key past its expiry stays on the list for a week, to be renewed
 (it works again, with the secret it has) or revoked; then the hub drops
-it. Lowering what this device's own token may do cannot be undone from
-that device, and the dialog says so before it saves.
+it. Of a device or key that made or decided something that is still there,
+the name is kept and nothing else, so that a list can say who it was
+([who did it](database.md#10-who-did-it)). Lowering what this device's own
+token may do cannot be undone from that device, and the dialog says so
+before it saves.
 
 The same through the API: `POST /api/v1/tokens` takes a `"label"`,
 `"kind": "key"` for a key, a `"preset"` or `"codes": […]`, and a key's

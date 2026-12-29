@@ -11,7 +11,9 @@ const SKILL: &str = "---\nname: deploy\ndescription: Ship it.\n---\n\n# Deploy\n
 
 /// A store with every table, as an open one has it.
 fn db() -> Connection {
-    crate::store::memory()
+    let conn = crate::store::memory();
+    crate::tokens::stub(&conn, 7, "Phone");
+    conn
 }
 
 fn all() -> Sight {

@@ -498,7 +498,8 @@ pub(super) async fn renew(
     Path(id): Path<i64>,
     Json(body): Json<Renew>,
 ) -> Result<Response, ApiError> {
-    let expires_at = key_expiry(body.expires_in_days, now_ms())?;
+    let now = now_ms();
+    let expires_at = key_expiry(body.expires_in_days, now)?;
     let who = caller.clone();
     let renewed = app
         .store
@@ -507,7 +508,7 @@ pub(super) async fn renew(
                 Ok(token) if token.kind == tokens::TokenKind::Device => {
                     Ok(Err(Unreachable::Unfit(NO_EXPIRY)))
                 }
-                Ok(_) => Ok(tokens::renew(conn, id, expires_at)?.ok_or(Unreachable::Missing)),
+                Ok(_) => Ok(tokens::renew(conn, id, expires_at, now)?.ok_or(Unreachable::Missing)),
                 Err(e) => Ok(Err(e)),
             }
         })
@@ -645,7 +646,7 @@ pub(super) async fn private_put(
 ) -> Result<Json<Value>, ApiError> {
     let id = own_device(who)?;
     app.store
-        .exec(move |conn| tokens::set_show_private(conn, id, body.show))
+        .exec(move |conn| tokens::set_show_private(conn, id, body.show, now_ms()))
         .await??;
     let _ = app.revoked.send(id);
     Ok(Json(json!({ "show": body.show })))
@@ -667,9 +668,10 @@ pub(super) async fn private_reveal(
 ) -> Result<Json<Value>, ApiError> {
     let id = own_device(who)?;
     let span = (i64::from(body.minutes) * 60_000).clamp(60_000, tokens::REVEAL_MAX_MS);
-    let until = now_ms() + span;
+    let now = now_ms();
+    let until = now + span;
     app.store
-        .exec(move |conn| tokens::reveal(conn, id, Some(until)))
+        .exec(move |conn| tokens::reveal(conn, id, Some(until), now))
         .await??;
     let _ = app.revoked.send(id);
     Ok(Json(json!({ "reveal_until": until })))
@@ -683,7 +685,7 @@ pub(super) async fn private_hide(
     let id = own_device(who)?;
     let ended = app
         .store
-        .exec(move |conn| tokens::reveal(conn, id, None))
+        .exec(move |conn| tokens::reveal(conn, id, None, now_ms()))
         .await??;
     if ended {
         let _ = app.revoked.send(id);

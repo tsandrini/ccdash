@@ -29,6 +29,7 @@ use serde_json::Value;
 
 use crate::{
     TS,
+    actors::{Actor, ActorRecord},
     db::{
         Id,
         record::{first, insert},
@@ -59,8 +60,7 @@ record! {
         pub value: String,
         pub created_at: i64,
         pub updated_at: i64,
-        /// The token that set it.
-        pub updated_by: Option<i64>,
+        pub updated_by_id: Option<Id<ActorRecord>>,
     }
 }
 
@@ -381,8 +381,8 @@ pub struct Held {
     pub from: Option<ScopeKind>,
     #[ts(type = "number | null")]
     pub updated_at: Option<i64>,
-    /// The device that set it, by its label; none for the default, for the
-    /// hub's own token and for a device that is gone.
+    /// The device that set it, by its label; none for the default, and for
+    /// the hub's own token.
     pub updated_by: Option<String>,
 }
 
@@ -445,7 +445,7 @@ fn stored(conn: &Connection, def: &Definition, scope: &Scope) -> Result<Option<H
     let row = conn
         .prepare_cached(
             "SELECT s.value, s.updated_at, t.label FROM settings s
-                LEFT JOIN ui_tokens t ON t.id = s.updated_by
+                LEFT JOIN actors a ON a.id = s.updated_by_id LEFT JOIN tokens t ON t.id = a.token_id
                 WHERE s.key = ?1 AND s.workspace_id IS ?2 AND s.project_id IS ?3",
         )?
         .query_row(params![def.key, workspace, project], |row| {
@@ -612,7 +612,7 @@ pub fn seed(conn: &Connection, key: &str, value: Value, now: i64) -> Result<bool
     let Ok(value) = def.take(value) else {
         return Ok(false);
     };
-    write(conn, key, (None, None), &value, None, now)?;
+    write(conn, key, (None, None), &value, &Actor::Hub, now)?;
     Ok(true)
 }
 
@@ -675,7 +675,7 @@ fn write(
     key: &str,
     (workspace_id, project_id): Place,
     value: &Value,
-    by: Option<i64>,
+    by: &Actor,
     now: i64,
 ) -> Result<()> {
     let known: Option<Id<SettingRecord>> = conn
@@ -684,9 +684,10 @@ fn write(
         )?
         .query_row(params![key, workspace_id, project_id], |r| r.get(0))
         .optional()?;
+    let by = by.id(conn, now)?;
     if let Some(id) = known {
         conn.execute(
-            "UPDATE settings SET value = ?2, updated_at = ?3, updated_by = ?4 WHERE id = ?1",
+            "UPDATE settings SET value = ?2, updated_at = ?3, updated_by_id = ?4 WHERE id = ?1",
             params![id, value.to_string(), now, by],
         )?;
         return Ok(());
@@ -699,7 +700,7 @@ fn write(
         value: value.to_string(),
         created_at: now,
         updated_at: now,
-        updated_by: by,
+        updated_by_id: Some(by),
     };
     insert(conn, &setting)?;
     Ok(())
@@ -727,7 +728,7 @@ pub fn set(
     key: &str,
     scope: &Scope,
     value: Value,
-    by: Option<i64>,
+    by: &Actor,
     now: i64,
 ) -> Result<Result<Held, Refused>> {
     let def = match writable(key, scope) {

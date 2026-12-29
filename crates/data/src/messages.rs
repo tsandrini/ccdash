@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, Params, params};
 
 use crate::{
+    actors::{Actor, ActorRecord},
     db::{
         Id, Record,
         record::{columns, insert},
@@ -28,10 +29,10 @@ record! {
     pub struct MessageRecord in "session_messages" [id] {
         pub id: Id<MessageRecord>,
         pub workspace_id: Id<WorkspaceRecord>,
-        /// None for the owner's and the hub's own.
-        pub from_session_id: Option<Id<SessionRecord>>,
-        /// Where the sender ran then.
+        pub sent_by_id: Id<ActorRecord>,
+        /// Where a session that sent it ran then.
         pub from_machine_id: Option<Id<MachineRecord>>,
+        /// What the sender was called then.
         pub from_label: String,
         pub to_session_id: Id<SessionRecord>,
         pub to_machine_id: Option<Id<MachineRecord>>,
@@ -50,7 +51,7 @@ fn messages(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Me
         "SELECT w.identifier, f.uuid, fm.name, t.uuid, tm.name, {} FROM session_messages m
             JOIN workspaces w ON w.id = m.workspace_id
             JOIN sessions t ON t.id = m.to_session_id
-            LEFT JOIN sessions f ON f.id = m.from_session_id
+            JOIN actors a ON a.id = m.sent_by_id LEFT JOIN sessions f ON f.id = a.session_id
             LEFT JOIN machines fm ON fm.id = m.from_machine_id
             LEFT JOIN machines tm ON tm.id = m.to_machine_id
             {rest}",
@@ -90,7 +91,8 @@ pub const OWNER: &str = "the owner";
 /// A message to store.
 pub struct Outgoing<'a> {
     pub workspace: &'a str,
-    pub from_session: Option<&'a str>,
+    pub by: &'a Actor,
+    /// Where it runs, for a session.
     pub from_host: Option<&'a str>,
     pub from_label: &'a str,
     pub to_session: &'a str,
@@ -124,7 +126,7 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
     let sent = MessageRecord {
         id: Id::NEW,
         workspace_id: workspaces::reserve(conn, out.workspace, now)?,
-        from_session_id: sessions::reserve_any(conn, out.from_session, now)?,
+        sent_by_id: out.by.id(conn, now)?,
         from_machine_id: machine(out.from_host)?,
         from_label: out.from_label.to_owned(),
         to_session_id: to,
@@ -138,7 +140,10 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
     Ok(Message {
         id: insert(conn, &sent)?.get(),
         workspace: out.workspace.to_owned(),
-        from_session: out.from_session.map(str::to_owned),
+        from_session: match out.by {
+            Actor::Session(uuid) => Some(uuid.clone()),
+            _ => None,
+        },
         from_host: out.from_host.map(str::to_owned),
         from_label: sent.from_label,
         to_session: out.to_session.to_owned(),
@@ -184,7 +189,7 @@ pub fn send_from_hub(
     };
     let out = Outgoing {
         workspace: &workspace,
-        from_session: None,
+        by: &Actor::Hub,
         from_host: None,
         from_label: "ccdash",
         to_session: &to,
@@ -235,7 +240,8 @@ pub fn acknowledge(conn: &Connection, to_session: &str, now: i64) -> Result<usiz
 pub fn of_session(conn: &Connection, session: &str, limit: usize) -> Result<Vec<Message>> {
     let mut newest = messages(
         conn,
-        "WHERE m.to_session_id = ?1 OR m.from_session_id = ?1
+        "WHERE m.to_session_id = ?1
+                OR m.sent_by_id = (SELECT id FROM actors WHERE session_id = ?1)
             ORDER BY m.created_at DESC, m.id DESC LIMIT ?2",
         params![sessions::id_of(conn, session)?, i64::try_from(limit)?],
     )?;

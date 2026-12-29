@@ -42,6 +42,7 @@ use super::{
     projects as registry,
 };
 use crate::{
+    actors::Actor,
     event::Event,
     fsx,
     knowledge::{self, NoteKind, Status, Upsert, records::ReportFile, slugify, valid_slug},
@@ -291,7 +292,8 @@ pub(crate) async fn upload(
     }
     // NOTE: the session's own directory too: a report is a note under its project
     if let Some(p) = &project
-        && let Err(why) = listed_project(&app, &workspace, p, located.session.clone()).await?
+        && let Err(why) =
+            listed_project(&app, &workspace, p, &host, located.session.clone()).await?
     {
         return Err(refuse(why));
     }
@@ -339,7 +341,7 @@ pub(crate) async fn upload(
         verified: true,
     };
     let by = located.session;
-    let author = by.clone();
+    let author = Actor::on(&host, by.as_deref());
     let ws = workspace.clone();
     let result = app
         .store
@@ -351,7 +353,7 @@ pub(crate) async fn upload(
                 {
                     anyhow::bail!("the slug {:?} is taken; pick another", up.slug);
                 }
-                let written = knowledge::upsert(conn, &ws, &up, author.as_deref(), now)?;
+                let written = knowledge::upsert(conn, &ws, &up, &author, now)?;
                 let note = knowledge::get(conn, &ws, &up.slug)?.context("note vanished")?;
                 Ok((written, note))
             },
@@ -403,6 +405,7 @@ async fn listed_project(
     app: &App,
     workspace: &str,
     project: &str,
+    host: &str,
     session: Option<String>,
 ) -> Result<std::result::Result<(), String>> {
     let is_dir = app
@@ -412,13 +415,13 @@ async fn listed_project(
         .iter()
         .filter_map(|(_, dirs)| dirs.get(workspace))
         .any(|dirs| dirs.iter().any(|d| d == project));
-    let (ws, p, by) = (workspace.to_owned(), project.to_owned(), session.clone());
+    let (ws, p) = (workspace.to_owned(), project.to_owned());
+    let by = Actor::on(host, session.as_deref());
     let placed = app
         .store
         .exec(move |conn| {
             let adds: bool = settings::Effective::load(conn)?
                 .get("projects.claude_adds", &settings::Scope::workspace(&ws));
-            let by = format!("session:{}", by.as_deref().unwrap_or("?"));
             registry::place_write(conn, &ws, &p, is_dir, adds, &by, "report", now_ms())
         })
         .await?;
@@ -683,7 +686,7 @@ mod tests {
             verified: true,
         };
         for slug in ["old", "fresh", "foreign", "gone"] {
-            knowledge::upsert(&conn, "ws", &note(slug), None, 1).unwrap();
+            knowledge::upsert(&conn, "ws", &note(slug), &Actor::Hub, 1).unwrap();
         }
         let meta = report::Meta {
             title: "T",

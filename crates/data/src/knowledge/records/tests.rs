@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     db::record::select,
     knowledge::{Upsert, get, upsert},
 };
@@ -54,11 +55,11 @@ fn what_a_kind_alone_has_comes_back_as_it_was_written() {
             json!({ "priority": "high", "issue": "none", "bytes": 1 }),
         ),
     ] {
-        let first = upsert(&conn, "ws", &up(slug, kind, extra.clone()), None, 5).unwrap();
+        let first = upsert(&conn, "ws", &up(slug, kind, extra.clone()), &Actor::Hub, 5).unwrap();
         let note = get(&conn, "ws", slug).unwrap().unwrap();
         assert_eq!(note.extra, extra, "{slug}");
         // written back as it was read, it is no change
-        let again = upsert(&conn, "ws", &up(slug, kind, note.extra), None, 6).unwrap();
+        let again = upsert(&conn, "ws", &up(slug, kind, note.extra), &Actor::Hub, 6).unwrap();
         assert_eq!((first.version, again.changed), (1, false), "{slug}");
     }
     let rows: Vec<ReportRecord> = select(&conn, "ORDER BY id", []).unwrap();
@@ -83,29 +84,29 @@ fn what_is_null_says_nothing_and_when_an_issue_was_closed_is_not_the_writers_to_
 fn an_entry_is_on_an_issue_there_is() {
     let conn = crate::store::memory();
     let entry = up("entry", NoteKind::Progress, json!({ "issue": "gone" }));
-    let refused = upsert(&conn, "ws", &entry, None, 1).unwrap_err();
+    let refused = upsert(&conn, "ws", &entry, &Actor::Hub, 1).unwrap_err();
     assert_eq!(refused.to_string(), "no note \"gone\" to be on");
     // one of another workspace is none
     upsert(
         &conn,
         "other",
         &up("gone", NoteKind::Issue, json!({})),
-        None,
+        &Actor::Hub,
         1,
     )
     .unwrap();
-    assert!(upsert(&conn, "ws", &entry, None, 1).is_err());
+    assert!(upsert(&conn, "ws", &entry, &Actor::Hub, 1).is_err());
     assert_eq!(get(&conn, "ws", "entry").unwrap(), None);
 
     upsert(
         &conn,
         "ws",
         &up("gone", NoteKind::Issue, json!({})),
-        None,
+        &Actor::Hub,
         1,
     )
     .unwrap();
-    upsert(&conn, "ws", &entry, None, 1).unwrap();
+    upsert(&conn, "ws", &entry, &Actor::Hub, 1).unwrap();
     // the issue goes, the entry stays
     conn.execute(
         "DELETE FROM notes WHERE slug = 'gone' AND issue_id IS NULL",
@@ -121,17 +122,17 @@ fn a_write_that_says_nothing_of_a_report_s_file_leaves_what_is_known_of_it() {
     let conn = crate::store::memory();
     let file = |at: i64| json!({ "published_at": at, "bytes": at, "sha256": "ab" });
     let report = |extra: Value| up("report", NoteKind::Report, extra);
-    upsert(&conn, "ws", &report(file(1)), None, 1).unwrap();
+    upsert(&conn, "ws", &report(file(1)), &Actor::Hub, 1).unwrap();
     let mut edited = report(json!({}));
     edited.body = "a better abstract".into();
-    upsert(&conn, "ws", &edited, None, 2).unwrap();
+    upsert(&conn, "ws", &edited, &Actor::Hub, 2).unwrap();
     let note = get(&conn, "ws", "report").unwrap().unwrap();
     assert_eq!((note.version, note.extra), (2, file(1)));
 
     // published again it is a new version, also with the same abstract
     let mut again = report(file(3));
     again.body = edited.body;
-    upsert(&conn, "ws", &again, None, 3).unwrap();
+    upsert(&conn, "ws", &again, &Actor::Hub, 3).unwrap();
     let note = get(&conn, "ws", "report").unwrap().unwrap();
     assert_eq!((note.version, ReportFile::of(&note).unwrap().bytes), (3, 3));
     let rows: Vec<ReportRecord> = select(&conn, "WHERE id > 0", []).unwrap();
@@ -143,7 +144,7 @@ fn a_write_that_says_nothing_of_a_report_s_file_leaves_what_is_known_of_it() {
         (NoteKind::Report, json!({ "bytes": 1 })),
     ] {
         let slug = kind.name();
-        upsert(&conn, "by-hand", &up(slug, kind, extra), None, 1).unwrap();
+        upsert(&conn, "by-hand", &up(slug, kind, extra), &Actor::Hub, 1).unwrap();
         let note = get(&conn, "by-hand", slug).unwrap().unwrap();
         assert_eq!(ReportFile::of(&note), None);
     }

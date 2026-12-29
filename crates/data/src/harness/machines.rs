@@ -249,10 +249,11 @@ fn refused(conn: &Connection, id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
         "SELECT v.version, f.path, f.digest FROM harness_versions v
             JOIN harness_files f ON f.entry = v.entry AND f.version = v.version
+            JOIN actors a ON a.id = v.created_by_id
             WHERE v.entry = ?1 AND ((v.state = 'rejected' AND v.decided_at >=
                 (SELECT p.decided_at FROM harness_versions p
                     WHERE p.entry = ?1 AND p.state = 'published'))
-                OR (v.state = 'replaced' AND v.origin = 'machine'))",
+                OR (v.state = 'replaced' AND a.kind = 'machine'))",
     )?;
     let rows = stmt.query_map([id], |row| {
         Ok((row.get::<_, u32>(0)?, row.get(1)?, row.get(2)?))
@@ -517,8 +518,9 @@ pub fn proposed(conn: &Connection) -> Result<Vec<Proposed>> {
 /// entry `id` or altogether; `replacing` is one that goes for it.
 fn full(conn: &Connection, id: Option<i64>, replacing: bool) -> Result<Result<(), Refused>> {
     let (all, here): (u32, u32) = conn.query_row(
-        "SELECT count(*), coalesce(sum(entry = ?1), 0) FROM harness_versions
-            WHERE state = 'draft' AND origin IN ('session', 'machine')",
+        "SELECT count(*), coalesce(sum(v.entry = ?1), 0) FROM harness_versions v
+            JOIN actors a ON a.id = v.created_by_id
+            WHERE v.state = 'draft' AND a.kind IN ('session', 'machine')",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;

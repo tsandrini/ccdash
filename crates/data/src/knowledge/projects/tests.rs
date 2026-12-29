@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     knowledge::{
         NoteOp, Priority, Written,
         lists::{Covers, PROGRESS, progress},
@@ -20,7 +21,8 @@ fn apply(
     op: &NoteOp,
     now: i64,
 ) -> Result<Written> {
-    crate::knowledge::apply(conn, workspace, project, by, op, &Sight::everything(), now)
+    let by = Actor::on("desk", by);
+    crate::knowledge::apply(conn, workspace, project, &by, op, &Sight::everything(), now)
 }
 
 fn build(
@@ -38,7 +40,15 @@ fn graph(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<Grap
 
 fn db() -> Connection {
     let conn = crate::store::memory();
-    registry::add(&conn, "ws", "repo", "panel", registry::Origin::Created, 0).unwrap();
+    registry::add(
+        &conn,
+        "ws",
+        "repo",
+        &Actor::Panel(None),
+        registry::Origin::Created,
+        0,
+    )
+    .unwrap();
     conn
 }
 
@@ -240,8 +250,8 @@ fn issues_derive_their_state_from_what_sessions_do() {
     };
     log(&progressed, "s2", now - 2 * 3_600_000);
     log(&stale, "s2", now - 3 * DAY_MS);
-    let comment = |issue: &str, by: Option<&str>, at: i64, status: Option<&str>| {
-        apply(
+    let comment = |issue: &str, by: &Actor, at: i64, status: Option<&str>| {
+        crate::knowledge::apply(
             &conn,
             "ws",
             Some("repo"),
@@ -255,14 +265,17 @@ fn issues_derive_their_state_from_what_sessions_do() {
                 comment: Some("a note".into()),
                 project: None,
             },
+            &Sight::everything(),
             at,
         )
         .unwrap();
     };
-    comment(&commented, Some("s9"), now - 3_600_000, None);
-    comment(&panel, Some("panel"), now - 3_600_000, None);
-    comment(&done, Some("s1"), now - DAY_MS, Some("closed"));
-    comment(&old_done, Some("s1"), now - 8 * DAY_MS, Some("closed"));
+    let by = |session: &str| Actor::Session(session.to_owned());
+    comment(&commented, &by("s9"), now - 3_600_000, None);
+    crate::tokens::stub(&conn, 3, "Phone");
+    comment(&panel, &Actor::Panel(Some(3)), now - 3_600_000, None);
+    comment(&done, &by("s1"), now - DAY_MS, Some("closed"));
+    comment(&old_done, &by("s1"), now - 8 * DAY_MS, Some("closed"));
     let ticked = crate::knowledge::Upsert {
         slug: "ticked".into(),
         kind: NoteKind::Issue,
@@ -277,7 +290,7 @@ fn issues_derive_their_state_from_what_sessions_do() {
         updated_at: Some(now - DAY_MS),
         verified: false,
     };
-    crate::knowledge::upsert(&conn, "ws", &ticked, Some("import"), now - DAY_MS).unwrap();
+    crate::knowledge::upsert(&conn, "ws", &ticked, &Actor::Import, now - DAY_MS).unwrap();
     apply(
         &conn,
         "ws",

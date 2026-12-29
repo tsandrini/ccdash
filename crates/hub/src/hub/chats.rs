@@ -155,7 +155,8 @@ pub fn purge_rows(conn: &Connection, id: &str) -> Result<()> {
     )?;
     let row = sessions::id_of(&tx, id)?;
     tx.execute(
-        "DELETE FROM session_messages WHERE to_session_id = ?1 OR from_session_id = ?1",
+        "DELETE FROM session_messages WHERE to_session_id = ?1
+            OR sent_by_id = (SELECT id FROM actors WHERE session_id = ?1)",
         [row],
     )?;
     claims::save(&tx, id, None)?;

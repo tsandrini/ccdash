@@ -13,7 +13,7 @@ fn remember(conn: &Connection, project: &str, title: &str, at: i64) -> String {
         conn,
         "ws",
         Some(project),
-        Some("s"),
+        &Actor::Session("s".into()),
         &NoteOp::Remember {
             title: title.into(),
             body: "x".into(),
@@ -38,19 +38,47 @@ fn status(conn: &Connection, slug: &str) -> Status {
 fn a_project_is_a_listed_row_and_a_removed_one_a_tombstone() {
     let conn = crate::store::memory();
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::None);
-    assert!(add(&conn, "ws", "cv", "panel:phone", Origin::Existing, 1).unwrap());
-    assert!(!add(&conn, "ws", "cv", "session:s", Origin::Session, 2).unwrap());
-    add(&conn, "other", "cv", "panel", Origin::Created, 1).unwrap();
-    add(&conn, "ws", "blog", "panel", Origin::Created, 1).unwrap();
+    assert!(add(&conn, "ws", "cv", &Actor::Panel(None), Origin::Existing, 1).unwrap());
+    assert!(
+        !add(
+            &conn,
+            "ws",
+            "cv",
+            &Actor::Session("s".into()),
+            Origin::Session,
+            2
+        )
+        .unwrap()
+    );
+    add(
+        &conn,
+        "other",
+        "cv",
+        &Actor::Panel(None),
+        Origin::Created,
+        1,
+    )
+    .unwrap();
+    add(&conn, "ws", "blog", &Actor::Panel(None), Origin::Created, 1).unwrap();
     assert_eq!(listed(&conn, "ws").unwrap(), ["blog", "cv"]);
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
 
-    remove(&conn, "ws", "cv", &[], 5).unwrap();
+    remove(&conn, "ws", "cv", &[], &Actor::Panel(None), 5).unwrap();
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Removed);
     assert_eq!(listed(&conn, "ws").unwrap(), ["blog"]);
     assert_eq!(listed(&conn, "other").unwrap(), ["cv"]);
     // a write never brings a removed project back
-    assert!(!add(&conn, "ws", "cv", "session:s", Origin::Session, 6).unwrap());
+    assert!(
+        !add(
+            &conn,
+            "ws",
+            "cv",
+            &Actor::Session("s".into()),
+            Origin::Session,
+            6
+        )
+        .unwrap()
+    );
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Removed);
     assert_eq!(
         removed(&conn, "ws").unwrap(),
@@ -60,8 +88,11 @@ fn a_project_is_a_listed_row_and_a_removed_one_a_tombstone() {
             notes: 0
         }]
     );
-    assert!(restore(&conn, "ws", "blog", true, "panel", 7).is_err());
-    assert_eq!(restore(&conn, "ws", "cv", true, "panel", 7).unwrap(), 0);
+    assert!(restore(&conn, "ws", "blog", true, &Actor::Panel(None), 7).is_err());
+    assert_eq!(
+        restore(&conn, "ws", "cv", true, &Actor::Panel(None), 7).unwrap(),
+        0
+    );
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
     assert!(removed(&conn, "ws").unwrap().is_empty());
 }
@@ -69,7 +100,7 @@ fn a_project_is_a_listed_row_and_a_removed_one_a_tombstone() {
 #[test]
 fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
     let conn = crate::store::memory();
-    add(&conn, "ws", "cv", "panel", Origin::Created, 1).unwrap();
+    add(&conn, "ws", "cv", &Actor::Panel(None), Origin::Created, 1).unwrap();
     let (one, two, three) = (
         remember(&conn, "cv", "One", 10),
         remember(&conn, "cv", "Two", 10),
@@ -81,10 +112,25 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
         [&three],
     )
     .unwrap();
-    let retired =
-        knowledge::retire_project(&conn, "ws", "cv", &ProjectNotes::Archive, "panel", 20).unwrap();
+    let retired = knowledge::retire_project(
+        &conn,
+        "ws",
+        "cv",
+        &ProjectNotes::Archive,
+        &Actor::Panel(None),
+        20,
+    )
+    .unwrap();
     assert_eq!(retired.archived, [one.clone(), two.clone()]);
-    remove(&conn, "ws", "cv", &retired.archived, 20).unwrap();
+    remove(
+        &conn,
+        "ws",
+        "cv",
+        &retired.archived,
+        &Actor::Panel(None),
+        20,
+    )
+    .unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 2);
     // one of them moved away since: it stays where it went
     conn.execute(
@@ -94,16 +140,37 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
     .unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 1);
 
-    assert_eq!(restore(&conn, "ws", "cv", true, "panel", 30).unwrap(), 1);
+    assert_eq!(
+        restore(&conn, "ws", "cv", true, &Actor::Panel(None), 30).unwrap(),
+        1
+    );
     assert_eq!(status(&conn, &one), Status::Active);
     assert_eq!(status(&conn, &two), Status::Archived);
     assert_eq!(status(&conn, &three), Status::Archived);
 
     // without its notes, they stay archived
-    let retired =
-        knowledge::retire_project(&conn, "ws", "cv", &ProjectNotes::Archive, "panel", 40).unwrap();
-    remove(&conn, "ws", "cv", &retired.archived, 40).unwrap();
-    assert_eq!(restore(&conn, "ws", "cv", false, "panel", 50).unwrap(), 0);
+    let retired = knowledge::retire_project(
+        &conn,
+        "ws",
+        "cv",
+        &ProjectNotes::Archive,
+        &Actor::Panel(None),
+        40,
+    )
+    .unwrap();
+    remove(
+        &conn,
+        "ws",
+        "cv",
+        &retired.archived,
+        &Actor::Panel(None),
+        40,
+    )
+    .unwrap();
+    assert_eq!(
+        restore(&conn, "ws", "cv", false, &Actor::Panel(None), 50).unwrap(),
+        0
+    );
     assert_eq!(status(&conn, &one), Status::Archived);
     assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::Listed);
 }
@@ -111,7 +178,7 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
 #[test]
 fn a_rename_takes_the_row_and_its_open_request() {
     let conn = crate::store::memory();
-    add(&conn, "ws", "old", "panel", Origin::Created, 1).unwrap();
+    add(&conn, "ws", "old", &Actor::Panel(None), Origin::Created, 1).unwrap();
     request_open(&conn, &asked("r1", "old", "s1")).unwrap();
     rename(&conn, "ws", "old", "new", 2).unwrap();
     assert_eq!(listed(&conn, "ws").unwrap(), ["new"]);
@@ -125,7 +192,7 @@ fn a_name_that_is_no_project_is_held_for_what_is_kept_under_it() {
     let private = |on: bool| {
         let (key, at) = (crate::visibility::SETTING, Scope::project("ws", "cv"));
         match on {
-            true => settings::set(&conn, key, &at, json!(true), None, 1),
+            true => settings::set(&conn, key, &at, json!(true), &Actor::Panel(None), 1),
             false => settings::unset(&conn, key, &at),
         }
         .unwrap()
@@ -156,7 +223,7 @@ fn a_name_that_is_no_project_is_held_for_what_is_kept_under_it() {
 
     // it is made: the row is the project's, with what ran there before
     private(true);
-    assert!(add(&conn, "ws", "cv", "panel", Origin::Created, 5).unwrap());
+    assert!(add(&conn, "ws", "cv", &Actor::Panel(None), Origin::Created, 5).unwrap());
     private(false);
     assert_eq!(listed(&conn, "ws").unwrap(), ["cv"]);
     assert_eq!(session(), (true, "cv".into()));
@@ -164,7 +231,15 @@ fn a_name_that_is_no_project_is_held_for_what_is_kept_under_it() {
     // a name that only its last note held can be given to another
     remember(&conn, "old", "One", 6);
     assert!(is_taken(&conn, "ws", "old").unwrap());
-    knowledge::retire_project(&conn, "ws", "old", &ProjectNotes::Delete, "panel", 7).unwrap();
+    knowledge::retire_project(
+        &conn,
+        "ws",
+        "old",
+        &ProjectNotes::Delete,
+        &Actor::Panel(None),
+        7,
+    )
+    .unwrap();
     assert!(!is_taken(&conn, "ws", "old").unwrap());
     rename(&conn, "ws", "cv", "old", 8).unwrap();
     assert_eq!(session(), (true, "old".into()));
@@ -206,8 +281,26 @@ fn one_request_waits_per_name_and_a_second_session_joins_it() {
     assert_eq!(request_of_ask(&view.ask), Some("r1"));
     assert_eq!(request_of_ask("17"), None);
 
-    assert!(request_close(&conn, "r1", RequestState::Refused, Some("phone"), 9).unwrap());
-    assert!(!request_close(&conn, "r1", RequestState::Approved, Some("phone"), 9).unwrap());
+    assert!(
+        request_close(
+            &conn,
+            "r1",
+            RequestState::Refused,
+            Some(&Actor::Panel(None)),
+            9
+        )
+        .unwrap()
+    );
+    assert!(
+        !request_close(
+            &conn,
+            "r1",
+            RequestState::Approved,
+            Some(&Actor::Panel(None)),
+            9
+        )
+        .unwrap()
+    );
     // a closed one frees the name
     assert_eq!(
         request_open(&conn, &asked("r5", "cv", "s3")).unwrap().id,

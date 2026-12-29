@@ -660,7 +660,7 @@ async fn a_token_changes_and_revokes_only_what_it_could_have_made() {
     let (expired_id, expired) = key_of(addr, "Ran out", json!({ "preset": "read-only" })).await;
     let expire = || async {
         store
-            .exec(move |conn| tokens::renew(conn, expired_id, Some(now_ms() - 1)))
+            .exec(move |conn| tokens::renew(conn, expired_id, Some(now_ms() - 1), now_ms()))
             .await
             .unwrap()
             .unwrap();

@@ -4,7 +4,9 @@ use crate::harness::{Edit, NewFile, Publish, publish, reject, remove};
 const RULE: &str = "---\npaths: [\"storefront/**\"]\n---\n\nAsk before a release.\n";
 
 fn db() -> Connection {
-    crate::store::memory()
+    let conn = crate::store::memory();
+    crate::tokens::stub(&conn, 1, "owner");
+    conn
 }
 
 fn all() -> Sight {

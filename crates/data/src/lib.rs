@@ -12,6 +12,7 @@ pub use ccdash_core::{
     text_enum, util, visibility, wire, workspace, wrap_up,
 };
 
+pub mod actors;
 pub mod analytics;
 pub mod attachments;
 pub mod catalog;

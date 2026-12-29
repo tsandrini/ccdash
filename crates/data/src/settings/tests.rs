@@ -126,7 +126,7 @@ fn the_most_specific_value_set_is_in_effect() {
     projects::reserve(&conn, "w", "app", 1).unwrap();
     let put = |scope: &Scope, value: bool| {
         let place = scope.place(&conn).unwrap().unwrap();
-        write(&conn, "test.key", place, &json!(value), None, 7).unwrap();
+        write(&conn, "test.key", place, &json!(value), &Actor::Hub, 7).unwrap();
     };
     let at = |scope: &Scope| {
         let held = held(&conn, &setting, scope).unwrap();
@@ -173,16 +173,26 @@ fn what_a_workspace_and_a_project_set_is_listed_and_read_by_the_hub() {
         Scope::project("v", "app"),
     );
     // a setting about the panel itself is set everywhere only
-    let refused = set(&conn, "composer.wrap", &w, json!(false), None, 1).unwrap();
+    let refused = set(
+        &conn,
+        "composer.wrap",
+        &w,
+        json!(false),
+        &Actor::Panel(None),
+        1,
+    )
+    .unwrap();
     assert!(matches!(refused, Err(Refused::Invalid(_))));
 
-    set(&conn, key, &app, json!(true), None, 1)
+    set(&conn, key, &app, json!(true), &Actor::Panel(None), 1)
         .unwrap()
         .unwrap();
-    set(&conn, key, &other, json!(true), None, 2)
+    set(&conn, key, &other, json!(true), &Actor::Panel(None), 2)
         .unwrap()
         .unwrap();
-    set(&conn, key, &w, json!(false), None, 3).unwrap().unwrap();
+    set(&conn, key, &w, json!(false), &Actor::Panel(None), 3)
+        .unwrap()
+        .unwrap();
     let lower = |scope: &Scope| -> Vec<(String, Option<String>, Value)> {
         let all = all(&conn, scope).unwrap();
         assert!(all.lower.keys().all(|k| k == key));
@@ -270,17 +280,31 @@ fn a_file_s_value_is_taken_over_once_and_the_hub_reads_what_is_in_effect() {
     assert!(!get::<bool>(&conn, turns));
     // changed in the panel, then put back to the default there: the file never returns
     let everywhere = Scope::everywhere();
-    set(&conn, turns, &everywhere, json!(true), None, 4)
-        .unwrap()
-        .unwrap();
+    set(
+        &conn,
+        turns,
+        &everywhere,
+        json!(true),
+        &Actor::Panel(None),
+        4,
+    )
+    .unwrap()
+    .unwrap();
     unset(&conn, turns, &everywhere).unwrap().unwrap();
     assert!(!seed(&conn, turns, json!(false), 5).unwrap());
     assert!(get::<bool>(&conn, turns));
     // what was set in the panel before the first look stays
     let plans = "notify.plans";
-    set(&conn, plans, &everywhere, json!(true), None, 6)
-        .unwrap()
-        .unwrap();
+    set(
+        &conn,
+        plans,
+        &everywhere,
+        json!(true),
+        &Actor::Panel(None),
+        6,
+    )
+    .unwrap()
+    .unwrap();
     assert!(!seed(&conn, plans, json!(false), 7).unwrap());
     assert!(get::<bool>(&conn, plans));
     // a value the setting does not take is left
@@ -328,18 +352,21 @@ fn a_file_s_value_is_taken_over_once_and_the_hub_reads_what_is_in_effect() {
 #[test]
 fn a_setting_is_set_read_and_taken_away() {
     let conn = db();
-    conn.execute(
-        "INSERT INTO ui_tokens (id, token_hash, label, created_at) VALUES (3, 'h', 'Phone', 1)",
-        [],
-    )
-    .unwrap();
+    crate::tokens::stub(&conn, 3, "Phone");
     let everywhere = Scope::everywhere();
     let key = "composer.quick_replies";
     let now = || held(&conn, definition(key).unwrap(), &everywhere).unwrap();
     let before = now().value;
     assert_eq!(before[0], json!("Continue"));
 
-    let put = set(&conn, key, &everywhere, json!(["Go on", " "]), Some(3), 50);
+    let put = set(
+        &conn,
+        key,
+        &everywhere,
+        json!(["Go on", " "]),
+        &Actor::Panel(Some(3)),
+        50,
+    );
     let put = put.unwrap().unwrap();
     assert_eq!(put.value, json!(["Go on"]), "tidied");
     assert_eq!(
@@ -352,7 +379,7 @@ fn a_setting_is_set_read_and_taken_away() {
     assert_eq!(listed.values.len(), definitions().count());
 
     let refuse = |key: &str, scope: &Scope, value: Value| {
-        set(&conn, key, scope, value, None, 60)
+        set(&conn, key, scope, value, &Actor::Panel(None), 60)
             .unwrap()
             .unwrap_err()
     };
@@ -385,7 +412,7 @@ fn the_places_a_switch_is_set_at_are_listed() {
         (Scope::workspace("acme"), true),
         (Scope::project("acme", "shop"), false),
     ] {
-        set(&conn, key, &scope, json!(on), None, 1)
+        set(&conn, key, &scope, json!(on), &Actor::Panel(None), 1)
             .unwrap()
             .unwrap();
     }

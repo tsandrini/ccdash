@@ -15,6 +15,7 @@ use tracing::{info, warn};
 use super::run::AskedProject;
 use super::{Around, Caller, ClaimSpec, Cmd, Core, MINUTE_MS, harness_machines, session_ref};
 use crate::{
+    actors::Actor,
     claims,
     hub::projects::{self as registry, Origin, Standing},
     knowledge::{self, Query},
@@ -134,7 +135,7 @@ impl Core {
         match call {
             Call::Note { op, .. } => {
                 let c = caller.expect("located above");
-                let by = c.session.clone();
+                let by = Actor::on(&c.host, c.session.as_deref());
                 let session = c.session.clone();
                 let replayed = id.is_none();
                 let dirs = self.dirs_of(&c.workspace);
@@ -159,7 +160,7 @@ impl Core {
                                 &tx,
                                 &c.workspace,
                                 c.project.as_deref(),
-                                by.as_deref(),
+                                &by,
                                 &op,
                                 &sight,
                                 at,
@@ -168,7 +169,6 @@ impl Core {
                                 knowledge::get(&tx, &c.workspace, &w.slug)?.and_then(|n| n.project);
                             let mut listed = None;
                             if let Some(p) = landed {
-                                let author = format!("session:{}", by.as_deref().unwrap_or("?"));
                                 let is_dir = dirs.contains(&p);
                                 let placed = registry::place_write(
                                     &tx,
@@ -176,7 +176,7 @@ impl Core {
                                     &p,
                                     is_dir,
                                     adds,
-                                    &author,
+                                    &by,
                                     "note",
                                     at,
                                 );
@@ -351,12 +351,11 @@ impl Core {
                             let tx = conn.unchecked_transaction()?;
                             let (mut added, mut updated, mut unchanged, mut kept) = (0, 0, 0, 0);
                             for up in &notes {
-                                let w =
-                                    knowledge::upsert(&tx, &ws, up, Some(knowledge::IMPORT), at)
-                                        .with_context(|| format!("importing {}", up.slug))?;
+                                let w = knowledge::upsert(&tx, &ws, up, &Actor::Import, at)
+                                    .with_context(|| format!("importing {}", up.slug))?;
                                 // NOTE: the owner runs an import: what it files under is a project
                                 if let Some(p) = up.project.as_deref().filter(|p| !p.is_empty()) {
-                                    registry::add(&tx, &ws, p, "import", Origin::Import, at)?;
+                                    registry::add(&tx, &ws, p, &Actor::Import, Origin::Import, at)?;
                                 }
                                 match (w.created, w.changed, w.kept) {
                                     (true, _, _) => added += 1,

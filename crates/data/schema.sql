@@ -1,6 +1,34 @@
 -- The schema as every migration leaves it. Written by `just schema`, never by hand:
 -- a change is a new file in `migrations/` (docs/database.md).
 
+CREATE TABLE actors (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('session', 'panel', 'machine', 'import', 'ccdash')),
+    session_id INTEGER UNIQUE REFERENCES sessions (id) ON DELETE RESTRICT,
+    token_id INTEGER UNIQUE REFERENCES tokens (id) ON DELETE RESTRICT,
+    machine_id INTEGER UNIQUE REFERENCES machines (id) ON DELETE RESTRICT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
+    CHECK ((kind = 'session') = (session_id IS NOT NULL)),
+    CHECK ((kind = 'machine') = (machine_id IS NOT NULL)),
+    CHECK (kind = 'panel' OR token_id IS NULL)
+) STRICT;
+CREATE UNIQUE INDEX actors_word ON actors (kind)
+    WHERE session_id IS NULL AND token_id IS NULL AND machine_id IS NULL;
+
+CREATE VIEW actors_named AS
+    SELECT a.*, coalesce(
+            (SELECT s.uuid FROM sessions s WHERE s.id = a.session_id),
+            (SELECT t.label FROM tokens t WHERE t.id = a.token_id),
+            (SELECT m.name FROM machines m WHERE m.id = a.machine_id)) AS name,
+            CASE a.kind
+                WHEN 'session' THEN (SELECT s.uuid FROM sessions s WHERE s.id = a.session_id)
+                WHEN 'machine' THEN NULL
+                ELSE a.kind
+            END AS signed
+        FROM actors a;
+
 CREATE TABLE api_requests (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
@@ -101,9 +129,7 @@ CREATE TABLE "harness_entries" (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     removed_at INTEGER,
-    removed_by_kind TEXT,
-    removed_by TEXT,
-    removed_by_id INTEGER
+    removed_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT
 ) STRICT;
 CREATE UNIQUE INDEX harness_entries_name ON harness_entries (kind, coalesce(workspace_id, 0), name);
 
@@ -154,8 +180,8 @@ CREATE TABLE "harness_found_on" (
 ) STRICT;
 CREATE INDEX harness_found_on_found ON harness_found_on (found);
 
-CREATE TABLE harness_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE TABLE "harness_log" (
+    id INTEGER PRIMARY KEY,
     entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
     at INTEGER NOT NULL,
     what TEXT NOT NULL,
@@ -164,10 +190,8 @@ CREATE TABLE harness_log (
     replaced INTEGER,
     was_over INTEGER NOT NULL DEFAULT 0,
     brought_back INTEGER NOT NULL DEFAULT 0,
-    by_kind TEXT NOT NULL,
-    by_detail TEXT NOT NULL DEFAULT '',
-    by_token INTEGER
-);
+    by_id INTEGER NOT NULL REFERENCES actors (id) ON DELETE RESTRICT
+) STRICT;
 CREATE INDEX harness_log_entry ON harness_log (entry, id);
 
 CREATE TABLE "harness_on" (
@@ -182,27 +206,23 @@ CREATE TABLE "harness_on" (
     UNIQUE (machine_id, entry)
 ) STRICT;
 
-CREATE TABLE harness_versions (
+CREATE TABLE "harness_versions" (
     entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
     state TEXT NOT NULL,
     base INTEGER,
-    origin TEXT NOT NULL,
-    origin_detail TEXT NOT NULL DEFAULT '',
-    origin_token INTEGER,
     note TEXT NOT NULL DEFAULT '',
     bytes INTEGER NOT NULL,
     lines INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
+    created_by_id INTEGER NOT NULL REFERENCES actors (id) ON DELETE RESTRICT,
     decided_at INTEGER,
-    decided_by_kind TEXT,
-    decided_by TEXT,
-    decided_by_id INTEGER,
+    decided_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     applies TEXT,
     found TEXT,
     merged TEXT,
     PRIMARY KEY (entry, version)
-);
+) STRICT;
 CREATE UNIQUE INDEX harness_versions_published
     ON harness_versions (entry) WHERE state = 'published';
 CREATE INDEX harness_versions_waiting
@@ -256,12 +276,12 @@ CREATE TABLE note_links (
 ) STRICT;
 CREATE INDEX note_links_slug ON note_links (slug, kind);
 
-CREATE TABLE note_versions (
+CREATE TABLE "note_versions" (
     id INTEGER PRIMARY KEY,
     note_id INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    written_by TEXT,
+    written_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
     title TEXT NOT NULL,
     summary TEXT,
@@ -286,14 +306,14 @@ CREATE TABLE "notes" (
     issue_id INTEGER REFERENCES notes (id) ON DELETE SET NULL,
     version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
-    created_by TEXT,
+    created_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     updated_at INTEGER NOT NULL,
-    updated_by TEXT,
+    updated_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     verified_at INTEGER,
     recalls INTEGER NOT NULL DEFAULT 0,
     recalled_at INTEGER,
     archived_at INTEGER,
-    archived_by TEXT,
+    archived_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
     body TEXT NOT NULL,
     UNIQUE (workspace_id, slug),
@@ -317,9 +337,9 @@ CREATE TRIGGER notes_au AFTER UPDATE OF title, summary, body ON notes BEGIN
         VALUES (new.id, new.title, new.summary, new.body);
 END;
 CREATE TRIGGER notes_kept AFTER UPDATE OF version ON notes WHEN new.version <> old.version BEGIN
-    INSERT INTO note_versions (note_id, version, at, written_by, project_id, title, summary, status, priority,
+    INSERT INTO note_versions (note_id, version, at, written_by_id, project_id, title, summary, status, priority,
             metadata, body)
-        VALUES (old.id, old.version, old.updated_at, old.updated_by, old.project_id, old.title, old.summary,
+        VALUES (old.id, old.version, old.updated_at, old.updated_by_id, old.project_id, old.title, old.summary,
             old.status, old.priority, old.metadata, old.body);
 END;
 CREATE TRIGGER notes_versioned BEFORE UPDATE OF project_id, title, summary, priority, metadata, body ON notes
@@ -337,7 +357,10 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(
 
 CREATE VIEW notes_named AS
     SELECT n.*, w.identifier AS workspace, p.name AS project, i.slug AS issue,
-            r.published_at, r.made_on, r.bytes, r.sha256, m.name AS host, r.path, r.rebuilt_at
+            r.published_at, r.made_on, r.bytes, r.sha256, m.name AS host, r.path, r.rebuilt_at,
+            (SELECT a.signed FROM actors_named a WHERE a.id = n.created_by_id) AS created_by,
+            (SELECT a.signed FROM actors_named a WHERE a.id = n.updated_by_id) AS updated_by,
+            (SELECT a.signed FROM actors_named a WHERE a.id = n.archived_by_id) AS archived_by
         FROM notes n
         JOIN workspaces w ON w.id = n.workspace_id
         LEFT JOIN projects p ON p.id = n.project_id
@@ -401,8 +424,8 @@ CREATE TABLE "project_requests" (
     also TEXT NOT NULL DEFAULT '[]',
     why TEXT,
     state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'refused', 'withdrawn')),
-    answered_by TEXT,
     answered_at INTEGER,
+    answered_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 ) STRICT;
@@ -416,7 +439,7 @@ CREATE TABLE "projects" (
     state TEXT NOT NULL CHECK (state IN ('listed', 'removed', 'reserved')),
     origin TEXT NOT NULL CHECK (origin IN ('created', 'existing', 'session', 'import', 'migration')),
     created_at INTEGER NOT NULL,
-    created_by TEXT NOT NULL,
+    created_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     updated_at INTEGER NOT NULL,
     removed_at INTEGER,
     removed_notes TEXT,
@@ -477,7 +500,7 @@ CREATE INDEX samples_session ON samples (session_id, at);
 CREATE TABLE "session_messages" (
     id INTEGER PRIMARY KEY,
     workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-    from_session_id INTEGER REFERENCES sessions (id) ON DELETE SET NULL,
+    sent_by_id INTEGER NOT NULL REFERENCES actors (id) ON DELETE RESTRICT,
     from_machine_id INTEGER REFERENCES machines (id) ON DELETE SET NULL,
     from_label TEXT NOT NULL,
     to_session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -488,7 +511,7 @@ CREATE TABLE "session_messages" (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX session_messages_from ON session_messages (from_session_id, created_at);
+CREATE INDEX session_messages_from ON session_messages (sent_by_id, created_at);
 CREATE INDEX session_messages_to ON session_messages (to_session_id, delivered_at);
 
 CREATE TABLE "sessions" (
@@ -537,7 +560,7 @@ CREATE TABLE "settings" (
     value TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    updated_by INTEGER,
+    updated_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     CHECK (workspace_id IS NULL OR project_id IS NULL)
 ) STRICT;
 CREATE UNIQUE INDEX settings_place ON settings (key, coalesce(workspace_id, 0), coalesce(project_id, 0));
@@ -592,22 +615,25 @@ CREATE TABLE sync_history (
     at INTEGER NOT NULL
 );
 
-CREATE TABLE ui_tokens (
+CREATE TABLE tokens (
     id INTEGER PRIMARY KEY,
-    token_hash TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('device', 'key')),
     label TEXT NOT NULL,
+    token_hash TEXT UNIQUE,
     user_agent TEXT,
-    created_at INTEGER NOT NULL,
+    preset TEXT,
+    permissions TEXT,
+    workspaces TEXT,
+    show_private INTEGER NOT NULL DEFAULT 0,
+    reveal_until INTEGER,
     last_seen_at INTEGER,
     expires_at INTEGER,
     revoked_at INTEGER,
-    show_private INTEGER,
-    reveal_until INTEGER,
-    kind TEXT NOT NULL DEFAULT 'device',
-    preset TEXT DEFAULT 'owner',
-    permissions TEXT,
-    workspaces TEXT
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
+    CHECK (token_hash IS NOT NULL OR revoked_at IS NOT NULL)
+) STRICT;
 
 CREATE TABLE workspace_config (
     scope TEXT PRIMARY KEY,
@@ -751,10 +777,10 @@ CREATE TABLE "workspaces" (
     usual TEXT NOT NULL,
     origin TEXT NOT NULL CHECK (origin IN ('created', 'existing', 'migration')),
     created_at INTEGER NOT NULL,
-    created_by TEXT NOT NULL,
+    created_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     updated_at INTEGER NOT NULL,
     archived_at INTEGER,
-    archived_by TEXT,
+    archived_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     removed_at INTEGER,
     metadata TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
@@ -775,7 +801,7 @@ CREATE TABLE "worktree_log" (
     first_at INTEGER NOT NULL,
     known_start INTEGER NOT NULL,
     gone_at INTEGER,
-    made_by TEXT,
+    made_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     travels INTEGER NOT NULL DEFAULT 0,
     peak_files INTEGER NOT NULL DEFAULT 0,
     peak_ahead INTEGER NOT NULL DEFAULT 0,

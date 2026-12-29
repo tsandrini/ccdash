@@ -121,7 +121,12 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
             Cmd::KeepOpen { key, reply } => {
                 let _ = reply.send(core.keep_open(&key));
             }
-            Cmd::Message { key, text, reply } => core.message(&key, &text, reply),
+            Cmd::Message {
+                key,
+                text,
+                by,
+                reply,
+            } => core.message(&key, &text, by, reply),
             Cmd::Inbox { session, inbox } => core.set_inbox(&session, inbox),
             Cmd::Delivered { session } => {
                 core.acks.insert(session.clone());

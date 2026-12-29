@@ -13,7 +13,13 @@ fn apply(
     op: &NoteOp,
     now: i64,
 ) -> Result<Written> {
-    super::apply(conn, workspace, project, by, op, &Sight::everything(), now)
+    let by = Actor::on("desk", by);
+    super::apply(conn, workspace, project, &by, op, &Sight::everything(), now)
+}
+
+/// The session `id`.
+fn by(id: &str) -> Actor {
+    Actor::Session(id.to_owned())
 }
 
 fn view(conn: &Connection, workspace: &str, slug: &str) -> Result<Option<NoteView>> {
@@ -114,7 +120,7 @@ fn writes_never_cross_into_or_out_of_a_private_project() {
     let now = 1_792_000_000_000;
     let (blog, inside) = (sight_from(Some("blog")), sight_from(Some("secret")));
     let write = |project: Option<&str>, op: &NoteOp, sight: &Sight| {
-        super::apply(&conn, "ws", project, Some("s"), op, sight, now)
+        super::apply(&conn, "ws", project, &by("s"), op, sight, now)
     };
     let mut salary = remember("Salary", "x");
     if let NoteOp::Remember { slug, .. } = &mut salary {
@@ -210,8 +216,15 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
         .unwrap();
     }
     assert_eq!(project_counts(&conn, "ws", "gone").unwrap()["memory"], 2);
-    let retired =
-        retire_project(&conn, "ws", "gone", &ProjectNotes::Archive, "panel", now).unwrap();
+    let retired = retire_project(
+        &conn,
+        "ws",
+        "gone",
+        &ProjectNotes::Archive,
+        &Actor::Panel(None),
+        now,
+    )
+    .unwrap();
     assert_eq!(retired.notes, 2);
     assert_eq!(retired.archived, ["one", "two"]);
     assert_eq!(
@@ -220,7 +233,7 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
     );
     let to_root = ProjectNotes::Move { to: None };
     assert_eq!(
-        retire_project(&conn, "ws", "gone", &to_root, "panel", now)
+        retire_project(&conn, "ws", "gone", &to_root, &Actor::Panel(None), now)
             .unwrap()
             .notes,
         2
@@ -229,11 +242,18 @@ fn a_removed_projects_notes_are_archived_moved_or_deleted() {
     let onto_itself = ProjectNotes::Move {
         to: Some("other".into()),
     };
-    assert!(retire_project(&conn, "ws", "other", &onto_itself, "panel", now).is_err());
+    assert!(retire_project(&conn, "ws", "other", &onto_itself, &Actor::Panel(None), now).is_err());
     assert_eq!(
-        retire_project(&conn, "ws", "other", &ProjectNotes::Delete, "panel", now)
-            .unwrap()
-            .notes,
+        retire_project(
+            &conn,
+            "ws",
+            "other",
+            &ProjectNotes::Delete,
+            &Actor::Panel(None),
+            now
+        )
+        .unwrap()
+        .notes,
         1
     );
     assert!(get(&conn, "ws", "kept").unwrap().is_none());
@@ -734,14 +754,31 @@ fn former(conn: &Connection, slug: &str) -> Vec<(u32, i64, Option<String>, Statu
     )
     .unwrap()
     .into_iter()
-    .map(|v| (v.version, v.at, v.written_by, v.status, v.body))
+    .map(|v| {
+        let by = conn
+            .query_row(
+                "SELECT signed FROM actors_named WHERE id = ?1",
+                [v.written_by_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (v.version, v.at, by, v.status, v.body)
+    })
     .collect()
 }
 
 #[test]
 fn each_way_a_note_changes_keeps_what_it_said() {
     let conn = db();
-    registry::add(&conn, "ws", "app", "panel", registry::Origin::Created, 1).unwrap();
+    registry::add(
+        &conn,
+        "ws",
+        "app",
+        &Actor::Panel(None),
+        registry::Origin::Created,
+        1,
+    )
+    .unwrap();
     let edit = |op: NoteOp, by: &str, now: i64| {
         apply(&conn, "ws", Some("app"), Some(by), &op, now).unwrap();
     };
@@ -780,14 +817,22 @@ fn each_way_a_note_changes_keeps_what_it_said() {
 
     // the whole project is put away, brought back and moved
     let archive = ProjectNotes::Archive;
-    retire_project(&conn, "ws", "app", &archive, PANEL, 50).unwrap();
-    registry::remove(&conn, "ws", "app", &["better".into()], 50).unwrap();
+    retire_project(&conn, "ws", "app", &archive, &Actor::Panel(None), 50).unwrap();
+    registry::remove(
+        &conn,
+        "ws",
+        "app",
+        &["better".into()],
+        &Actor::Panel(None),
+        50,
+    )
+    .unwrap();
     assert_eq!(
-        registry::restore(&conn, "ws", "app", true, PANEL, 60).unwrap(),
+        registry::restore(&conn, "ws", "app", true, &Actor::Panel(None), 60).unwrap(),
         1
     );
     let away = ProjectNotes::Move { to: None };
-    retire_project(&conn, "ws", "app", &away, PANEL, 70).unwrap();
+    retire_project(&conn, "ws", "app", &away, &Actor::Panel(None), 70).unwrap();
     let text = || "all of it".to_owned();
     assert_eq!(
         former(&conn, "better"),
@@ -830,7 +875,7 @@ fn a_former_version_has_all_there_was() {
         updated_at: None,
         verified: false,
     };
-    upsert(&conn, "ws", &up, Some("s1"), 1).unwrap();
+    upsert(&conn, "ws", &up, &by("s1"), 1).unwrap();
     let was: Vec<NoteRecord> = select(&conn, "WHERE slug = 'cart'", []).unwrap();
     up = Upsert {
         project: None,
@@ -841,7 +886,7 @@ fn a_former_version_has_all_there_was() {
         body: "so".into(),
         ..up
     };
-    upsert(&conn, "ws", &up, None, 2).unwrap();
+    upsert(&conn, "ws", &up, &Actor::Hub, 2).unwrap();
     let was = &was[0];
     let kept: Vec<VersionRecord> = select(&conn, "WHERE id > 0", []).unwrap();
     assert_eq!(
@@ -851,7 +896,7 @@ fn a_former_version_has_all_there_was() {
             note_id: was.id,
             version: 1,
             at: 1,
-            written_by: Some("s1".into()),
+            written_by_id: was.updated_by_id,
             project_id: was.project_id,
             title: "The cart".into(),
             summary: Some("it leaks".into()),
@@ -963,27 +1008,27 @@ fn an_issue_is_closed_when_it_was_archived_however_that_was_done() {
             extra["closed_by"].as_str().map(str::to_owned),
         )
     };
-    let put = |up: Upsert, by: &str, now: i64| {
-        upsert(&conn, "ws", &up, Some(by), now).unwrap();
+    let put = |up: Upsert, by: &Actor, now: i64| {
+        upsert(&conn, "ws", &up, by, now).unwrap();
     };
     // in the editor of the panel
-    put(issue("a", Status::Active, None), PANEL, 1);
+    put(issue("a", Status::Active, None), &Actor::Panel(None), 1);
     assert_eq!(closed("a"), (None, None));
-    put(issue("a", Status::Archived, None), PANEL, 5);
+    put(issue("a", Status::Archived, None), &Actor::Panel(None), 5);
     assert_eq!(closed("a"), (Some(5), Some("panel".into())));
     // an edit after that moves nothing
     let mut later = issue("a", Status::Archived, None);
     later.body = "how it was done".into();
-    put(later, "s1", 9);
+    put(later, &by("s1"), 9);
     assert_eq!(closed("a"), (Some(5), Some("panel".into())));
-    put(issue("a", Status::Active, None), PANEL, 10);
+    put(issue("a", Status::Active, None), &Actor::Panel(None), 10);
     assert_eq!(closed("a"), (None, None));
 
     // a box of a plan: ticked since the last import, or before the first
-    put(issue("b", Status::Active, Some(20)), IMPORT, 21);
-    put(issue("b", Status::Archived, Some(30)), IMPORT, 31);
+    put(issue("b", Status::Active, Some(20)), &Actor::Import, 21);
+    put(issue("b", Status::Archived, Some(30)), &Actor::Import, 31);
     assert_eq!(closed("b"), (Some(30), Some("import".into())));
-    put(issue("c", Status::Archived, Some(30)), IMPORT, 31);
+    put(issue("c", Status::Archived, Some(30)), &Actor::Import, 31);
     assert_eq!(closed("c"), (None, None));
 }
 
@@ -1053,7 +1098,7 @@ fn a_search_ranks_across_workspaces_and_keeps_retired_notes_last() {
             updated_at: None,
             verified: false,
         };
-        upsert(&conn, ws, &up, None, 1).unwrap();
+        upsert(&conn, ws, &up, &Actor::Hub, 1).unwrap();
     };
     // the title weighs most, so the second workspace holds the best match
     note("one", "weak", "Other", "smiage once", Status::Active);
@@ -1116,9 +1161,9 @@ fn upsert_is_idempotent_and_exports() {
         updated_at: Some(6),
         verified: true,
     };
-    let w = upsert(&conn, "ws", &up, None, 100).unwrap();
+    let w = upsert(&conn, "ws", &up, &Actor::Hub, 100).unwrap();
     assert!(w.created);
-    let w = upsert(&conn, "ws", &up, None, 101).unwrap();
+    let w = upsert(&conn, "ws", &up, &Actor::Hub, 101).unwrap();
     assert!(!w.created && !w.changed);
     let note = get(&conn, "ws", "a--b").unwrap().unwrap();
     assert_eq!(
@@ -1136,12 +1181,15 @@ fn upsert_is_idempotent_and_exports() {
         slug: "Not Ok".into(),
         ..up.clone()
     };
-    assert!(upsert(&conn, "ws", &bad, None, 1).is_err());
+    assert!(upsert(&conn, "ws", &bad, &Actor::Hub, 1).is_err());
     let other = Upsert {
         kind: NoteKind::Doc,
         ..up.clone()
     };
-    assert!(upsert(&conn, "ws", &other, None, 1).is_err(), "kind clash");
+    assert!(
+        upsert(&conn, "ws", &other, &Actor::Hub, 1).is_err(),
+        "kind clash"
+    );
 
     let dir = std::env::temp_dir().join(format!("ccdash-export-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1178,7 +1226,7 @@ fn upsert_keeps_what_the_hub_changed_later() {
         verified: true,
     };
     assert!(
-        upsert(&conn, "ws", &file, Some("import"), 100)
+        upsert(&conn, "ws", &file, &Actor::Import, 100)
             .unwrap()
             .created
     );
@@ -1188,10 +1236,10 @@ fn upsert_keeps_what_the_hub_changed_later() {
         updated_at: None,
         ..file.clone()
     };
-    let w = upsert(&conn, "ws", &session, Some("s1"), 200).unwrap();
+    let w = upsert(&conn, "ws", &session, &by("s1"), 200).unwrap();
     assert!(w.changed && !w.kept);
     // the old file comes back through a rerun: kept
-    let w = upsert(&conn, "ws", &file, Some("import"), 300).unwrap();
+    let w = upsert(&conn, "ws", &file, &Actor::Import, 300).unwrap();
     assert!(w.kept && !w.changed && !w.created);
     let note = get(&conn, "ws", "a--b").unwrap().unwrap();
     assert_eq!(
@@ -1204,7 +1252,7 @@ fn upsert_keeps_what_the_hub_changed_later() {
         updated_at: Some(250),
         ..file.clone()
     };
-    let w = upsert(&conn, "ws", &newer, Some("import"), 400).unwrap();
+    let w = upsert(&conn, "ws", &newer, &Actor::Import, 400).unwrap();
     assert!(w.changed && !w.kept);
     assert_eq!(
         get(&conn, "ws", "a--b").unwrap().unwrap().body,

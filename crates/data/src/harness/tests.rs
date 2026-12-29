@@ -9,8 +9,13 @@ const SKILL: &str =
     "---\nname: release\ndescription: Cut a release.\n---\n\n# Release\n\n1. Tag.\n";
 
 /// A store with every table, as an open one has it.
+/// With the tokens [`who`] knows.
 fn db() -> Connection {
-    crate::store::memory()
+    let conn = crate::store::memory();
+    for (n, label) in ["owner", "held", "Phone", "Laptop"].iter().enumerate() {
+        crate::tokens::stub(&conn, n as i64 + 1, label);
+    }
+    conn
 }
 
 fn all() -> Sight {
@@ -1966,8 +1971,8 @@ fn an_entry_s_log_says_what_happened_to_it_when_and_by_whom() {
     );
     for n in 0..600 {
         conn.execute(
-            "INSERT INTO harness_log (entry, at, what, version, by_kind)
-                VALUES (?1, ?2, 'draft', 1, 'panel')",
+            "INSERT INTO harness_log (entry, at, what, version, by_id)
+                SELECT ?1, ?2, 'draft', 1, min(by_id) FROM harness_log",
             params![long, 1000 + n],
         )
         .unwrap();
@@ -1979,7 +1984,7 @@ fn an_entry_s_log_says_what_happened_to_it_when_and_by_whom() {
 }
 
 #[test]
-fn who_made_and_decided_is_kept_as_the_token_s_id_beside_its_label() {
+fn who_made_and_decided_is_told_with_the_token_s_id_beside_its_label() {
     let conn = db();
     let id = made(
         &conn,
@@ -1993,36 +1998,6 @@ fn who_made_and_decided_is_kept_as_the_token_s_id_beside_its_label() {
         .unwrap();
     let hub = Origin::panel(None, "the hub's token");
     remove(&conn, id, &hub, &all(), 140).unwrap().unwrap();
-
-    let ids: (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = conn
-        .query_row(
-            "SELECT
-                (SELECT origin_token FROM harness_versions WHERE entry = ?1 AND version = 1),
-                (SELECT decided_by_id FROM harness_versions WHERE entry = ?1 AND version = 1),
-                (SELECT decided_by_id FROM harness_versions WHERE entry = ?1 AND version = 2),
-                (SELECT removed_by_id FROM harness_entries WHERE id = ?1)",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .unwrap();
-    assert_eq!(ids, (Some(3), Some(1), Some(4), None));
-    let logged: Vec<(String, Option<i64>)> = conn
-        .prepare("SELECT by_detail, by_token FROM harness_log WHERE entry = ?1 ORDER BY id")
-        .unwrap()
-        .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    assert_eq!(
-        logged,
-        [
-            ("Phone".to_owned(), Some(3)),
-            ("owner".to_owned(), Some(1)),
-            ("5f1c2a90".to_owned(), None),
-            ("Laptop".to_owned(), Some(4)),
-            ("the hub's token".to_owned(), None),
-        ]
-    );
 
     // with their labels, as a caller that may read the devices is answered
     let session = Origin::new(OriginKind::Session, "5f1c2a90");
@@ -2209,6 +2184,11 @@ fn a_draft_is_withdrawn_only_by_whoever_made_it() {
 
     // the token that made it, whatever it is called by now
     let renamed = Origin::panel(Some(3), "Phone, renamed");
+    conn.execute(
+        "UPDATE tokens SET label = 'Phone, renamed', updated_at = 135 WHERE id = 3",
+        [],
+    )
+    .unwrap();
     let written = withdraw(&conn, id, typo, &renamed, &all(), 140)
         .unwrap()
         .unwrap();
@@ -2305,32 +2285,23 @@ fn a_row_this_version_does_not_know_is_left_out_and_fails_nothing() {
     // as a later version of the hub may have written them, before it was rolled back
     conn.execute_batch(
         "INSERT INTO harness_entries (id, kind, name, created_at, updated_at)
-            VALUES (901, 'agent', 'reviewer', 1, 1),
-                (903, 'instruction', 'by-a-plugin', 1, 1),
-                (904, 'instruction', 'removed-by-a-plugin', 1, 1);
-        UPDATE harness_entries SET removed_at = 2, removed_by_kind = 'plugin' WHERE id = 904;
-        INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
-            VALUES (901, 1, 'published', 'panel', 2, 1, 1),
-                (903, 1, 'published', 'plugin', 2, 1, 1),
-                (904, 1, 'published', 'panel', 2, 1, 1);
+            VALUES (901, 'agent', 'reviewer', 1, 1);
+        INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
+                created_at)
+            SELECT 901, 1, 'published', min(id), 2, 1, 1 FROM actors;
         INSERT INTO harness_contents (digest, content) VALUES ('d1', x'780a');
         INSERT INTO harness_files (entry, version, path, digest)
-            VALUES (901, 1, 'reviewer.md', 'd1'), (903, 1, 'by-a-plugin.md', 'd1'), (904, 1, 'removed-by-a-plugin.md', 'd1');",
+            VALUES (901, 1, 'reviewer.md', 'd1');",
     )
     .unwrap();
     conn.execute(
-        "UPDATE harness_versions SET state = 'archived' WHERE entry = ?1 AND version = ?2",
-        params![known, second],
+        "UPDATE harness_versions SET state = 'archived' WHERE entry = ?1 AND version IN (?2, ?3)",
+        params![known, second, third],
     )
     .unwrap();
     conn.execute(
-        "UPDATE harness_versions SET origin = 'plugin' WHERE entry = ?1 AND version = ?2",
-        params![known, third],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO harness_log (entry, at, what, by_kind)
-            VALUES (?1, 130, 'archived', 'panel'), (?1, 131, 'draft', 'plugin')",
+        "INSERT INTO harness_log (entry, at, what, by_id)
+            SELECT ?1, 130, 'archived', min(id) FROM actors",
         [known],
     )
     .unwrap();
@@ -2369,30 +2340,26 @@ fn a_row_this_version_does_not_know_is_left_out_and_fails_nothing() {
             Refused::Missing("no such version".into())
         );
     }
-    for id in [901, 903, 904] {
-        assert_eq!(
-            view(&conn, id, None, &all()).unwrap().unwrap_err(),
-            Refused::Missing("no such entry".into()),
-            "{id}"
-        );
-    }
+    assert_eq!(
+        view(&conn, 901, None, &all()).unwrap().unwrap_err(),
+        Refused::Missing("no such entry".into())
+    );
 
-    // a machine is to have what is published and can be placed, whoever made it
+    // a machine is to have what is published and can be placed
     let installed = for_machine(&conn, &["acme".into()]).unwrap();
     assert_eq!(
         installed
             .iter()
             .map(|i| (i.name.as_str(), i.version))
             .collect::<Vec<_>>(),
-        [("by-a-plugin", 1), ("commits", 1)]
+        [("commits", 1)]
     );
-    assert_eq!(installed[0].files[0].content, b"x\n");
 
     // and the writes go on: the next version is numbered after all there are
     let fourth = drafted(&conn, known, "commits", Some(1), "four\n", 150);
     assert_eq!(fourth, 4);
     published_as(&conn, known, fourth, 160);
-    assert_eq!(for_machine(&conn, &[]).unwrap()[1].version, 4);
+    assert_eq!(for_machine(&conn, &[]).unwrap()[0].version, 4);
 }
 
 #[test]
@@ -2417,8 +2384,9 @@ fn the_database_itself_refuses_a_second_published_version_of_an_entry() {
     );
     let inserted = conn
         .execute(
-            "INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
-                VALUES (?1, 9, 'published', 'panel', 0, 0, 1)",
+            "INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
+                    created_at)
+                SELECT ?1, 9, 'published', min(id), 0, 0, 1 FROM actors",
             [id],
         )
         .unwrap_err();
@@ -2430,8 +2398,10 @@ fn the_database_itself_refuses_a_second_published_version_of_an_entry() {
 
     // of any other state an entry has as many as it likes, and another entry its own published one
     let replaced = conn.execute(
-        "INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
-            VALUES (?1, 8, 'replaced', 'panel', 0, 0, 1), (?1, 9, 'replaced', 'panel', 0, 0, 1)",
+        "INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
+                created_at)
+            SELECT ?1, n.value, 'replaced', (SELECT min(id) FROM actors), 0, 0, 1
+                FROM json_each('[8, 9]') n",
         [id],
     );
     assert_eq!(replaced.unwrap(), 2);

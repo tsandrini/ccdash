@@ -639,7 +639,7 @@ async fn create(
             Some((host.clone(), standing))
         })
         .collect();
-    let (by, ws, list) = (caller.signed(), (id.clone(), name), picked.clone());
+    let (by, ws, list) = (caller.actor(), (id.clone(), name), picked.clone());
     let (row, notes, let_in) = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
@@ -694,7 +694,7 @@ async fn create(
     info!(
         "workspace {id} made in {}, by {}: {}",
         row.usual,
-        caller.signed(),
+        caller.named(),
         results
             .iter()
             .map(|r| {
@@ -812,7 +812,7 @@ async fn on_machine(
     };
     info!(
         "workspace {id} on {host}: {standing:?}, by {}",
-        caller.signed()
+        caller.named()
     );
     let (of, on) = (id.clone(), host.clone());
     app.store
@@ -905,10 +905,7 @@ async fn rename(
         .exec(move |conn| rows::rename(conn, &of, &to, now_ms()))
         .await??;
     Keeper::from(&app).changed().await?;
-    info!(
-        "workspace {id} is called {name} now, by {}",
-        caller.signed()
-    );
+    info!("workspace {id} is called {name} now, by {}", caller.named());
     Ok(Json(row(&app, &id).await?))
 }
 
@@ -933,7 +930,7 @@ async fn archive(
     let _turn = turn().await;
     row(&app, &id).await?;
     guarded(&app, &id, &body.confirm, "archive").await?;
-    let (of, by) = (id.clone(), caller.signed());
+    let (of, by) = (id.clone(), caller.actor());
     let tokens = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
@@ -942,7 +939,7 @@ async fn archive(
         })
         .await??;
     after(&app, tokens).await?;
-    info!("workspace {id} archived, by {}", caller.signed());
+    info!("workspace {id} archived, by {}", caller.named());
     Ok(Json(row(&app, &id).await?))
 }
 
@@ -982,7 +979,7 @@ async fn restore(
     }
     after(&app, tokens).await?;
     look_soon(&app, &id);
-    info!("workspace {id} restored, by {}", caller.signed());
+    info!("workspace {id} restored, by {}", caller.named());
     Ok(Json(row(&app, &id).await?))
 }
 
@@ -1073,7 +1070,7 @@ async fn delete(
     info!(
         "workspace {id} deleted, by {}: {} note(s), {} project(s), {} unit(s); the directories \
         stay: {}",
-        caller.signed(),
+        caller.named(),
         stakes.notes.values().sum::<u32>(),
         stakes.projects,
         units.len(),

@@ -9,6 +9,12 @@ use crate::{
 
 const RULE: &str = "# Releases\n\nAsk before one.\n\nTag it.\n\nTell the team.\n";
 
+fn db() -> Connection {
+    let conn = crate::store::memory();
+    crate::tokens::stub(&conn, 1, "owner");
+    conn
+}
+
 fn owner() -> Origin {
     Origin::panel(Some(1), "owner")
 }
@@ -95,7 +101,7 @@ fn tree(text: &str) -> String {
 
 #[test]
 fn a_publish_merges_what_others_propose_with_it() {
-    let conn = crate::store::memory();
+    let conn = db();
     let id = rule(&conn);
     let one = propose(&conn, "one", "Ask before one.", "Ask first.", 3).unwrap();
     let two = propose(&conn, "two", "Tag it.", "Tag and sign it.", 4).unwrap();
@@ -143,7 +149,7 @@ fn a_publish_merges_what_others_propose_with_it() {
 
 #[test]
 fn a_draft_that_clashes_stays_behind_and_says_where() {
-    let conn = crate::store::memory();
+    let conn = db();
     let id = rule(&conn);
     propose(&conn, "one", "Tag it.", "Sign it.", 3).unwrap();
     propose(&conn, "two", "Tag it.", "Push it.", 4).unwrap();
@@ -203,7 +209,7 @@ fn a_draft_that_clashes_stays_behind_and_says_where() {
 /// maker's next draft takes the place of its last also then.
 #[test]
 fn drafts_an_older_hub_left_are_merged_at_the_next_open() {
-    let conn = crate::store::memory();
+    let conn = db();
     let id = rule(&conn);
     propose(&conn, "one", "Tag it.", "Sign it.", 3).unwrap();
     let two = propose(&conn, "two", "Ask before one.", "Ask first.", 4).unwrap();
@@ -241,7 +247,7 @@ fn drafts_an_older_hub_left_are_merged_at_the_next_open() {
 /// a merge that a version cannot hold leaves the draft behind and says why.
 #[test]
 fn a_merge_keeps_the_log_whole_and_the_rules_of_a_version() {
-    let conn = crate::store::memory();
+    let conn = db();
     let sight = Sight::everything();
     let id = rule(&conn);
     let one = propose(&conn, "one", "Tag it.", "Sign it.", 3)
@@ -308,7 +314,7 @@ fn a_merge_keeps_the_log_whole_and_the_rules_of_a_version() {
 /// What waits is counted by what it takes: a text many drafts hold once.
 #[test]
 fn merged_drafts_do_not_fill_the_hub_with_what_was_published() {
-    let conn = crate::store::memory();
+    let conn = db();
     let sight = Sight::everything();
     let big = "a line of the picture's description\n".repeat(2_000);
     let files = |last: &str| {
@@ -375,7 +381,7 @@ fn merged_drafts_do_not_fill_the_hub_with_what_was_published() {
 /// neither proposed again nor kept once the merged one is decided.
 #[test]
 fn a_machine_s_change_is_settled_with_what_it_was_merged_into() {
-    let conn = crate::store::memory();
+    let conn = db();
     let own = RULE.replace("Tag it.", "Tag it at once.");
     let decided = |publish_it: bool| {
         let id = rule(&conn);
@@ -415,7 +421,7 @@ fn a_machine_s_change_is_settled_with_what_it_was_merged_into() {
 /// since, is merged as it comes in; the panel's own drafts are too.
 #[test]
 fn a_draft_made_from_an_older_version_is_merged_as_it_is_made() {
-    let conn = crate::store::memory();
+    let conn = db();
     let id = rule(&conn);
     let one = propose(&conn, "one", "Ask before one.", "Ask first.", 3).unwrap();
     accept(&conn, id, one.version.version, 4);

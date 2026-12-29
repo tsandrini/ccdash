@@ -63,6 +63,7 @@ use super::{
 };
 use crate::{
     TS,
+    actors::Actor,
     catalog::Catalog,
     config::HubConfig,
     fsx::ModeExt,
@@ -232,13 +233,9 @@ impl Caller {
         }
     }
 
-    /// Who a row names as the one that wrote it from the panel:
-    /// `panel:<its token's label>`.
-    pub(crate) fn signed(&self) -> String {
-        match self.token.as_deref() {
-            None => "panel".to_owned(),
-            Some(token) => format!("panel:{}", token.label),
-        }
+    /// Who what it writes is noted as.
+    pub(crate) fn actor(&self) -> Actor {
+        Actor::Panel(self.token.as_deref().map(|token| token.id))
     }
 
     /// How the log names it: its kind with its token's id and label,

@@ -10,7 +10,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{ApiError, App, Auth, Caller, Seen};
+use super::{ApiError, App, Caller, Seen};
 use crate::{TS, settings, util::now_ms};
 
 /// The scope a settings request is about: neither name is everywhere.
@@ -120,7 +120,6 @@ fn whole_list(caller: &Caller, key: &str) -> Option<Response> {
 /// for a value the setting does not take.
 pub(super) async fn setting_put(
     State(app): State<App>,
-    Extension(who): Extension<Auth>,
     Extension(caller): Extension<Caller>,
     seen: Seen,
     Path(key): Path<String>,
@@ -138,7 +137,7 @@ pub(super) async fn setting_put(
     let now = now_ms();
     let held = app
         .store
-        .exec(move |conn| settings::set(conn, &key, &scope, body.value, who.device(), now))
+        .exec(move |conn| settings::set(conn, &key, &scope, body.value, &caller.actor(), now))
         .await??
         .map_err(setting_refused)?;
     app.hub.settings_changed().await?;

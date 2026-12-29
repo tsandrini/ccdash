@@ -27,7 +27,7 @@ use serde::Serialize;
 use tracing::{info, warn};
 
 use crate::{
-    TS, claims, db,
+    TS, actors, claims, db,
     db::{Id, record::insert},
     event::{Event, EventKind},
     events,
@@ -513,7 +513,6 @@ fn drop_before(conn: &Connection, table: &str, cutoff: i64) -> Result<usize> {
 /// Returns whether rows that should go are left for the next pass.
 fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
     claims::prune(conn, now)?;
-    tokens::prune(conn, now)?;
     let mut dropped = 0;
     let mut more = false;
     if let Some(cutoff) = keep.text_cutoff(now) {
@@ -541,7 +540,10 @@ fn prune(conn: &Connection, keep: Keep, now: i64) -> Result<bool> {
             conn.execute("DELETE FROM worktree_log WHERE gone_at < ?1", [cutoff])?;
         }
     }
+    // NOTE: in this order: someone who did nothing that is left holds neither a session nor a device
+    actors::release(conn)?;
     sessions::release(conn)?;
+    tokens::prune(conn, now)?;
     if dropped > 0 {
         info!("store: {dropped} rows past their age dropped");
     }

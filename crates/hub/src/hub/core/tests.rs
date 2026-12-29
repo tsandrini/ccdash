@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     drafts,
     hub::{projects as registry, removals},
     knowledge::{self, Query},
@@ -380,7 +381,15 @@ pub(super) async fn written(hub: &Hub) {
 pub(super) fn listed(dir: &std::path::Path, names: &[&str]) {
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     for name in names {
-        registry::add(&conn, "w", name, "test", registry::Origin::Created, 1).unwrap();
+        registry::add(
+            &conn,
+            "w",
+            name,
+            &Actor::Panel(None),
+            registry::Origin::Created,
+            1,
+        )
+        .unwrap();
     }
 }
 
@@ -687,7 +696,7 @@ async fn a_private_project_is_out_of_other_sessions_and_machines_reach() {
         visibility::SETTING,
         &Scope::project("w", "p"),
         json!(true),
-        None,
+        &Actor::Panel(None),
         1,
     )
     .unwrap()
@@ -770,7 +779,14 @@ async fn a_removal_waits_for_its_machine_and_settles_when_it_comes_back() {
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     store
         .exec(|conn| {
-            registry::add(conn, "w", "gone", "panel", registry::Origin::Created, 1)?;
+            registry::add(
+                conn,
+                "w",
+                "gone",
+                &Actor::Panel(None),
+                registry::Origin::Created,
+                1,
+            )?;
             removals::add(conn, "w", "gone", "navi", true, 1)
         })
         .await
@@ -1026,7 +1042,7 @@ async fn a_setting_changed_in_the_panel_is_acted_on_without_a_restart() {
     // what the API does on a write: the row, then the word to the core
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     let (key, everywhere) = ("knowledge.worktrees", Scope::everywhere());
-    settings::set(&conn, key, &everywhere, json!(true), None, 1)
+    settings::set(&conn, key, &everywhere, json!(true), &Actor::Panel(None), 1)
         .unwrap()
         .unwrap();
     hub.settings_changed().await.unwrap();
@@ -1038,12 +1054,12 @@ async fn a_setting_changed_in_the_panel_is_acted_on_without_a_restart() {
 
     // the session's project has its own, and another project's is nothing to it
     let (here, there) = (Scope::project("w", "p"), Scope::project("w", "q"));
-    settings::set(&conn, key, &there, json!(true), None, 2)
+    settings::set(&conn, key, &there, json!(true), &Actor::Panel(None), 2)
         .unwrap()
         .unwrap();
     hub.settings_changed().await.unwrap();
     assert!(!told(&hub, &mut rx, 4).await);
-    settings::set(&conn, key, &here, json!(true), None, 3)
+    settings::set(&conn, key, &here, json!(true), &Actor::Panel(None), 3)
         .unwrap()
         .unwrap();
     hub.settings_changed().await.unwrap();

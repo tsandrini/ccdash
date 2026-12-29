@@ -68,7 +68,9 @@ seconds apart.
 | `replayed`         | the sessions whose transcript was looked at for what the hub did not see, when, and how many rows it gave ([sessions](sessions.md#sessions-the-hub-did-not-see))                                                                                                                                                                                                                                               |
 
 Claims end with their session or their deadline; revoked device tokens and
-keys, and keys past their expiry, go after a while. Not pruned: `replayed`,
+keys, and keys past their expiry, go after a week, except for the name of
+one that did something that is still there
+([who did it](database.md#10-who-did-it)). Not pruned: `replayed`,
 `workspaces`, `projects` and what goes with them
 ([the database](database.md#5-workspaces-projects-machines-and-sessions)),
 `notes`, `note_versions` (what a note said before each edit, for good),
@@ -182,4 +184,4 @@ The nightly copy goes through SQLite's backup API and is checked with
 `PRAGMA integrity_check`; `backup.keep` copies are kept. Delete the
 database to start over. An update that changes the database copies it
 first, to `ccdash.v<number>.db` beside it
-([going back](database.md#11-an-update-and-going-back)).
+([going back](database.md#12-an-update-and-going-back)).

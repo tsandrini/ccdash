@@ -18,6 +18,7 @@ use super::{
     removals,
 };
 use crate::{
+    actors::Actor,
     projects::{ProjectOp, ProjectReply},
     settings::{self, Scope},
     store::Store,
@@ -37,11 +38,11 @@ pub(crate) struct NewDir {
     pub name: String,
     /// The machines that make the directory.
     pub hosts: Vec<String>,
-    /// Marked private before the directory exists.
-    pub private: bool,
-    /// Who made it, as the registry keeps it (`panel:<label>`,
-    /// `session:<id>`).
-    pub by: String,
+    /// Who has it marked private before the directory exists; none where
+    /// it is not to be.
+    pub private: Option<Actor>,
+    /// Who made it.
+    pub by: Actor,
     /// Its unit in the workspace sync, when the sync is on: carried again
     /// if the owner had it left out (a removed project's unit stays so).
     pub unit: Option<String>,
@@ -105,11 +106,11 @@ pub(crate) async fn make(
     let send = &send;
     let scope = Scope::project(&new.workspace, &new.name);
     // NOTE: private before it exists, so no device or session sees it for a moment
-    if new.private {
+    if let Some(by) = new.private.clone() {
         let s = scope.clone();
         store
             .exec(move |conn| {
-                settings::set(conn, visibility::SETTING, &s, json!(true), None, now_ms())
+                settings::set(conn, visibility::SETTING, &s, json!(true), &by, now_ms())
             })
             .await??
             .map_err(|e| Unmade::Setting(format!("{e:?}")))?;
@@ -187,7 +188,7 @@ pub(crate) async fn make(
                 .join("; "),
         ),
     };
-    if new.private {
+    if new.private.is_some() {
         let _ = store
             .exec(move |conn| settings::unset(conn, visibility::SETTING, &scope))
             .await;

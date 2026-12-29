@@ -6,23 +6,26 @@
 //! granted a preset or a set of permissions of its own
 //! (`crate::permissions`), which can be changed, and sees every workspace
 //! or only those it is limited to ([`Token::workspaces`]). Revoking a token
-//! drops its push subscriptions with it. The configured `token_file` stays the
-//! bootstrap token and is never stored here.
+//! drops its push subscriptions with it; its row stays without a secret
+//! while something names whoever held it ([`prune`]). The configured
+//! `token_file` stays the bootstrap token and is never stored here.
 
 use std::collections::BTreeSet;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     TS,
+    db::{Id, Metadata, record},
     permissions::{Grant, Permission, Preset},
+    record, text_enum,
 };
 
 /// What a key's secret starts with, so one is told from a device's token
@@ -36,35 +39,47 @@ pub const PAIRING_MS: i64 = 3_600_000;
 /// `last_seen_at` moves at most this often.
 pub const SEEN_EVERY_MS: i64 = 60_000;
 /// Revoked and expired rows linger this long, then go.
-const KEEP_DEAD_MS: i64 = 7 * 86_400_000;
+pub(crate) const KEEP_DEAD_MS: i64 = 7 * 86_400_000;
 pub const MAX_LABEL: usize = 60;
 pub const DEFAULT_LABEL: &str = "New device";
 
-/// How a token came to whoever holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum TokenKind {
-    /// Paired by a link that works for an hour.
-    Device,
-    /// Shown once, for a program to keep.
-    Key,
+text_enum! {
+    /// How a token came to whoever holds it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum TokenKind {
+        /// Paired by a link that works for an hour.
+        Device = "device",
+        /// Shown once, for a program to keep.
+        Key = "key",
+    }
 }
 
-impl TokenKind {
-    /// The name the store and the API use.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Device => "device",
-            Self::Key => "key",
-        }
-    }
-
-    /// The kind `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Device, Self::Key]
-            .into_iter()
-            .find(|k| k.name() == name)
+record! {
+    /// A device or a key, or only the name of one that is gone.
+    #[derive(Debug, Clone)]
+    pub struct TokenRecord in "tokens" [id] {
+        pub id: Id<TokenRecord>,
+        pub kind: TokenKind,
+        pub label: String,
+        /// Of its secret ([`hash`]); none once only its name is kept.
+        pub token_hash: Option<String>,
+        pub user_agent: Option<String>,
+        /// The preset it is granted, else `permissions` has its own set.
+        pub preset: Option<String>,
+        pub permissions: Option<String>,
+        /// The workspaces it is limited to; none: it sees all of them.
+        pub workspaces: Option<String>,
+        pub show_private: bool,
+        pub reveal_until: Option<i64>,
+        pub last_seen_at: Option<i64>,
+        pub expires_at: Option<i64>,
+        /// Since when it no longer works.
+        pub revoked_at: Option<i64>,
+        pub created_at: i64,
+        pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -135,32 +150,27 @@ impl Token {
 /// The longest a reveal lasts.
 pub const REVEAL_MAX_MS: i64 = 60 * 60_000;
 
-const COLUMNS: &str = "id, label, user_agent, created_at, last_seen_at, expires_at, show_private, \
-    reveal_until, kind, preset, permissions, workspaces";
-
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
-    let grant = stored_grant(
-        r.get::<_, Option<String>>(9)?.as_deref(),
-        r.get::<_, Option<String>>(10)?.as_deref(),
-    );
-    Ok(Token {
-        id: r.get(0)?,
-        label: r.get(1)?,
-        user_agent: r.get(2)?,
-        created_at: r.get(3)?,
-        last_seen_at: r.get(4)?,
-        expires_at: r.get(5)?,
-        // NOTE: a kind this version does not know is no pairing link: its expiry stays
-        kind: TokenKind::parse(&r.get::<_, String>(8)?).unwrap_or(TokenKind::Key),
-        preset: grant.preset(),
-        codes: grant.codes(),
-        workspaces: stored_limit(r.get::<_, Option<String>>(11)?.as_deref()),
-        sees_more: false,
-        current: false,
-        ended: false,
-        show_private: r.get::<_, Option<bool>>(6)?.unwrap_or(false),
-        reveal_until: r.get(7)?,
-    })
+impl From<TokenRecord> for Token {
+    fn from(row: TokenRecord) -> Self {
+        let grant = stored_grant(row.preset.as_deref(), row.permissions.as_deref());
+        Self {
+            id: row.id.get(),
+            label: row.label,
+            user_agent: row.user_agent,
+            created_at: row.created_at,
+            last_seen_at: row.last_seen_at,
+            expires_at: row.expires_at,
+            kind: row.kind,
+            preset: grant.preset(),
+            codes: grant.codes(),
+            workspaces: stored_limit(row.workspaces.as_deref()),
+            sees_more: false,
+            current: false,
+            ended: false,
+            show_private: row.show_private,
+            reveal_until: row.reveal_until,
+        }
+    }
 }
 
 /// The grant the `preset` and `permissions` columns hold. What this
@@ -261,22 +271,26 @@ fn insert(
     now: i64,
 ) -> Result<Token> {
     let (preset, permissions) = grant_columns(terms.grant);
-    conn.execute(
-        "INSERT INTO ui_tokens
-            (token_hash, label, created_at, expires_at, kind, preset, permissions, workspaces)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            hash(secret),
-            label,
-            now,
-            expires_at,
-            kind.name(),
-            preset,
-            permissions,
-            limit_column(terms.workspaces)
-        ],
-    )?;
-    get(conn, conn.last_insert_rowid())?.context("token vanished")
+    let mut token = TokenRecord {
+        id: Id::NEW,
+        kind,
+        label: label.to_owned(),
+        token_hash: Some(hash(secret)),
+        user_agent: None,
+        preset: preset.map(str::to_owned),
+        permissions,
+        workspaces: limit_column(terms.workspaces),
+        show_private: false,
+        reveal_until: None,
+        last_seen_at: None,
+        expires_at,
+        revoked_at: None,
+        created_at: now,
+        updated_at: now,
+        metadata: Metadata::default(),
+    };
+    token.id = record::insert(conn, &token)?;
+    Ok(token.into())
 }
 
 /// Mints a token for a new device: the row and the secret, which only
@@ -326,52 +340,46 @@ pub fn mint_key<'a>(
     Ok((token, secret))
 }
 
+/// The token with that id, a revoked one too.
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Token>> {
-    Ok(conn
-        .prepare_cached(&format!("SELECT {COLUMNS} FROM ui_tokens WHERE id = ?1"))?
-        .query_row([id], row)
-        .optional()?)
+    Ok(record::first::<TokenRecord>(conn, "WHERE id = ?1", [id])?.map(Token::from))
 }
 
 /// The token with that id unless it is revoked: a live one, or one past
 /// its expiry whose row is still kept ([`Token::live`] tells them apart).
 pub fn kept(conn: &Connection, id: i64) -> Result<Option<Token>> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM ui_tokens WHERE id = ?1 AND revoked_at IS NULL"
-        ))?
-        .query_row([id], row)
-        .optional()?)
+    let row: Option<TokenRecord> =
+        record::first(conn, "WHERE id = ?1 AND revoked_at IS NULL", [id])?;
+    Ok(row.map(Token::from))
 }
 
 /// The live token behind `secret`: not revoked, and neither an unclaimed
 /// link past its hour nor a key past its expiry.
 pub fn lookup(conn: &Connection, secret: &str, now: i64) -> Result<Option<Token>> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM ui_tokens WHERE token_hash = ?1 AND revoked_at IS NULL
-                AND (expires_at IS NULL OR expires_at > ?2)"
-        ))?
-        .query_row(params![hash(secret), now], row)
-        .optional()?)
+    let row: Option<TokenRecord> = record::first(
+        conn,
+        "WHERE token_hash = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)",
+        params![hash(secret), now],
+    )?;
+    Ok(row.map(Token::from))
 }
 
 /// Sets whether the device shows private projects; a reveal ends with it.
 /// Returns whether the device exists.
-pub fn set_show_private(conn: &Connection, id: i64, show: bool) -> Result<bool> {
+pub fn set_show_private(conn: &Connection, id: i64, show: bool, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE ui_tokens SET show_private = ?2, reveal_until = NULL
+        "UPDATE tokens SET show_private = ?2, reveal_until = NULL, updated_at = ?3
             WHERE id = ?1 AND revoked_at IS NULL",
-        params![id, show],
+        params![id, show, now],
     )? > 0)
 }
 
 /// Shows private projects on the device until `until` (ms), or ends a
 /// reveal (`None`). Returns whether the device exists.
-pub fn reveal(conn: &Connection, id: i64, until: Option<i64>) -> Result<bool> {
+pub fn reveal(conn: &Connection, id: i64, until: Option<i64>, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE ui_tokens SET reveal_until = ?2 WHERE id = ?1 AND revoked_at IS NULL",
-        params![id, until],
+        "UPDATE tokens SET reveal_until = ?2, updated_at = ?3 WHERE id = ?1 AND revoked_at IS NULL",
+        params![id, until, now],
     )? > 0)
 }
 
@@ -379,7 +387,7 @@ pub fn reveal(conn: &Connection, id: i64, until: Option<i64>) -> Result<bool> {
 /// stays), the seen stamp and the user agent move.
 pub fn touch(conn: &Connection, id: i64, user_agent: Option<&str>, now: i64) -> Result<()> {
     conn.execute(
-        "UPDATE ui_tokens SET last_seen_at = ?2, user_agent = ?3,
+        "UPDATE tokens SET last_seen_at = ?2, user_agent = ?3, updated_at = ?2,
                 expires_at = CASE WHEN kind = 'device' THEN NULL ELSE expires_at END
             WHERE id = ?1 AND revoked_at IS NULL",
         params![id, now, user_agent],
@@ -393,24 +401,23 @@ pub fn touch(conn: &Connection, id: i64, user_agent: Option<&str>, now: i64) -> 
 /// [`renew`] and [`revoke`] still take. A link past its hour is not: it
 /// only goes.
 pub fn list(conn: &Connection, now: i64) -> Result<Vec<Token>> {
-    // NOTE: as `touch` tells them apart: whatever is no device keeps an expiry
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM ui_tokens WHERE revoked_at IS NULL
-            AND (expires_at IS NULL OR expires_at > ?1 OR kind <> 'device') ORDER BY id"
-    ))?;
-    let mut rows: Vec<Token> = stmt
-        .query_map([now], row)?
-        .collect::<rusqlite::Result<_>>()?;
-    for token in &mut rows {
+    let rows: Vec<TokenRecord> = record::select(
+        conn,
+        "WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1 OR kind = 'key')
+            ORDER BY id",
+        [now],
+    )?;
+    let mut tokens: Vec<Token> = rows.into_iter().map(Token::from).collect();
+    for token in &mut tokens {
         token.ended = !token.live(now);
     }
-    Ok(rows)
+    Ok(tokens)
 }
 
 /// `None` when no live token has that id.
 pub fn relabel(conn: &Connection, id: i64, label: &str, now: i64) -> Result<Option<Token>> {
     let changed = conn.execute(
-        "UPDATE ui_tokens SET label = ?2 WHERE id = ?1 AND revoked_at IS NULL
+        "UPDATE tokens SET label = ?2, updated_at = ?3 WHERE id = ?1 AND revoked_at IS NULL
             AND (expires_at IS NULL OR expires_at > ?3)",
         params![id, label, now],
     )?;
@@ -425,8 +432,8 @@ pub fn relabel(conn: &Connection, id: i64, label: &str, now: i64) -> Result<Opti
 pub fn regrant(conn: &Connection, id: i64, grant: &Grant, now: i64) -> Result<Option<Token>> {
     let (preset, permissions) = grant_columns(grant);
     let changed = conn.execute(
-        "UPDATE ui_tokens SET preset = ?2, permissions = ?3 WHERE id = ?1 AND revoked_at IS NULL
-            AND (expires_at IS NULL OR expires_at > ?4)",
+        "UPDATE tokens SET preset = ?2, permissions = ?3, updated_at = ?4
+            WHERE id = ?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?4)",
         params![id, preset, permissions, now],
     )?;
     if changed == 0 {
@@ -444,7 +451,7 @@ pub fn limit(
     now: i64,
 ) -> Result<Option<Token>> {
     let changed = conn.execute(
-        "UPDATE ui_tokens SET workspaces = ?2 WHERE id = ?1 AND revoked_at IS NULL
+        "UPDATE tokens SET workspaces = ?2, updated_at = ?3 WHERE id = ?1 AND revoked_at IS NULL
             AND (expires_at IS NULL OR expires_at > ?3)",
         params![id, limit_column(workspaces), now],
     )?;
@@ -458,12 +465,16 @@ pub fn limit(
 /// revoked. A key past its expiry works again while its row is kept (a
 /// week); a revoked one stays revoked. `None` when no such key has that
 /// id: a device's token is not renewed.
-pub fn renew(conn: &Connection, id: i64, expires_at: Option<i64>) -> Result<Option<Token>> {
-    // NOTE: as `touch` tells them apart: whatever is no device keeps an expiry
+pub fn renew(
+    conn: &Connection,
+    id: i64,
+    expires_at: Option<i64>,
+    now: i64,
+) -> Result<Option<Token>> {
     let changed = conn.execute(
-        "UPDATE ui_tokens SET expires_at = ?2
-            WHERE id = ?1 AND revoked_at IS NULL AND kind <> 'device'",
-        params![id, expires_at],
+        "UPDATE tokens SET expires_at = ?2, updated_at = ?3
+            WHERE id = ?1 AND revoked_at IS NULL AND kind = 'key'",
+        params![id, expires_at, now],
     )?;
     if changed == 0 {
         return Ok(None);
@@ -475,7 +486,7 @@ pub fn renew(conn: &Connection, id: i64, expires_at: Option<i64>) -> Result<Opti
 /// went, or `None` when no live token has that id.
 pub fn revoke(conn: &Connection, id: i64, now: i64) -> Result<Option<usize>> {
     let changed = conn.execute(
-        "UPDATE ui_tokens SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+        "UPDATE tokens SET revoked_at = ?2, updated_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
         params![id, now],
     )?;
     if changed == 0 {
@@ -487,19 +498,39 @@ pub fn revoke(conn: &Connection, id: i64, now: i64) -> Result<Option<usize>> {
 
 /// Drops revoked tokens, dead pairing links and expired keys after a
 /// week; an expired key's push subscriptions go at once, as a revoked
-/// one's do.
+/// one's do. Of one that something names as who did it ([`crate::actors`])
+/// the name stays, and nothing it could be used with.
 pub fn prune(conn: &Connection, now: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM push_subscriptions WHERE token_id IN
-            (SELECT id FROM ui_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1)",
+            (SELECT id FROM tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1)",
         [now],
     )?;
+    let dead = now - KEEP_DEAD_MS;
     conn.execute(
-        "DELETE FROM ui_tokens WHERE revoked_at < ?1
-            OR (expires_at IS NOT NULL AND expires_at < ?1)",
-        [now - KEEP_DEAD_MS],
+        "DELETE FROM tokens WHERE (revoked_at < ?1 OR expires_at < ?1)
+            AND id NOT IN (SELECT token_id FROM actors WHERE token_id IS NOT NULL)",
+        [dead],
+    )?;
+    conn.execute(
+        "UPDATE tokens SET token_hash = NULL, user_agent = NULL, preset = NULL, permissions = NULL,
+                workspaces = NULL, show_private = 0, reveal_until = NULL, expires_at = NULL,
+                revoked_at = coalesce(revoked_at, expires_at), updated_at = ?2
+            WHERE token_hash IS NOT NULL AND (revoked_at < ?1 OR expires_at < ?1)",
+        params![dead, now],
     )?;
     Ok(())
+}
+
+/// A paired device of that id, for the tests of what is signed with one.
+#[cfg(any(test, feature = "testing"))]
+pub fn stub(conn: &Connection, id: i64, label: &str) {
+    conn.execute(
+        "INSERT INTO tokens (id, token_hash, label, kind, created_at, updated_at)
+            VALUES (?1, ?2, ?3, 'device', 0, 0)",
+        params![id, hash(&id.to_string()), label],
+    )
+    .expect("a token's row");
 }
 
 #[cfg(test)]

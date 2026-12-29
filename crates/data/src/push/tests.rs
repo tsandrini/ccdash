@@ -305,7 +305,7 @@ fn a_message_goes_to_no_subscription_of_a_dead_token() {
     assert_eq!(to(5_000), ["https://p/shared", "https://p/device"]);
     assert_eq!(subscriptions(&conn).unwrap().len(), 3);
     conn.execute(
-        "UPDATE ui_tokens SET revoked_at = 6000 WHERE id = ?1",
+        "UPDATE tokens SET revoked_at = 6000, updated_at = 6000 WHERE id = ?1",
         [device.id],
     )
     .unwrap();
@@ -371,7 +371,7 @@ fn a_note_is_its_device_s_own() {
             workspaces: limit.as_deref(),
         };
         let (token, _) = tokens::mint_key(&conn, "Phone", terms, None, 1_000).unwrap();
-        tokens::set_show_private(&conn, token.id, shows).unwrap();
+        tokens::set_show_private(&conn, token.id, shows, 1_000).unwrap();
         let endpoint = format!("https://p/{made}");
         let sub = subscribe(&conn, &subscription(&endpoint), None, Some(token.id), 2_000).unwrap();
         let device = device_of(&conn, &sub, &known, &private, 3_000)

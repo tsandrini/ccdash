@@ -9,8 +9,9 @@
 7. [Events](#7-events)
 8. [Numbers](#8-numbers)
 9. [Notes](#9-notes)
-10. [What the tests hold to](#10-what-the-tests-hold-to)
-11. [An update, and going back](#11-an-update-and-going-back)
+10. [Who did it](#10-who-did-it)
+11. [What the tests hold to](#11-what-the-tests-hold-to)
+12. [An update, and going back](#12-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -54,7 +55,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0015-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0016-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -280,8 +281,9 @@ and superseding it do so too. A memory that goes stale, a recall and a
 verification are no new version. The present version is in `notes` alone.
 
 ```sql
-SELECT v.version, datetime(v.at / 1000, 'unixepoch'), v.written_by, v.title, v.body
+SELECT v.version, datetime(v.at / 1000, 'unixepoch'), a.kind, a.name, v.title, v.body
     FROM note_versions v JOIN notes n ON n.id = v.note_id
+    LEFT JOIN actors_named a ON a.id = v.written_by_id
     WHERE n.slug = 'the-note' ORDER BY v.version;
 ```
 
@@ -307,7 +309,40 @@ DELETE FROM note_versions WHERE note_id = (SELECT id FROM notes WHERE slug = 'th
 - `notes_fts` is the search index. Triggers keep it, and every night it is
   held against the notes and made anew where it differs.
 
-## 10. What the tests hold to
+## 10. Who did it
+
+Whoever makes, changes or decides something is a row of `actors`, and what
+they did refers to it: `created_by_id`, `updated_by_id`, `archived_by_id`,
+`decided_by_id`, `sent_by_id`. There is one row for each
+
+| `kind`    | Who                                                            | Refers to    |
+| --------- | -------------------------------------------------------------- | ------------ |
+| `session` | a session                                                      | `session_id` |
+| `panel`   | a device or a key; without a token the hub's own, or not noted | `token_id`   |
+| `machine` | someone at a shell of the machine, or what was found there     | `machine_id` |
+| `import`  | `ccdash import`                                                |              |
+| `ccdash`  | the hub itself                                                 |              |
+
+```sql
+SELECT n.slug, a.kind, a.name FROM notes n JOIN actors_named a ON a.id = n.updated_by_id;
+```
+
+- **To note it**, pass an `Actor` (`crates/data/src/actors.rs`) to the
+  function that writes, and store `by.id(conn, now)?`, which finds the row
+  or makes it. A request of the panel has `caller.actor()`, a call of a
+  machine `Actor::on(host, session)`. The column refers to `actors` with
+  `ON DELETE RESTRICT`.
+- **To show it**, join `actors_named`: `name` is the session's uuid, the
+  device's label or the machine. A device's label is only for callers that
+  may read the devices, so a note says `panel` (the column `signed`).
+- **An empty column** means that nobody noted it.
+- **A device that is gone keeps its name.** A week after a token was revoked
+  or ran out its row in `tokens` goes, unless something names it: then the
+  hash and everything else it could be used with are taken out, and the
+  label stays.
+- A row that nothing refers to any more goes with the nightly sweep.
+
+## 11. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -328,7 +363,7 @@ the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.
 
-## 11. An update, and going back
+## 12. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes

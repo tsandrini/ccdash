@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::{
+    actors::ActorRecord,
     attachments::AttachmentRecord,
     catalog::Catalog,
     claims::ClaimRecord,
@@ -32,6 +33,7 @@ use crate::{
     settings::{SeededRecord, SettingRecord},
     store,
     telemetry::{ApiRequestRecord, MetricRecord},
+    tokens::TokenRecord,
     worktrees::log::WorktreeRecord,
 };
 
@@ -39,6 +41,7 @@ type Check = fn(&Connection) -> Vec<String>;
 
 /// Every record of the hub's database. A new one is added here.
 const RECORDS: &[(&str, Check)] = &[
+    of::<ActorRecord>(),
     of::<AliasRecord>(),
     of::<ApiRequestRecord>(),
     of::<AttachmentRecord>(),
@@ -68,6 +71,7 @@ const RECORDS: &[(&str, Check)] = &[
     of::<SeededRecord>(),
     of::<SessionRecord>(),
     of::<SettingRecord>(),
+    of::<TokenRecord>(),
     of::<VersionRecord>(),
     of::<WorkspaceRecord>(),
     of::<WorktreeRecord>(),
@@ -91,7 +95,6 @@ const WITHOUT_RECORD: &[&str] = &[
     "sync_files",
     "sync_growth",
     "sync_history",
-    "ui_tokens",
     "workspace_config",
     "workspace_conflicts",
     "workspace_cost",
@@ -176,7 +179,6 @@ const NOT_STANDARD: &[&str] = &[
     "harness_files",
     "harness_found",
     "harness_found_files",
-    "harness_log",
     "harness_versions",
     "push_subscriptions",
     "replayed",
@@ -184,7 +186,6 @@ const NOT_STANDARD: &[&str] = &[
     "sync_files",
     "sync_growth",
     "sync_history",
-    "ui_tokens",
     "workspace_config",
     "workspace_conflicts",
     "workspace_cost",
@@ -1048,5 +1049,211 @@ fn numbers_go_by_ids_and_limits_are_their_own_from_14_on() {
             "8|4|active_time|4.0|-|-|cli|-",
             "9|4|active_time|5.0|-|-|cli|-",
         ]
+    );
+}
+
+/// Everyone who could have done something, as a database of before 15 has
+/// them. The first `Phone` had been revoked when the second came, number 9
+/// was another device's once, and `s2`, `lap` and `Gone` are known by name
+/// alone.
+const AT_14: &str = r#"
+    INSERT INTO ui_tokens (id, token_hash, label, created_at, last_seen_at, revoked_at, kind)
+        VALUES (3, 'h3', 'Phone', 100, 150, 200, 'device'), (4, 'h4', 'Tablet', 5, NULL, NULL, 'device'),
+            (7, 'h7', 'Phone', 300, NULL, NULL, 'device'), (9, 'h9', 'Laptop', 1000, NULL, NULL, 'key');
+    INSERT INTO sessions (id, uuid, cwd, kind, started_at, created_at, updated_at)
+        VALUES (1, 's1', '/ws', 'interactive', 1, 1, 1);
+    INSERT INTO machines (id, name, created_at, updated_at) VALUES (1, 'desk', 1, 1);
+    INSERT INTO workspaces (id, identifier, name, usual, origin, created_at, created_by, updated_at, archived_at,
+            archived_by)
+        VALUES (1, 'ws', 'ws', '~/ws', 'migration', 1, 'ccdash', 1, NULL, NULL),
+            (2, 'old', 'old', '~/old', 'created', 2, 'panel', 9, 9, 'panel:Tablet');
+    INSERT INTO projects (id, workspace_id, name, state, origin, created_at, created_by, updated_at)
+        VALUES (1, 1, 'app', 'listed', 'migration', 1, 'migration', 1),
+            (2, 1, 'blog', 'listed', 'session', 2, 'session:s1', 2),
+            (3, 1, 'cv', 'listed', 'existing', 3, 'panel:Phone', 3),
+            (4, 1, 'docs', 'listed', 'session', 4, 'session:?', 4);
+    INSERT INTO project_requests (id, key, workspace_id, name, kind, session_id, machine_id, state, answered_by,
+            answered_at, created_at, updated_at)
+        VALUES (1, 'r1', 1, 'x', 'add', 1, 1, 'approved', 'notification', 8, 7, 8),
+            (2, 'r2', 1, 'y', 'add', 1, 1, 'pending', NULL, NULL, 7, 7);
+    INSERT INTO notes (id, workspace_id, slug, kind, title, created_at, created_by, updated_at, updated_by, body)
+        VALUES (1, 1, 'one', 'memory', 'One', 10, 's1', 11, 's2', ''), (2, 1, 'two', 'memory', 'Two', 20, NULL, 21, NULL, ''),
+            (3, 1, 'three', 'memory', 'Three', 30, 'import', 31, 'panel:Gone', '');
+    INSERT INTO notes (id, workspace_id, slug, kind, title, status, created_at, created_by, updated_at, updated_by,
+            archived_at, archived_by, body)
+        VALUES (4, 1, 'four', 'issue', 'Four', 'archived', 40, 's1', 41, 'ccdash', 41, 'panel', '');
+    INSERT INTO note_versions (id, note_id, version, at, written_by, title, status, metadata, body)
+        VALUES (1, 1, 1, 10, 'panel:Phone', 'One', 'active', '{}', '');
+    INSERT INTO worktree_log (id, machine_id, path, workspace_id, name, first_at, known_start, made_by, created_at,
+            updated_at)
+        VALUES (1, 1, '/ws/a', 1, 'a', 1, 1, 's1', 1, 1), (2, 1, '/ws/b', 1, 'b', 2, 1, NULL, 2, 2);
+    INSERT INTO settings (id, key, value, created_at, updated_at, updated_by)
+        VALUES (1, 'a', '1', 1, 500, 4), (2, 'b', '1', 1, 500, 9), (3, 'c', '1', 1, 500, NULL);
+    INSERT INTO session_messages (id, workspace_id, from_session_id, from_label, to_session_id, text, created_at,
+            updated_at)
+        VALUES (1, 1, 1, 'A session', 1, 'x', 1, 1), (2, 1, NULL, 'the owner', 1, 'x', 2, 2),
+            (3, 1, NULL, 'ccdash', 1, 'x', 3, 3);
+    INSERT INTO harness_entries (id, kind, name, created_at, updated_at, removed_at, removed_by_kind, removed_by,
+            removed_by_id)
+        VALUES (1, 'instruction', 'a', 1, 1, NULL, NULL, NULL, NULL),
+            (2, 'instruction', 'b', 1, 600, 600, 'panel', 'the hub''s token', NULL);
+    INSERT INTO harness_versions (entry, version, state, origin, origin_detail, origin_token, bytes, lines, created_at,
+            decided_at, decided_by_kind, decided_by, decided_by_id)
+        VALUES (1, 1, 'replaced', 'builtin', '', NULL, 1, 1, 1, 150, 'panel', 'Phone, as it was called', 3),
+            (1, 2, 'published', 'panel', 'Old laptop', 9, 1, 1, 500, 1500, 'panel', 'Laptop', 9),
+            (1, 3, 'draft', 'machine', 'lap', NULL, 1, 1, 700, NULL, NULL, NULL, NULL),
+            (2, 1, 'published', 'import', '', NULL, 1, 1, 1, 1, 'session', 's1', NULL);
+    INSERT INTO harness_log (id, entry, at, what, version, by_kind, by_detail, by_token)
+        VALUES (1, 1, 1, 'made', 1, 'builtin', '', NULL), (2, 1, 150, 'published', 1, 'panel', 'Phone', 3);
+"#;
+
+#[test]
+fn who_did_it_is_a_row_everything_refers_to_from_15_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..7]).unwrap();
+    conn.execute_batch(AT_14).unwrap();
+    assert_eq!(db::migrations::run(&conn, &MIGRATIONS[..8]).unwrap(), 1);
+
+    // the tokens there were, and one for each name nothing else is left of
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT id, kind, label, token_hash, created_at, updated_at, revoked_at FROM tokens ORDER BY id"
+        ),
+        [
+            "3|device|Phone|h3|100|200|200",
+            "4|device|Tablet|h4|5|5|-",
+            "7|device|Phone|h7|300|300|-",
+            "9|key|Laptop|h9|1000|1000|-",
+            "10|device|Gone|-|31|31|31",
+            "11|device|Old laptop|-|500|500|500",
+        ]
+    );
+    // held by their names: no session, and no machine that is listed
+    assert_eq!(
+        told(&conn, "SELECT uuid, started_at FROM sessions ORDER BY id"),
+        ["s1|1", "s2|-"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT name, removed_at IS NULL FROM machines ORDER BY id"
+        ),
+        ["desk|1", "lap|0"]
+    );
+    let by = |table: &str, column: &str| {
+        told(
+            &conn,
+            &format!(
+                "SELECT t.id, a.kind, a.name, a.token_id FROM {table} t
+                    LEFT JOIN actors_named a ON a.id = t.{column} ORDER BY t.id"
+            ),
+        )
+    };
+    let hub = "ccdash|-|-";
+    assert_eq!(
+        by("workspaces", "created_by_id"),
+        [format!("1|{hub}"), "2|panel|-|-".into()]
+    );
+    assert_eq!(
+        by("workspaces", "archived_by_id"),
+        ["1|-|-|-", "2|panel|Tablet|4"]
+    );
+    assert_eq!(
+        by("projects", "created_by_id"),
+        [
+            &format!("1|{hub}"),
+            "2|session|s1|-",
+            "3|panel|Phone|7",
+            "4|-|-|-"
+        ]
+    );
+    assert_eq!(
+        by("project_requests", "answered_by_id"),
+        ["1|panel|-|-", "2|-|-|-"]
+    );
+    assert_eq!(
+        by("notes", "created_by_id"),
+        [
+            "1|session|s1|-",
+            "2|-|-|-",
+            "3|import|-|-",
+            "4|session|s1|-"
+        ]
+    );
+    assert_eq!(
+        by("notes", "updated_by_id"),
+        [
+            "1|session|s2|-",
+            "2|-|-|-",
+            "3|panel|Gone|10",
+            &format!("4|{hub}")
+        ]
+    );
+    assert_eq!(by("notes", "archived_by_id")[3], "4|panel|-|-");
+    assert_eq!(by("note_versions", "written_by_id"), ["1|panel|Phone|7"]);
+    assert_eq!(
+        by("worktree_log", "made_by_id"),
+        ["1|session|s1|-", "2|-|-|-"]
+    );
+    // number 9 was another's then, and nobody kept whose
+    assert_eq!(
+        by("settings", "updated_by_id"),
+        ["1|panel|Tablet|4", "2|panel|-|-", "3|-|-|-"]
+    );
+    assert_eq!(
+        by("session_messages", "sent_by_id"),
+        ["1|session|s1|-", "2|panel|-|-", &format!("3|{hub}")]
+    );
+    assert_eq!(
+        by("harness_entries", "removed_by_id"),
+        ["1|-|-|-", "2|panel|-|-"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT v.entry, v.version, o.kind, o.name, d.kind, d.name, d.token_id FROM harness_versions v
+                JOIN actors_named o ON o.id = v.created_by_id
+                LEFT JOIN actors_named d ON d.id = v.decided_by_id ORDER BY v.entry, v.version"
+        ),
+        [
+            "1|1|ccdash|-|panel|Phone|3",
+            "1|2|panel|Old laptop|panel|Laptop|9",
+            "1|3|machine|lap|-|-|-",
+            "2|1|import|-|session|s1|-",
+        ]
+    );
+    assert_eq!(
+        by("harness_log", "by_id"),
+        [format!("1|{hub}"), "2|panel|Phone|3".into()]
+    );
+    // one row for each, however often and wherever it was named
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT kind, count(*), count(DISTINCT coalesce(name, '') || coalesce(token_id, 0)) FROM actors_named
+                GROUP BY kind ORDER BY kind"
+        ),
+        ["ccdash|1|1", "import|1|1", "machine|1|1", "panel|7|7", "session|2|2"]
+    );
+    // a note is still found by its words, and keeps its former version
+    conn.execute(
+        "UPDATE notes SET body = 'a lighthouse', version = 2, updated_at = 50 WHERE id = 2",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT rowid FROM notes_fts WHERE notes_fts MATCH 'lighthouse'"
+        ),
+        ["2"]
+    );
+    assert_eq!(
+        told(
+            &conn,
+            "SELECT version, at FROM note_versions WHERE note_id = 2"
+        ),
+        ["1|21"]
     );
 }

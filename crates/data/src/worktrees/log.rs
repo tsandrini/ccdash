@@ -15,6 +15,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
+    actors::{Actor, ActorRecord},
     db::{
         Id, Json,
         record::{insert, select},
@@ -52,8 +53,7 @@ record! {
         pub known_start: bool,
         /// When a report no longer listed it.
         pub gone_at: Option<i64>,
-        /// The session that made it.
-        pub made_by: Option<String>,
+        pub made_by_id: Option<Id<ActorRecord>>,
         pub travels: bool,
         pub peak_files: u32,
         pub peak_ahead: u32,
@@ -158,6 +158,7 @@ fn start(
         return Ok(());
     };
     let spot = Spot::of(conn, workspace_id, w.project.as_deref())?;
+    let made_by = w.made_by.clone().map(Actor::Session);
     let row = WorktreeRecord {
         id: Id::NEW,
         machine_id: machine,
@@ -170,7 +171,7 @@ fn start(
         first_at: w.made_at.unwrap_or(ts).min(ts),
         known_start: w.made_at.is_some() || !first_report,
         gone_at: None,
-        made_by: w.made_by.clone(),
+        made_by_id: made_by.map(|by| by.id(conn, ts)).transpose()?,
         travels: w.travels,
         peak_files: w.files,
         peak_ahead: w.ahead,

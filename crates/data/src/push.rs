@@ -43,7 +43,9 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::{
-    TS, config,
+    TS,
+    actors::Actor,
+    config,
     fsx::ModeExt,
     notify::{Audience, Category, Note},
     permissions::{Grant, Permission},
@@ -427,6 +429,8 @@ pub struct Device {
     shows: bool,
     /// How the log names it (`key 7 "phone"`): never a secret.
     pub named: String,
+    /// Who an answer from it is noted as.
+    pub by: Actor,
 }
 
 /// How much of a note a device is sent.
@@ -457,6 +461,7 @@ impl Device {
                 // NOTE: a label is the owner's text: quoted, so it cannot break a log line
                 |t| format!("{} {} {:?}", t.kind.name(), t.id, t.label),
             ),
+            by: Actor::Panel(token.map(|t| t.id)),
         }
     }
 

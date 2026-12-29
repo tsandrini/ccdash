@@ -257,6 +257,7 @@ pub(super) async fn reply(
 /// Leaves a message for the session's next prompt: context, not a turn.
 pub(super) async fn message(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
     Path(id): Path<String>,
     Json(body): Json<Reply>,
@@ -264,7 +265,7 @@ pub(super) async fn message(
     seen.check(&app, &id).await?;
     let message = app
         .hub
-        .message(&id, &body.text)
+        .message(&id, &body.text, caller.actor())
         .await?
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     Ok(Json(json!({ "message": message })))
@@ -299,7 +300,7 @@ pub(super) async fn answer(
         }
         let session = app
             .hub
-            .answer_request(&ask, answer, caller.signed())
+            .answer_request(&ask, answer, caller.actor())
             .await?
             .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
         return Ok(Json(json!({ "session": session })).into_response());

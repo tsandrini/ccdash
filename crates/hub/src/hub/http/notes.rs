@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
@@ -11,7 +11,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{ApiError, App, MAX_EXPORT, Seen, unknown_workspace};
+use super::{ApiError, App, Caller, MAX_EXPORT, Seen, unknown_workspace};
 use crate::{
     TS,
     hub::{
@@ -362,6 +362,7 @@ pub(crate) struct PutNote {
 /// Creates or replaces a note from the panel's editor.
 pub(super) async fn put_note(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
     Path((workspace, slug)): Path<(String, String)>,
     Json(body): Json<PutNote>,
@@ -426,7 +427,7 @@ pub(super) async fn put_note(
                 updated_at: None,
                 verified: false,
             };
-            if let Err(e) = knowledge::upsert(conn, &ws, &up, Some(knowledge::PANEL), now) {
+            if let Err(e) = knowledge::upsert(conn, &ws, &up, &caller.actor(), now) {
                 return Ok(Err(ApiError(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     format!("{e:#}"),
@@ -449,6 +450,7 @@ fn not_listed(project: &str, workspace: &str) -> String {
 /// note; `slug` in the path wins over one in the body.
 pub(super) async fn note_op(
     State(app): State<App>,
+    Extension(caller): Extension<Caller>,
     seen: Seen,
     Path((workspace, slug)): Path<(String, String)>,
     Json(mut op): Json<NoteOp>,
@@ -476,15 +478,7 @@ pub(super) async fn note_op(
                 {
                     anyhow::bail!(not_listed(p, &ws));
                 }
-                let w = knowledge::apply(
-                    conn,
-                    &ws,
-                    None,
-                    Some(knowledge::PANEL),
-                    &op,
-                    &seen.sight,
-                    now,
-                )?;
+                let w = knowledge::apply(conn, &ws, None, &caller.actor(), &op, &seen.sight, now)?;
                 let mut notes = Vec::new();
                 for s in [
                     Some(w.slug.clone()),

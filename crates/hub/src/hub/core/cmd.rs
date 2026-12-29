@@ -14,6 +14,7 @@ use super::{
     ProjectPlaces, Waiter, WorkspaceState,
 };
 use crate::{
+    actors::Actor,
     ask::Answer,
     completion::Listed,
     directory::{DirectoryFacts, DirectoryOp},
@@ -88,6 +89,7 @@ pub enum Cmd {
     Message {
         key: String,
         text: String,
+        by: Actor,
         reply: oneshot::Sender<Result<Message, String>>,
     },
     /// The messages waiting for `session` changed.
@@ -117,7 +119,7 @@ pub enum Cmd {
     AnswerRequest {
         ask: String,
         answer: Answer,
-        by: String,
+        by: Actor,
         reply: oneshot::Sender<Result<Session, String>>,
     },
     /// What the store made of a session's `project_request`.

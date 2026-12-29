@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     hub::{removals, workspaces::Standing},
     store,
 };
@@ -62,7 +63,7 @@ fn what_was_on_a_forgotten_machine_was_there() {
             (id, id),
             "~/x",
             workspaces::Origin::Existing,
-            "panel",
+            &Actor::Panel(None),
             1,
         )
         .unwrap();

@@ -1,7 +1,7 @@
 use std::fs;
 
 use super::*;
-use crate::{config::HubConfig, conversation, events, hub::projects};
+use crate::{actors::Actor, config::HubConfig, conversation, events, hub::projects};
 
 const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -484,7 +484,14 @@ fn a_copy_of_two_alike_goes_on_from_who_wrote_its_last_copied_line() {
 fn a_session_is_placed_where_the_list_had_it() {
     let f = Fixture::new("placed");
     let renamed = |conn: &mut rusqlite::Connection| -> anyhow::Result<usize> {
-        projects::add(conn, "work", "repo", "panel", projects::Origin::Created, 1)?;
+        projects::add(
+            conn,
+            "work",
+            "repo",
+            &Actor::Panel(None),
+            projects::Origin::Created,
+            1,
+        )?;
         crate::hub::removals::relabel(conn, "work", "repo", "hidden", 2)
     };
     f.store

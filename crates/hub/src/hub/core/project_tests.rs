@@ -11,6 +11,7 @@ use super::{
     *,
 };
 use crate::{
+    actors::Actor,
     ask::Answer,
     hub::projects::{self as registry, Standing},
     knowledge::NoteOp,
@@ -175,6 +176,9 @@ fn request(session: &str, project: &str) -> Call {
     }
 }
 
+/// The device the owner answers from.
+const PHONE: Actor = Actor::Panel(Some(3));
+
 fn standing(dir: &Path, name: &str) -> Standing {
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     registry::standing(&conn, "w", name).unwrap()
@@ -187,7 +191,7 @@ async fn claude_adds(hub: &Hub, dir: &Path, on: bool) {
         "projects.claude_adds",
         &Scope::workspace("w"),
         json!(on),
-        None,
+        &Actor::Panel(None),
         1,
     )
     .unwrap()
@@ -213,11 +217,7 @@ fn answering(
     answer: Answer,
 ) -> tokio::task::JoinHandle<Result<Session, String>> {
     let (hub, ask) = (hub.clone(), ask.to_owned());
-    tokio::spawn(async move {
-        hub.answer_request(&ask, answer, "panel:test".into())
-            .await
-            .unwrap()
-    })
+    tokio::spawn(async move { hub.answer_request(&ask, answer, PHONE).await.unwrap() })
 }
 
 /// What the hub asks the machine next about a project's directory: the
@@ -270,7 +270,8 @@ async fn looks(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, name: &str, exis
 fn row(dir: &Path, name: &str) -> (String, String) {
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     conn.query_row(
-        "SELECT origin, created_by FROM projects WHERE name = ?1",
+        "SELECT p.origin, a.signed FROM projects p JOIN actors_named a ON a.id = p.created_by_id
+            WHERE p.name = ?1",
         [name],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -359,14 +360,7 @@ async fn a_directory_is_a_project_only_as_a_row() {
     call(&hub, 6, remember(ONE, "in-cv", Some("cv"))).await;
     assert!(matches!(result(&mut rx, 6).await, Ok(Reply::Written(_))));
     assert_eq!(standing(&dir, "cv"), Standing::Listed);
-    let (by, origin): (String, String) = conn
-        .query_row(
-            "SELECT created_by, origin FROM projects WHERE name = 'cv'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((by, origin.as_str()), (format!("session:{ONE}"), "session"));
+    assert_eq!(row(&dir, "cv"), ("session".to_owned(), ONE.to_owned()));
     // what is no directory stays none, whatever the setting
     call(&hub, 7, remember(ONE, "in-nope", Some("nope"))).await;
     assert!(result(&mut rx, 7).await.is_err());
@@ -380,7 +374,7 @@ async fn a_removed_project_comes_back_only_by_the_owner() {
     let (hub, mut rx, dir) = hub_with("registry-tombstone", &[ONE]).await;
     {
         let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
-        registry::add(&conn, "w", "old", "test", registry::Origin::Created, 1).unwrap();
+        registry::add(&conn, "w", "old", &PHONE, registry::Origin::Created, 1).unwrap();
     }
     call(&hub, 1, remember(ONE, "kept", Some("old"))).await;
     assert!(matches!(result(&mut rx, 1).await, Ok(Reply::Written(_))));
@@ -391,7 +385,7 @@ async fn a_removed_project_comes_back_only_by_the_owner() {
             [],
         )
         .unwrap();
-        registry::remove(&conn, "w", "old", &["kept".to_owned()], 5).unwrap();
+        registry::remove(&conn, "w", "old", &["kept".to_owned()], &PHONE, 5).unwrap();
     }
     hub.projects_changed("w").await.unwrap();
 
@@ -418,7 +412,7 @@ async fn a_removed_project_comes_back_only_by_the_owner() {
     assert_eq!(open[0].ask, ask);
 
     let session = hub
-        .answer_request(&ask, Answer::Allow, "panel:test".into())
+        .answer_request(&ask, Answer::Allow, PHONE)
         .await
         .unwrap()
         .unwrap();
@@ -488,7 +482,7 @@ async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
                 private: None,
                 notes: None,
             },
-            "panel:test".into(),
+            PHONE,
         )
         .await
         .unwrap();
@@ -504,7 +498,7 @@ async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
     assert!(hub.requests().await.unwrap().is_empty());
     // answered once: the prompt is gone for a second answer
     let again = hub
-        .answer_request(&ask, Answer::Allow, "panel:test".into())
+        .answer_request(&ask, Answer::Allow, PHONE)
         .await
         .unwrap();
     assert!(again.is_err());
@@ -527,6 +521,8 @@ async fn two_sessions_wait_on_one_request_and_its_prompt_outlives_the_turn() {
 #[tokio::test]
 async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
     let (hub, mut rx, dir) = hub_with("registry-refuse", &[ONE]).await;
+    let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+    crate::tokens::stub(&conn, 3, "Phone");
     held(&hub, &mut rx, 1, ONE, "cv").await;
     let (ask, _) = prompt(&hub, ONE).await.unwrap();
     hub.answer_request(
@@ -534,7 +530,7 @@ async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
         Answer::Deny {
             message: Some("not this one".into()),
         },
-        "panel:test".into(),
+        PHONE,
     )
     .await
     .unwrap()
@@ -545,15 +541,15 @@ async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
         "{refused}"
     );
     assert_eq!(standing(&dir, "cv"), Standing::None);
-    let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     let (state, by): (String, String) = conn
         .query_row(
-            "SELECT state, answered_by FROM project_requests WHERE name = 'cv'",
+            "SELECT r.state, a.name FROM project_requests r JOIN actors_named a ON a.id = r.answered_by_id
+                WHERE r.name = 'cv'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((state.as_str(), by.as_str()), ("refused", "panel:test"));
+    assert_eq!((state.as_str(), by.as_str()), ("refused", "Phone"));
 
     // asked again, added as private: its mark is set with its row
     held(&hub, &mut rx, 2, ONE, "cv").await;
@@ -564,7 +560,7 @@ async fn a_refusal_and_a_private_project_are_the_owner_s_to_say() {
             private: Some(true),
             notes: None,
         },
-        "panel:test".into(),
+        PHONE,
     )
     .await
     .unwrap()
@@ -633,7 +629,7 @@ async fn a_call_gives_up_after_its_budget_and_the_answer_comes_as_a_message() {
     // the owner makes it a project elsewhere: the request has its answer
     {
         let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
-        registry::add(&conn, "w", "cv", "panel", registry::Origin::Existing, 9).unwrap();
+        registry::add(&conn, "w", "cv", &PHONE, registry::Origin::Existing, 9).unwrap();
     }
     hub.projects_changed("w").await.unwrap();
     let patience = tokio::time::Instant::now() + PATIENCE;
@@ -683,7 +679,7 @@ async fn a_request_outlives_a_hub_restart() {
         prompt(&hub, ONE).await,
         Some((ask.clone(), ProjectAsk::Add))
     );
-    hub.answer_request(&ask, Answer::Allow, "panel:test".into())
+    hub.answer_request(&ask, Answer::Allow, PHONE)
         .await
         .unwrap()
         .unwrap();
@@ -737,10 +733,7 @@ async fn a_new_project_is_always_the_owner_s_to_make() {
         other => panic!("{other:?}"),
     }
     assert_eq!(standing(&dir, "fresh"), Standing::Listed);
-    assert_eq!(
-        row(&dir, "fresh"),
-        ("created".to_owned(), format!("session:{ONE}"))
-    );
+    assert_eq!(row(&dir, "fresh"), ("created".to_owned(), ONE.to_owned()));
     assert!(hub.requests().await.unwrap().is_empty());
     assert!(!hub.private().holds("w", Some("fresh")));
 
@@ -880,7 +873,7 @@ async fn a_project_the_machine_does_not_make_stays_asked_for() {
     held(&hub, &mut rx, 2, ONE, "other").await;
     let (ask, kind) = prompt(&hub, ONE).await.unwrap();
     assert_eq!(kind, ProjectAsk::Create);
-    hub.answer_request(&ask, Answer::Deny { message: None }, "panel:test".into())
+    hub.answer_request(&ask, Answer::Deny { message: None }, PHONE)
         .await
         .unwrap()
         .unwrap();
@@ -901,7 +894,7 @@ async fn a_project_the_machine_does_not_make_stays_asked_for() {
     .await
     .unwrap();
     let why = hub
-        .answer_request(&ask, Answer::Allow, "panel:test".into())
+        .answer_request(&ask, Answer::Allow, PHONE)
         .await
         .unwrap()
         .unwrap_err();

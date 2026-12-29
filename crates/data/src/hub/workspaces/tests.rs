@@ -34,7 +34,7 @@ fn shop() -> Connection {
         ("shop", "Shop"),
         "~/code/shop",
         Origin::Created,
-        "panel",
+        &Actor::Panel(None),
         1,
     )
     .unwrap();
@@ -43,7 +43,7 @@ fn shop() -> Connection {
         ("blog", "blog"),
         "/srv/blog",
         Origin::Existing,
-        "panel",
+        &Actor::Panel(None),
         2,
     )
     .unwrap();
@@ -56,7 +56,15 @@ fn shop() -> Connection {
     )
     .unwrap();
     for name in ["app", "secret"] {
-        projects::add(&conn, "shop", name, "panel", projects::Origin::Created, 1).unwrap();
+        projects::add(
+            &conn,
+            "shop",
+            name,
+            &Actor::Panel(None),
+            projects::Origin::Created,
+            1,
+        )
+        .unwrap();
     }
     for host in ["desk", "lap"] {
         machines::reserve(&conn, host, 1).unwrap();
@@ -90,8 +98,9 @@ fn shop() -> Connection {
             SELECT 1, 'skill', id, 'tag', 1, 1 FROM workspaces WHERE identifier = 'shop';
         INSERT INTO harness_found (workspace_id, kind, path, digest, files, bytes, applies)
             SELECT id, 'skill', 'p', 'd', 1, 1, '{}' FROM workspaces WHERE identifier = 'shop';
-        INSERT INTO session_messages (workspace_id, from_label, to_session_id, text, created_at, updated_at)
-            SELECT w.id, 'panel', s.id, 'hi', 1, 1 FROM workspaces w, sessions s
+        INSERT INTO session_messages (workspace_id, sent_by_id, from_label, to_session_id, text, created_at,
+                updated_at)
+            SELECT w.id, w.created_by_id, 'the owner', s.id, 'hi', 1, 1 FROM workspaces w, sessions s
                 WHERE w.identifier = 'shop' AND s.uuid = 's1';
         INSERT INTO attachments (key, name, kind, mime, bytes, sha256, session_id, workspace_id, source,
                 created_at, updated_at)
@@ -108,9 +117,10 @@ fn shop() -> Connection {
             UNION ALL SELECT 'private.project', NULL, id, 'true', 1, 1 FROM projects
                 WHERE name = 'secret'
             UNION ALL SELECT 'notify.workspaces', NULL, NULL, '[\"shop\",\"blog\"]', 1, 1;
-        INSERT INTO ui_tokens (token_hash, label, created_at, workspaces)
-            VALUES ('a', 'phone', 1, '[\"shop\"]'), ('b', 'tv', 1, '[\"blog\",\"shop\"]'),
-                ('c', 'desk', 1, NULL);",
+        INSERT INTO tokens (token_hash, label, kind, created_at, updated_at, workspaces)
+            VALUES ('a', 'phone', 'device', 1, 1, '[\"shop\"]'),
+                ('b', 'tv', 'device', 1, 1, '[\"blog\",\"shop\"]'),
+                ('c', 'desk', 'device', 1, 1, NULL);",
     )
     .unwrap();
     store::put_in(&conn, "s1", "shop", Some("app"));
@@ -190,7 +200,14 @@ fn a_rename_is_the_name_alone() {
     // neither the name nor the identifier of another can be a new one's
     rename(&conn, "shop", "Store", 9).unwrap();
     for (id, name) in [("store", "x"), ("x", "shop"), ("SHOP", "x")] {
-        let added = add(&conn, (id, name), "~/x", Origin::Created, "panel", 3);
+        let added = add(
+            &conn,
+            (id, name),
+            "~/x",
+            Origin::Created,
+            &Actor::Panel(None),
+            3,
+        );
         assert!(
             added.unwrap_err().to_string().contains("Store already"),
             "{id}/{name}"
@@ -306,7 +323,7 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
         "f1",
     );
     assert_eq!(
-        text(&conn, "SELECT group_concat(workspaces, ';') FROM ui_tokens"),
+        text(&conn, "SELECT group_concat(workspaces, ';') FROM tokens"),
         r#"[];["blog"]"#,
         "a token held to it alone sees nothing, not everything"
     );
@@ -319,7 +336,15 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
     // made again in its place: what runs there now is the new one's, what ran before stays
     // out of sight
     let id = ("shop", "Shop");
-    add(&conn, id, "~/code/shop", Origin::Existing, "panel", 200).unwrap();
+    add(
+        &conn,
+        id,
+        "~/code/shop",
+        Origin::Existing,
+        &Actor::Panel(None),
+        200,
+    )
+    .unwrap();
     let there = used("/home/me/code/shop", Some(200));
     stand(&conn, "shop", "desk", Some(&there), 200).unwrap();
     workspaces.set(&kept(&conn).unwrap());
@@ -350,8 +375,8 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
 #[test]
 fn an_archived_workspace_comes_back() {
     let conn = shop();
-    assert!(archive(&conn, "shop", "panel", 5).unwrap());
-    assert!(!archive(&conn, "shop", "panel", 6).unwrap());
+    assert!(archive(&conn, "shop", &Actor::Panel(None), 5).unwrap());
+    assert!(!archive(&conn, "shop", &Actor::Panel(None), 6).unwrap());
     let row = find(&conn, "shop").unwrap().unwrap();
     assert_eq!(row.archived_at, Some(5));
     assert_eq!(kept(&conn).unwrap()[0].reach, Reach::Archived);

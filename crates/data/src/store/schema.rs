@@ -22,6 +22,7 @@ pub(crate) const MIGRATIONS: &[Migration] = migrations!(
     "0012-events-with-a-type",
     "0013-notes-keep-their-versions",
     "0014-numbers-by-id",
+    "0015-who-did-it",
 );
 
 /// The whole schema as it was when the migrations became files.

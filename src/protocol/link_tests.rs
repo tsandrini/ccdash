@@ -275,9 +275,10 @@ async fn a_hub_serves_the_recorded_collector_of_the_number_before() {
 fn harness_as_kept(conn: &rusqlite::Connection) -> Vec<String> {
     let mut kept = Vec::new();
     let conn = conn.unchecked_transaction().unwrap();
-    let outside = "origin IN ('session', 'machine') AND state = 'draft'";
+    let not_the_owner = "(SELECT id FROM actors WHERE kind IN ('session', 'machine'))";
+    let outside = format!("created_by_id IN {not_the_owner} AND state = 'draft'");
     conn.execute_batch(&format!(
-        "DELETE FROM harness_log WHERE what = 'draft' AND by_kind IN ('session', 'machine')
+        "DELETE FROM harness_log WHERE what = 'draft' AND by_id IN {not_the_owner}
             AND (entry, version) IN (SELECT entry, version FROM harness_versions WHERE {outside});
         DELETE FROM harness_files WHERE (entry, version) IN
             (SELECT entry, version FROM harness_versions WHERE {outside});

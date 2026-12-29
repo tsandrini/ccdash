@@ -34,6 +34,7 @@ use super::{
     *,
 };
 use crate::{
+    actors::Actor,
     completion::{Listed, PathEntry},
     directory::{Below, DirectoryFacts},
     fsx::Scratch,
@@ -632,7 +633,15 @@ pub(super) async fn world(name: &str) -> World {
         let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
         for ws in [MINE, THEIRS] {
             for name in [app(ws), format!("{ws}-secret")] {
-                registry::add(&conn, ws, &name, "test", registry::Origin::Created, 1).unwrap();
+                registry::add(
+                    &conn,
+                    ws,
+                    &name,
+                    &Actor::Panel(None),
+                    registry::Origin::Created,
+                    1,
+                )
+                .unwrap();
             }
         }
         // NOTE: nothing is due before a test says so: a note goes out once, and a device
@@ -1002,7 +1011,7 @@ pub(super) async fn world(name: &str) -> World {
         }))
         .unwrap();
         store
-            .exec(move |conn| knowledge::upsert(conn, ws, &up, None, now))
+            .exec(move |conn| knowledge::upsert(conn, ws, &up, &Actor::Hub, now))
             .await
             .unwrap()
             .unwrap();

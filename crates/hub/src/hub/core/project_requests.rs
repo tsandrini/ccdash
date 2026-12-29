@@ -24,6 +24,7 @@ use tracing::{info, warn};
 
 use super::{Caller, Cmd, Core, GONE, HOUR_MS};
 use crate::{
+    actors::Actor,
     ask::Answer,
     hub::{
         make::{self, NewDir},
@@ -216,7 +217,7 @@ impl Core {
                         ),
                         Standing::None if !known => ProjectAsk::Create,
                         Standing::None if adds => {
-                            let by = format!("session:{}", asked.session);
+                            let by = Actor::Session(asked.session.clone());
                             registry::add(
                                 conn,
                                 &asked.workspace,
@@ -255,7 +256,7 @@ impl Core {
         &mut self,
         id: &str,
         decision: Decision,
-        by: String,
+        by: Actor,
         reply: Option<oneshot::Sender<Result<Session, String>>>,
     ) {
         let open = match self.requests.get_mut(id) {
@@ -282,7 +283,7 @@ impl Core {
             // NOTE: the directory first: a request is approved only once it is there
             let made = match wanted {
                 Decision::Create { private } => {
-                    match make_asked(&cmds, &store, &request, private).await {
+                    match make_asked(&cmds, &store, &request, private.then(|| by.clone())).await {
                         Ok(made) => made,
                         Err(why) => {
                             let why = format!("not made on {}: {why}", request.host);
@@ -312,7 +313,7 @@ impl Core {
                         bail!(GONE);
                     }
                     let (ws, name) = (&request.workspace, &request.name);
-                    let asked_by = format!("session:{}", request.session);
+                    let asked_by = Actor::Session(request.session.clone());
                     // NOTE: how it stands now, not when it was asked for
                     let back = match (wanted, registry::standing(&tx, ws, name)?) {
                         (Decision::Refuse { .. } | Decision::Settled, _)
@@ -326,7 +327,7 @@ impl Core {
                                     visibility::SETTING,
                                     &scope,
                                     json!(true),
-                                    None,
+                                    &by,
                                     now,
                                 )? {
                                     bail!("{e:?}");
@@ -674,7 +675,7 @@ impl Core {
         &mut self,
         ask: &str,
         answer: &Answer,
-        by: String,
+        by: Actor,
         reply: oneshot::Sender<Result<Session, String>>,
     ) {
         let decision = registry::request_of_ask(ask)
@@ -728,7 +729,7 @@ impl Core {
                 return Err(format!("its token lacks {code}"));
             }
             let decision = Decision::of(request.kind, &answer)?;
-            self.decide_request(&id, decision, "notification".into(), None);
+            self.decide_request(&id, decision, press.device.by.clone(), None);
             Ok(())
         })())
     }
@@ -882,7 +883,7 @@ impl Core {
             .map(|h| h.request.id.clone())
             .collect();
         for id in settled {
-            self.decide_request(&id, Decision::Settled, "panel".into(), None);
+            self.decide_request(&id, Decision::Settled, Actor::Hub, None);
         }
     }
 
@@ -982,7 +983,7 @@ async fn make_asked(
     cmds: &mpsc::Sender<Cmd>,
     store: &Store,
     request: &Request,
-    private: bool,
+    private: Option<Actor>,
 ) -> Result<Option<String>, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let stopped = || "hub stopped".to_owned();
@@ -1055,7 +1056,7 @@ async fn make_asked(
         name: request.name.clone(),
         hosts: vec![request.host.clone()],
         private,
-        by: format!("session:{}", request.session),
+        by: Actor::Session(request.session.clone()),
         unit: places.unit,
     };
     let made = make::make(cmds, store, &new)

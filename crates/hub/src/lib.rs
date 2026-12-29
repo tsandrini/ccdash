@@ -13,8 +13,8 @@ pub use ccdash_core::{
     wire, worktrees, wrap_up,
 };
 pub use ccdash_data::{
-    analytics, attachments, claims, command, conversation, drafts, events, harness, history,
-    knowledge, limit_readings, list, messages, notify, permissions, push, replay, samples,
+    actors, analytics, attachments, claims, command, conversation, drafts, events, harness,
+    history, knowledge, limit_readings, list, messages, notify, permissions, push, replay, samples,
     sessions, settings, store, telemetry, time_range, tokens, waits,
 };
 

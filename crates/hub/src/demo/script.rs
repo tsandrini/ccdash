@@ -160,6 +160,7 @@ pub enum Step {
 use Step::{Agent, Asked, Back, Bash, Does, Look, Say, Show, Tell, Tool};
 
 use crate::{
+    actors::HUBS_TOKEN,
     attachments::Source,
     harness::{Kind, OriginKind},
 };
@@ -2142,7 +2143,7 @@ use HarnessStep::{Draft, Publish, Reject, Remove, Withdraw};
 
 /// The demo's panel is opened with the hub's own token: what it writes
 /// and decides is that token's.
-pub const HARNESS_OWNER: &str = "the hub's token";
+pub const HARNESS_OWNER: &str = HUBS_TOKEN;
 const FROM_PANEL: (OriginKind, &str) = (OriginKind::Panel, HARNESS_OWNER);
 
 const COMMITS_1: &str = concat!(

@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     TS,
+    actors::{Actor, ActorRecord},
     db::{
         Id, Json, Metadata, Record,
         record::{columns, first, insert, save, select},
@@ -76,7 +77,7 @@ record! {
         pub state: State,
         pub origin: Origin,
         pub created_at: i64,
-        pub created_by: String,
+        pub created_by_id: Option<Id<ActorRecord>>,
         pub updated_at: i64,
         /// Since when it is a tombstone.
         pub removed_at: Option<i64>,
@@ -148,7 +149,7 @@ fn make(
     (workspace, name): (&str, &str),
     state: State,
     origin: Origin,
-    by: &str,
+    by: &Actor,
     now: i64,
 ) -> Result<Id<ProjectRecord>> {
     let project = ProjectRecord {
@@ -158,7 +159,7 @@ fn make(
         state,
         origin,
         created_at: now,
-        created_by: by.to_owned(),
+        created_by_id: Some(by.id(conn, now)?),
         updated_at: now,
         removed_at: None,
         removed_notes: None,
@@ -184,7 +185,7 @@ pub fn reserve(
             (workspace, name),
             State::Reserved,
             Origin::Existing,
-            "ccdash",
+            &Actor::Hub,
             now,
         ),
     }
@@ -341,7 +342,7 @@ pub fn add(
     conn: &Connection,
     workspace: &str,
     name: &str,
-    by: &str,
+    by: &Actor,
     origin: Origin,
     now: i64,
 ) -> Result<bool> {
@@ -355,7 +356,7 @@ pub fn add(
     row.state = State::Listed;
     row.origin = origin;
     row.created_at = now;
-    row.created_by = by.to_owned();
+    row.created_by_id = Some(by.id(conn, now)?);
     row.updated_at = now;
     save(conn, &row)?;
     Ok(true)
@@ -369,12 +370,13 @@ pub fn remove(
     workspace: &str,
     name: &str,
     archived: &[String],
+    by: &Actor,
     now: i64,
 ) -> Result<()> {
     let kept = (!archived.is_empty())
         .then(|| serde_json::to_string(archived))
         .transpose()?;
-    add(conn, workspace, name, "panel", Origin::Existing, now)?;
+    add(conn, workspace, name, by, Origin::Existing, now)?;
     conn.execute(
         "UPDATE projects SET state = 'removed', removed_at = ?2, removed_notes = ?3, updated_at = ?2
             WHERE id = ?1",
@@ -394,7 +396,7 @@ pub fn restore(
     workspace: &str,
     name: &str,
     with_notes: bool,
-    by: &str,
+    by: &Actor,
     now: i64,
 ) -> Result<usize> {
     let Some(row) = find(conn, workspace, name)?.filter(|row| row.state == State::Removed) else {
@@ -404,10 +406,15 @@ pub fn restore(
     let back = if with_notes && !slugs.is_empty() {
         conn.execute(
             "UPDATE notes SET status = 'active', stale_reason = NULL, archived_at = NULL,
-                archived_by = NULL, updated_at = ?2, updated_by = ?3, version = version + 1
+                archived_by_id = NULL, updated_at = ?2, updated_by_id = ?3, version = version + 1
                 WHERE project_id = ?1 AND status = 'archived'
                 AND slug IN (SELECT value FROM json_each(?4))",
-            params![row.id, now, by, serde_json::to_string(&slugs)?],
+            params![
+                row.id,
+                now,
+                by.id(conn, now)?,
+                serde_json::to_string(&slugs)?
+            ],
         )?
     } else {
         0
@@ -502,7 +509,7 @@ pub fn place_write(
     project: &str,
     is_dir: bool,
     adds: bool,
-    by: &str,
+    by: &Actor,
     what: &str,
     at: i64,
 ) -> Result<bool> {
@@ -543,8 +550,8 @@ record! {
         pub also: Json<Vec<(String, String)>>,
         pub why: Option<String>,
         pub state: RequestState,
-        pub answered_by: Option<String>,
         pub answered_at: Option<i64>,
+        pub answered_by_id: Option<Id<ActorRecord>>,
         pub created_at: i64,
         pub updated_at: i64,
     }
@@ -629,8 +636,8 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
             also: Json::default(),
             why: new.why.clone(),
             state: RequestState::Pending,
-            answered_by: None,
             answered_at: None,
+            answered_by_id: None,
             created_at: new.at,
             updated_at: new.at,
         };
@@ -666,13 +673,14 @@ pub fn request_close(
     conn: &Connection,
     id: &str,
     state: RequestState,
-    by: Option<&str>,
+    by: Option<&Actor>,
     now: i64,
 ) -> Result<bool> {
     let closed = conn.execute(
-        "UPDATE project_requests SET state = ?2, answered_by = ?3, answered_at = ?4, updated_at = ?4
+        "UPDATE project_requests SET state = ?2, answered_by_id = ?3, answered_at = ?4,
+                updated_at = ?4
             WHERE key = ?1 AND state = 'pending'",
-        params![id, state, by, now],
+        params![id, state, by.map(|by| by.id(conn, now)).transpose()?, now],
     )?;
     Ok(closed > 0)
 }

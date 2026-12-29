@@ -16,6 +16,7 @@ use super::{
     WorkspaceCore, WorkspaceState, run,
 };
 use crate::{
+    actors::Actor,
     ask::Answer,
     directory::DirectoryOp,
     drafts, harness,
@@ -352,11 +353,17 @@ impl Hub {
     }
 
     /// Leaves the owner's message for the session's next prompt.
-    pub async fn message(&self, key: &str, text: &str) -> Result<Result<Message, String>> {
+    pub async fn message(
+        &self,
+        key: &str,
+        text: &str,
+        by: Actor,
+    ) -> Result<Result<Message, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Message {
             key: key.to_owned(),
             text: text.to_owned(),
+            by,
             reply,
         })
         .await?;
@@ -369,7 +376,7 @@ impl Hub {
         &self,
         ask: &str,
         answer: Answer,
-        by: String,
+        by: Actor,
     ) -> Result<Result<Session, String>> {
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::AnswerRequest {

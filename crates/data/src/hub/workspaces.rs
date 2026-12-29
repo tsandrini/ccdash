@@ -31,11 +31,14 @@ use serde::Serialize;
 use super::machines::{self, MachineRecord};
 use crate::{
     TS,
+    actors::{Actor, ActorRecord},
     db::{
         Id, Metadata, Record,
         record::{columns, first, insert, save, select},
     },
-    record, text_enum, visibility,
+    record, text_enum,
+    tokens::TokenRecord,
+    visibility,
     workspace::{Held, Kept, Place, Reach, Workspaces, named_dir, windows_path},
 };
 
@@ -62,10 +65,10 @@ record! {
         pub usual: String,
         pub origin: Origin,
         pub created_at: i64,
-        pub created_by: String,
+        pub created_by_id: Option<Id<ActorRecord>>,
         pub updated_at: i64,
         pub archived_at: Option<i64>,
-        pub archived_by: Option<String>,
+        pub archived_by_id: Option<Id<ActorRecord>>,
         /// Since when it is none any more, only what holds its identifier.
         pub removed_at: Option<i64>,
         pub metadata: Metadata,
@@ -179,10 +182,10 @@ pub fn reserve(conn: &Connection, identifier: &str, now: i64) -> Result<Id<Works
         usual: String::new(),
         origin: Origin::Existing,
         created_at: now,
-        created_by: "ccdash".to_owned(),
+        created_by_id: Some(Actor::Hub.id(conn, now)?),
         updated_at: now,
         archived_at: None,
-        archived_by: None,
+        archived_by_id: None,
         removed_at: Some(now),
         metadata: Metadata::default(),
     };
@@ -467,7 +470,7 @@ pub fn add(
     (id, name): (&str, &str),
     usual: &str,
     origin: Origin,
-    by: &str,
+    by: &Actor,
     now: i64,
 ) -> Result<()> {
     for text in [id, name] {
@@ -482,10 +485,10 @@ pub fn add(
         usual: usual.to_owned(),
         origin,
         created_at: now,
-        created_by: by.to_owned(),
+        created_by_id: Some(by.id(conn, now)?),
         updated_at: now,
         archived_at: None,
-        archived_by: None,
+        archived_by_id: None,
         removed_at: None,
         metadata: Metadata::default(),
     };
@@ -519,18 +522,18 @@ fn json(list: &[String]) -> String {
 }
 
 /// Archives the workspace `id`; false when no active one has it.
-pub fn archive(conn: &Connection, id: &str, by: &str, now: i64) -> Result<bool> {
+pub fn archive(conn: &Connection, id: &str, by: &Actor, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE workspaces SET archived_at = ?2, archived_by = ?3, updated_at = ?2
+        "UPDATE workspaces SET archived_at = ?2, archived_by_id = ?3, updated_at = ?2
             WHERE identifier = ?1 AND archived_at IS NULL AND removed_at IS NULL",
-        params![id, now, by],
+        params![id, now, by.id(conn, now)?],
     )? > 0)
 }
 
 /// Brings the archived workspace `id` back; false when none is.
 pub fn restore(conn: &Connection, id: &str, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE workspaces SET archived_at = NULL, archived_by = NULL, updated_at = ?2
+        "UPDATE workspaces SET archived_at = NULL, archived_by_id = NULL, updated_at = ?2
             WHERE identifier = ?1 AND archived_at IS NOT NULL AND removed_at IS NULL",
         params![id, now],
     )? > 0)
@@ -538,22 +541,22 @@ pub fn restore(conn: &Connection, id: &str, now: i64) -> Result<bool> {
 
 /// Goes through every list of workspaces: the tokens' limits and the
 /// settings that name some, and writes the ones `change` changed.
-fn each_list(conn: &Connection, change: impl Fn(&mut Vec<String>)) -> Result<()> {
+fn each_list(conn: &Connection, change: impl Fn(&mut Vec<String>), now: i64) -> Result<()> {
     let changed = |list: &str| -> Option<String> {
         let mut names: Vec<String> = serde_json::from_str(list).ok()?;
         let before = names.clone();
         change(&mut names);
         (names != before).then(|| self::json(&names))
     };
-    let tokens: Vec<(i64, String)> = conn
-        .prepare("SELECT id, workspaces FROM ui_tokens WHERE workspaces IS NOT NULL")?
+    let tokens: Vec<(Id<TokenRecord>, String)> = conn
+        .prepare("SELECT id, workspaces FROM tokens WHERE workspaces IS NOT NULL")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (id, json) in tokens {
         if let Some(json) = changed(&json) {
             conn.execute(
-                "UPDATE ui_tokens SET workspaces = ?2 WHERE id = ?1",
-                params![id, json],
+                "UPDATE tokens SET workspaces = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, json, now],
             )?;
         }
     }
@@ -600,8 +603,8 @@ pub struct WorkspaceStakes {
 pub fn tokens_of(conn: &Connection, id: &str) -> Result<Vec<(i64, String)>> {
     Ok(conn
         .prepare(
-            "SELECT id, label FROM ui_tokens WHERE revoked_at IS NULL AND workspaces IS NOT NULL
-                AND ?1 IN (SELECT value FROM json_each(ui_tokens.workspaces)) ORDER BY id",
+            "SELECT id, label FROM tokens WHERE revoked_at IS NULL AND workspaces IS NOT NULL
+                AND ?1 IN (SELECT value FROM json_each(tokens.workspaces)) ORDER BY id",
         )?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
@@ -691,7 +694,7 @@ pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
                 OR session_id NOT IN (SELECT id FROM sessions WHERE workspace_id = ?1))",
         params![of, now],
     )?;
-    each_list(&tx, |names| names.retain(|n| n != id))?;
+    each_list(&tx, |names| names.retain(|n| n != id), now)?;
     if private.is_empty() {
         tx.execute("DELETE FROM workspaces WHERE id = ?1", [of])?;
         tx.commit()?;
@@ -806,7 +809,14 @@ pub fn migrate(
             );
             continue;
         }
-        add(&tx, (&id, &id), &dirs[0], Origin::Migration, "ccdash", now)?;
+        add(
+            &tx,
+            (&id, &id),
+            &dirs[0],
+            Origin::Migration,
+            &Actor::Hub,
+            now,
+        )?;
         for (host, _) in machines {
             if let Some(path) = likely(&known, host, &dirs) {
                 let used = Standing::Used {

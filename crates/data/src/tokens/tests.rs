@@ -24,7 +24,7 @@ fn tokens_are_minted_claimed_expired_and_revoked() {
     assert_eq!(token.expires_at, Some(1_000 + PAIRING_MS));
     assert!(
         !conn
-            .query_row("SELECT token_hash FROM ui_tokens", [], |r| r
+            .query_row("SELECT token_hash FROM tokens", [], |r| r
                 .get::<_, String>(0))
             .unwrap()
             .contains(&secret)
@@ -74,7 +74,7 @@ fn tokens_are_minted_claimed_expired_and_revoked() {
 }
 
 fn count(conn: &Connection) -> i64 {
-    conn.query_row("SELECT count(*) FROM ui_tokens", [], |r| r.get(0))
+    conn.query_row("SELECT count(*) FROM tokens", [], |r| r.get(0))
         .unwrap()
 }
 
@@ -106,7 +106,7 @@ fn a_key_is_shown_once_kept_as_a_hash_and_lives_until_its_expiry() {
     let kept: String = conn
         .query_row(
             "SELECT group_concat(quote(token_hash) || quote(label) || quote(preset)
-                    || quote(permissions) || quote(user_agent), ' ') FROM ui_tokens",
+                    || quote(permissions) || quote(user_agent), ' ') FROM tokens",
             [],
             |r| r.get(0),
         )
@@ -189,7 +189,9 @@ fn the_list_keeps_an_ended_key_and_drops_a_dead_link() {
     assert!(kept(&conn, link.id).unwrap().is_some());
 
     // renewed, it is listed as working again
-    renew(&conn, key.id, Some(later + 5_000)).unwrap().unwrap();
+    renew(&conn, key.id, Some(later + 5_000), later)
+        .unwrap()
+        .unwrap();
     assert_eq!(listed(later)[0], (key.id, false));
     assert_eq!(listed(later + 5_000)[0], (key.id, true));
     // an ended key is revoked as any other, and then gone from the list
@@ -218,7 +220,7 @@ fn a_grant_is_kept_as_a_preset_or_as_its_own_codes() {
     assert_eq!(token.grant(), own);
     let (preset, permissions): (Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT preset, permissions FROM ui_tokens WHERE id = ?1",
+            "SELECT preset, permissions FROM tokens WHERE id = ?1",
             [token.id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -265,7 +267,7 @@ fn a_grant_is_changed_and_a_key_renewed() {
         .unwrap();
     assert_eq!(back.preset, Some(Preset::Owner));
     let permissions: Option<String> = conn
-        .query_row("SELECT permissions FROM ui_tokens", [], |r| r.get(0))
+        .query_row("SELECT permissions FROM tokens", [], |r| r.get(0))
         .unwrap();
     assert_eq!(permissions, None);
     // neither a key past its expiry nor a token that is none
@@ -275,23 +277,23 @@ fn a_grant_is_changed_and_a_key_renewed() {
     // renewed: an expired key works again, with a new expiry or none
     assert_eq!(lookup(&conn, &secret, 10_000).unwrap(), None);
     assert!(!kept(&conn, key.id).unwrap().unwrap().live(10_000));
-    let renewed = renew(&conn, key.id, Some(20_000)).unwrap().unwrap();
+    let renewed = renew(&conn, key.id, Some(20_000), 10_000).unwrap().unwrap();
     assert_eq!(renewed.expires_at, Some(20_000));
     assert!(renewed.live(10_000));
     assert!(lookup(&conn, &secret, 10_000).unwrap().is_some());
-    let forever = renew(&conn, key.id, None).unwrap().unwrap();
+    let forever = renew(&conn, key.id, None, 10_000).unwrap().unwrap();
     assert_eq!(forever.expires_at, None);
 
     // a device's expiry is its pairing hour: not renewed
     let (device, _) = mint(&conn, "Phone", &Grant::OWNER, 1_000).unwrap();
-    assert_eq!(renew(&conn, device.id, Some(20_000)).unwrap(), None);
+    assert_eq!(renew(&conn, device.id, Some(20_000), 10_000).unwrap(), None);
     assert_eq!(
         get(&conn, device.id).unwrap().unwrap().expires_at,
         Some(1_000 + PAIRING_MS)
     );
     // a revoked key stays revoked
     revoke(&conn, key.id, 3_000).unwrap();
-    assert_eq!(renew(&conn, key.id, Some(20_000)).unwrap(), None);
+    assert_eq!(renew(&conn, key.id, Some(20_000), 10_000).unwrap(), None);
     assert_eq!(kept(&conn, key.id).unwrap(), None);
     assert_eq!(lookup(&conn, &secret, 3_000).unwrap(), None);
 }
@@ -337,7 +339,7 @@ fn a_token_sees_every_workspace_or_those_it_is_limited_to() {
     // NOTE: what is no list of names shows nothing, never everything
     for odd in ["nonsense", "{}", "[1]", "\"home\"", ""] {
         conn.execute(
-            "UPDATE ui_tokens SET workspaces = ?2 WHERE id = ?1",
+            "UPDATE tokens SET workspaces = ?2, updated_at = 4000 WHERE id = ?1",
             params![tablet.id, odd],
         )
         .unwrap();
@@ -405,17 +407,6 @@ fn tokens_from_before_there_were_permissions_are_an_owner_s_devices() {
     assert!(waiting.unclaimed());
     touch(&conn, waiting.id, None, 2_000).unwrap();
     assert_eq!(get(&conn, waiting.id).unwrap().unwrap().expires_at, None);
-    // a row an older hub writes into the newer table is an owner's device too
-    conn.execute(
-        "INSERT INTO ui_tokens (token_hash, label, created_at) VALUES (?1, 'Old hub', 3000)",
-        [hash("rolled-back")],
-    )
-    .unwrap();
-    let rolled = lookup(&conn, "rolled-back", 4_000).unwrap().unwrap();
-    assert_eq!(
-        (rolled.kind, rolled.grant()),
-        (TokenKind::Device, Grant::OWNER)
-    );
     drop(conn);
     let _ = std::fs::remove_dir_all(&dir);
 }

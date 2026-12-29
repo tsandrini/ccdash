@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    actors::Actor,
     knowledge::{self, NoteKind, Status, Upsert},
     time_range::RangeParams,
     visibility::{Private, Viewer},
@@ -38,7 +39,7 @@ fn note(conn: &Connection, ws: &str, slug: &str, kind: NoteKind, project: Option
         updated_at: Some(at),
         verified: true,
     };
-    knowledge::upsert(conn, ws, &up, None, at).unwrap();
+    knowledge::upsert(conn, ws, &up, &Actor::Hub, at).unwrap();
 }
 
 /// The page `pairs` asks for of the reports `covers` names.
@@ -143,7 +144,7 @@ fn with(conn: &Connection, slug: &str, extra: serde_json::Value, body: &str, at:
         updated_at: Some(at),
         verified: false,
     };
-    knowledge::upsert(conn, "ws", &up, None, at).unwrap();
+    knowledge::upsert(conn, "ws", &up, &Actor::Hub, at).unwrap();
 }
 
 #[test]

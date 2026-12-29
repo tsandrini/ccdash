@@ -24,6 +24,7 @@ use super::{
     usage,
 };
 use crate::{
+    actors::Actor,
     attachments::{self, Attachment},
     event::Event,
     events,
@@ -193,7 +194,7 @@ pub async fn seed(
                     conn,
                     note.workspace,
                     note.project,
-                    note.by,
+                    &Actor::on("desk", note.by),
                     &op,
                     &crate::visibility::Sight::everything(),
                     now - note.ago_min * MINUTE,
@@ -212,7 +213,8 @@ pub async fn seed(
                 };
                 let at = now - OLDER - n as i64 * BETWEEN;
                 let everything = crate::visibility::Sight::everything();
-                knowledge::apply(conn, "acme", Some("storefront"), None, &op, &everything, at)?;
+                let by = Actor::Machine("desk".into());
+                knowledge::apply(conn, "acme", Some("storefront"), &by, &op, &everything, at)?;
             }
             for (title, ago, by) in CLOSED {
                 let (ws, slug) = slugs.get(*title).context("a closed issue the demo lacks")?;
@@ -226,7 +228,7 @@ pub async fn seed(
                     conn,
                     ws,
                     None,
-                    Some(by),
+                    &Actor::on("desk", Some(by)),
                     &op,
                     &crate::visibility::Sight::everything(),
                     now - ago * MINUTE,
@@ -255,7 +257,8 @@ pub async fn seed(
                     updated_at: Some(at),
                     verified: true,
                 };
-                knowledge::upsert(conn, r.workspace, &up, None, at)?;
+                let by = Actor::Machine("desk".into());
+                knowledge::upsert(conn, r.workspace, &up, &by, at)?;
             }
             Ok(())
         })
@@ -298,7 +301,7 @@ fn keep_workspaces(conn: &Connection, now: i64) -> Result<()> {
             (id, name),
             &usual,
             rows::Origin::Existing,
-            "panel",
+            &Actor::Panel(None),
             made,
         )?;
         for host in ["desk", "laptop"] {
@@ -319,7 +322,7 @@ fn keep_workspaces(conn: &Connection, now: i64) -> Result<()> {
     add(name)?;
     for project in ARCHIVED_PROJECTS {
         let origin = registry::Origin::Existing;
-        registry::add(conn, name, project, "panel", origin, made)?;
+        registry::add(conn, name, project, &Actor::Panel(None), origin, made)?;
     }
     for title in ARCHIVED_NOTES {
         let up = Upsert {
@@ -336,9 +339,9 @@ fn keep_workspaces(conn: &Connection, now: i64) -> Result<()> {
             updated_at: Some(at),
             verified: false,
         };
-        knowledge::upsert(conn, name, &up, None, at)?;
+        knowledge::upsert(conn, name, &up, &Actor::Panel(None), at)?;
     }
-    rows::archive(conn, name, "panel", at)?;
+    rows::archive(conn, name, &Actor::Panel(None), at)?;
     Ok(())
 }
 
@@ -352,7 +355,7 @@ fn keep_projects(conn: &Connection, now: i64) -> Result<()> {
                 conn,
                 workspace,
                 name,
-                "panel",
+                &Actor::Panel(None),
                 registry::Origin::Created,
                 made,
             )?;
@@ -364,7 +367,7 @@ fn keep_projects(conn: &Connection, now: i64) -> Result<()> {
         conn,
         workspace,
         name,
-        "panel",
+        &Actor::Panel(None),
         registry::Origin::Created,
         made,
     )?;
@@ -384,9 +387,9 @@ fn keep_projects(conn: &Connection, now: i64) -> Result<()> {
             updated_at: Some(at),
             verified: false,
         };
-        archived.push(knowledge::upsert(conn, workspace, &up, None, at)?.slug);
+        archived.push(knowledge::upsert(conn, workspace, &up, &Actor::Panel(None), at)?.slug);
     }
-    registry::remove(conn, workspace, name, &archived, at)?;
+    registry::remove(conn, workspace, name, &archived, &Actor::Panel(None), at)?;
     Ok(())
 }
 
@@ -791,15 +794,16 @@ mod tests {
         let distinct = |column: &'static str| {
             store.exec(move |conn| -> Result<Vec<String>> {
                 let mut stmt = conn.prepare(&format!(
-                    "SELECT DISTINCT {column} FROM harness_versions ORDER BY {column}"
+                    "SELECT DISTINCT {column} FROM harness_versions v
+                        JOIN actors a ON a.id = v.created_by_id ORDER BY {column}"
                 ))?;
                 let rows = stmt.query_map([], |row| row.get(0))?;
                 Ok(rows.collect::<rusqlite::Result<_>>()?)
             })
         };
-        let origins = distinct("origin").await.unwrap().unwrap();
+        let origins = distinct("a.kind").await.unwrap().unwrap();
         assert_eq!(origins, ["machine", "panel", "session"]);
-        let states = distinct("state").await.unwrap().unwrap();
+        let states = distinct("v.state").await.unwrap().unwrap();
         assert_eq!(
             states,
             ["draft", "published", "rejected", "replaced", "withdrawn"]
