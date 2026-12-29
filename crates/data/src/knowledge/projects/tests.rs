@@ -37,10 +37,7 @@ fn graph(conn: &Connection, workspace: &str, statuses: &[Status]) -> Result<Grap
 }
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
-    conn.execute_batch(super::super::SCHEMA).unwrap();
-    conn.execute_batch(registry::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     registry::add(&conn, "ws", "repo", "panel", registry::Origin::Created, 0).unwrap();
     conn
 }

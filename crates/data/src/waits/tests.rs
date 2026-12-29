@@ -1,12 +1,9 @@
 use super::*;
-use crate::store::SCHEMA;
 
 const H: i64 = PARKED_AFTER_MS;
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn event(conn: &Connection, ts: i64, kind: &str, data: &str) {

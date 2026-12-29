@@ -28,19 +28,6 @@ pub const MAX_PROPOSED: u32 = 60;
 /// The most of them that wait on one entry.
 pub const MAX_PROPOSED_ON_ONE: u32 = 10;
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS harness_on (
-    host TEXT NOT NULL,
-    entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
-    version INTEGER,
-    state TEXT NOT NULL,
-    why TEXT,
-    refused TEXT,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (host, entry)
-);
-";
-
 /// How an entry stands on one machine, as that machine last said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export_to = "types.ts", rename = "HarnessOn")]

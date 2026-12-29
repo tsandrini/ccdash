@@ -12,6 +12,8 @@
 pub use ccdash_core::store::*;
 
 mod exec;
+mod legacy;
+pub(crate) mod schema;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -29,151 +31,17 @@ use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::{
-    TS, agent_message, claims,
+    TS, claims, db,
     fsx::{self, ModeExt},
-    knowledge, messages,
+    messages,
     model::{Activity, HostStatus, Kind, Resolved, Session, Stamped, Turn},
-    paths, push,
+    paths,
     state::{CalledAgent, PREVIEW_LEN, RanOn, Restored, StoreMsg, apply_task},
-    task_notification, tokens,
+    tokens,
     util::{now_ms, truncate},
     workspace::Workspaces,
     wrap_up,
 };
-
-/// An event's payload without the keys that hold long text (a prompt's
-/// and a reply's words, a tool's output and command line), as SQL over
-/// the column `$data`: what `event_facts` keeps. What counts (kinds,
-/// tools, durations, outcomes) stays.
-macro_rules! slim {
-    ($data:literal) => {
-        concat!(
-            "CASE WHEN json_valid(",
-            $data,
-            ") THEN json_remove(",
-            $data,
-            ", '$.text', '$.output', '$.command', '$.description', '$.message', ",
-            "'$.error', '$.reason') ELSE '{}' END"
-        )
-    };
-}
-
-/// Copies into `event_facts` every event: the history from before the
-/// table existed.
-fn fill_facts(conn: &Connection) -> Result<usize> {
-    let copied = conn.execute(
-        concat!(
-            "INSERT INTO event_facts (ts, host, session, kind, data, event)
-                SELECT ts, host, session, kind, ",
-            slim!("data"),
-            ", rowid FROM events ORDER BY rowid"
-        ),
-        [],
-    )?;
-    Ok(copied)
-}
-
-/// The history's tables. `event_facts` is kept in step with `events` by
-/// triggers, so every way a row gets there (the writer, an import, a
-/// rewrite of stored data) is covered by the database itself.
-pub(crate) const SCHEMA: &str = concat!(
-    "
-CREATE TABLE IF NOT EXISTS events (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_session_ts ON events (session, ts);
-CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
-CREATE INDEX IF NOT EXISTS events_prompts ON events (ts) WHERE kind = 'prompt';
-CREATE INDEX IF NOT EXISTS events_agents ON events (session, json_extract(data, '$.agent'), ts)
-    WHERE kind IN ('agent_start', 'agent_told', 'agent_tool');
-CREATE TABLE IF NOT EXISTS samples (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    context_pct REAL,
-    cost_usd REAL,
-    five_hour REAL,
-    seven_day REAL,
-    model TEXT,
-    lines_added INTEGER,
-    lines_removed INTEGER
-);
-CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts);
-CREATE TABLE IF NOT EXISTS proc_samples (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    cpu_pct REAL NOT NULL,
-    mem_bytes INTEGER NOT NULL,
-    procs INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS proc_samples_ts ON proc_samples (ts);
-CREATE INDEX IF NOT EXISTS proc_samples_session_ts ON proc_samples (session, ts);
-CREATE TABLE IF NOT EXISTS telemetry (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    name TEXT NOT NULL,
-    data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry (ts);
-CREATE TABLE IF NOT EXISTS limit_samples (
-    ts INTEGER NOT NULL,
-    label TEXT NOT NULL,
-    used_pct REAL NOT NULL,
-    resets_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS limit_samples_ts ON limit_samples (ts);
-CREATE TABLE IF NOT EXISTS hosts (
-    name TEXT PRIMARY KEY,
-    status TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
-    host TEXT NOT NULL,
-    cwd TEXT NOT NULL,
-    name TEXT,
-    title TEXT,
-    kind TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
-    ended_at INTEGER,
-    branch TEXT,
-    launched INTEGER,
-    cwd_key TEXT,
-    workspace TEXT,
-    place TEXT,
-    parent TEXT
-);
-",
-    "
-CREATE TABLE IF NOT EXISTS event_facts (
-    ts INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    data TEXT NOT NULL,
-    event INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS event_facts_session_ts ON event_facts (session, ts);
-CREATE INDEX IF NOT EXISTS event_facts_ts ON event_facts (ts);
-CREATE TRIGGER IF NOT EXISTS event_facts_insert AFTER INSERT ON events BEGIN
-    INSERT INTO event_facts (ts, host, session, kind, data, event)
-        VALUES (new.ts, new.host, new.session, new.kind, ",
-    slim!("new.data"),
-    ", new.rowid);
-END;
-CREATE TRIGGER IF NOT EXISTS event_facts_update AFTER UPDATE OF kind, data ON events BEGIN
-    UPDATE event_facts SET kind = new.kind, data = ",
-    slim!("new.data"),
-    "
-        WHERE session = old.session AND ts = old.ts AND event = old.rowid;
-END;
-"
-);
 
 const INSERT_SAMPLE: &str = "
 INSERT INTO samples (ts, host, session, context_pct, cost_usd, five_hour, seven_day, model,
@@ -185,34 +53,6 @@ const INSERT_PROC_SAMPLE: &str = "
 INSERT INTO proc_samples (ts, host, session, cpu_pct, mem_bytes, procs)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 ";
-
-/// Columns added after the first release, appended in this order.
-const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
-    ("samples", "model", "TEXT"),
-    ("samples", "lines_added", "INTEGER"),
-    ("samples", "lines_removed", "INTEGER"),
-    ("claims", "issue", "TEXT"),
-    ("push_subscriptions", "token_id", "INTEGER"),
-    ("sessions", "branch", "TEXT"),
-    ("sessions", "launched", "INTEGER"),
-    ("sessions", "project", "TEXT"),
-    ("sessions", "cwd_key", "TEXT"),
-    ("push_subscriptions", "categories", "TEXT"),
-    ("sessions", "continues", "TEXT"),
-    ("sessions", "model", "TEXT"),
-    ("sessions", "effort", "TEXT"),
-    ("sessions", "workspace", "TEXT"),
-    ("sessions", "place", "TEXT"),
-    ("ui_tokens", "show_private", "INTEGER"),
-    ("ui_tokens", "reveal_until", "INTEGER"),
-    ("ui_tokens", "kind", "TEXT NOT NULL DEFAULT 'device'"),
-    ("ui_tokens", "preset", "TEXT DEFAULT 'owner'"),
-    ("ui_tokens", "permissions", "TEXT"),
-    ("ui_tokens", "workspaces", "TEXT"),
-    ("push_subscriptions", "desk", "INTEGER"),
-    ("sessions", "model_id", "TEXT"),
-    ("sessions", "parent", "TEXT"),
-];
 
 const UPSERT_SESSION: &str = "
 INSERT INTO sessions (id, host, cwd, name, title, kind, started_at, ended_at, branch, launched,
@@ -434,6 +274,7 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(Duration::from_secs(2))?;
+        db::opened(&conn);
         Ok(conn)
     }
 }
@@ -462,42 +303,40 @@ pub fn open_writer(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "journal_size_limit", WAL_KEPT_BYTES)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.busy_timeout(Duration::from_secs(5))?;
-    create(&conn)?;
+    db::opened(&conn);
+    schema::bring_up(&conn, path)?;
+    catch_up(&conn)?;
     Ok(conn)
 }
 
-/// Creates what is missing of the store's tables and brings the stored
-/// data up to date.
-fn create(conn: &Connection) -> Result<()> {
-    conn.execute_batch(SCHEMA)?;
-    conn.execute_batch(knowledge::SCHEMA)?;
-    conn.execute_batch(push::SCHEMA)?;
-    conn.execute_batch(tokens::SCHEMA)?;
-    conn.execute_batch(crate::settings::SCHEMA)?;
-    conn.execute_batch(messages::SCHEMA)?;
-    conn.execute_batch(claims::SCHEMA)?;
-    conn.execute_batch(crate::drafts::SCHEMA)?;
-    conn.execute_batch(crate::replay::SCHEMA)?;
-    conn.execute_batch(crate::attachments::SCHEMA)?;
-    conn.execute_batch(crate::sync::hub::SCHEMA)?;
-    conn.execute_batch(crate::workspace::hub::SCHEMA)?;
-    conn.execute_batch(crate::worktrees::log::SCHEMA)?;
-    conn.execute_batch(crate::hub::removals::SCHEMA)?;
-    conn.execute_batch(crate::hub::projects::SCHEMA)?;
-    conn.execute_batch(crate::hub::workspaces::SCHEMA)?;
-    conn.execute_batch(crate::harness::SCHEMA)?;
-    conn.execute_batch(crate::harness::found::SCHEMA)?;
-    conn.execute_batch(crate::harness::machines::SCHEMA)?;
-    migrate(conn)?;
-    rewrite(conn)
+/// What every opening sees to, whatever the version: rows an import or an
+/// older hub left without what is worked out here.
+fn catch_up(conn: &Connection) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    fill_cwd_keys(&tx)?;
+    let read = crate::harness::fill_applies(&tx)?;
+    if read > 0 {
+        info!("store: {read} versions of the harness read for when Claude Code has them");
+    }
+    // NOTE: a draft that stays behind is no reason not to open
+    match crate::harness::merging::catch_up_all(&tx, now_ms()) {
+        Ok(0) => {}
+        Ok(brought) => {
+            info!("store: {brought} drafts of the harness merged with what is published")
+        }
+        Err(e) => warn!("store: the drafts of the harness are not merged: {e:#}"),
+    }
+    tx.commit()?;
+    Ok(())
 }
 
-/// An in-memory store with every table as an open one has it (the columns
-/// added since the first release too): a private chat's, and tests' of the
-/// queries over it.
+/// An in-memory store with every table as an open one has it: a private
+/// chat's, and tests' of the queries over it.
 pub fn memory_store() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
-    create(&conn)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    db::opened(&conn);
+    schema::new(&conn)?;
     Ok(conn)
 }
 
@@ -818,162 +657,6 @@ pub(crate) fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn migrate(conn: &Connection) -> Result<()> {
-    for (table, column, kind) in ADDED_COLUMNS
-        .iter()
-        .chain(crate::sync::hub::ADDED_COLUMNS)
-        .chain(crate::workspace::hub::ADDED_COLUMNS)
-        .chain(crate::harness::ADDED_COLUMNS)
-        .chain(crate::attachments::ADDED_COLUMNS)
-    {
-        let exists: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-            [table, column],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
-        }
-    }
-    Ok(())
-}
-
-/// Rewrites of stored data, each run once: `user_version` counts the done.
-fn rewrite(conn: &Connection) -> Result<()> {
-    let done: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if done < 1 {
-        let tx = conn.unchecked_transaction()?;
-        // Task notifications came in as prompts before they had a kind.
-        tx.execute(
-            "UPDATE events SET kind = ?1 WHERE kind = 'prompt'
-                AND ltrim(json_extract(data, '$.text'), char(9, 10, 13, 32)) LIKE '<task-notification>%'",
-            [task_notification::KIND],
-        )?;
-        tx.pragma_update(None, "user_version", 1)?;
-        tx.commit()?;
-    }
-    if done < 2 {
-        let tx = conn.unchecked_transaction()?;
-        // Subagents' messages came in as prompts too.
-        tx.execute(
-            "UPDATE events SET kind = ?1 WHERE kind = 'prompt'
-                AND ltrim(json_extract(data, '$.text'), char(9, 10, 13, 32)) LIKE '<agent-message from=%'",
-            [agent_message::KIND],
-        )?;
-        name_agent_messages(&tx)?;
-        // And Claude's text kept a notification that arrived while it wrote.
-        let glued: Vec<(i64, String)> = tx
-            .prepare(
-                "SELECT rowid, data FROM events WHERE kind IN ('message', 'reply')
-                    AND data LIKE '%</task-notification>%'",
-            )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (rowid, data) in glued {
-            let Ok(mut data) = serde_json::from_str::<Value>(&data) else {
-                continue;
-            };
-            let text = data["text"].as_str().unwrap_or_default();
-            let own = task_notification::strip_trailing(text);
-            if own.len() < text.len() {
-                data["text"] = own.into();
-                tx.execute(
-                    "UPDATE events SET data = ?1 WHERE rowid = ?2",
-                    params![data.to_string(), rowid],
-                )?;
-            }
-        }
-        tx.pragma_update(None, "user_version", 2)?;
-        tx.commit()?;
-    }
-    if done < 4 {
-        let tx = conn.unchecked_transaction()?;
-        // Keys once lowered ASCII letters only; all are filled in again below.
-        tx.execute(
-            "UPDATE sessions SET cwd_key = NULL WHERE cwd_key IS NOT NULL",
-            [],
-        )?;
-        tx.pragma_update(None, "user_version", 4)?;
-        tx.commit()?;
-    }
-    if done < 5 {
-        let tx = conn.unchecked_transaction()?;
-        // The numbers of every event, apart from its texts.
-        tx.execute("DELETE FROM event_facts", [])?;
-        let copied = fill_facts(&tx)?;
-        if copied > 0 {
-            info!("store: the numbers of {copied} events copied apart from their texts");
-        }
-        tx.pragma_update(None, "user_version", 5)?;
-        tx.commit()?;
-    }
-    if done < 6 {
-        let tx = conn.unchecked_transaction()?;
-        // A project was whatever notes named; now it is a row.
-        let (listed, removed) = crate::hub::projects::migrate(
-            &tx,
-            crate::util::now_ms(),
-            knowledge::projects::DONE_MS,
-        )?;
-        if listed + removed > 0 {
-            info!(
-                "store: {listed} projects listed from their notes and settings, {removed} more kept as removed"
-            );
-        }
-        tx.pragma_update(None, "user_version", 6)?;
-        tx.commit()?;
-    }
-    if done < 7 {
-        let tx = conn.unchecked_transaction()?;
-        // A session kept the machine it started on, wherever it went since.
-        let moved = tx.execute(
-            "UPDATE sessions SET host = last.host FROM (
-                SELECT session, host, max(ts) FROM event_facts
-                    WHERE kind NOT IN ('activity', 'end') GROUP BY session) AS last
-                WHERE last.session = sessions.id AND last.host <> sessions.host",
-            [],
-        )?;
-        if moved > 0 {
-            info!("store: {moved} sessions put on the machine they went on on");
-        }
-        tx.pragma_update(None, "user_version", 7)?;
-        tx.commit()?;
-    }
-    if done < 8 {
-        let tx = conn.unchecked_transaction()?;
-        // Workspaces were named in the hub's configuration; now they are rows, and the hub
-        // makes them of it once (`hub::workspaces::migrate`). A new database has nothing to move.
-        let used: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM ui_tokens) OR EXISTS (SELECT 1 FROM hosts)
-                OR EXISTS (SELECT 1 FROM sessions) OR EXISTS (SELECT 1 FROM notes)",
-            [],
-            |r| r.get(0),
-        )?;
-        if used {
-            crate::hub::workspaces::owe(&tx, crate::util::now_ms())?;
-        }
-        tx.pragma_update(None, "user_version", 8)?;
-        tx.commit()?;
-    }
-    // NOTE: at every open (an import or an older hub writes none), in one transaction
-    let tx = conn.unchecked_transaction()?;
-    fill_cwd_keys(&tx)?;
-    let read = crate::harness::fill_applies(&tx)?;
-    if read > 0 {
-        info!("store: {read} versions of the harness read for when Claude Code has them");
-    }
-    // NOTE: a draft that stays behind is no reason not to open
-    match crate::harness::merging::catch_up_all(&tx, now_ms()) {
-        Ok(0) => {}
-        Ok(brought) => {
-            info!("store: {brought} drafts of the harness merged with what is published")
-        }
-        Err(e) => warn!("store: the drafts of the harness are not merged: {e:#}"),
-    }
-    tx.commit()?;
-    Ok(())
-}
-
 /// Gives sessions without a `cwd_key` theirs ([`crate::workspace::path_key`]).
 /// Run it in a transaction: outside one each session is a commit of its own.
 pub fn fill_cwd_keys(conn: &Connection) -> Result<()> {
@@ -984,67 +667,6 @@ pub fn fill_cwd_keys(conn: &Connection) -> Result<()> {
     let mut update = conn.prepare("UPDATE sessions SET cwd_key = ?1 WHERE id = ?2")?;
     for (id, cwd) in cwds {
         update.execute(params![crate::workspace::path_key(&cwd), id])?;
-    }
-    Ok(())
-}
-
-/// Names the subagent messages recorded before the hub named them on
-/// arrival: by a task notification carrying the sender's id, else (a
-/// report) by the one subagent stop recorded within 50 ms after it.
-fn name_agent_messages(tx: &rusqlite::Transaction) -> Result<()> {
-    let unnamed: Vec<(i64, i64, String, String)> = tx
-        .prepare(
-            "SELECT rowid, ts, session, data FROM events
-                WHERE kind = 'agent_message' AND json_extract(data, '$.name') IS NULL",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (rowid, ts, session, data) in unnamed {
-        let Ok(mut data) = serde_json::from_str::<Value>(&data) else {
-            continue;
-        };
-        let text = data["text"].as_str().unwrap_or_default();
-        let Some(message) = agent_message::parse(text, None, None) else {
-            continue;
-        };
-        let noted: Option<String> = tx
-            .query_row(
-                "SELECT json_extract(data, '$.text') FROM events
-                    WHERE session = ?1 AND kind = 'task_notification'
-                        AND instr(data, '<task-id>' || ?2 || '</task-id>') > 0 LIMIT 1",
-                params![session, message.from],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut found = noted
-            .as_deref()
-            .and_then(task_notification::parse)
-            .filter(|n| n.source == "agent")
-            .and_then(|n| n.name)
-            .map(|name| (name, None));
-        if found.is_none() && message.hand_back {
-            let stops: Vec<(Option<String>, Option<String>)> = tx
-                .prepare_cached(
-                    "SELECT json_extract(data, '$.description'), json_extract(data, '$.agent_type')
-                        FROM events WHERE session = ?1 AND kind = 'subagent'
-                            AND ts BETWEEN ?2 AND ?2 + 50",
-                )?
-                .query_map(params![session, ts], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            if let [(Some(name), agent_type)] = stops.as_slice() {
-                found = Some((name.clone(), agent_type.clone()));
-            }
-        }
-        if let Some((name, agent_type)) = found {
-            data["name"] = name.into();
-            if agent_type.is_some() {
-                data["agent_type"] = agent_type.into();
-            }
-            tx.execute(
-                "UPDATE events SET data = ?1 WHERE rowid = ?2",
-                params![data.to_string(), rowid],
-            )?;
-        }
     }
     Ok(())
 }

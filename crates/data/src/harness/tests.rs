@@ -2777,19 +2777,14 @@ fn a_version_keeps_when_claude_code_has_it_as_its_main_file_says_when_it_is_writ
 }
 
 /// The columns of `harness_versions` that a database of its first release
-/// has not ([`ADDED_COLUMNS`]), as far as `conn` has them.
+/// has not, as far as `conn` has them.
 fn added(conn: &Connection) -> Vec<String> {
     let mut stmt = conn
         .prepare("SELECT name FROM pragma_table_info('harness_versions') ORDER BY cid")
         .unwrap();
     let names = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
     let names: Vec<String> = names.collect::<rusqlite::Result<_>>().unwrap();
-    let late = |name: &String| ADDED_COLUMNS.iter().any(|(_, column, _)| column == name);
-    assert_eq!(
-        ADDED_COLUMNS.len(),
-        3,
-        "a column more: this test is to know it"
-    );
+    let late = |name: &String| matches!(name.as_str(), "applies" | "found" | "merged");
     names.into_iter().filter(late).collect()
 }
 
@@ -2803,7 +2798,8 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
     let skill = "---\nname: release\ndescription: Cut a release.\npaths:\n  - \"infra/**\"\n---\n";
     {
         // the tables as their first release made them, and rows as it wrote them
-        let first = SCHEMA
+        let first = crate::store::schema::BASELINE
+            .sql
             .replace("    applies TEXT,\n", "")
             .replace("    found TEXT,\n", "")
             .replace("    merged TEXT,\n", "");

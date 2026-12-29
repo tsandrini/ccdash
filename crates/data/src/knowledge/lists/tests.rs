@@ -8,10 +8,7 @@ use crate::{
 };
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
-    conn.execute_batch(knowledge::SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 /// A note of `kind` in the project `project`, written at `at`.

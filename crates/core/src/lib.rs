@@ -10,6 +10,7 @@ pub mod attachments;
 pub mod claims;
 pub mod completion;
 pub mod config;
+pub mod db;
 pub mod directory;
 pub mod fsx;
 pub mod git;

@@ -32,40 +32,6 @@ use super::{
 };
 use crate::{TS, visibility::Sight};
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS harness_found (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    workspace TEXT NOT NULL DEFAULT '',
-    project TEXT NOT NULL DEFAULT '',
-    kind TEXT NOT NULL,
-    path TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    problem TEXT,
-    files INTEGER NOT NULL,
-    bytes INTEGER NOT NULL,
-    lines INTEGER,
-    applies TEXT NOT NULL,
-    frontmatter INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (workspace, project, kind, path, digest)
-);
-CREATE TABLE IF NOT EXISTS harness_found_files (
-    found INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
-    path TEXT NOT NULL,
-    digest TEXT NOT NULL REFERENCES harness_contents (digest),
-    executable INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (found, path)
-);
-CREATE INDEX IF NOT EXISTS harness_found_files_digest ON harness_found_files (digest);
-CREATE TABLE IF NOT EXISTS harness_found_on (
-    host TEXT NOT NULL,
-    found INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
-    link TEXT,
-    seen_at INTEGER NOT NULL,
-    PRIMARY KEY (host, found)
-);
-CREATE INDEX IF NOT EXISTS harness_found_on_found ON harness_found_on (found);
-";
-
 /// The files of a version or of a copy as two are compared: path, the
 /// digest of the content, whether it may run.
 type Files = BTreeSet<(String, String, bool)>;

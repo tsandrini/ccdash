@@ -7,29 +7,52 @@
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{model::Message, store::continued_as, util::truncate};
+use crate::{
+    db::{
+        Id,
+        record::{insert, select},
+    },
+    model::Message,
+    record,
+    store::continued_as,
+    util::truncate,
+};
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS session_messages (
-    id INTEGER PRIMARY KEY,
-    workspace TEXT NOT NULL,
-    from_session TEXT,
-    from_host TEXT,
-    from_label TEXT NOT NULL,
-    to_session TEXT NOT NULL,
-    to_host TEXT,
-    text TEXT NOT NULL,
-    sent_at INTEGER NOT NULL,
-    delivered_at INTEGER,
-    read_at INTEGER
-);
-CREATE INDEX IF NOT EXISTS session_messages_to ON session_messages (to_session, delivered_at);
-CREATE INDEX IF NOT EXISTS session_messages_from ON session_messages (from_session, sent_at);
-";
+record! {
+    #[derive(Debug, Clone)]
+    pub struct MessageRecord in "session_messages" [id] {
+        pub id: Id<MessageRecord>,
+        pub workspace: String,
+        pub from_session: Option<String>,
+        pub from_host: Option<String>,
+        pub from_label: String,
+        pub to_session: String,
+        pub to_host: Option<String>,
+        pub text: String,
+        pub sent_at: i64,
+        pub delivered_at: Option<i64>,
+        pub read_at: Option<i64>,
+    }
+}
 
-const COLUMNS: &str =
-    "id, workspace, from_session, from_host, from_label, to_session, to_host, text,
-    sent_at, delivered_at, read_at";
+impl From<MessageRecord> for Message {
+    fn from(m: MessageRecord) -> Self {
+        Self {
+            id: m.id.get(),
+            workspace: m.workspace,
+            from_session: m.from_session,
+            from_host: m.from_host,
+            from_label: m.from_label,
+            to_session: m.to_session,
+            to_host: m.to_host,
+            text: m.text,
+            sent_at: m.sent_at,
+            delivered_at: m.delivered_at,
+            read_at: m.read_at,
+        }
+    }
+}
+
 /// Characters of a message.
 pub const MAX_TEXT: usize = 8_000;
 /// Undelivered messages one session may hold; more are refused.
@@ -51,22 +74,6 @@ pub struct Outgoing<'a> {
     pub text: &'a str,
 }
 
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
-    Ok(Message {
-        id: r.get(0)?,
-        workspace: r.get(1)?,
-        from_session: r.get(2)?,
-        from_host: r.get(3)?,
-        from_label: r.get(4)?,
-        to_session: r.get(5)?,
-        to_host: r.get(6)?,
-        text: r.get(7)?,
-        sent_at: r.get(8)?,
-        delivered_at: r.get(9)?,
-        read_at: r.get(10)?,
-    })
-}
-
 /// Stores `out` as sent at `now`; refused when the text is empty or too
 /// long, or the recipient already holds `MAX_PENDING` undelivered ones.
 pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> {
@@ -85,26 +92,21 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
     if usize::try_from(waiting).unwrap_or(usize::MAX) >= MAX_PENDING {
         bail!("that session already has {waiting} undelivered messages; wait for its next prompt");
     }
-    conn.execute(
-        "INSERT INTO session_messages (workspace, from_session, from_host, from_label, to_session,
-            to_host, text, sent_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            out.workspace,
-            out.from_session,
-            out.from_host,
-            out.from_label,
-            out.to_session,
-            out.to_host,
-            text,
-            now
-        ],
-    )?;
-    let id = conn.last_insert_rowid();
-    Ok(conn.query_row(
-        &format!("SELECT {COLUMNS} FROM session_messages WHERE id = ?1"),
-        [id],
-        row,
-    )?)
+    let mut message = MessageRecord {
+        id: Id::NEW,
+        workspace: out.workspace.to_owned(),
+        from_session: out.from_session.map(str::to_owned),
+        from_host: out.from_host.map(str::to_owned),
+        from_label: out.from_label.to_owned(),
+        to_session: out.to_session.to_owned(),
+        to_host: out.to_host.map(str::to_owned),
+        text: text.to_owned(),
+        sent_at: now,
+        delivered_at: None,
+        read_at: None,
+    };
+    message.id = insert(conn, &message)?;
+    Ok(message.into())
 }
 
 /// Stores a message of the hub's own for `session`, running or not: one
@@ -153,13 +155,12 @@ pub fn send_from_hub(
 
 /// Undelivered messages for `to_session`, oldest first.
 pub fn pending(conn: &Connection, to_session: &str) -> Result<Vec<Message>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM session_messages
-            WHERE to_session = ?1 AND delivered_at IS NULL ORDER BY sent_at, id"
-    ))?;
-    Ok(stmt
-        .query_map([to_session], row)?
-        .collect::<rusqlite::Result<_>>()?)
+    let waiting = select::<MessageRecord>(
+        conn,
+        "WHERE to_session = ?1 AND delivered_at IS NULL ORDER BY sent_at, id",
+        [to_session],
+    )?;
+    Ok(waiting.into_iter().map(Message::from).collect())
 }
 
 /// Marks every undelivered message for `to_session` as delivered at `now`
@@ -192,15 +193,12 @@ pub fn acknowledge(conn: &Connection, to_session: &str, now: i64) -> Result<usiz
 
 /// The newest `limit` messages `session` sent or received, oldest first.
 pub fn of_session(conn: &Connection, session: &str, limit: usize) -> Result<Vec<Message>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM session_messages
-            WHERE to_session = ?1 OR from_session = ?1 ORDER BY sent_at DESC, id DESC LIMIT ?2"
-    ))?;
-    let mut messages: Vec<Message> = stmt
-        .query_map(params![session, i64::try_from(limit)?], row)?
-        .collect::<rusqlite::Result<_>>()?;
-    messages.reverse();
-    Ok(messages)
+    let newest = select::<MessageRecord>(
+        conn,
+        "WHERE to_session = ?1 OR from_session = ?1 ORDER BY sent_at DESC, id DESC LIMIT ?2",
+        params![session, i64::try_from(limit)?],
+    )?;
+    Ok(newest.into_iter().rev().map(Message::from).collect())
 }
 
 pub fn prune(conn: &Connection, cutoff: i64) -> Result<()> {

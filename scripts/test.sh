@@ -11,6 +11,9 @@
 # failed are listed at the end, all of them. Exits with cargo's code when
 # the build fails, with 101 when a test does, with 0 when no test ran.
 #
+# Without a filter or arguments the tests also write down the SQL they run,
+# and a statement no test ran fails at the end (docs/database.md).
+#
 # Not as under cargo: a binary's stdout and stderr are one stream, its
 # stdin is empty, and of cargo's environment it gets CARGO_MANIFEST_DIR
 # alone. Doc tests are not run (no crate has any: `doctest = false`).
@@ -32,6 +35,8 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
 done
 [ $# -eq 0 ] || shift
 args=("$@")
+all=
+[ ${#filters[@]} -gt 0 ] || [ ${#args[@]} -gt 0 ] || all=1
 
 # NOTE: captured output is no terminal, so libtest is told what it would have seen
 if [ -t 1 ] && [[ " ${args[*]} " != *" --color"* ]]; then
@@ -63,6 +68,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$root" || exit 1
+
+# NOTE: all tests: they write down the SQL they run, and once they have passed each crate's
+# `every_statement_is_run_by_a_test` looks for what none of them ran
+if [ -n "$all" ]; then
+	export CCDASH_SQL_LOG=$tmp/sql
+	mkdir "$CCDASH_SQL_LOG"
+fi
+
 # NOTE: the diagnostics go to the terminal as ever; stdout is the list of what was built
 cargo test --no-run --message-format=json-render-diagnostics >"$tmp/build.json" || exit $?
 
@@ -139,6 +152,15 @@ while [ ${#pids[@]} -gt 0 ]; do
 		failures+=("$(printf '%-9s %s' "${crates[$n]}" "$name")")
 	done <<<"$names"
 done
+
+if [ -n "$all" ] && [ ${#failures[@]} -eq 0 ]; then
+	while IFS=$'\t' read -r crate dir exe _; do
+		CARGO_MANIFEST_DIR=$dir env --chdir="$dir" "$exe" every_statement_is_run_by_a_test --ignored \
+			>"$tmp/ran.out" 2>&1 </dev/null && continue
+		cat "$tmp/ran.out"
+		failures+=("$(printf '%-9s %s' "$crate" "tests::every_statement_is_run_by_a_test (just test, without a filter)")")
+	done <"$tmp/binaries"
+fi
 
 [ ${#failures[@]} -gt 0 ] || exit 0
 {

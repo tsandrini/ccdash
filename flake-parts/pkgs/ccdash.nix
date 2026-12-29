@@ -73,6 +73,14 @@ craneLib.buildPackage (
             # NOTE: with the models' TypeScript types, which no other build makes but
             # `just types`: a stale `types.ts` fails here
             cargoTestExtraArgs = "--features ts";
+            # NOTE: as `just test` does it: a SQL statement that no test ran fails (docs/database.md)
+            preCheck = ''
+              CCDASH_SQL_LOG=$(mktemp -d)
+              export CCDASH_SQL_LOG
+            '';
+            postCheck = ''
+              cargoWithProfile test --locked --features ts every_statement_is_run_by_a_test -- --ignored
+            '';
             # NOTE: the workspace sync's tests drive real repositories, the terminal's a real tmux
             nativeCheckInputs = [
               git

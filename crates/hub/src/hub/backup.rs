@@ -1,11 +1,18 @@
 //! `ccdash backup`: a consistent copy of the hub database through SQLite's
 //! backup API (page-identical copies dedupe well in restic), checked with
-//! `PRAGMA integrity_check` before it replaces the previous copy.
+//! `PRAGMA integrity_check` before it replaces the previous copy. And
+//! `ccdash migrate`: such a copy brought to this version's schema.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use rusqlite::{Connection, OpenFlags};
+
+use crate::{db, store};
 
 /// Copies `source` to `dest`, failing before `dest` is touched when the copy
 /// does not pass the integrity check.
@@ -15,32 +22,78 @@ pub fn backup(source: &Path, dest: &Path) -> Result<()> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .with_context(|| format!("opening {}", source.display()))?;
-    let tmp = dest.with_extension("db.partial");
-    let _ = std::fs::remove_file(&tmp);
-    {
-        let mut dst =
-            Connection::open(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-        let copy = Backup::new(&src, &mut dst)?;
-        copy.run_to_completion(256, std::time::Duration::from_millis(20), None)?;
-        drop(copy);
-        // NOTE: a WAL copy grows -wal/-shm files that the rename leaves behind
-        dst.pragma_update(None, "journal_mode", "DELETE")?;
+    db::copy(&src, dest)
+}
+
+/// What a rehearsal did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Rehearsed {
+    /// The version of the schema the database had, and the one it has.
+    pub from: i64,
+    pub to: i64,
+    /// How long the hub's start would take over it.
+    pub took: Duration,
+}
+
+/// Copies `source` to `dest` and opens the copy as the hub opens its own
+/// database, which brings it to this version's schema.
+///
+/// # Errors
+///
+/// Both are one file, the copy failed ([`backup`]), or a migration did: the
+/// copy is then left as the migrations before it made it.
+pub fn rehearse(source: &Path, dest: &Path) -> Result<Rehearsed> {
+    let same = source
+        .canonicalize()
+        .is_ok_and(|a| dest.canonicalize().is_ok_and(|b| a == b));
+    if same {
+        bail!("{} is the database itself, not a copy", dest.display());
     }
-    let check = Connection::open_with_flags(&tmp, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let verdict: String = check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-    drop(check);
-    if verdict != "ok" {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("integrity check of the copy failed: {verdict}");
+    // NOTE: a log left beside an older copy would be read into the new one
+    for side in ["-wal", "-shm"] {
+        let mut path = dest.as_os_str().to_owned();
+        path.push(side);
+        let _ = fs::remove_file(PathBuf::from(path));
     }
-    std::fs::rename(&tmp, dest).with_context(|| format!("moving into {}", dest.display()))?;
-    Ok(())
+    backup(source, dest)?;
+    let version = |conn: &Connection| db::migrations::version(conn);
+    let from = version(&Connection::open(dest)?)?;
+    let started = Instant::now();
+    let conn = store::open_writer(dest)?;
+    Ok(Rehearsed {
+        from,
+        to: version(&conn)?,
+        took: started.elapsed(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store;
+    use crate::fsx::Scratch;
+
+    #[test]
+    fn a_rehearsal_leaves_the_database_alone() {
+        let dir = Scratch::new("ccdash-rehearse");
+        let (src, dest) = (dir.join("hub.db"), dir.join("copy.db"));
+        let newest = db::migrations::version(&store::open_writer(&src).unwrap()).unwrap();
+        let read = |path: &Path| fs::read(path).unwrap();
+        let before = read(&src);
+        let done = rehearse(&src, &dest).unwrap();
+        assert_eq!((done.from, done.to), (newest, newest));
+        assert_eq!(read(&src), before);
+        rehearse(&src, &dest).unwrap();
+
+        let said = rehearse(&src, &dir.join("./hub.db")).unwrap_err();
+        assert!(said.to_string().contains("not a copy"), "{said}");
+        let ahead = Connection::open(&src).unwrap();
+        ahead
+            .pragma_update(None, "user_version", newest + 1)
+            .unwrap();
+        drop(ahead);
+        let said = rehearse(&src, &dest).unwrap_err();
+        assert!(said.to_string().contains("newer ccdash"), "{said}");
+    }
 
     #[test]
     fn copies_and_checks() {

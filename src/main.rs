@@ -167,6 +167,15 @@ enum Command {
         /// Where the copy goes (replaced atomically).
         dest: PathBuf,
     },
+    /// Try a new version on a copy: copy the hub's database FILE to COPY
+    /// and bring the copy up to this version's schema, as the hub does with
+    /// its own when it starts. FILE is only read.
+    Migrate {
+        /// A hub's database or a backup of one.
+        file: PathBuf,
+        /// Where the copy goes (replaced).
+        copy: PathBuf,
+    },
     /// Run `git gc` over the hub's workspace repositories (nightly).
     Gc {
         #[arg(long)]
@@ -536,6 +545,15 @@ fn main() -> ExitCode {
             .and_then(|(notes, file)| client::import(&file, notes)),
         Command::Backup { config, dest } => config::load::<HubConfig>(config)
             .and_then(|cfg| hub::backup::backup(&cfg.store_path(), &dest)),
+        Command::Migrate { file, copy } => hub::backup::rehearse(&file, &copy).map(|done| {
+            println!(
+                "{}: version {}, brought to {} in {:.1} s",
+                copy.display(),
+                done.from,
+                done.to,
+                done.took.as_secs_f64()
+            );
+        }),
         Command::Gc { config } => config::load::<HubConfig>(config)
             .and_then(|cfg| workspace::hub::gc(&cfg.sync_dir().join("workspace"))),
         Command::Workspace { what } => match what {

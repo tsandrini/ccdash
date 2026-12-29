@@ -12,7 +12,6 @@ pub mod import;
 mod make;
 pub mod manage;
 pub mod projects;
-pub mod removals;
 pub mod reports;
 pub mod routes;
 mod web;
@@ -25,7 +24,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use ccdash_data::hub::workspaces as rows;
+use ccdash_data::hub::{removals, workspaces as rows};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},

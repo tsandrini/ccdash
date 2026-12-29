@@ -35,6 +35,7 @@ in step across machines. It runs on NixOS with flakes and Home Manager.
 | [Configuration](configuration.md)                         | every key, and the module options                             |
 | [Architecture](architecture.md)                           | components, protocol, the Claude Code interfaces used         |
 | [Data](data.md)                                           | what is stored where, retention, backups                      |
+| [The database](database.md)                               | looking at it, changing a table, migrations                   |
 | [Security](security.md)                                   | tokens, devices, what can reach the hub                       |
 | [Development](development.md)                             | building, testing, the demo, the screenshots                  |
 

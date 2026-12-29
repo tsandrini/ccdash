@@ -4616,7 +4616,7 @@ total: number, };
 export type WorkspaceResyncBody = { unit: string | null, };
 
 /**
- * A workspace's row.
+ * A workspace as the panel has it.
  */
 export type WorkspaceRow = { 
 /**

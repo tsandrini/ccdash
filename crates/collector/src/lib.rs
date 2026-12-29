@@ -7,9 +7,9 @@
 //! shared part with this crate's files beside it.
 
 pub use ccdash_core::{
-    agent_message, attachments, claims, completion, config, directory, fsx, git, harness,
-    knowledge, machine, markdown, model, paths, projects, protocol, report, state, store,
-    task_notification, util, version, visibility, wire, worktrees, wrap_up,
+    agent_message, attachments, claims, completion, config, db, directory, fsx, git, harness,
+    knowledge, machine, markdown, migrations, model, paths, projects, protocol, report, state,
+    store, task_notification, util, version, visibility, wire, worktrees, wrap_up,
 };
 
 pub mod actions;
@@ -63,3 +63,6 @@ pub mod terminal {
     #[cfg(unix)]
     pub mod tmux;
 }
+
+#[cfg(test)]
+mod tests;

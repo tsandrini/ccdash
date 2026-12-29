@@ -1,9 +1,7 @@
 use super::*;
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn out<'a>(from: Option<&'a str>, to: &'a str, text: &'a str) -> Outgoing<'a> {

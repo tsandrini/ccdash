@@ -30,10 +30,7 @@ fn search_all(
 }
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn remember(title: &str, body: &str) -> NoteOp {
@@ -682,6 +679,35 @@ fn reflect_flags_old_memories_and_retires_superseded() {
     assert_eq!(hits.len(), 3, "stale notes stay searchable");
     let ctx = session_start(&cards_of(&conn, "ws"), "ws", None, now).unwrap();
     assert!(ctx.contains("`fresh`") && !ctx.contains("`old`"), "{ctx}");
+}
+
+#[test]
+fn reflect_retires_what_an_active_note_supersedes_and_mends_the_search() {
+    let conn = db();
+    apply(&conn, "ws", None, None, &remember("First", "x"), 1).unwrap();
+    let mut second = remember("Second", "x");
+    if let NoteOp::Remember { supersedes, .. } = &mut second {
+        *supersedes = Some("first".into());
+    }
+    apply(&conn, "ws", None, None, &second, 2).unwrap();
+    conn.execute("UPDATE notes SET status = 'active'", [])
+        .unwrap();
+    // a search index that lost its pages
+    conn.execute("DELETE FROM notes_fts_data WHERE id > 10", [])
+        .unwrap();
+    assert_eq!(
+        reflect(&conn, 3, 0, 0).unwrap(),
+        [("ws".into(), "first".into(), "superseded".into())]
+    );
+    assert_eq!(
+        get(&conn, "ws", "first").unwrap().unwrap().status,
+        Status::Superseded
+    );
+    let asked = Query {
+        text: Some("second".into()),
+        ..Default::default()
+    };
+    assert_eq!(search(&conn, "ws", &asked).unwrap().len(), 1);
 }
 
 #[test]

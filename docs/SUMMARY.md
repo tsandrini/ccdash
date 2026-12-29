@@ -31,5 +31,6 @@
   - [Home Manager module options](options/home-manager.md)
 - [Architecture](architecture.md)
 - [Data](data.md)
+  - [The database](database.md)
 - [Security](security.md)
 - [Development](development.md)

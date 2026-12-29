@@ -4,10 +4,7 @@ use serde_json::json;
 use super::*;
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn.execute_batch(crate::tokens::SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn def(kind: Kind, default: Value, scopes: &'static [ScopeKind]) -> Definition {

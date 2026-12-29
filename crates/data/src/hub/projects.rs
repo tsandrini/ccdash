@@ -14,65 +14,58 @@
 //! (`project_request`): one pending request per `(workspace, name)`.
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{TS, model::ProjectAsk};
+use crate::{
+    TS,
+    db::{
+        Json,
+        record::{first, insert, select},
+    },
+    model::ProjectAsk,
+    record, text_enum,
+};
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS projects (
-    workspace TEXT NOT NULL,
-    name TEXT NOT NULL,
-    added_at INTEGER NOT NULL,
-    added_by TEXT NOT NULL,
-    origin TEXT NOT NULL,
-    removed_at INTEGER,
-    removed_notes TEXT,
-    PRIMARY KEY (workspace, name)
-);
-CREATE TABLE IF NOT EXISTS project_requests (
-    id TEXT PRIMARY KEY,
-    workspace TEXT NOT NULL,
-    name TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    session TEXT NOT NULL,
-    host TEXT NOT NULL,
-    also TEXT NOT NULL DEFAULT '[]',
-    why TEXT,
-    at INTEGER NOT NULL,
-    state TEXT NOT NULL,
-    answered_by TEXT,
-    answered_at INTEGER
-);
-CREATE UNIQUE INDEX IF NOT EXISTS project_requests_pending
-    ON project_requests (workspace, name) WHERE state = 'pending';
-";
-
-/// How a row came to be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    /// New project in the panel made its directory.
-    Created,
-    /// The panel added a directory that was there.
-    Existing,
-    /// A session's write or request.
-    Session,
-    /// `ccdash import` wrote notes into it.
-    Import,
-    /// It was a project before projects were rows.
-    Migration,
+text_enum! {
+    /// How a row came to be.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Origin {
+        /// New project in the panel made its directory.
+        Created = "created",
+        /// The panel added a directory that was there.
+        Existing = "existing",
+        /// A session's write or request.
+        Session = "session",
+        /// `ccdash import` wrote notes into it.
+        Import = "import",
+        /// It was a project before projects were rows.
+        Migration = "migration",
+    }
 }
 
-impl Origin {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Created => "created",
-            Self::Existing => "existing",
-            Self::Session => "session",
-            Self::Import => "import",
-            Self::Migration => "migration",
-        }
+record! {
+    #[derive(Debug, Clone)]
+    pub struct ProjectRecord in "projects" [workspace, name] {
+        pub workspace: String,
+        pub name: String,
+        pub added_at: i64,
+        pub added_by: String,
+        pub origin: Origin,
+        /// Since when it is a tombstone.
+        pub removed_at: Option<i64>,
+        /// The slugs of the notes its removal archived.
+        pub removed_notes: Option<Json<Vec<String>>>,
     }
+}
+
+/// The project's row, a tombstone too.
+fn find(conn: &Connection, workspace: &str, name: &str) -> Result<Option<ProjectRecord>> {
+    Ok(first(
+        conn,
+        "WHERE workspace = ?1 AND name = ?2",
+        [workspace, name],
+    )?)
 }
 
 /// How a name stands in a workspace.
@@ -101,13 +94,9 @@ pub struct Tombstone {
 
 /// How `name` stands in `workspace`.
 pub fn standing(conn: &Connection, workspace: &str, name: &str) -> Result<Standing> {
-    let removed: Option<Option<i64>> = conn
-        .prepare_cached("SELECT removed_at FROM projects WHERE workspace = ?1 AND name = ?2")?
-        .query_row(params![workspace, name], |r| r.get(0))
-        .optional()?;
-    Ok(match removed {
-        Some(None) => Standing::Listed,
-        Some(Some(_)) => Standing::Removed,
+    Ok(match find(conn, workspace, name)? {
+        Some(row) if row.removed_at.is_none() => Standing::Listed,
+        Some(_) => Standing::Removed,
         None => Standing::None,
     })
 }
@@ -123,18 +112,6 @@ pub fn listed(conn: &Connection, workspace: &str) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The slugs a removal archived, as its tombstone keeps them.
-fn kept_slugs(conn: &Connection, workspace: &str, name: &str) -> Result<Vec<String>> {
-    let kept: Option<Option<String>> = conn
-        .prepare_cached("SELECT removed_notes FROM projects WHERE workspace = ?1 AND name = ?2")?
-        .query_row(params![workspace, name], |r| r.get(0))
-        .optional()?;
-    Ok(kept
-        .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default())
-}
-
 /// How many of `slugs` are still archived notes of the project.
 fn still_archived(conn: &Connection, workspace: &str, name: &str, slugs: &[String]) -> Result<u32> {
     Ok(conn.query_row(
@@ -148,20 +125,18 @@ fn still_archived(conn: &Connection, workspace: &str, name: &str, slugs: &[Strin
 /// The removed projects of `workspace`, the latest removal first.
 /// Unfiltered, like [`listed`].
 pub fn removed(conn: &Connection, workspace: &str) -> Result<Vec<Tombstone>> {
-    let rows: Vec<(String, i64)> = conn
-        .prepare_cached(
-            "SELECT name, removed_at FROM projects WHERE workspace = ?1 AND removed_at IS NOT NULL
-                ORDER BY removed_at DESC, name",
-        )?
-        .query_map([workspace], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = select::<ProjectRecord>(
+        conn,
+        "WHERE workspace = ?1 AND removed_at IS NOT NULL ORDER BY removed_at DESC, name",
+        [workspace],
+    )?;
     rows.into_iter()
-        .map(|(name, removed_at)| {
-            let slugs = kept_slugs(conn, workspace, &name)?;
+        .map(|row| {
+            let slugs = row.removed_notes.unwrap_or_default();
             Ok(Tombstone {
-                notes: still_archived(conn, workspace, &name, &slugs)?,
-                name,
-                removed_at,
+                notes: still_archived(conn, workspace, &row.name, &slugs)?,
+                removed_at: row.removed_at.unwrap_or_default(),
+                name: row.name,
             })
         })
         .collect()
@@ -188,7 +163,7 @@ pub fn add(
     let added = conn.execute(
         "INSERT OR IGNORE INTO projects (workspace, name, added_at, added_by, origin)
             VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![workspace, name, now, by, origin.name()],
+        params![workspace, name, now, by, origin],
     )?;
     Ok(added > 0)
 }
@@ -229,10 +204,10 @@ pub fn restore(
     by: &str,
     now: i64,
 ) -> Result<usize> {
-    if standing(conn, workspace, name)? != Standing::Removed {
+    let Some(row) = find(conn, workspace, name)?.filter(|row| row.removed_at.is_some()) else {
         bail!("{name} is not a removed project of {workspace}");
-    }
-    let slugs = kept_slugs(conn, workspace, name)?;
+    };
+    let slugs = row.removed_notes.unwrap_or_default().0;
     let back = if with_notes && !slugs.is_empty() {
         conn.execute(
             "UPDATE notes SET status = 'active', stale_reason = NULL, updated_at = ?3,
@@ -368,23 +343,48 @@ pub fn place_write(
 
 // --- requests ---------------------------------------------------------------
 
-/// How a request stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestState {
-    Pending,
-    Approved,
-    Refused,
-    /// Its session ended before the owner answered.
-    Withdrawn,
+text_enum! {
+    /// How a request stands.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RequestState {
+        Pending = "pending",
+        Approved = "approved",
+        Refused = "refused",
+        /// Its session ended before the owner answered.
+        Withdrawn = "withdrawn",
+    }
 }
 
-impl RequestState {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::Refused => "refused",
-            Self::Withdrawn => "withdrawn",
+record! {
+    #[derive(Debug, Clone)]
+    pub struct RequestRecord in "project_requests" [id] {
+        pub id: String,
+        pub workspace: String,
+        pub name: String,
+        pub kind: ProjectAsk,
+        pub session: String,
+        pub host: String,
+        pub also: Json<Vec<(String, String)>>,
+        pub why: Option<String>,
+        pub at: i64,
+        pub state: RequestState,
+        pub answered_by: Option<String>,
+        pub answered_at: Option<i64>,
+    }
+}
+
+impl From<RequestRecord> for Request {
+    fn from(r: RequestRecord) -> Self {
+        Self {
+            id: r.id,
+            workspace: r.workspace,
+            name: r.name,
+            kind: r.kind,
+            session: r.session,
+            host: r.host,
+            also: r.also.0,
+            why: r.why,
+            at: r.at,
         }
     }
 }
@@ -406,63 +406,38 @@ pub struct Request {
     pub at: i64,
 }
 
-fn request_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Request> {
-    let kind: String = r.get(3)?;
-    let also: String = r.get(6)?;
-    Ok(Request {
-        id: r.get(0)?,
-        workspace: r.get(1)?,
-        name: r.get(2)?,
-        kind: ProjectAsk::parse(&kind).unwrap_or(ProjectAsk::Add),
-        session: r.get(4)?,
-        host: r.get(5)?,
-        also: serde_json::from_str(&also).unwrap_or_default(),
-        why: r.get(7)?,
-        at: r.get(8)?,
-    })
-}
-
-const REQUEST_COLUMNS: &str = "id, workspace, name, kind, session, host, also, why, at";
-
 /// Every request the owner has not answered, the oldest first.
 pub fn requests_pending(conn: &Connection) -> Result<Vec<Request>> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {REQUEST_COLUMNS} FROM project_requests WHERE state = 'pending' ORDER BY at, id"
-        ))?
-        .query_map([], request_row)?
-        .collect::<rusqlite::Result<_>>()?)
+    let pending = select::<RequestRecord>(conn, "WHERE state = 'pending' ORDER BY at, id", [])?;
+    Ok(pending.into_iter().map(Request::from).collect())
 }
 
 /// The request `asked` makes, or the pending one for the same name, which
 /// its session then joins: one request per `(workspace, name)`.
 pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
-    let pending: Option<Request> = conn
-        .prepare_cached(&format!(
-            "SELECT {REQUEST_COLUMNS} FROM project_requests
-                WHERE workspace = ?1 AND name = ?2 AND state = 'pending'"
-        ))?
-        .query_row(params![asked.workspace, asked.name], request_row)
-        .optional()?;
-    let Some(mut open) = pending else {
-        conn.execute(
-            "INSERT INTO project_requests (id, workspace, name, kind, session, host, also, why, at, state)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, '[]', ?7, ?8, 'pending')",
-            params![
-                asked.id,
-                asked.workspace,
-                asked.name,
-                asked.kind.name(),
-                asked.session,
-                asked.host,
-                asked.why,
-                asked.at
-            ],
-        )?;
-        return Ok(Request {
-            also: Vec::new(),
-            ..asked.clone()
-        });
+    let pending = first::<RequestRecord>(
+        conn,
+        "WHERE workspace = ?1 AND name = ?2 AND state = 'pending'",
+        [&asked.workspace, &asked.name],
+    )?;
+    let Some(mut open) = pending.map(Request::from) else {
+        let new = asked.clone();
+        let request = RequestRecord {
+            id: new.id,
+            workspace: new.workspace,
+            name: new.name,
+            kind: new.kind,
+            session: new.session,
+            host: new.host,
+            also: Json::default(),
+            why: new.why,
+            at: new.at,
+            state: RequestState::Pending,
+            answered_by: None,
+            answered_at: None,
+        };
+        insert(conn, &request)?;
+        return Ok(request.into());
     };
     let joins = (asked.session.clone(), asked.host.clone());
     if open.session != asked.session && !open.also.contains(&joins) {
@@ -497,7 +472,7 @@ pub fn request_close(
     let closed = conn.execute(
         "UPDATE project_requests SET state = ?2, answered_by = ?3, answered_at = ?4
             WHERE id = ?1 AND state = 'pending'",
-        params![id, state.name(), by, now],
+        params![id, state, by, now],
     )?;
     Ok(closed > 0)
 }

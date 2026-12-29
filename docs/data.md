@@ -34,6 +34,9 @@ On each workstation the collector keeps only what it cannot deliver yet:
 
 ## 2. What the database keeps
 
+The tables themselves, how to look at them and how to change one:
+[the database](database.md).
+
 Every row carries the host it came from. **Nothing is deleted by age
 unless you set one**:
 
@@ -167,8 +170,11 @@ is read again.
 ```sh
 ccdash backup --config /etc/ccdash/hub.toml copy.db   # what the nightly timer runs
 ccdash import db old.db --config /etc/ccdash/hub.toml # history of a pre-hub daemon, safe to repeat
+ccdash migrate ccdash.db copy.db                      # a copy brought to this version, to try an update on
 ```
 
 The nightly copy goes through SQLite's backup API and is checked with
 `PRAGMA integrity_check`; `backup.keep` copies are kept. Delete the
-database to start over.
+database to start over. An update that changes the database copies it
+first, to `ccdash.v<number>.db` beside it
+([going back](database.md#7-an-update-and-going-back)).

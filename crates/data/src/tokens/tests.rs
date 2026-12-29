@@ -2,10 +2,7 @@ use super::*;
 use crate::push;
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn.execute_batch(push::SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 #[test]

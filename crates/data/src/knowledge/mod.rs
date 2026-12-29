@@ -24,60 +24,6 @@ use crate::{
     worktrees,
 };
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS notes (
-    id INTEGER PRIMARY KEY,
-    workspace TEXT NOT NULL,
-    slug TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    project TEXT,
-    title TEXT NOT NULL,
-    summary TEXT,
-    status TEXT NOT NULL DEFAULT 'active',
-    stale_reason TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    created_by TEXT,
-    updated_by TEXT,
-    verified_at INTEGER,
-    expires_at INTEGER,
-    recalls INTEGER NOT NULL DEFAULT 0,
-    recalled_at INTEGER,
-    extra BLOB,
-    body TEXT NOT NULL,
-    UNIQUE (workspace, slug)
-);
-CREATE INDEX IF NOT EXISTS notes_ws_kind_status ON notes (workspace, kind, status, updated_at);
-CREATE TABLE IF NOT EXISTS links (
-    src INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
-    dst TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'mentions',
-    pos INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (src, dst, kind)
-);
-CREATE INDEX IF NOT EXISTS links_dst ON links (dst, kind);
-CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-    title, summary, body,
-    content='notes', content_rowid='id',
-    tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
-    INSERT INTO notes_fts (rowid, title, summary, body)
-        VALUES (new.id, new.title, new.summary, new.body);
-END;
-CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
-    INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
-        VALUES ('delete', old.id, old.title, old.summary, old.body);
-END;
-CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
-    INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
-        VALUES ('delete', old.id, old.title, old.summary, old.body);
-    INSERT INTO notes_fts (rowid, title, summary, body)
-        VALUES (new.id, new.title, new.summary, new.body);
-END;
-";
-
 const COLUMNS: &str =
     "workspace, slug, kind, project, title, summary, status, stale_reason, version,
     created_at, updated_at, created_by, updated_by, verified_at, expires_at, recalls, recalled_at,

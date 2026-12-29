@@ -25,28 +25,6 @@ use crate::{
     permissions::{Grant, Permission, Preset},
 };
 
-// NOTE: `kind`, `preset`, `permissions` and `workspaces` are added to older databases by
-// `store::ADDED_COLUMNS` with these defaults: a token from before is an owner's device
-// that sees every workspace
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS ui_tokens (
-    id INTEGER PRIMARY KEY,
-    token_hash TEXT NOT NULL UNIQUE,
-    label TEXT NOT NULL,
-    user_agent TEXT,
-    created_at INTEGER NOT NULL,
-    last_seen_at INTEGER,
-    expires_at INTEGER,
-    revoked_at INTEGER,
-    show_private INTEGER,
-    reveal_until INTEGER,
-    kind TEXT NOT NULL DEFAULT 'device',
-    preset TEXT DEFAULT 'owner',
-    permissions TEXT,
-    workspaces TEXT
-);
-";
-
 /// What a key's secret starts with, so one is told from a device's token
 /// where it turns up.
 pub const KEY_PREFIX: &str = "ccd_";

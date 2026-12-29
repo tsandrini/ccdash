@@ -221,6 +221,7 @@ impl Catalog {
         )
         .with_context(|| format!("opening {}", self.path.display()))?;
         conn.busy_timeout(Duration::from_secs(2))?;
+        crate::db::opened(&conn);
         conn.execute(
             "ATTACH DATABASE ?1 AS store",
             [self.store.to_string_lossy()],
@@ -251,6 +252,7 @@ fn writer(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.busy_timeout(Duration::from_secs(5))?;
+    crate::db::opened(&conn);
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
 }

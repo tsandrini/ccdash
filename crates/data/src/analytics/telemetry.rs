@@ -262,3 +262,6 @@ pub fn telemetry(
     out.decisions.sort_by_key(|d| std::cmp::Reverse(d.count));
     Ok(Some(out))
 }
+
+#[cfg(test)]
+mod tests;

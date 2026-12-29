@@ -7,12 +7,13 @@
 //! reads here as it does there.
 
 pub use ccdash_core::{
-    TS, actions, agent_message, ask, attachments, config, fsx, git, machine, markdown, model,
-    paths, projects, protocol, report, state, task_notification, terminal, util, visibility, wire,
-    worktrees, wrap_up,
+    TS, actions, agent_message, ask, config, db, fsx, git, machine, markdown, migrations, model,
+    paths, projects, protocol, record, report, state, sync, task_notification, terminal, text_enum,
+    util, visibility, wire, workspace, wrap_up,
 };
 
 pub mod analytics;
+pub mod attachments;
 pub mod catalog;
 pub mod claims;
 pub mod command;
@@ -33,20 +34,13 @@ pub mod time_range;
 pub mod tokens;
 pub mod waits;
 
-// NOTE: what the store and the export name of the hub's own modules (their tables, a
-// report's file), under the paths the hub has them at
+pub mod worktrees {
+    pub use ccdash_core::worktrees::*;
 
-pub mod sync {
-    pub use ccdash_core::sync::*;
-
-    pub mod hub;
+    pub mod log;
 }
 
-pub mod workspace {
-    pub use ccdash_core::workspace::*;
-
-    pub mod hub;
-}
+// NOTE: the rows of the hub's own modules, under the paths the hub has them at
 
 pub mod hub {
     pub mod projects;

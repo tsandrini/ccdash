@@ -5,8 +5,6 @@
 //! tips, the tables behind the panel (units, refs, conflicts, events, the
 //! configuration, what each host sees), and the nightly `git gc`.
 
-pub use ccdash_data::workspace::hub::*;
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,

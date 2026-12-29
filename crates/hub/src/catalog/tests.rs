@@ -630,6 +630,26 @@ fn a_new_parser_rebuilds() {
     assert_eq!(catalog.pass_now(&f.dir.join("claude")), 2);
 }
 
+#[test]
+fn a_forgotten_session_is_gone_with_its_texts() {
+    let mut f = Fixture::new("forget");
+    seed(&mut f);
+    f.pass();
+    let before = f.list("", Query::default()).page.total;
+    assert_eq!(f.catalog.forget(A).unwrap(), 1);
+    assert_eq!(f.catalog.forget(A).unwrap(), 0, "it is gone");
+    assert_eq!(f.list("", Query::default()).page.total, before - 1);
+    let conn = f.catalog.reader().unwrap();
+    let orphans: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM catalog_texts WHERE session NOT IN (SELECT n FROM catalog)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_catalog_is_private() {

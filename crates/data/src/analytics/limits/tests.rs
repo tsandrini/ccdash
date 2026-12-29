@@ -33,8 +33,7 @@ fn forecasts_both_paces() {
 
 #[test]
 fn a_workspace_filter_folds_the_rest_into_one_share() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let now = 1_000 * HOUR_MS;
     for (id, workspace, cost) in [("a", "one", 3.0), ("b", "two", 2.0), ("c", "", 1.0)] {
         conn.execute(
@@ -78,8 +77,7 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
 
 #[test]
 fn scoped_limits_get_a_forecast_and_a_week() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let now = 1_000 * HOUR_MS;
     // Opened 2 days ago, resets in 5; 40 % after 2 days, 30 % a day ago.
     let resets_at = now + 5 * 24 * HOUR_MS;
@@ -125,8 +123,7 @@ fn scoped_limits_get_a_forecast_and_a_week() {
 
 #[test]
 fn tracks_cover_the_open_window_only() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let now = 1_000 * HOUR_MS;
     // Opened 2 h ago: the reading before that is the previous window's
     // (and the session's first sample has nothing to compare with).
@@ -185,8 +182,7 @@ fn tracks_cover_the_open_window_only() {
 
 #[test]
 fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let now = 10_000 * HOUR_MS;
     let resets = now + 2 * 24 * HOUR_MS;
     // a week ago, in the window before; then in this one, with the
@@ -263,8 +259,7 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
 
 #[test]
 fn readings_leave_out_an_idle_sessions_repeated_numbers() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let m = MINUTE_MS;
     // `a` works (its cost rises), `b` sits idle on the numbers of its last
     // request, `c` has no cost but its numbers change
@@ -294,8 +289,7 @@ fn readings_leave_out_an_idle_sessions_repeated_numbers() {
 
 #[test]
 fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let week = 7 * 24 * HOUR_MS;
     let now = 10_000 * HOUR_MS;
     let resets = now + 2 * 24 * HOUR_MS;

@@ -14,7 +14,7 @@ use crate::{
     hub::{
         core::{Dirs, Hub, Input},
         http::permission_tests::{core_of, hub_around, key},
-        routes::call,
+        routes::{call, read},
     },
     knowledge::NoteOp,
     model::{HostFeatures, Update},
@@ -599,6 +599,28 @@ async fn an_archived_workspace_rests_until_it_is_restored() {
     assert_eq!(w.hub.snapshot().await.unwrap().workspaces, ["acme"]);
     let (status, _) = w.refused(restore, typed).await;
     assert_eq!(status, 409);
+}
+
+#[tokio::test]
+async fn the_notes_of_a_workspace_are_one_archive() {
+    let w = World::new("notes").await;
+    let _desk = w.machine("desk").await;
+    w.make("~/code/acme").await;
+    let notes = "/api/v1/manage/workspaces/acme/notes";
+    let read = || read(w.addr, &Method::GET, notes, Some("boot"), None);
+    let (status, said) = read().await;
+    assert_eq!(status, 404);
+    assert!(said.contains("the workspace has no notes"), "{said}");
+    w.run(
+        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
+            VALUES ('acme', 'plan-of-acme', 'doc', 'Plan', 1, 1, 'x'),
+                ('other', 'plan-of-other', 'doc', 'Plan', 1, 1, 'x')",
+    )
+    .await;
+    let (status, zip) = read().await;
+    assert_eq!(status, 200, "{zip}");
+    assert!(zip.starts_with("PK") && zip.contains("plan-of-acme"));
+    assert!(!zip.contains("plan-of-other"));
 }
 
 #[tokio::test]

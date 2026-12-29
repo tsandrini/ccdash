@@ -21,52 +21,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::{
-    TS, visibility,
+    TS,
+    db::{
+        Id, Json, Record,
+        record::{columns, first, insert, select},
+    },
+    record, text_enum, visibility,
     workspace::{Held, Kept, Place, Reach, Workspaces, named_dir, windows_path},
 };
-
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS workspaces (
-    id INTEGER PRIMARY KEY,
-    identifier TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    usual TEXT NOT NULL,
-    added_at INTEGER NOT NULL,
-    added_by TEXT NOT NULL,
-    origin TEXT NOT NULL,
-    archived_at INTEGER,
-    archived_by TEXT
-);
-CREATE TABLE IF NOT EXISTS workspace_dirs (
-    id INTEGER PRIMARY KEY,
-    workspace_id INTEGER NOT NULL REFERENCES workspaces (id),
-    host TEXT NOT NULL,
-    state TEXT NOT NULL,
-    path TEXT,
-    real_path TEXT,
-    since INTEGER NOT NULL,
-    seen_at INTEGER,
-    until INTEGER
-);
-CREATE UNIQUE INDEX IF NOT EXISTS workspace_dirs_now
-    ON workspace_dirs (workspace_id, host) WHERE until IS NULL;
-CREATE TABLE IF NOT EXISTS workspace_traces (
-    identifier TEXT NOT NULL,
-    host TEXT NOT NULL,
-    path TEXT NOT NULL,
-    real_path TEXT,
-    since INTEGER NOT NULL,
-    until INTEGER NOT NULL,
-    projects TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS workspaces_owed (
-    since INTEGER NOT NULL
-);
-";
 
 /// Tables that hold a workspace by its identifier in `workspace`, and are
 /// emptied with it. The others with such a column are in `HISTORY` and
@@ -94,28 +60,85 @@ const HISTORY: &[&str] = &["sessions", "attachments"];
 #[cfg(test)]
 const ELSEWHERE: &[&str] = &["workspace_units"];
 
-/// How a row came to be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    /// New workspace in the panel made its directory.
-    Created,
-    /// The panel took a directory that was there.
-    Existing,
-    /// It was named in the hub's configuration before workspaces were rows.
-    Migration,
-}
-
-impl Origin {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Created => "created",
-            Self::Existing => "existing",
-            Self::Migration => "migration",
-        }
+text_enum! {
+    /// How a row came to be.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Origin {
+        /// New workspace in the panel made its directory.
+        Created = "created",
+        /// The panel took a directory that was there.
+        Existing = "existing",
+        /// It was named in the hub's configuration before workspaces were rows.
+        Migration = "migration",
     }
 }
 
-/// A workspace's row.
+record! {
+    /// A workspace as stored.
+    #[derive(Debug, Clone)]
+    pub struct WorkspaceRecord in "workspaces" [id] {
+        pub id: Id<WorkspaceRecord>,
+        pub identifier: String,
+        pub name: String,
+        pub usual: String,
+        pub added_at: i64,
+        pub added_by: String,
+        pub origin: Origin,
+        pub archived_at: Option<i64>,
+        pub archived_by: Option<String>,
+    }
+}
+
+text_enum! {
+    /// How a workspace stands on a machine, as stored.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum DirState {
+        Used = "used",
+        ToMake = "to_make",
+        LeftOut = "left_out",
+    }
+}
+
+record! {
+    /// A workspace on a machine, from `since` until `until`.
+    #[derive(Debug, Clone)]
+    pub struct DirRecord in "workspace_dirs" [id] {
+        pub id: Id<DirRecord>,
+        pub workspace_id: Id<WorkspaceRecord>,
+        pub host: String,
+        pub state: DirState,
+        pub path: Option<String>,
+        pub real_path: Option<String>,
+        pub since: i64,
+        pub seen_at: Option<i64>,
+        pub until: Option<i64>,
+    }
+}
+
+record! {
+    /// Where a deleted workspace with private projects was.
+    #[derive(Debug, Clone)]
+    pub struct TraceRecord in "workspace_traces" [] {
+        pub identifier: String,
+        pub host: String,
+        pub path: String,
+        pub real_path: Option<String>,
+        pub since: i64,
+        pub until: i64,
+        /// Its private projects.
+        pub projects: Json<BTreeSet<String>>,
+    }
+}
+
+record! {
+    /// There while the configuration's workspaces are to be taken over.
+    #[derive(Debug, Clone)]
+    pub struct OwedRecord in "workspaces_owed" [] {
+        pub since: i64,
+    }
+}
+
+/// A workspace as the panel has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct WorkspaceRow {
@@ -132,34 +155,31 @@ pub struct WorkspaceRow {
     pub archived_at: Option<i64>,
 }
 
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceRow> {
-    Ok(WorkspaceRow {
-        id: r.get(0)?,
-        name: r.get(1)?,
-        usual: r.get(2)?,
-        added_at: r.get(3)?,
-        archived_at: r.get(4)?,
-    })
+impl From<WorkspaceRecord> for WorkspaceRow {
+    fn from(w: WorkspaceRecord) -> Self {
+        Self {
+            id: w.identifier,
+            name: w.name,
+            usual: w.usual,
+            added_at: w.added_at,
+            archived_at: w.archived_at,
+        }
+    }
 }
-
-const COLUMNS: &str = "identifier, name, usual, added_at, archived_at";
 
 /// Every workspace, archived ones too, in the order they were added.
 pub fn all(conn: &Connection) -> Result<Vec<WorkspaceRow>> {
-    Ok(conn
-        .prepare_cached(&format!("SELECT {COLUMNS} FROM workspaces ORDER BY id"))?
-        .query_map([], row)?
-        .collect::<rusqlite::Result<_>>()?)
+    let rows = select::<WorkspaceRecord>(conn, "ORDER BY id", [])?;
+    Ok(rows.into_iter().map(WorkspaceRow::from).collect())
 }
 
 /// The workspace `id`, archived or not.
 pub fn find(conn: &Connection, id: &str) -> Result<Option<WorkspaceRow>> {
-    Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM workspaces WHERE identifier = ?1"
-        ))?
-        .query_row([id], row)
-        .optional()?)
+    Ok(stored(conn, id)?.map(WorkspaceRow::from))
+}
+
+fn stored(conn: &Connection, id: &str) -> Result<Option<WorkspaceRecord>> {
+    Ok(first(conn, "WHERE identifier = ?1", [id])?)
 }
 
 /// How a workspace stands on a machine, as it is recorded; a machine
@@ -192,34 +212,46 @@ pub struct Bound {
     pub standing: Standing,
 }
 
-const USED: &str = "used";
-const TO_MAKE: &str = "to_make";
-const LEFT_OUT: &str = "left_out";
+impl From<DirRecord> for Standing {
+    fn from(d: DirRecord) -> Self {
+        let path = d.path.unwrap_or_default();
+        match d.state {
+            DirState::Used => Self::Used {
+                path,
+                real: d.real_path,
+                seen_at: d.seen_at,
+            },
+            DirState::ToMake => Self::ToMake { path },
+            DirState::LeftOut => Self::LeftOut,
+        }
+    }
+}
+
+/// The records of workspaces on machines that `rest` picks (`d`, and its
+/// workspace `w`), each with its workspace's identifier.
+fn dirs(conn: &Connection, rest: &str) -> Result<Vec<(String, DirRecord)>> {
+    let sql = format!(
+        "SELECT w.identifier, {} FROM workspace_dirs d JOIN workspaces w ON w.id = d.workspace_id
+            {rest}",
+        columns::<DirRecord>("d")
+    );
+    Ok(conn
+        .prepare_cached(&sql)?
+        .query_map([], |r| Ok((r.get(0)?, DirRecord::read_at(r, 1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
 
 /// How every workspace stands on the machines now.
 pub fn bound(conn: &Connection) -> Result<Vec<Bound>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT w.identifier, d.host, d.state, d.path, d.real_path, d.seen_at
-            FROM workspace_dirs d JOIN workspaces w ON w.id = d.workspace_id
-            WHERE d.until IS NULL ORDER BY w.id, d.host",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        let path = r.get::<_, Option<String>>(3)?.unwrap_or_default();
-        Ok(Bound {
-            workspace: r.get(0)?,
-            host: r.get(1)?,
-            standing: match r.get::<_, String>(2)?.as_str() {
-                USED => Standing::Used {
-                    path,
-                    real: r.get(4)?,
-                    seen_at: r.get(5)?,
-                },
-                TO_MAKE => Standing::ToMake { path },
-                _ => Standing::LeftOut,
-            },
+    let now = dirs(conn, "WHERE d.until IS NULL ORDER BY w.id, d.host")?;
+    Ok(now
+        .into_iter()
+        .map(|(workspace, d)| Bound {
+            workspace,
+            host: d.host.clone(),
+            standing: d.into(),
         })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+        .collect())
 }
 
 /// Records how the workspace `id` stands on `host` from `now` on; none
@@ -236,14 +268,7 @@ pub fn stand(
     standing: Option<&Standing>,
     now: i64,
 ) -> Result<()> {
-    let of: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM workspaces WHERE identifier = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(of) = of else {
+    let Some(WorkspaceRecord { id: of, .. }) = stored(conn, id)? else {
         bail!("no workspace {id}");
     };
     if let Some(Standing::Used {
@@ -257,7 +282,7 @@ pub fn stand(
                     seen_at = COALESCE(?5, seen_at)
                 WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL AND state = ?6
                     AND path = ?3",
-            params![of, host, path, real, seen_at, USED],
+            params![of, host, path, real, seen_at, DirState::Used],
         )?;
         if same > 0 {
             return Ok(());
@@ -267,28 +292,37 @@ pub fn stand(
     conn.execute(
         "DELETE FROM workspace_dirs WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL
             AND (state <> ?3 OR (?4 AND seen_at IS NULL))",
-        params![of, host, USED, standing.is_none()],
+        params![of, host, DirState::Used, standing.is_none()],
     )?;
     conn.execute(
         "UPDATE workspace_dirs SET until = ?3
             WHERE workspace_id = ?1 AND host = ?2 AND until IS NULL",
         params![of, host, now],
     )?;
-    let (state, path, real, seen_at) = match standing {
-        None => return Ok(()),
-        Some(Standing::Used {
+    let Some(standing) = standing.cloned() else {
+        return Ok(());
+    };
+    let (state, path, real_path, seen_at) = match standing {
+        Standing::Used {
             path,
             real,
             seen_at,
-        }) => (USED, Some(path), real.as_ref(), *seen_at),
-        Some(Standing::ToMake { path }) => (TO_MAKE, Some(path), None, None),
-        Some(Standing::LeftOut) => (LEFT_OUT, None, None, None),
+        } => (DirState::Used, Some(path), real, seen_at),
+        Standing::ToMake { path } => (DirState::ToMake, Some(path), None, None),
+        Standing::LeftOut => (DirState::LeftOut, None, None, None),
     };
-    conn.execute(
-        "INSERT INTO workspace_dirs (workspace_id, host, state, path, real_path, since, seen_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![of, host, state, path, real, now, seen_at],
-    )?;
+    let dir = DirRecord {
+        id: Id::NEW,
+        workspace_id: of,
+        host: host.to_owned(),
+        state,
+        path,
+        real_path,
+        since: now,
+        seen_at,
+        until: None,
+    };
+    insert(conn, &dir)?;
     Ok(())
 }
 
@@ -297,7 +331,7 @@ pub fn stand(
 pub fn forget_host(conn: &Connection, host: &str, now: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM workspace_dirs WHERE host = ?1 AND until IS NULL AND state <> ?2",
-        params![host, USED],
+        params![host, DirState::Used],
     )?;
     conn.execute(
         "UPDATE workspace_dirs SET until = ?2 WHERE host = ?1 AND until IS NULL",
@@ -308,29 +342,17 @@ pub fn forget_host(conn: &Connection, host: &str, now: i64) -> Result<()> {
 
 /// The directories of workspaces, those they had included, by identifier.
 fn held(conn: &Connection) -> Result<BTreeMap<String, Vec<Held>>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT w.identifier, d.host, d.path, d.real_path, d.since, d.until
-            FROM workspace_dirs d JOIN workspaces w ON w.id = d.workspace_id
-            WHERE d.state = ?1 ORDER BY d.id",
-    )?;
-    let rows = stmt.query_map([USED], |r| Ok((r.get::<_, String>(0)?, dir(r)?)))?;
     let mut out: BTreeMap<String, Vec<Held>> = BTreeMap::new();
-    for found in rows {
-        let (id, held) = found?;
-        out.entry(id).or_default().push(held);
+    for (id, d) in dirs(conn, "WHERE d.state = 'used' ORDER BY d.id")? {
+        out.entry(id).or_default().push(Held {
+            host: Some(d.host),
+            path: d.path.unwrap_or_default(),
+            real: d.real_path,
+            since: d.since,
+            until: d.until,
+        });
     }
     Ok(out)
-}
-
-/// The columns `host, path, real_path, since, until` from the second on.
-fn dir(r: &rusqlite::Row<'_>) -> rusqlite::Result<Held> {
-    Ok(Held {
-        host: Some(r.get(1)?),
-        path: r.get(2)?,
-        real: r.get(3)?,
-        since: r.get(4)?,
-        until: r.get(5)?,
-    })
 }
 
 /// What the hub's table of workspaces is set to: every row with its
@@ -356,21 +378,18 @@ pub fn kept(conn: &Connection) -> Result<Vec<Kept>> {
             },
         })
         .collect();
-    let mut stmt = conn.prepare_cached(
-        "SELECT identifier, host, path, real_path, since, until, projects FROM workspace_traces
-            ORDER BY rowid",
-    )?;
-    let traces = stmt.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, dir(r)?, r.get::<_, String>(6)?))
-    })?;
-    for trace in traces {
-        let (id, held, projects) = trace?;
-        let projects: BTreeSet<String> = serde_json::from_str(&projects).unwrap_or_default();
+    for trace in select::<TraceRecord>(conn, "ORDER BY rowid", [])? {
         kept.push(Kept {
-            name: id.clone(),
-            id,
-            reach: Reach::Trace(projects),
-            dirs: vec![held],
+            name: trace.identifier.clone(),
+            id: trace.identifier,
+            reach: Reach::Trace(trace.projects.0),
+            dirs: vec![Held {
+                host: Some(trace.host),
+                path: trace.path,
+                real: trace.real_path,
+                since: trace.since,
+                until: Some(trace.until),
+            }],
             ..Kept::default()
         });
     }
@@ -417,11 +436,18 @@ pub fn add(
             bail!("there is a workspace {} already", taken.name);
         }
     }
-    conn.execute(
-        "INSERT INTO workspaces (identifier, name, usual, added_at, added_by, origin)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![id, name, usual, now, by, origin.name()],
-    )?;
+    let workspace = WorkspaceRecord {
+        id: Id::NEW,
+        identifier: id.to_owned(),
+        name: name.to_owned(),
+        usual: usual.to_owned(),
+        added_at: now,
+        added_by: by.to_owned(),
+        origin,
+        archived_at: None,
+        archived_by: None,
+    };
+    insert(conn, &workspace)?;
     Ok(())
 }
 
@@ -592,20 +618,16 @@ pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     if !private.is_empty() {
         for dir in held(&tx)?.remove(id).unwrap_or_default() {
-            tx.execute(
-                "INSERT INTO workspace_traces
-                        (identifier, host, path, real_path, since, until, projects)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    id,
-                    dir.host,
-                    dir.path,
-                    dir.real,
-                    dir.since,
-                    dir.until.unwrap_or(now),
-                    json(&private)
-                ],
-            )?;
+            let trace = TraceRecord {
+                identifier: id.to_owned(),
+                host: dir.host.unwrap_or_default(),
+                path: dir.path,
+                real_path: dir.real,
+                since: dir.since,
+                until: dir.until.unwrap_or(now),
+                projects: Json(private.iter().cloned().collect()),
+            };
+            insert(&tx, &trace)?;
         }
     }
     // NOTE: a private project's old name leads to it from its old transcripts
@@ -685,7 +707,7 @@ pub fn unclaimed(conn: &Connection) -> Result<Vec<String>> {
 /// Notes that the workspaces of this database are still named in the hub's
 /// configuration: it is from before they were rows.
 pub(crate) fn owe(conn: &Connection, now: i64) -> Result<()> {
-    conn.execute("INSERT INTO workspaces_owed (since) VALUES (?1)", [now])?;
+    insert(conn, &OwedRecord { since: now })?;
     Ok(())
 }
 

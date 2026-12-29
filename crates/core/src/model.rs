@@ -258,36 +258,19 @@ impl AskKind {
     }
 }
 
-/// What a session asks of a project that ccdash does not list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectAsk {
-    /// A directory of the workspace becomes a project.
-    Add,
-    /// A removed project comes back.
-    Restore,
-    /// A project nothing has yet is made: a new directory with an empty
-    /// git repository on the asking session's machine.
-    Create,
-}
-
-impl ProjectAsk {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Add => "add",
-            Self::Restore => "restore",
-            Self::Create => "create",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "add" => Some(Self::Add),
-            "restore" => Some(Self::Restore),
-            "create" => Some(Self::Create),
-            _ => None,
-        }
+crate::text_enum! {
+    /// What a session asks of a project that ccdash does not list.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum ProjectAsk {
+        /// A directory of the workspace becomes a project.
+        Add = "add",
+        /// A removed project comes back.
+        Restore = "restore",
+        /// A project nothing has yet is made: a new directory with an empty
+        /// git repository on the asking session's machine.
+        Create = "create",
     }
 }
 

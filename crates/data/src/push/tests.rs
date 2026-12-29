@@ -266,9 +266,7 @@ async fn sends_signed_encrypted_messages_and_drops_gone_subscriptions() {
 #[test]
 fn a_message_goes_to_no_subscription_of_a_dead_token() {
     use crate::{permissions::Grant, tokens};
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn.execute_batch(tokens::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let sub = |endpoint: &str| {
         Subscribe {
         endpoint: endpoint.into(),
@@ -360,9 +358,7 @@ fn prompt(place: Option<(&str, Option<&str>)>, private: bool) -> Note {
 fn a_note_is_its_device_s_own() {
     use crate::permissions::Preset;
 
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn.execute_batch(tokens::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let known = ["acme".to_owned(), "personal".to_owned()];
     let private = Private::listed(&[("acme", "payroll")]);
     let names = |list: &[&str]| -> Vec<String> { list.iter().map(|n| (*n).to_owned()).collect() };
@@ -670,8 +666,7 @@ async fn an_older_database_gets_the_desk_column_and_its_devices_stand_away() {
 
 #[test]
 fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    let conn = crate::store::memory();
     // where the hub has the device after it subscribed with `guess`
     let stands = |endpoint: &str, guess: Option<bool>| -> bool {
         let sub = subscribe(&conn, &guessing(endpoint, guess), None, None, 1).unwrap();
@@ -725,9 +720,7 @@ fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
 
 #[test]
 fn a_button_s_key_is_one_subscription_s_and_one_prompt_s() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn.execute_batch(tokens::SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let (token, _) = tokens::mint_key(&conn, "Phone", &Grant::OWNER, Some(9_000), 1_000).unwrap();
     let phone = subscribe(
         &conn,
@@ -795,8 +788,7 @@ fn a_button_s_key_is_one_subscription_s_and_one_prompt_s() {
 
 #[test]
 fn subscriptions_are_validated_stored_and_settled() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let sub = Subscribe {
         endpoint: "https://push.example.org/send/one".into(),
         keys: SubscribeKeys {

@@ -494,6 +494,7 @@ just build           # the dev binary, target/debug/ccdash, on the libraries the
 just test hub::core  # the tests with a filter, every crate's side by side; all 493 tests without one
 just test-crate core # one crate's tests alone (core, collector, data, hub, bin), a filter after it
 just web             # the panel: svelte-check, prettier, eslint, the node tests
+just schema          # the databases' schemas written anew, after a new migration (docs/database.md)
 just types           # the API's TypeScript types and lists written anew, after a change to a model, a setting or a permission
 just verify          # all of `nix flake check`
 just rig up          # a hub, a collector and the built panel to try the change on: §5
@@ -507,6 +508,7 @@ just rig up          # a hub, a collector and the built panel to try the change 
 | `just test`       | 0.4 to 4 s for the test binaries after a change, then the filter's tests; all: 3.8 s | while working, with the filter of the area changed; all tests before a review   |
 | `just test-crate` | 0.4 to 1.8 s for the one test binary after a change in its crate, then its tests     | while working in `core` or `data`; for all tests of one crate                   |
 | `just types`      | 5.4 s after a change to a model; 27 s the first time in a checkout                   | after a change to an API model, a shared setting or a permission                |
+| `just schema`     | 1 s after the test binaries                                                          | after a new migration ([the database](database.md#3-changing-a-table))          |
 | `just web`        | 5 s; 20 s the first time                                                             | while working on the panel                                                      |
 | `just verify`     | 2 to 3 minutes                                                                       | when a feature is finished; earlier only for the protocol, the schema, a module |
 
@@ -520,6 +522,9 @@ just rig up          # a hub, a collector and the built panel to try the change 
   whole when it ends; every test that failed is listed at the end with
   its crate, and the exit code is 101 then, or cargo's when the build
   fails.
+- Without a filter the tests also write down the SQL they run, and a
+  statement of the source that none ran fails at the end
+  ([what the tests hold to](database.md#6-what-the-tests-hold-to)).
 - `just test [FILTER…] [-- ARGS…]`: a test runs when its path contains
   one of the filters, and what follows `--` goes to every test binary as
   `cargo test` hands it on (`-- --nocapture`, `-- --ignored`,

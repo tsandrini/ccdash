@@ -32,18 +32,6 @@ use crate::TS;
 pub mod defs;
 mod get;
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS settings (
-    scope TEXT NOT NULL,
-    scope_id TEXT NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    updated_by INTEGER,
-    PRIMARY KEY (scope, scope_id, key)
-) WITHOUT ROWID;
-";
-
 /// What a setting is set at, the most general first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts", rename = "SettingScope")]

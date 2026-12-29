@@ -5,8 +5,6 @@
 
 pub use super::dir_name;
 
-pub use ccdash_data::sync::hub::*;
-
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -1131,8 +1129,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ccdash-sync-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let conn = Connection::open(dir.join("db")).unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
+        let conn = crate::store::open_writer(&dir.join("db")).unwrap();
         let tree = Tree::open(&dir.join("claude")).unwrap();
         (dir, conn, tree)
     }
@@ -1194,6 +1191,49 @@ mod tests {
             Some("1ee78b00-59c7-4bf5-b462-ef39161f7d8d")
         );
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_session_leaves_no_file_and_no_prompt() {
+        let dir = crate::fsx::Scratch::new("ccdash-sync-forget");
+        let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+        let hub = Hub::spawn(
+            "hub".into(),
+            "http://hub".into(),
+            Default::default(),
+            store.clone(),
+            None,
+            0,
+            None,
+            BTreeMap::new(),
+            false,
+        );
+        let mirror = Mirror::open(store.clone(), &dir.join("sync"), hub).unwrap();
+        let (gone, kept) = (
+            "1ee78b00-59c7-4bf5-b462-ef39161f7d8d",
+            "2ee78b00-59c7-4bf5-b462-ef39161f7d8d",
+        );
+        let path = |id: &str| format!("projects/-w/{id}.jsonl");
+        let tree = mirror.tree.clone();
+        store
+            .exec(move |conn| {
+                for id in [gone, kept] {
+                    done(put(conn, &tree, "navi", &path(id), 0, 0, b"x\n", None, 1).unwrap());
+                }
+                let lines = [gone, kept].map(|id| format!("{{\"sessionId\":\"{id}\"}}"));
+                add_history(conn, "navi", &lines, 1).unwrap();
+                assert!(holds_transcript(conn, gone).unwrap());
+            })
+            .await
+            .unwrap();
+        assert_eq!(mirror.forget_session(gone).await.unwrap(), (1, 1));
+        assert_eq!(mirror.forget_session(gone).await.unwrap(), (0, 0));
+        assert!(!mirror.tree.file(&path(gone)).exists());
+        assert!(mirror.tree.file(&path(kept)).exists());
+        let conn = store.reader().unwrap();
+        assert!(!holds_transcript(&conn, gone).unwrap());
+        assert!(holds_transcript(&conn, kept).unwrap());
+        assert_eq!(history(&conn, 0, 10).unwrap().lines.len(), 1);
     }
 
     #[test]
@@ -1394,8 +1434,8 @@ mod tests {
         assert!(rows.contains(&(today, "plans".into(), 4, 1)), "{rows:?}");
 
         conn.execute_batch(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, host TEXT, cwd TEXT, name TEXT, title TEXT);
-            INSERT INTO sessions VALUES ('1ee78b00-59c7-4bf5-b462-ef39161f7d8d', 'navi', '/home/me/w/p', NULL, 'Work');",
+            "INSERT INTO sessions (id, host, cwd, kind, started_at, title)
+                VALUES ('1ee78b00-59c7-4bf5-b462-ef39161f7d8d', 'navi', '/home/me/w/p', 'interactive', 1, 'Work');",
         )
         .unwrap();
         done(

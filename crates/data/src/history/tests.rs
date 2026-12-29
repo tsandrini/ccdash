@@ -1,5 +1,4 @@
 use super::*;
-use crate::store::SCHEMA;
 
 fn scope(since: i64, until: i64) -> Scope {
     Scope {
@@ -12,9 +11,7 @@ fn scope(since: i64, until: i64) -> Scope {
 }
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn session(conn: &Connection, id: &str, started_at: i64, ended_at: Option<i64>) {

@@ -5,17 +5,23 @@
 //! `issue:<slug>`, `resume:<id>`).
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
-use crate::{actions::MAX_PROMPT, model::Draft};
+use crate::{
+    actions::MAX_PROMPT,
+    db::record::{save, select},
+    model::Draft,
+    record,
+};
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS drafts (
-    key TEXT PRIMARY KEY,
-    text TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-";
+record! {
+    #[derive(Debug, Clone)]
+    pub struct DraftRecord in "drafts" [key] {
+        pub key: String,
+        pub text: String,
+        pub updated_at: i64,
+    }
+}
 
 /// Characters of a draft: what a prompt may be.
 pub const MAX_TEXT: usize = MAX_PROMPT;
@@ -57,11 +63,12 @@ pub fn put(conn: &Connection, key: &str, text: &str, now: i64) -> Result<()> {
     if let Err(e) = check(key, text) {
         bail!("{e}");
     }
-    conn.execute(
-        "INSERT INTO drafts (key, text, updated_at) VALUES (?1, ?2, ?3)
-            ON CONFLICT (key) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
-        params![key, text, now],
-    )?;
+    let draft = DraftRecord {
+        key: key.to_owned(),
+        text: text.to_owned(),
+        updated_at: now,
+    };
+    save(conn, &draft)?;
     conn.execute(
         "DELETE FROM drafts WHERE updated_at < ?1",
         [now.saturating_sub(KEEP_MS)],
@@ -76,17 +83,17 @@ pub fn remove(conn: &Connection, key: &str) -> Result<()> {
 
 /// Every kept draft, oldest first.
 pub fn all(conn: &Connection) -> Result<Vec<Draft>> {
-    let mut stmt = conn.prepare("SELECT key, text, updated_at FROM drafts ORDER BY updated_at")?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Draft {
-            key: r.get(0)?,
-            text: r.get(1)?,
-            updated_at: r.get(2)?,
+    let drafts = select::<DraftRecord>(conn, "ORDER BY updated_at", [])?;
+    Ok(drafts
+        .into_iter()
+        .map(|d| Draft {
+            key: d.key,
+            text: d.text,
+            updated_at: d.updated_at,
             editing: None,
             notice: None,
         })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+        .collect())
 }
 
 #[cfg(test)]

@@ -59,6 +59,11 @@ web: _node-modules
 types:
   CCDASH_UPDATE_TYPES=1 cargo test -p ccdash-hub --features ts api::tests
 
+# The databases' schemas (`crates/data/schema.sql`, `crates/collector/migrations/*.sql`) as the migrations make them, and the digests of new migrations: after a new file in a `migrations/` directory
+schema:
+  CCDASH_UPDATE_SCHEMA=1 cargo test -p ccdash-data --features testing -- schema::tests::a_migration schema::tests::schema_sql
+  CCDASH_UPDATE_SCHEMA=1 cargo test -p ccdash-collector tests::a_migration
+
 # All of `nix flake check`: the tests in the sandbox, clippy, the panel's lint, the pre-commit hooks, the VM test
 verify: _all-files-known
   nix flake check --print-build-logs

@@ -40,6 +40,8 @@ use super::{
 };
 pub use super::{DEFAULT_EXCLUDE, DEFAULT_INCLUDE, default_root};
 use crate::{
+    db::{self, Migration},
+    migrations,
     protocol::ToHub,
     util::{now_ms, pid_alive},
 };
@@ -1762,30 +1764,7 @@ struct Index {
     conn: Connection,
 }
 
-const INDEX_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS files (
-    path TEXT PRIMARY KEY,
-    size INTEGER NOT NULL,
-    mtime INTEGER NOT NULL,
-    version INTEGER NOT NULL,
-    fp TEXT NOT NULL,
-    deleted INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS remote (
-    path TEXT PRIMARY KEY,
-    size INTEGER NOT NULL,
-    version INTEGER NOT NULL,
-    base INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value);
-CREATE TABLE IF NOT EXISTS lines (
-    digest BLOB PRIMARY KEY,
-    pending TEXT
-);
-CREATE INDEX IF NOT EXISTS lines_pending ON lines (digest) WHERE pending IS NOT NULL;
-";
+pub(crate) const MIGRATIONS: &[Migration] = migrations!("migrations/sync": "0001-baseline");
 
 impl Index {
     fn open(path: &Path) -> Result<Self> {
@@ -1795,7 +1774,8 @@ impl Index {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.execute_batch(INDEX_SCHEMA)?;
+        db::opened(&conn);
+        db::bring_up(&conn, path, MIGRATIONS, |_| Ok(()))?;
         Ok(Self { conn })
     }
 
@@ -2054,6 +2034,49 @@ mod tests {
             host: "other".into(),
             at: 0,
         }
+    }
+
+    #[test]
+    fn the_index_keeps_what_it_is_told() {
+        let dir = crate::fsx::Scratch::new("ccdash-sync-index");
+        let path = dir.join("state/sync.db");
+        let index = Index::open(&path).unwrap();
+        index.put_file("a", &synced(10, 1, 5)).unwrap();
+        index.put_file("a", &synced(12, 2, 6)).unwrap();
+        index.put_file("b", &synced(1, 1, 1)).unwrap();
+        index.del_file("b").unwrap();
+        index.put_remote(&row(20, 9, 1)).unwrap();
+        index.put_remote(&row(21, 10, 1)).unwrap();
+        index.set_meta("cursor", 7).unwrap();
+        index.set_text("hub", "one").unwrap();
+        index.set_text("none", "").unwrap();
+        index.add_lines(&["sent"], false).unwrap();
+        index.add_lines(&["sent", "first", "second"], true).unwrap();
+
+        // read by the next start
+        drop(index);
+        let index = Index::open(&path).unwrap();
+        let (files, remote) = index.load().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!((files["a"].size, files["a"].version), (12, 6));
+        assert_eq!(remote.len(), 1);
+        assert_eq!((remote["p"].size, remote["p"].version), (21, 10));
+        assert_eq!(index.meta("cursor").unwrap(), Some(7));
+        assert_eq!(index.meta("nothing").unwrap(), None);
+        assert_eq!(index.text("hub").unwrap().as_deref(), Some("one"));
+        assert_eq!(index.text("none").unwrap(), None, "empty is none");
+        assert!(index.knows_line("sent").unwrap() && !index.knows_line("new").unwrap());
+        let pending = index.pending_lines(1000).unwrap();
+        assert_eq!(pending.len(), 2, "the one that was sent is not again");
+        assert_eq!(index.pending_lines(1).unwrap().len(), 1);
+        index.sent_lines(&[&pending[0].0]).unwrap();
+        assert_eq!(index.pending_lines(1000).unwrap(), pending[1..]);
+
+        index.reset().unwrap();
+        let (files, remote) = index.load().unwrap();
+        assert!(files.is_empty() && remote.is_empty());
+        assert_eq!(index.meta("cursor").unwrap(), None);
+        assert!(!index.knows_line("sent").unwrap());
     }
 
     #[test]

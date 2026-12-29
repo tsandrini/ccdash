@@ -43,7 +43,13 @@ use super::{
     units::{self, Layout, RefNames, Site},
     watch::{self, Event, Registry},
 };
-use crate::{collector::harness::Written, protocol::ToHub, util::now_ms};
+use crate::{
+    collector::harness::Written,
+    db::{self, Migration},
+    migrations,
+    protocol::ToHub,
+    util::now_ms,
+};
 
 /// A burst of events settles for this long before a pass…
 const QUIET: Duration = Duration::from_millis(250);
@@ -3432,55 +3438,15 @@ struct Db {
     conn: Connection,
 }
 
-const DB_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS units (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    adopted INTEGER NOT NULL DEFAULT 0,
-    tracked INTEGER NOT NULL DEFAULT 0,
-    pushed TEXT
-);
-CREATE TABLE IF NOT EXISTS merged (
-    unit TEXT NOT NULL,
-    host TEXT NOT NULL,
-    commit_id TEXT NOT NULL,
-    PRIMARY KEY (unit, host)
-);
-CREATE TABLE IF NOT EXISTS conflicts (
-    unit TEXT NOT NULL,
-    path TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    ours TEXT NOT NULL,
-    theirs TEXT NOT NULL,
-    other_host TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (unit, path)
-);
-CREATE TABLE IF NOT EXISTS held (
-    unit TEXT PRIMARY KEY,
-    commit_id TEXT NOT NULL,
-    added INTEGER NOT NULL,
-    deleted INTEGER NOT NULL,
-    tracked INTEGER NOT NULL,
-    at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS lagging (
-    unit TEXT NOT NULL,
-    path TEXT NOT NULL,
-    PRIMARY KEY (unit, path)
-);
-CREATE TABLE IF NOT EXISTS adopt (
-    unit TEXT PRIMARY KEY,
-    prefer TEXT
-);
-";
+pub(crate) const MIGRATIONS: &[Migration] = migrations!("migrations/workspace": "0001-baseline");
 
 impl Db {
     fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.execute_batch(DB_SCHEMA)?;
+        db::opened(&conn);
+        db::bring_up(&conn, path, MIGRATIONS, |_| Ok(()))?;
         Ok(Self { conn })
     }
 
@@ -3936,6 +3902,9 @@ mod tests {
             tracked: 100,
             at: 6,
         });
+        e.lagging.insert("late.txt".into());
+        e.adopt = true;
+        e.adopt_prefer = Some(Side::Theirs);
         db.save("a/b", &e).unwrap();
         let saved = db.load("a/b").unwrap();
         assert!(saved.adopted);
@@ -3944,11 +3913,14 @@ mod tests {
         assert_eq!(saved.merged["flat"], "f".repeat(40));
         assert_eq!(saved.conflicts.len(), 1);
         assert_eq!(saved.held.unwrap().added, 3000);
+        assert!(saved.lagging.contains("late.txt"));
+        assert_eq!(saved.adopt, Some(Some(Side::Theirs)));
         assert!(!db.load("none").unwrap().adopted);
         db.forget("a/b").unwrap();
         let gone = db.load("a/b").unwrap();
         assert!(!gone.adopted && gone.pushed.is_none() && gone.merged.is_empty());
         assert!(gone.conflicts.is_empty() && gone.held.is_none());
+        assert!(gone.lagging.is_empty() && gone.adopt.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

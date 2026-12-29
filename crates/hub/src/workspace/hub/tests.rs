@@ -6,13 +6,7 @@ use crate::workspace::{
 };
 
 fn conn() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    for (table, column, kind) in ADDED_COLUMNS {
-        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
-            .unwrap();
-    }
-    conn
+    crate::store::memory()
 }
 
 fn seen_unit(unit: &str, size: u64, selected: bool) -> SeenUnit {
@@ -196,6 +190,12 @@ fn config_units_and_setup() {
     let (moved, v3) = set_refs(&mut c, "ts/small", &refs1, "flat", 10, now + 2).unwrap();
     assert!(moved.is_empty() && v3 == 3);
     assert_eq!(refs(&c).unwrap()["ts/small"]["flat"], "b".repeat(40));
+    let left = BTreeMap::from([("navi".to_owned(), "a".repeat(40))]);
+    let (moved, v4) = set_refs(&mut c, "ts/small", &left, "navi", 10, now + 3).unwrap();
+    assert!(moved.is_empty() && v4 == 4);
+    assert_eq!(refs(&c).unwrap()["ts/small"], left, "flat's ref is gone");
+    let (_, v5) = set_refs(&mut c, "ts/small", &refs1, "flat", 10, now + 4).unwrap();
+    assert_eq!(v5, 5);
     assert_eq!(growth(&c, 1, &|_| true).unwrap().len(), 1);
     assert!(hosts(&c).unwrap().contains("flat"));
 

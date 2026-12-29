@@ -6,25 +6,28 @@
 pub use ccdash_core::claims::*;
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::{
+    db::{Json, record},
     knowledge::valid_slug,
     model::Claim,
+    record,
     workspace::{windows_path, windows_root},
 };
 
-// NOTE: `issue` is added to older databases by `store::ADDED_COLUMNS`
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS claims (
-    session TEXT PRIMARY KEY,
-    what TEXT NOT NULL,
-    paths TEXT NOT NULL,
-    since INTEGER NOT NULL,
-    until INTEGER,
-    issue TEXT
-);
-";
+record! {
+    #[derive(Debug, Clone)]
+    pub struct ClaimRecord in "claims" [session] {
+        pub session: String,
+        pub what: String,
+        pub paths: Json<Vec<String>>,
+        pub since: i64,
+        pub until: Option<i64>,
+        /// The slug of the issue the work is on.
+        pub issue: Option<String>,
+    }
+}
 
 const MAX_PATHS: usize = 20;
 const MAX_WHAT: usize = 200;
@@ -163,21 +166,16 @@ pub fn covers(claim: &Claim, path: &str) -> bool {
 pub fn save(conn: &Connection, session: &str, claim: Option<&Claim>) -> Result<()> {
     match claim {
         Some(c) => {
-            conn.execute(
-                "INSERT INTO claims (session, what, paths, since, until, issue)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                    ON CONFLICT (session) DO UPDATE SET what = excluded.what,
-                    paths = excluded.paths, since = excluded.since, until = excluded.until,
-                    issue = excluded.issue",
-                params![
-                    session,
-                    c.what,
-                    serde_json::to_string(&c.paths)?,
-                    c.since,
-                    c.until,
-                    c.issue
-                ],
-            )?;
+            let c = c.clone();
+            let claim = ClaimRecord {
+                session: session.to_owned(),
+                what: c.what,
+                paths: Json(c.paths),
+                since: c.since,
+                until: c.until,
+                issue: c.issue,
+            };
+            record::save(conn, &claim)?;
         }
         None => {
             conn.execute("DELETE FROM claims WHERE session = ?1", [session])?;
@@ -188,22 +186,18 @@ pub fn save(conn: &Connection, session: &str, claim: Option<&Claim>) -> Result<(
 
 /// The stored claim of `session`, unless it has lapsed.
 pub fn load(conn: &Connection, session: &str, now: i64) -> Result<Option<Claim>> {
-    let claim = conn
-        .query_row(
-            "SELECT what, paths, since, until, issue FROM claims WHERE session = ?1",
-            [session],
-            |r| {
-                Ok(Claim {
-                    what: r.get(0)?,
-                    paths: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
-                    since: r.get(2)?,
-                    until: r.get(3)?,
-                    issue: r.get(4)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(claim.filter(|c| c.until.is_none_or(|u| u > now)))
+    let claim = record::first::<ClaimRecord>(
+        conn,
+        "WHERE session = ?1 AND (until IS NULL OR until > ?2)",
+        params![session, now],
+    )?;
+    Ok(claim.map(|c| Claim {
+        what: c.what,
+        paths: c.paths.0,
+        since: c.since,
+        until: c.until,
+        issue: c.issue,
+    }))
 }
 
 /// Drops lapsed claims and those of sessions that ended.

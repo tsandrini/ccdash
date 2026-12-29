@@ -1,9 +1,7 @@
 use super::*;
 
 fn conn() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 #[test]

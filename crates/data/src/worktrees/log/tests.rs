@@ -1,9 +1,7 @@
 use super::*;
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
-    conn
+    crate::store::memory()
 }
 
 fn seen(name: &str, files: u32, ahead: u32, sessions: &[&str]) -> Seen {

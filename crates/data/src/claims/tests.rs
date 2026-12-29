@@ -140,9 +140,7 @@ fn windows_paths_resolve_and_compare_in_any_case() {
 
 #[test]
 fn stored_claims_lapse_and_prune() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(crate::store::SCHEMA).unwrap();
-    conn.execute_batch(SCHEMA).unwrap();
+    let conn = crate::store::memory();
     let claim = Claim {
         what: "x".into(),
         paths: vec!["/a".into()],

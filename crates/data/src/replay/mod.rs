@@ -43,15 +43,6 @@ use crate::{
     workspace::Workspaces,
 };
 
-pub(crate) const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS replayed (
-    session TEXT PRIMARY KEY,
-    at INTEGER NOT NULL,
-    events INTEGER NOT NULL,
-    until INTEGER NOT NULL
-);
-";
-
 /// Sessions whose lines are held at once.
 const RELATIVES: usize = 12;
 const QUIET_MS: i64 = 24 * 3_600_000;

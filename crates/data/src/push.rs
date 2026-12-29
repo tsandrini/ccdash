@@ -54,24 +54,6 @@ use crate::{
     workspace::Workspaces,
 };
 
-pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-    id INTEGER PRIMARY KEY,
-    endpoint TEXT NOT NULL UNIQUE,
-    p256dh TEXT NOT NULL,
-    auth TEXT NOT NULL,
-    user_agent TEXT,
-    created_at INTEGER NOT NULL,
-    last_success_at INTEGER,
-    last_failure_at INTEGER,
-    last_failure TEXT,
-    token_id INTEGER,
-    categories TEXT,
-    desk INTEGER
-);
-";
-// NOTE: `token_id`, `categories` and `desk` are added to older databases by `store::ADDED_COLUMNS`
-
 /// One record of the default size: 4096 bytes less the tag and the
 /// delimiter; push services take about that much per message.
 const MAX_PLAINTEXT: usize = 4079;

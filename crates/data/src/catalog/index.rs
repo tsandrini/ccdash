@@ -130,6 +130,7 @@ fn pass(
     )
     .context("opening the store")?;
     store.busy_timeout(Duration::from_secs(5))?;
+    crate::db::opened(&store);
     let synced = transcripts(&store)?;
     let known: HashMap<String, (i64, u64)> = conn
         .prepare("SELECT path, base, size FROM catalog")?
