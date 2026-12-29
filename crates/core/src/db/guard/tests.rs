@@ -149,3 +149,19 @@ fn sql_the_schema_does_not_take_is_named_with_its_line() {
         .unwrap();
     assert_eq!(rows, 0, "nothing was run");
 }
+
+#[test]
+fn a_table_without_the_standard_columns_says_what_it_lacks() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE made (id INTEGER PRIMARY KEY, created_at INTEGER, updated_at INTEGER) STRICT;
+        CREATE TABLE happened (id TEXT PRIMARY KEY NOT NULL, at INTEGER) STRICT;
+        CREATE TABLE loose (name TEXT PRIMARY KEY, created_at INTEGER);
+        CREATE TABLE pair (id INTEGER, other INTEGER, at INTEGER, PRIMARY KEY (id, other)) STRICT;",
+    )
+    .unwrap();
+    let lacks = |table: &str| standard(&conn, table);
+    assert!(lacks("made").is_empty() && lacks("happened").is_empty());
+    assert_eq!(lacks("loose"), ["STRICT", "id as its key", "updated_at"]);
+    assert_eq!(lacks("pair"), ["id as its key"]);
+}

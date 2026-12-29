@@ -986,6 +986,9 @@ fn recent_edits_match_absolute_paths() {
     let conn = db();
     conn.execute("INSERT INTO sessions (id, host, cwd, title, kind, started_at) VALUES ('s1', 'navi', '/w/repo', 'Other work', 'interactive', 0)", []).unwrap();
     conn.execute("INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s2', 'flat', '/elsewhere', 'interactive', 0)", []).unwrap();
+    for session in ["s1", "s2"] {
+        crate::store::put_in(&conn, session, "w", None);
+    }
     let now = 10 * DAY_MS;
     for (ts, session, summary) in [
         (now - 1000, "s1", "src/a.rs"),

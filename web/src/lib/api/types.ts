@@ -110,7 +110,7 @@ turns: Histogram,
  */
 responses: Histogram, models: Array<ModelCost>, 
 /**
- * Per working directory, most working time first.
+ * Per project, most working time first.
  */
 projects: Array<ProjectUse>, 
 /**
@@ -3074,7 +3074,25 @@ problem: string | null, };
  */
 export type ProjectState = "there" | "not_there" | "waiting";
 
-export type ProjectUse = { cwd: string, sessions: number, working_ms: number, permission_ms: number, 
+/**
+ * What the sessions of one project came to: the project each counts
+ * under, wherever it ran.
+ */
+export type ProjectUse = { 
+/**
+ * None for what ran outside every workspace.
+ */
+workspace: string | null, 
+/**
+ * The project, or the directory of the workspace that is none; None
+ * for the workspace itself.
+ */
+project: string | null, 
+/**
+ * Outside every workspace: the directory, a worktree's being its
+ * repository's. None where the hub does not know the session.
+ */
+cwd: string | null, sessions: number, working_ms: number, permission_ms: number, 
 /**
  * Waits on you; parked time is apart.
  */

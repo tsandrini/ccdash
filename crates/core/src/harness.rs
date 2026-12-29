@@ -117,29 +117,11 @@ impl Scope {
         }
     }
 
-    /// The name the store uses: `everywhere`, `workspace`.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Everywhere => "everywhere",
-            Self::Workspace { .. } => "workspace",
-        }
-    }
-
     /// The workspace it names, if it names one.
     pub fn of_workspace(&self) -> Option<&str> {
         match self {
             Self::Everywhere => None,
             Self::Workspace { workspace } => Some(workspace),
-        }
-    }
-
-    /// The scope the store keeps as `name` and `workspace` (empty for
-    /// everywhere); none for what is no scope.
-    pub fn stored(name: &str, workspace: &str) -> Option<Self> {
-        match (name, workspace) {
-            ("everywhere", "") => Some(Self::Everywhere),
-            ("workspace", ws) if !ws.is_empty() => Some(Self::workspace(ws)),
-            _ => None,
         }
     }
 

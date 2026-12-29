@@ -10,11 +10,11 @@ use std::ops::Deref;
 use rusqlite::Connection;
 
 /// The savepoint's name; one inside another of the same name is its own.
-const NAME: &str = "harness_nested";
+const NAME: &str = "ccdash_nested";
 
 /// An open transaction, or a savepoint in the one that was open already:
 /// rolled back when it is dropped, kept by [`Nested::commit`].
-pub(super) struct Nested<'a> {
+pub(crate) struct Nested<'a> {
     conn: &'a Connection,
     /// Whether it is a transaction of its own.
     own: bool,
@@ -26,7 +26,7 @@ pub(super) struct Nested<'a> {
 /// # Errors
 ///
 /// The database's own.
-pub(super) fn begin(conn: &Connection) -> rusqlite::Result<Nested<'_>> {
+pub(crate) fn begin(conn: &Connection) -> rusqlite::Result<Nested<'_>> {
     let own = conn.is_autocommit();
     if own {
         conn.execute_batch("BEGIN")?;
@@ -47,7 +47,7 @@ impl Nested<'_> {
     /// # Errors
     ///
     /// The database's own; what was written is then rolled back.
-    pub(super) fn commit(mut self) -> rusqlite::Result<()> {
+    pub(crate) fn commit(mut self) -> rusqlite::Result<()> {
         if self.own {
             self.conn.execute_batch("COMMIT")?;
         } else {

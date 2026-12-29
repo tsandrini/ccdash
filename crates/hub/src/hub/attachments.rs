@@ -614,7 +614,7 @@ async fn sender(app: &App, host: &str, who: &Who) -> Result<From, ApiError> {
         Ok(store
             .reader()?
             .query_row(
-                "SELECT id, NULLIF(workspace, ''), NULLIF(place, '') FROM sessions
+                "SELECT id, workspace, project FROM sessions_named
                     WHERE id = ?1 AND host = ?2",
                 [&id, &host],
                 |r| {

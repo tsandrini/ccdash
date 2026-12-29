@@ -14,51 +14,29 @@
 //! What the rest of the hub reads is `workspace::Workspaces`, set from
 //! these rows ([`kept`]) at the start and after every change.
 //!
-//! A deleted workspace leaves no row. Its private projects leave a trace
-//! (`workspace_traces`) and keep their `private.project` setting: past
-//! sessions of theirs stay out of sight.
+//! What goes with a workspace is what the schema deletes with it (`ON
+//! DELETE CASCADE`). One with private projects keeps its row when it is
+//! deleted (`removed_at`), with those projects' names, their
+//! `private.project` setting and the directories it had (`left`): past
+//! sessions of theirs stay out of sight. Such a row, and one for an identifier that only
+//! notes are kept under, is no workspace to anyone ([`find`]) until one is
+//! made with its identifier, which takes it over ([`add`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
     TS,
     db::{
-        Id, Json, Record,
-        record::{columns, first, insert, select},
+        Id, Metadata, Record,
+        record::{columns, first, insert, save, select},
     },
     record, text_enum, visibility,
     workspace::{Held, Kept, Place, Reach, Workspaces, named_dir, windows_path},
 };
-
-/// Tables that hold a workspace by its identifier in `workspace`, and are
-/// emptied with it. The others with such a column are in `HISTORY` and
-/// `ELSEWHERE`; a test finds the one that is in none.
-const HELD: &[&str] = &[
-    "notes",
-    "projects",
-    "project_requests",
-    "project_removals",
-    "project_renames",
-    "project_aliases",
-    "harness_entries",
-    "harness_found",
-    "session_messages",
-    "worktree_log",
-];
-
-/// Tables that hold it too and stay when it is deleted: past sessions, and
-/// the files that came with them.
-#[cfg(test)]
-const HISTORY: &[&str] = &["sessions", "attachments"];
-
-/// Tables whose `workspace` is no workspace's name: a sync unit's is the
-/// first component of its path, whatever a workspace is called.
-#[cfg(test)]
-const ELSEWHERE: &[&str] = &["workspace_units"];
 
 text_enum! {
     /// How a row came to be.
@@ -81,11 +59,15 @@ record! {
         pub identifier: String,
         pub name: String,
         pub usual: String,
-        pub added_at: i64,
-        pub added_by: String,
         pub origin: Origin,
+        pub created_at: i64,
+        pub created_by: String,
+        pub updated_at: i64,
         pub archived_at: Option<i64>,
         pub archived_by: Option<String>,
+        /// Since when it is none any more, only what holds its identifier.
+        pub removed_at: Option<i64>,
+        pub metadata: Metadata,
     }
 }
 
@@ -96,6 +78,9 @@ text_enum! {
         Used = "used",
         ToMake = "to_make",
         LeftOut = "left_out",
+        /// It was the workspace's when that was deleted: what lies in its
+        /// private projects there still leads to them.
+        Left = "left",
     }
 }
 
@@ -112,21 +97,6 @@ record! {
         pub since: i64,
         pub seen_at: Option<i64>,
         pub until: Option<i64>,
-    }
-}
-
-record! {
-    /// Where a deleted workspace with private projects was.
-    #[derive(Debug, Clone)]
-    pub struct TraceRecord in "workspace_traces" [] {
-        pub identifier: String,
-        pub host: String,
-        pub path: String,
-        pub real_path: Option<String>,
-        pub since: i64,
-        pub until: i64,
-        /// Its private projects.
-        pub projects: Json<BTreeSet<String>>,
     }
 }
 
@@ -161,7 +131,7 @@ impl From<WorkspaceRecord> for WorkspaceRow {
             id: w.identifier,
             name: w.name,
             usual: w.usual,
-            added_at: w.added_at,
+            added_at: w.created_at,
             archived_at: w.archived_at,
         }
     }
@@ -169,7 +139,7 @@ impl From<WorkspaceRecord> for WorkspaceRow {
 
 /// Every workspace, archived ones too, in the order they were added.
 pub fn all(conn: &Connection) -> Result<Vec<WorkspaceRow>> {
-    let rows = select::<WorkspaceRecord>(conn, "ORDER BY id", [])?;
+    let rows = select::<WorkspaceRecord>(conn, "WHERE removed_at IS NULL ORDER BY id", [])?;
     Ok(rows.into_iter().map(WorkspaceRow::from).collect())
 }
 
@@ -179,7 +149,40 @@ pub fn find(conn: &Connection, id: &str) -> Result<Option<WorkspaceRow>> {
 }
 
 fn stored(conn: &Connection, id: &str) -> Result<Option<WorkspaceRecord>> {
-    Ok(first(conn, "WHERE identifier = ?1", [id])?)
+    let row = first(conn, "WHERE identifier = ?1 AND removed_at IS NULL", [id])?;
+    Ok(row)
+}
+
+/// The row that holds `identifier`, a deleted workspace's too: what
+/// belongs to it is kept by this.
+pub fn id_of(conn: &Connection, identifier: &str) -> Result<Option<Id<WorkspaceRecord>>> {
+    Ok(conn
+        .prepare_cached("SELECT id FROM workspaces WHERE identifier = ?1")?
+        .query_row([identifier], |r| r.get(0))
+        .optional()?)
+}
+
+/// [`id_of`], for a write that keeps something under the identifier: one
+/// that no workspace has is held for it from now on ([`unclaimed`]).
+pub fn reserve(conn: &Connection, identifier: &str, now: i64) -> Result<Id<WorkspaceRecord>> {
+    if let Some(id) = id_of(conn, identifier)? {
+        return Ok(id);
+    }
+    let held = WorkspaceRecord {
+        id: Id::NEW,
+        identifier: identifier.to_owned(),
+        name: identifier.to_owned(),
+        usual: String::new(),
+        origin: Origin::Existing,
+        created_at: now,
+        created_by: "ccdash".to_owned(),
+        updated_at: now,
+        archived_at: None,
+        archived_by: None,
+        removed_at: Some(now),
+        metadata: Metadata::default(),
+    };
+    Ok(insert(conn, &held)?)
 }
 
 /// How a workspace stands on a machine, as it is recorded; a machine
@@ -222,7 +225,7 @@ impl From<DirRecord> for Standing {
                 seen_at: d.seen_at,
             },
             DirState::ToMake => Self::ToMake { path },
-            DirState::LeftOut => Self::LeftOut,
+            DirState::LeftOut | DirState::Left => Self::LeftOut,
         }
     }
 }
@@ -340,30 +343,46 @@ pub fn forget_host(conn: &Connection, host: &str, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// The directories of workspaces, those they had included, by identifier.
-fn held(conn: &Connection) -> Result<BTreeMap<String, Vec<Held>>> {
-    let mut out: BTreeMap<String, Vec<Held>> = BTreeMap::new();
-    for (id, d) in dirs(conn, "WHERE d.state = 'used' ORDER BY d.id")? {
-        out.entry(id).or_default().push(Held {
+impl From<DirRecord> for Held {
+    fn from(d: DirRecord) -> Self {
+        Self {
             host: Some(d.host),
             path: d.path.unwrap_or_default(),
             real: d.real_path,
             since: d.since,
             until: d.until,
-        });
+        }
+    }
+}
+
+/// The private projects of every workspace, by identifier.
+fn private(conn: &Connection) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT w.identifier, p.name FROM settings s
+            JOIN projects p ON p.id = s.project_id JOIN workspaces w ON w.id = p.workspace_id
+            WHERE s.key = ?1 AND s.value = 'true'",
+    )?;
+    let rows = stmt.query_map([visibility::SETTING], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    for row in rows {
+        let (workspace, project) = row?;
+        out.entry(workspace).or_default().insert(project);
     }
     Ok(out)
 }
 
-/// What the hub's table of workspaces is set to: every row with its
-/// directories, and the traces of the deleted ones.
+/// What the hub's table of workspaces is set to: every one with its
+/// directories, those it had included, and what the deleted ones left.
 pub fn kept(conn: &Connection) -> Result<Vec<Kept>> {
-    let mut dirs = held(conn)?;
+    let mut used: BTreeMap<String, Vec<Held>> = BTreeMap::new();
+    for (id, dir) in dirs(conn, "WHERE d.state = 'used' ORDER BY d.id")? {
+        used.entry(id).or_default().push(dir.into());
+    }
     let bound = bound(conn)?;
     let mut kept: Vec<Kept> = all(conn)?
         .into_iter()
         .map(|w| Kept {
-            dirs: dirs.remove(&w.id).unwrap_or_default(),
+            dirs: used.remove(&w.id).unwrap_or_default(),
             left_out: bound
                 .iter()
                 .filter(|b| b.workspace == w.id && b.standing == Standing::LeftOut)
@@ -378,18 +397,13 @@ pub fn kept(conn: &Connection) -> Result<Vec<Kept>> {
             },
         })
         .collect();
-    for trace in select::<TraceRecord>(conn, "ORDER BY rowid", [])? {
+    let private = private(conn)?;
+    for (id, dir) in dirs(conn, "WHERE d.state = 'left' ORDER BY d.id")? {
         kept.push(Kept {
-            name: trace.identifier.clone(),
-            id: trace.identifier,
-            reach: Reach::Trace(trace.projects.0),
-            dirs: vec![Held {
-                host: Some(trace.host),
-                path: trace.path,
-                real: trace.real_path,
-                since: trace.since,
-                until: Some(trace.until),
-            }],
+            name: id.clone(),
+            reach: Reach::Trace(private.get(&id).cloned().unwrap_or_default()),
+            dirs: vec![dir.into()],
+            id,
             ..Kept::default()
         });
     }
@@ -411,14 +425,14 @@ pub fn taken(conn: &Connection, text: &str, own: Option<&str>) -> Result<Option<
 /// was taken out of the hub's configuration, back when it was named there.
 pub fn notes_under(conn: &Connection, name: &str) -> Result<u32> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM notes WHERE workspace = ?1",
+        "SELECT COUNT(*) FROM notes_named WHERE workspace = ?1",
         [name],
         |r| r.get(0),
     )?)
 }
 
-/// Adds a workspace, on no machine yet ([`stand`]). What the hub keeps under
-/// the identifier is its own again.
+/// Adds a workspace, on no machine yet ([`stand`]). What the hub still
+/// keeps under the identifier is its own again.
 ///
 /// # Errors
 ///
@@ -437,17 +451,20 @@ pub fn add(
         }
     }
     let workspace = WorkspaceRecord {
-        id: Id::NEW,
+        id: id_of(conn, id)?.unwrap_or(Id::NEW),
         identifier: id.to_owned(),
         name: name.to_owned(),
         usual: usual.to_owned(),
-        added_at: now,
-        added_by: by.to_owned(),
         origin,
+        created_at: now,
+        created_by: by.to_owned(),
+        updated_at: now,
         archived_at: None,
         archived_by: None,
+        removed_at: None,
+        metadata: Metadata::default(),
     };
-    insert(conn, &workspace)?;
+    save(conn, &workspace)?;
     Ok(())
 }
 
@@ -457,13 +474,14 @@ pub fn add(
 ///
 /// There is no such workspace, another one is called that, or the store
 /// failed.
-pub fn rename(conn: &Connection, id: &str, name: &str) -> Result<()> {
+pub fn rename(conn: &Connection, id: &str, name: &str, now: i64) -> Result<()> {
     if let Some(taken) = taken(conn, name, Some(id))? {
         bail!("there is a workspace {} already", taken.name);
     }
     let renamed = conn.execute(
-        "UPDATE workspaces SET name = ?2 WHERE identifier = ?1",
-        params![id, name],
+        "UPDATE workspaces SET name = ?2, updated_at = ?3
+            WHERE identifier = ?1 AND removed_at IS NULL",
+        params![id, name, now],
     )?;
     if renamed == 0 {
         bail!("no workspace {id}");
@@ -478,18 +496,18 @@ fn json(list: &[String]) -> String {
 /// Archives the workspace `id`; false when no active one has it.
 pub fn archive(conn: &Connection, id: &str, by: &str, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE workspaces SET archived_at = ?2, archived_by = ?3
-            WHERE identifier = ?1 AND archived_at IS NULL",
+        "UPDATE workspaces SET archived_at = ?2, archived_by = ?3, updated_at = ?2
+            WHERE identifier = ?1 AND archived_at IS NULL AND removed_at IS NULL",
         params![id, now, by],
     )? > 0)
 }
 
 /// Brings the archived workspace `id` back; false when none is.
-pub fn restore(conn: &Connection, id: &str) -> Result<bool> {
+pub fn restore(conn: &Connection, id: &str, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE workspaces SET archived_at = NULL, archived_by = NULL
-            WHERE identifier = ?1 AND archived_at IS NOT NULL",
-        [id],
+        "UPDATE workspaces SET archived_at = NULL, archived_by = NULL, updated_at = ?2
+            WHERE identifier = ?1 AND archived_at IS NOT NULL AND removed_at IS NULL",
+        params![id, now],
     )? > 0)
 }
 
@@ -516,15 +534,15 @@ fn each_list(conn: &Connection, change: impl Fn(&mut Vec<String>)) -> Result<()>
     }
     let keys = crate::settings::definitions().filter(|def| def.workspaces);
     for key in keys.map(|def| def.key) {
-        let rows: Vec<(String, String, String)> = conn
-            .prepare("SELECT scope, scope_id, value FROM settings WHERE key = ?1")?
-            .query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        let rows: Vec<(i64, String)> = conn
+            .prepare("SELECT id, value FROM settings WHERE key = ?1")?
+            .query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        for (scope, id, json) in rows {
+        for (id, json) in rows {
             if let Some(json) = changed(&json) {
                 conn.execute(
-                    "UPDATE settings SET value = ?4 WHERE key = ?1 AND scope = ?2 AND scope_id = ?3",
-                    params![key, scope, id, json],
+                    "UPDATE settings SET value = ?2 WHERE id = ?1",
+                    params![id, json],
                 )?;
             }
         }
@@ -568,22 +586,25 @@ pub fn tokens_of(conn: &Connection, id: &str) -> Result<Vec<(i64, String)>> {
 pub fn stakes(conn: &Connection, id: &str) -> Result<WorkspaceStakes> {
     let count = |sql: &str| conn.query_row(sql, [id], |r| r.get::<_, u32>(0));
     let notes = conn
-        .prepare("SELECT kind, COUNT(*) FROM notes WHERE workspace = ?1 GROUP BY kind")?
+        .prepare("SELECT kind, COUNT(*) FROM notes_named WHERE workspace = ?1 GROUP BY kind")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(WorkspaceStakes {
         projects: count(
-            "SELECT COUNT(*) FROM projects WHERE workspace = ?1 AND removed_at IS NULL",
+            "SELECT COUNT(*) FROM projects p JOIN workspaces w ON w.id = p.workspace_id
+                WHERE w.identifier = ?1 AND p.state = 'listed'",
         )?,
         notes,
         harness: count(
-            "SELECT COUNT(*) FROM harness_entries WHERE workspace = ?1 AND removed_at IS NULL",
+            "SELECT COUNT(*) FROM harness_entries e JOIN workspaces w ON w.id = e.workspace_id
+                WHERE w.identifier = ?1 AND e.removed_at IS NULL",
         )?,
         settings: count(
-            "SELECT COUNT(*) FROM settings WHERE (scope = 'workspace' AND scope_id = ?1)
-                OR (scope = 'project' AND substr(scope_id, 1, length(?1) + 1) = ?1 || '/')",
+            "SELECT COUNT(*) FROM settings s LEFT JOIN projects p ON p.id = s.project_id
+                JOIN workspaces w ON w.id = coalesce(s.workspace_id, p.workspace_id)
+                WHERE w.identifier = ?1",
         )?,
-        sessions: count("SELECT COUNT(*) FROM sessions WHERE workspace = ?1")?,
+        sessions: count("SELECT COUNT(*) FROM sessions_named WHERE workspace = ?1")?,
         tokens: tokens_of(conn, id)?
             .into_iter()
             .map(|(_, label)| label)
@@ -591,12 +612,27 @@ pub fn stakes(conn: &Connection, id: &str) -> Result<WorkspaceStakes> {
     })
 }
 
+/// The tables whose rows go with a workspace's row, as their foreign keys
+/// say.
+fn going_with(conn: &Connection) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+                WHERE m.type = 'table' AND f.\"table\" = 'workspaces' AND f.on_delete = 'CASCADE'
+                ORDER BY m.name",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Deletes the workspace `id` and what the hub keeps of it: its notes,
 /// projects, settings, harness entries and messages, at once. No machine
 /// is touched, and removals of its projects' directories that wait for one
-/// are called off. Past sessions stay, as ones outside every workspace;
-/// those of its private projects keep their place, and with the trace and
-/// the setting that stay, their privacy.
+/// are called off. Past sessions stay, as ones outside every workspace.
+///
+/// The names of its private projects stay, with the sessions in them, their
+/// mark and their former names, and so do its row and the directories it
+/// had: they lead to what is to stay out of sight.
 ///
 /// The files of its reports are the caller's to delete.
 ///
@@ -605,91 +641,84 @@ pub fn stakes(conn: &Connection, id: &str) -> Result<WorkspaceStakes> {
 /// There is no such workspace, or the store failed; nothing has changed.
 pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    if find(&tx, id)?.is_none() {
+    let Some(WorkspaceRecord { id: of, .. }) = stored(&tx, id)? else {
         bail!("no workspace {id}");
-    }
-    let private: Vec<String> = tx
+    };
+    let private: Vec<i64> = tx
         .prepare(
-            "SELECT substr(scope_id, length(?1) + 2) FROM settings
-                WHERE scope = 'project' AND key = ?2 AND value = 'true'
-                    AND substr(scope_id, 1, length(?1) + 1) = ?1 || '/'",
+            "SELECT p.id FROM projects p JOIN settings s ON s.project_id = p.id
+                WHERE p.workspace_id = ?1 AND s.key = ?2 AND s.value = 'true'",
         )?
-        .query_map(params![id, visibility::SETTING], |r| r.get(0))?
+        .query_map(params![of, visibility::SETTING], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    if !private.is_empty() {
-        for dir in held(&tx)?.remove(id).unwrap_or_default() {
-            let trace = TraceRecord {
-                identifier: id.to_owned(),
-                host: dir.host.unwrap_or_default(),
-                path: dir.path,
-                real_path: dir.real,
-                since: dir.since,
-                until: dir.until.unwrap_or(now),
-                projects: Json(private.iter().cloned().collect()),
-            };
-            insert(&tx, &trace)?;
-        }
-    }
-    // NOTE: a private project's old name leads to it from its old transcripts
-    let private_json = json(&private);
+    let stay = serde_json::json!(private).to_string();
+    // NOTE: before their projects go: a session of none of the private ones is outside from now on
     tx.execute(
-        "DELETE FROM project_aliases WHERE workspace = ?1
-            AND new NOT IN (SELECT value FROM json_each(?2))",
-        params![id, private_json],
-    )?;
-    for table in HELD.iter().filter(|t| **t != "project_aliases") {
-        tx.execute(&format!("DELETE FROM {table} WHERE workspace = ?1"), [id])?;
-    }
-    tx.execute(
-        "DELETE FROM settings WHERE (scope = 'workspace' AND scope_id = ?1)
-            OR (scope = 'project' AND substr(scope_id, 1, length(?1) + 1) = ?1 || '/'
-                AND NOT (key = ?2 AND value = 'true'))",
-        params![id, visibility::SETTING],
+        "UPDATE sessions SET workspace_id = NULL, project_id = NULL, directory = NULL,
+                placed_by = NULL
+            WHERE workspace_id = ?1
+                AND (project_id IS NULL OR project_id NOT IN (SELECT value FROM json_each(?2)))",
+        params![of, stay],
     )?;
     tx.execute(
-        "UPDATE sessions SET workspace = '', place = NULL WHERE workspace = ?1
-            AND (place IS NULL OR place NOT IN (SELECT value FROM json_each(?2)))",
-        params![id, private_json],
-    )?;
-    tx.execute(
-        "UPDATE attachments SET workspace = NULL WHERE workspace = ?1
-            AND (session IS NULL OR session NOT IN (SELECT id FROM sessions WHERE workspace = ?1))",
-        [id],
+        "UPDATE attachments SET workspace_id = NULL WHERE workspace_id = ?1 AND (session IS NULL
+            OR session NOT IN (SELECT id FROM sessions WHERE workspace_id = ?1))",
+        [of],
     )?;
     each_list(&tx, |names| names.retain(|n| n != id))?;
+    if private.is_empty() {
+        tx.execute("DELETE FROM workspaces WHERE id = ?1", [of])?;
+        tx.commit()?;
+        return Ok(());
+    }
     tx.execute(
-        "DELETE FROM workspace_dirs
-            WHERE workspace_id = (SELECT id FROM workspaces WHERE identifier = ?1)",
-        [id],
+        "DELETE FROM projects WHERE workspace_id = ?1
+            AND id NOT IN (SELECT value FROM json_each(?2))",
+        params![of, stay],
     )?;
-    tx.execute("DELETE FROM workspaces WHERE identifier = ?1", [id])?;
+    // NOTE: a private project's old name leads to it from its old transcripts
+    let own = ["projects", "project_aliases", "workspace_dirs"];
+    for table in going_with(&tx)?
+        .iter()
+        .filter(|t| !own.contains(&t.as_str()))
+    {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE workspace_id = ?1"),
+            [of],
+        )?;
+    }
+    tx.execute(
+        "DELETE FROM settings WHERE project_id IN (SELECT value FROM json_each(?1))
+            AND NOT (key = ?2 AND value = 'true')",
+        params![stay, visibility::SETTING],
+    )?;
+    for table in ["project_removals", "project_renames"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE project_id IN (SELECT value FROM json_each(?1))"),
+            [&stay],
+        )?;
+    }
+    tx.execute(
+        "UPDATE projects SET state = 'reserved', removed_at = NULL, removed_notes = NULL,
+                updated_at = ?2
+            WHERE workspace_id = ?1",
+        params![of, now],
+    )?;
+    tx.execute(
+        "DELETE FROM workspace_dirs WHERE workspace_id = ?1 AND state NOT IN ('used', 'left')",
+        [of],
+    )?;
+    tx.execute(
+        "UPDATE workspace_dirs SET state = 'left', until = coalesce(until, ?2)
+            WHERE workspace_id = ?1",
+        params![of, now],
+    )?;
+    tx.execute(
+        "UPDATE workspaces SET removed_at = ?2, updated_at = ?2 WHERE id = ?1",
+        params![of, now],
+    )?;
     tx.commit()?;
     Ok(())
-}
-
-/// Places the past sessions that stand in no workspace again, now that
-/// `workspaces` has more directories: each by whose its directory was when
-/// it began. How many found their place.
-pub fn place_again(conn: &Connection, workspaces: &Workspaces) -> Result<usize> {
-    type Row = (String, String, String, i64, Option<String>);
-    let rows: Vec<Row> = conn
-        .prepare("SELECT id, host, cwd, started_at, project FROM sessions WHERE workspace = ''")?
-        .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let tx = conn.unchecked_transaction()?;
-    let mut placed = 0;
-    for (id, host, cwd, started_at, pinned) in rows {
-        if let Some((workspace, dir)) = workspaces.locate_at(&host, &cwd, started_at) {
-            placed += tx.execute(
-                "UPDATE sessions SET workspace = ?2, place = ?3 WHERE id = ?1",
-                params![id, workspace, pinned.or(dir)],
-            )?;
-        }
-    }
-    tx.commit()?;
-    Ok(placed)
 }
 
 /// The identifiers notes are kept under that no workspace has, archived
@@ -697,18 +726,11 @@ pub fn place_again(conn: &Connection, workspaces: &Workspaces) -> Result<usize> 
 pub fn unclaimed(conn: &Connection) -> Result<Vec<String>> {
     Ok(conn
         .prepare(
-            "SELECT DISTINCT workspace FROM notes
-                WHERE workspace NOT IN (SELECT identifier FROM workspaces) ORDER BY workspace",
+            "SELECT identifier FROM workspaces w WHERE removed_at IS NOT NULL
+                AND EXISTS (SELECT 1 FROM notes WHERE workspace_id = w.id) ORDER BY identifier",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
-}
-
-/// Notes that the workspaces of this database are still named in the hub's
-/// configuration: it is from before they were rows.
-pub(crate) fn owe(conn: &Connection, now: i64) -> Result<()> {
-    insert(conn, &OwedRecord { since: now })?;
-    Ok(())
 }
 
 /// Makes the directories `dirs` of the hub's configuration rows, once: on

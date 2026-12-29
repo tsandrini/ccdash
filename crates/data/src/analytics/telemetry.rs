@@ -97,7 +97,7 @@ pub fn telemetry(
         ..Telemetry::default()
     };
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.ts, t.name, t.data, coalesce(x.cwd, '?'), coalesce(x.host, t.host)
+        "SELECT t.ts, t.name, t.data, t.session, coalesce(x.host, t.host)
             FROM telemetry t LEFT JOIN sessions x ON x.id = t.session
             WHERE t.ts >= :since AND t.ts < :until AND {IN_SCOPE}
             ORDER BY t.ts"
@@ -120,7 +120,7 @@ pub fn telemetry(
     let mut edits: BTreeMap<String, EditUse> = BTreeMap::new();
     let mut decisions: BTreeMap<(String, String), u32> = BTreeMap::new();
     for row in rows {
-        let (ts, name, data, cwd, host) = row?;
+        let (ts, name, data, session, host) = row?;
         let Ok(data) = serde_json::from_str::<Value>(&data) else {
             continue;
         };
@@ -149,7 +149,7 @@ pub fn telemetry(
                 out.tokens_cache_read += cache_read;
                 out.tokens_cache_write += cache_write;
                 out.cost_usd += count("cost");
-                uses.each(&cwd, &host, |t| t.tokens += total);
+                uses.each(&session, &host, |t| t.tokens += total);
                 uses.host(&host).api_requests += 1;
                 let model = text("model");
                 let (m, latencies, ttfts) = models.entry(model.clone()).or_insert_with(|| {

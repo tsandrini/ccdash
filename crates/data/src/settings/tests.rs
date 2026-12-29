@@ -123,12 +123,10 @@ fn the_most_specific_value_set_is_in_effect() {
         Scope::workspace("w"),
         Scope::project("w", "app"),
     );
+    projects::reserve(&conn, "w", "app", 1).unwrap();
     let put = |scope: &Scope, value: bool| {
-        conn.execute(
-            "INSERT OR REPLACE INTO settings VALUES (?1, ?2, 'test.key', ?3, 7, NULL)",
-            params![scope.kind.name(), scope.id, value.to_string()],
-        )
-        .unwrap();
+        let place = scope.place(&conn).unwrap().unwrap();
+        write(&conn, "test.key", place, &json!(value), None, 7).unwrap();
     };
     let at = |scope: &Scope| {
         let held = held(&conn, &setting, scope).unwrap();
@@ -152,7 +150,7 @@ fn the_most_specific_value_set_is_in_effect() {
     assert_eq!(from, Some(ScopeKind::Everywhere));
     // what the definition no longer takes is not set
     conn.execute(
-        "UPDATE settings SET value = '\"soon\"' WHERE scope = 'project'",
+        "UPDATE settings SET value = '\"soon\"' WHERE project_id IS NOT NULL",
         [],
     )
     .unwrap();
@@ -224,13 +222,12 @@ fn what_a_workspace_and_a_project_set_is_listed_and_read_by_the_hub() {
     assert!(!at(Some("v"), None) && !at(None, None), "the default");
     // a project named without a workspace is no scope of its own
     assert!(!at(None, Some("app")));
-    // what the definition no longer takes is not read; nor a marker
+    // what the definition no longer takes is not read
     conn.execute(
-        "UPDATE settings SET value = '7' WHERE scope_id = 'w/app'",
-        [],
+        "UPDATE settings SET value = '7' WHERE project_id = ?1",
+        [projects::held_by(&conn, "w", "app").unwrap()],
     )
     .unwrap();
-    seed(&conn, key, json!(true), 4).unwrap();
     assert!(!Effective::load(&conn).unwrap().get::<bool>(key, &app));
 }
 

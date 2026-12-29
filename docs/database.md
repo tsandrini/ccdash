@@ -4,9 +4,10 @@
 2. [Looking at one](#2-looking-at-one)
 3. [Changing a table](#3-changing-a-table)
 4. [What a table looks like](#4-what-a-table-looks-like)
-5. [Records](#5-records)
-6. [What the tests hold to](#6-what-the-tests-hold-to)
-7. [An update, and going back](#7-an-update-and-going-back)
+5. [Workspaces and projects](#5-workspaces-and-projects)
+6. [Records](#6-records)
+7. [What the tests hold to](#7-what-the-tests-hold-to)
+8. [An update, and going back](#8-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -48,10 +49,10 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0009-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0010-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
-4. Change the table's record ([5](#5-records)) and the statements.
+4. Change the table's record ([6](#6-records)) and the statements.
 5. Run `just test`, then look at it on real data ([2](#2-looking-at-one)).
 
 A new table gets a record, and the record a line in `RECORDS`
@@ -73,6 +74,8 @@ What to know about the files:
   new table, `INSERT INTO new (…) SELECT … FROM old`, `DROP`, `ALTER TABLE
 … RENAME`. Foreign keys are off while a file runs, so this deletes
   nothing elsewhere; they are checked at its end.
+- SQLite reads every view when a table is renamed. A file that replaces a
+  table a view reads drops the view first and makes it again at the end.
 - What SQL cannot do (reading a transcript, a rule that lives in Rust) is
   no migration: it is filled in after them, in `catch_up` of `store.rs`,
   which runs at every start and so has to find for itself what is left to
@@ -89,11 +92,48 @@ For a new table, and for an old one when it is rebuilt:
 - **A thing that happened** (an event, a sample) has `id` and `at`, and is
   never changed.
 - What it belongs to is the other table's `id`, with a foreign key that
-  says what a deletion does.
+  says what a deletion does (`CASCADE`: it goes too, `SET NULL`: it stays).
+  A name is never copied into another table.
 - `STRICT`; a `CHECK` on every state and kind; times are milliseconds
   since 1970 in an `INTEGER`.
 
-## 5. Records
+A test holds a new table to `STRICT`, to `id` and to the times. The tables
+from before stand on its list (`NOT_STANDARD`), which only gets shorter.
+
+## 5. Workspaces and projects
+
+Most of what the hub keeps belongs to a workspace (`workspace_id`), and
+much of it to a project (`project_id`). Names are for people and for the
+wire: they are looked up on the way in and joined on the way out.
+
+```sql
+SELECT slug, project FROM notes_named WHERE workspace = 'acme';     -- with the names, to read
+SELECT count(*) FROM notes WHERE project_id = ?1;                   -- by id, in what runs often
+```
+
+`notes_named` and `sessions_named` are the two tables with the columns
+`workspace` and `project` added. Going through them costs a lookup per
+row: where many rows are filtered, filter by id.
+
+- **Whoever writes under a name holds it.** `workspaces::reserve` and
+  `projects::reserve` give the id of a name and make a row where there is
+  none. Such a row is no workspace (`removed_at` is set) and no project
+  (`state` is `reserved`), and is listed nowhere. It is there for a note
+  from a machine that was offline, or for the private mark of a project
+  that is only being made. When there is one of that name later, the row
+  becomes it, with all that was kept.
+- **A session counts in one place.** `project_id` is its project.
+  `directory` is the directory of the workspace it ran in when that is no
+  project; once it becomes one, its sessions are the project's. `placed_by`
+  says what decided: `directory`, where it started, or `pinned`, a project
+  it was given at its start, by a claim or in the panel. Pinned wins.
+- **A rename changes one column.** The old name stays in `project_aliases`,
+  so what still comes in under it finds the project.
+- **What a deletion takes** is what the foreign keys say. A deleted
+  workspace leaves a row only while it had private projects: their names,
+  their mark and where it was, so that old transcripts stay private.
+
+## 6. Records
 
 A record is a table's row as a Rust type, next to the SQL that reads it:
 
@@ -132,7 +172,7 @@ save(conn, &draft)?;                    // over the row with the same key
   get are the types of `model.rs`, made from it with `From`: so a table
   can change without the protocol.
 
-## 6. What the tests hold to
+## 7. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -140,6 +180,7 @@ save(conn, &draft)?;                    // over the row with the same key
 | `schema.sql` is not what the files make                                           | `just schema`                                                |
 | a record's fields are not its table's columns, by name, type or `NULL`            | change the record                                            |
 | a new table has no record                                                         | `record!`, and a line in `RECORDS` (`store/schema/tests.rs`) |
+| a new table is not `STRICT`, or lacks `id` or its times                           | the columns of [4](#4-what-a-table-looks-like)               |
 | the schema does not take a statement in the source: a column that is gone, a typo | it names the file and line                                   |
 | no test ran a statement (`just test` without a filter, and the flake's check)     | write the test                                               |
 
@@ -150,7 +191,7 @@ the `WHERE …` that `select` takes.
 `WITHOUT_RECORD` lists the tables from before there were records. It only
 gets shorter: a table leaves it when its code is next worked on.
 
-## 7. An update, and going back
+## 8. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes

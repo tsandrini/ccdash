@@ -1,7 +1,11 @@
 use super::*;
+use crate::hub::projects;
 
+/// With the workspace `w` and its project `app`.
 fn db() -> Connection {
-    crate::store::memory()
+    let conn = crate::store::memory();
+    projects::reserve(&conn, "w", "app", 1).unwrap();
+    conn
 }
 
 fn seen(name: &str, files: u32, ahead: u32, sessions: &[&str]) -> Seen {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Projects: a sortable table per directory, and time and cost charts.
+	// Projects: a sortable table per project, and time and cost charts.
 	import type { Analytics } from '#lib/api/types.js';
 	import {
 		COLOR,
@@ -10,7 +10,9 @@
 		stateLegend,
 		type SortColumn
 	} from '#lib/charts.js';
-	import { fmtDuration, fmtUsd, place, plural } from '#lib/format.js';
+	import { fmtDuration, fmtUsd, plural } from '#lib/format.js';
+	import { live } from '#lib/live/store.svelte.js';
+	import { namedUses } from '#lib/project-use.js';
 	import { ACTIVITY } from '#lib/session.js';
 	import BarRows from '../charts/BarRows.svelte';
 	import Figure from '../charts/Figure.svelte';
@@ -40,50 +42,29 @@
 		cpu: number;
 	};
 
-	const rows = $derived.by(() => {
-		const by: Record<string, Row> = {};
-		for (const p of data.projects) {
-			const key = place(p.cwd);
-			const row = (by[key] ??= {
-				project: key,
-				sessions: 0,
-				working: 0,
-				waiting: 0,
-				permission_ms: 0,
-				your_turn_ms: 0,
-				parked: 0,
-				prompts: 0,
-				cost: 0,
-				added: 0,
-				removed: 0,
-				lines: 0,
-				tools: 0,
-				failures: 0,
-				compactions: 0,
-				tokens: 0,
-				cpu: 0
-			});
-			row.sessions += p.sessions;
-			row.working += p.working_ms;
-			row.permission_ms += p.permission_ms;
-			row.your_turn_ms += p.your_turn_ms;
-			row.waiting += p.permission_ms + p.your_turn_ms;
-			row.parked += p.parked_ms;
-			row.prompts += p.prompts;
-			row.cost += p.cost_usd;
-			row.added += p.lines_added;
-			row.removed += p.lines_removed;
-			row.lines = row.added + row.removed;
-			row.tools += p.tools;
-			row.failures += p.tool_failures;
-			row.compactions += p.compactions;
-			row.tokens += p.tokens;
-			row.cpu += p.cpu_secs;
-		}
-		return Object.values(by).filter(
-			(r) => r.working || r.waiting || r.prompts || r.cost || r.tools
-		);
-	});
+	const rows = $derived(
+		namedUses(data.projects, (id) => live.wsName(id))
+			.map((p): Row => ({
+				project: p.label,
+				sessions: p.sessions,
+				working: p.working_ms,
+				waiting: p.permission_ms + p.your_turn_ms,
+				permission_ms: p.permission_ms,
+				your_turn_ms: p.your_turn_ms,
+				parked: p.parked_ms,
+				prompts: p.prompts,
+				cost: p.cost_usd,
+				added: p.lines_added,
+				removed: p.lines_removed,
+				lines: p.lines_added + p.lines_removed,
+				tools: p.tools,
+				failures: p.tool_failures,
+				compactions: p.compactions,
+				tokens: p.tokens,
+				cpu: p.cpu_secs
+			}))
+			.filter((r) => r.working || r.waiting || r.prompts || r.cost || r.tools)
+	);
 	const columns = $derived.by(() => {
 		const cols: SortColumn<Record<string, unknown>>[] = [
 			{ key: 'project', label: 'Project', text: true },
@@ -140,7 +121,10 @@
 {#if !rows.length}
 	<p class="text-sm text-muted-foreground">No project activity in this range.</p>
 {:else}
-	<Figure title="Projects" sub="Per directory; select a column to sort by it">
+	<Figure
+		title="Projects"
+		sub="By the project a session counts under; select a column to sort by it"
+	>
 		<SortableTable
 			{columns}
 			rows={rows as unknown as Record<string, unknown>[]}

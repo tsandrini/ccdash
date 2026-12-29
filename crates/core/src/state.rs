@@ -162,15 +162,15 @@ pub enum StoreMsg {
         ended_at: Option<i64>,
         branch: Option<String>,
         launched: bool,
-        /// The explicit project (None leaves a stored one alone; only
-        /// `Placed` takes one away).
-        project: Option<String>,
-        /// The workspace, and the project the session counts under (the
-        /// explicit one, else that of the directory it started in). Once
-        /// a workspace is stored, only an explicit project or `Placed`
-        /// changes them.
+        /// The workspace, and the project in it the session counts under,
+        /// or the directory that is none. Once a workspace is stored, only
+        /// a pinned project or `Placed` changes them.
         workspace: Option<String>,
-        place: Option<String>,
+        project: Option<String>,
+        /// Whether the project was given (the launch, a claim, the panel)
+        /// and not read off the directory it started in. A pinned one
+        /// always wins, and only `Placed` takes it away.
+        pinned: bool,
         /// The session it continues as a copy (None leaves a stored one alone).
         continues: Option<String>,
         /// The session that started it (None leaves a stored one alone; only
@@ -181,12 +181,12 @@ pub enum StoreMsg {
         model_id: Option<String>,
         effort: Option<String>,
     },
-    /// The owner moved the session: `project` is the explicit one, None
-    /// when its directory decides, and `place` what it counts under now.
+    /// The owner moved the session: `project` is what it counts under now,
+    /// `pinned` unless its directory decides again.
     Placed {
         session: String,
         project: Option<String>,
-        place: Option<String>,
+        pinned: bool,
     },
     /// A scoped limit read from `/usage`.
     Limit {
@@ -290,10 +290,10 @@ pub struct Restored {
     pub branch: Option<String>,
     pub launched: bool,
     pub resolved: Option<Resolved>,
-    /// The explicit project, when one was set.
-    pub project: Option<String>,
     /// The workspace and the project it was placed in, once it was.
     pub place: Option<(String, Option<String>)>,
+    /// Whether that project was given, and not its directory's.
+    pub pinned: bool,
     /// The session it continues as a copy, and the newest that continues it.
     pub continues: Option<String>,
     pub continued_as: Option<String>,
@@ -616,20 +616,13 @@ impl State {
             s.model = s.model.take().or(saved.ran_on.model);
             s.model_id = s.model_id.take().or(saved.ran_on.model_id);
             s.effort = s.effort.take().or(saved.ran_on.effort);
-            let placed = saved.place.is_some() || saved.project.is_some();
             if let Some((workspace, project)) = saved.place {
                 s.workspace = Some(workspace);
                 if !s.project_pinned {
                     s.project = project;
+                    s.project_pinned = saved.pinned;
                 }
-            }
-            if !s.project_pinned
-                && let Some(project) = saved.project
-            {
-                s.project = Some(project);
-                s.project_pinned = true;
-            }
-            if !placed {
+            } else {
                 self.inherit(id, fx);
             }
         }
@@ -697,8 +690,8 @@ impl State {
             fx.store.push(session_row(s, None));
             fx.store.push(StoreMsg::Placed {
                 session: id.to_owned(),
-                project: s.project.clone().filter(|_| pinned),
-                place: s.project.clone(),
+                project: s.project.clone(),
+                pinned,
             });
             fx.touched.insert(id.to_owned());
         }
@@ -3101,9 +3094,9 @@ fn session_row(s: &Session, ended_at: Option<i64>) -> StoreMsg {
         ended_at,
         branch: s.branch.clone(),
         launched: s.launched,
-        project: s.project.clone().filter(|_| s.project_pinned),
         workspace: s.workspace.clone(),
-        place: s.project.clone(),
+        project: s.project.clone(),
+        pinned: s.project_pinned && s.project.is_some(),
         continues: s.continues.clone(),
         parent: s.parent.clone(),
         model: s.model.clone(),

@@ -2304,21 +2304,18 @@ fn a_row_this_version_does_not_know_is_left_out_and_fails_nothing() {
     let third = drafted(&conn, known, "commits", Some(1), "three\n", 121);
     // as a later version of the hub may have written them, before it was rolled back
     conn.execute_batch(
-        "INSERT INTO harness_entries (id, kind, scope, workspace, name, created_at, updated_at)
-            VALUES (901, 'agent', 'everywhere', '', 'reviewer', 1, 1),
-                (902, 'skill', 'project', 'acme/shop', 'deploy', 1, 1),
-                (903, 'instruction', 'everywhere', '', 'by-a-plugin', 1, 1),
-                (904, 'instruction', 'everywhere', '', 'removed-by-a-plugin', 1, 1);
+        "INSERT INTO harness_entries (id, kind, name, created_at, updated_at)
+            VALUES (901, 'agent', 'reviewer', 1, 1),
+                (903, 'instruction', 'by-a-plugin', 1, 1),
+                (904, 'instruction', 'removed-by-a-plugin', 1, 1);
         UPDATE harness_entries SET removed_at = 2, removed_by_kind = 'plugin' WHERE id = 904;
         INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
             VALUES (901, 1, 'published', 'panel', 2, 1, 1),
-                (902, 1, 'published', 'panel', 2, 1, 1),
                 (903, 1, 'published', 'plugin', 2, 1, 1),
                 (904, 1, 'published', 'panel', 2, 1, 1);
         INSERT INTO harness_contents (digest, content) VALUES ('d1', x'780a');
         INSERT INTO harness_files (entry, version, path, digest)
-            VALUES (901, 1, 'reviewer.md', 'd1'), (902, 1, 'SKILL.md', 'd1'),
-                (903, 1, 'by-a-plugin.md', 'd1'), (904, 1, 'removed-by-a-plugin.md', 'd1');",
+            VALUES (901, 1, 'reviewer.md', 'd1'), (903, 1, 'by-a-plugin.md', 'd1'), (904, 1, 'removed-by-a-plugin.md', 'd1');",
     )
     .unwrap();
     conn.execute(
@@ -2372,7 +2369,7 @@ fn a_row_this_version_does_not_know_is_left_out_and_fails_nothing() {
             Refused::Missing("no such version".into())
         );
     }
-    for id in [901, 902, 903, 904] {
+    for id in [901, 903, 904] {
         assert_eq!(
             view(&conn, id, None, &all()).unwrap().unwrap_err(),
             Refused::Missing("no such entry".into()),

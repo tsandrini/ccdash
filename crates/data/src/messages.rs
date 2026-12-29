@@ -5,13 +5,14 @@
 //! injection, so Claude saw it).
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 
 use crate::{
     db::{
-        Id,
-        record::{insert, select},
+        Id, Record,
+        record::{columns, insert},
     },
+    hub::workspaces::{self, WorkspaceRecord},
     model::Message,
     record,
     store::continued_as,
@@ -22,7 +23,7 @@ record! {
     #[derive(Debug, Clone)]
     pub struct MessageRecord in "session_messages" [id] {
         pub id: Id<MessageRecord>,
-        pub workspace: String,
+        pub workspace_id: Id<WorkspaceRecord>,
         pub from_session: Option<String>,
         pub from_host: Option<String>,
         pub from_label: String,
@@ -35,22 +36,36 @@ record! {
     }
 }
 
-impl From<MessageRecord> for Message {
-    fn from(m: MessageRecord) -> Self {
-        Self {
-            id: m.id.get(),
-            workspace: m.workspace,
-            from_session: m.from_session,
-            from_host: m.from_host,
-            from_label: m.from_label,
-            to_session: m.to_session,
-            to_host: m.to_host,
-            text: m.text,
-            sent_at: m.sent_at,
-            delivered_at: m.delivered_at,
-            read_at: m.read_at,
-        }
+/// `m` as it is told, in the workspace of that identifier.
+fn message(workspace: String, m: MessageRecord) -> Message {
+    Message {
+        id: m.id.get(),
+        workspace,
+        from_session: m.from_session,
+        from_host: m.from_host,
+        from_label: m.from_label,
+        to_session: m.to_session,
+        to_host: m.to_host,
+        text: m.text,
+        sent_at: m.sent_at,
+        delivered_at: m.delivered_at,
+        read_at: m.read_at,
     }
+}
+
+/// The messages that `rest` picks (`m`).
+fn messages(conn: &Connection, rest: &str, params: impl Params) -> Result<Vec<Message>> {
+    let sql = format!(
+        "SELECT w.identifier, {} FROM session_messages m JOIN workspaces w ON w.id = m.workspace_id
+            {rest}",
+        columns::<MessageRecord>("m")
+    );
+    Ok(conn
+        .prepare_cached(&sql)?
+        .query_map(params, |r| {
+            Ok(message(r.get(0)?, MessageRecord::read_at(r, 1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Characters of a message.
@@ -92,9 +107,9 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
     if usize::try_from(waiting).unwrap_or(usize::MAX) >= MAX_PENDING {
         bail!("that session already has {waiting} undelivered messages; wait for its next prompt");
     }
-    let mut message = MessageRecord {
+    let mut sent = MessageRecord {
         id: Id::NEW,
-        workspace: out.workspace.to_owned(),
+        workspace_id: workspaces::reserve(conn, out.workspace, now)?,
         from_session: out.from_session.map(str::to_owned),
         from_host: out.from_host.map(str::to_owned),
         from_label: out.from_label.to_owned(),
@@ -105,8 +120,8 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
         delivered_at: None,
         read_at: None,
     };
-    message.id = insert(conn, &message)?;
-    Ok(message.into())
+    sent.id = insert(conn, &sent)?;
+    Ok(message(out.workspace.to_owned(), sent))
 }
 
 /// Stores a message of the hub's own for `session`, running or not: one
@@ -133,7 +148,7 @@ pub fn send_from_hub(
     }
     let place: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT host, workspace FROM sessions WHERE id = ?1",
+            "SELECT host, workspace FROM sessions_named WHERE id = ?1",
             [&to],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -155,12 +170,11 @@ pub fn send_from_hub(
 
 /// Undelivered messages for `to_session`, oldest first.
 pub fn pending(conn: &Connection, to_session: &str) -> Result<Vec<Message>> {
-    let waiting = select::<MessageRecord>(
+    messages(
         conn,
-        "WHERE to_session = ?1 AND delivered_at IS NULL ORDER BY sent_at, id",
+        "WHERE m.to_session = ?1 AND m.delivered_at IS NULL ORDER BY m.sent_at, m.id",
         [to_session],
-    )?;
-    Ok(waiting.into_iter().map(Message::from).collect())
+    )
 }
 
 /// Marks every undelivered message for `to_session` as delivered at `now`
@@ -193,12 +207,13 @@ pub fn acknowledge(conn: &Connection, to_session: &str, now: i64) -> Result<usiz
 
 /// The newest `limit` messages `session` sent or received, oldest first.
 pub fn of_session(conn: &Connection, session: &str, limit: usize) -> Result<Vec<Message>> {
-    let newest = select::<MessageRecord>(
+    let mut newest = messages(
         conn,
-        "WHERE to_session = ?1 OR from_session = ?1 ORDER BY sent_at DESC, id DESC LIMIT ?2",
+        "WHERE m.to_session = ?1 OR m.from_session = ?1 ORDER BY m.sent_at DESC, m.id DESC LIMIT ?2",
         params![session, i64::try_from(limit)?],
     )?;
-    Ok(newest.into_iter().rev().map(Message::from).collect())
+    newest.reverse();
+    Ok(newest)
 }
 
 pub fn prune(conn: &Connection, cutoff: i64) -> Result<()> {

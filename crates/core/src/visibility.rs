@@ -246,20 +246,44 @@ impl Sight {
     }
 }
 
-/// A note (`notes`) in sight, given [`Sight::sql`] as `:sight`.
-pub const SQL_NOTE_SEEN: &str = "((:sight ->> '$.only' IS NULL \
-    OR notes.workspace IN (SELECT value FROM json_each(:sight, '$.only'))) \
-    AND (notes.project IS NULL OR notes.workspace || '/' || notes.project \
-    NOT IN (SELECT value FROM json_each(:sight, '$.hidden'))))";
+/// The ids of the workspaces a viewer is held to, given [`Sight::sql`] as
+/// `:sight`.
+macro_rules! only {
+    () => {
+        "SELECT id FROM workspaces \
+            WHERE identifier IN (SELECT value FROM json_each(:sight, '$.only'))"
+    };
+}
 
-/// A session (`sessions` aliased `x`, with its `workspace` and `place`)
-/// in sight, given [`Sight::sql`] as `:sight`. A session in no workspace
-/// (`''`), or not placed yet, is out of a limited viewer's sight.
-pub const SQL_SESSION_SEEN: &str = "((:sight ->> '$.only' IS NULL \
-    OR (x.workspace IS NOT NULL \
-    AND x.workspace IN (SELECT value FROM json_each(:sight, '$.only')))) \
-    AND (x.place IS NULL OR x.workspace IS NULL \
-    OR x.workspace || '/' || x.place NOT IN (SELECT value FROM json_each(:sight, '$.hidden'))))";
+/// The ids of the private projects out of sight, given the same.
+macro_rules! hidden {
+    () => {
+        "SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.workspace_id \
+            WHERE w.identifier || '/' || p.name \
+                IN (SELECT value FROM json_each(:sight, '$.hidden'))"
+    };
+}
+
+/// A note (`notes` or `notes_named` as `n`) in sight, given [`Sight::sql`]
+/// as `:sight`.
+pub const SQL_NOTE_SEEN: &str = concat!(
+    "((:sight ->> '$.only' IS NULL OR n.workspace_id IN (",
+    only!(),
+    ")) AND (n.project_id IS NULL OR n.project_id NOT IN (",
+    hidden!(),
+    ")))"
+);
+
+/// A session (`sessions` or `sessions_named` as `x`) in sight, given
+/// [`Sight::sql`] as `:sight`: true or false, never NULL. A session in no
+/// workspace is out of a limited viewer's sight.
+pub const SQL_SESSION_SEEN: &str = concat!(
+    "((:sight ->> '$.only' IS NULL OR (x.workspace_id IS NOT NULL AND x.workspace_id IN (",
+    only!(),
+    "))) AND (x.project_id IS NULL OR x.project_id NOT IN (",
+    hidden!(),
+    ")))"
+);
 
 #[cfg(test)]
 mod tests;

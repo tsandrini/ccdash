@@ -30,7 +30,7 @@ use super::{
     found_at_entry, found_digest, found_file_name, found_name, opens_with_frontmatter, tidy,
     unread_digest, with_paths,
 };
-use crate::{TS, visibility::Sight};
+use crate::{TS, hub::workspaces, visibility::Sight};
 
 /// The files of a version or of a copy as two are compared: path, the
 /// digest of the content, whether it may run.
@@ -438,16 +438,25 @@ fn main_of(kind: FoundKind, files: &[File]) -> (Option<u32>, Applies, bool) {
 
 /// The id of the copy `item` is, made with its files where the hub has
 /// none of that content yet.
-fn copy_of(conn: &Connection, item: &Taken) -> Result<i64> {
-    let workspace = item.place.workspace.as_deref().unwrap_or_default();
-    let project = item.place.project.as_deref().unwrap_or_default();
+fn copy_of(conn: &Connection, item: &Taken, now: i64) -> Result<i64> {
+    let workspace = match &item.place.workspace {
+        Some(name) => Some(workspaces::reserve(conn, name, now)?),
+        None => None,
+    };
+    let directory = &item.place.project;
     let there: Option<i64> = conn
         .prepare_cached(
-            "SELECT id FROM harness_found WHERE workspace = ?1 AND project = ?2 AND kind = ?3
-                AND path = ?4 AND digest = ?5",
+            "SELECT id FROM harness_found WHERE workspace_id IS ?1 AND directory IS ?2
+                AND kind = ?3 AND path = ?4 AND digest = ?5",
         )?
         .query_row(
-            params![workspace, project, item.kind.name(), item.path, item.digest],
+            params![
+                workspace,
+                directory,
+                item.kind.name(),
+                item.path,
+                item.digest
+            ],
             |row| row.get(0),
         )
         .optional()?;
@@ -456,13 +465,13 @@ fn copy_of(conn: &Connection, item: &Taken) -> Result<i64> {
     }
     let (lines, applies, frontmatter) = main_of(item.kind, &item.files);
     conn.prepare_cached(
-        "INSERT INTO harness_found (workspace, project, kind, path, digest, problem, files,
+        "INSERT INTO harness_found (workspace_id, directory, kind, path, digest, problem, files,
             bytes, lines, applies, frontmatter)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?
     .execute(params![
         workspace,
-        project,
+        directory,
         item.kind.name(),
         item.path,
         item.digest,
@@ -510,16 +519,12 @@ pub(super) fn drop_unheld(conn: &Connection) -> Result<()> {
 /// scope it lies in.
 fn held_on(conn: &Connection, host: &str) -> Result<HashMap<i64, (Option<String>, Scope)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT o.found, o.link, f.workspace FROM harness_found_on o
-            JOIN harness_found f ON f.id = o.found WHERE o.host = ?1",
+        "SELECT o.found, o.link, w.identifier FROM harness_found_on o
+            JOIN harness_found f ON f.id = o.found
+            LEFT JOIN workspaces w ON w.id = f.workspace_id WHERE o.host = ?1",
     )?;
     let rows = stmt.query_map([host], |row| {
-        let workspace: String = row.get(2)?;
-        let scope = match workspace.as_str() {
-            "" => Scope::Everywhere,
-            name => Scope::workspace(name),
-        };
-        Ok((row.get(0)?, (row.get(1)?, scope)))
+        Ok((row.get(0)?, (row.get(1)?, super::scope_in(row.get(2)?))))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -546,7 +551,7 @@ pub fn replace(
     let mut before = held_on(&tx, host)?;
     let mut scopes = BTreeSet::new();
     for item in &items {
-        let id = copy_of(&tx, item)?;
+        let id = copy_of(&tx, item, now)?;
         let was = before.remove(&id);
         if was.as_ref().map(|(link, _)| link) != Some(&item.link) {
             scopes.insert(item.place.scope());
@@ -608,13 +613,14 @@ struct Row {
 /// the item the copy `of` belongs to.
 fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.id, f.workspace, f.project, f.kind, f.path, f.digest, f.problem, f.files,
+        "SELECT f.id, w.identifier, f.directory, f.kind, f.path, f.digest, f.problem, f.files,
             f.bytes, f.lines, f.applies, f.frontmatter, o.host, o.link, o.seen_at
         FROM harness_found f JOIN harness_found_on o ON o.found = f.id
+            LEFT JOIN workspaces w ON w.id = f.workspace_id
         WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM harness_found a WHERE a.id = ?1
-            AND a.workspace = f.workspace AND a.project = f.project AND a.kind = f.kind
-            AND a.path = f.path)
-        ORDER BY f.workspace, f.project, f.kind, f.path, f.id, o.host",
+            AND a.workspace_id IS f.workspace_id AND a.directory IS f.directory
+            AND a.kind = f.kind AND a.path = f.path)
+        ORDER BY w.identifier, f.directory, f.kind, f.path, f.id, o.host",
     )?;
     let mut read = stmt.query([of])?;
     let mut rows: Vec<Row> = Vec::new();
@@ -629,12 +635,11 @@ fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
         let Some(kind) = FoundKind::parse(&row.get::<_, String>(3)?) else {
             continue;
         };
-        let named = |text: String| (!text.is_empty()).then_some(text);
         rows.push(Row {
             id,
             place: Place {
-                workspace: named(row.get(1)?),
-                project: named(row.get(2)?),
+                workspace: row.get(1)?,
+                project: row.get(2)?,
             },
             kind,
             path: row.get(4)?,
@@ -652,8 +657,8 @@ fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT h.found, h.path, h.digest, h.executable FROM harness_found_files h
         WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM harness_found a, harness_found f
-            WHERE a.id = ?1 AND f.id = h.found AND a.workspace = f.workspace
-            AND a.project = f.project AND a.kind = f.kind AND a.path = f.path)",
+            WHERE a.id = ?1 AND f.id = h.found AND a.workspace_id IS f.workspace_id
+            AND a.directory IS f.directory AND a.kind = f.kind AND a.path = f.path)",
     )?;
     let mut held: HashMap<i64, Vec<(String, String, bool)>> = HashMap::new();
     let mut read = stmt.query([of])?;
@@ -690,24 +695,24 @@ struct Held {
 /// them.
 fn held(conn: &Connection) -> Result<Vec<Held>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT e.id, e.kind, e.scope, e.workspace, e.name, v.version, v.state, v.found,
-            v.created_at
+        "SELECT e.id, e.kind, w.identifier, e.name, v.version, v.state, v.found, v.created_at
         FROM harness_entries e JOIN harness_versions v ON v.entry = e.id
+            LEFT JOIN workspaces w ON w.id = e.workspace_id
         WHERE e.removed_at IS NULL ORDER BY e.id, v.version DESC",
     )?;
     let mut read = stmt.query([])?;
     let mut entries: Vec<Held> = Vec::new();
     while let Some(row) = read.next()? {
         let id: i64 = row.get(0)?;
-        let Some(state) = State::parse(&row.get::<_, String>(6)?) else {
+        let Some(state) = State::parse(&row.get::<_, String>(5)?) else {
             continue;
         };
         let version = Ver {
-            number: row.get(5)?,
+            number: row.get(4)?,
             state,
-            made_at: row.get(8)?,
+            made_at: row.get(7)?,
             files: BTreeSet::new(),
-            from: kept_from(row.get(7)?),
+            from: kept_from(row.get(6)?),
         };
         if let Some(last) = entries.last_mut().filter(|last| last.id == id) {
             last.versions.push(version);
@@ -720,7 +725,7 @@ fn held(conn: &Connection) -> Result<Vec<Held>> {
             id,
             kind,
             scope,
-            name: row.get(4)?,
+            name: row.get(3)?,
             versions: vec![version],
         });
     }
@@ -1267,21 +1272,7 @@ fn removed_versions(
     scope: &Scope,
     name: &str,
 ) -> Result<Option<Vec<RemovedVersion>>> {
-    let place = params![
-        kind.name(),
-        scope.name(),
-        scope.of_workspace().unwrap_or_default(),
-        name
-    ];
-    let id: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM harness_entries WHERE kind = ?1 AND scope = ?2 AND workspace = ?3
-                AND name = ?4 AND removed_at IS NOT NULL",
-            place,
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(id) = id else {
+    let Some((id, Some(_))) = super::entry_at(conn, kind, scope, name)? else {
         return Ok(None);
     };
     let mut stmt = conn.prepare_cached(
@@ -1352,7 +1343,7 @@ pub fn import(
     let mut done = Vec::with_capacity(import.items.len());
     for item in &import.items {
         // NOTE: all of an item or nothing: its draft, where that came from, its publish
-        let tx = super::nested::begin(conn)?;
+        let tx = crate::nested::begin(conn)?;
         done.push(match import_one(&tx, item, import, bounds, sight, now)? {
             Ok(imported) => {
                 tx.commit()?;

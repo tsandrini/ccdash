@@ -24,7 +24,6 @@ use crate::{
     TS,
     history::lanes,
     model::{Activity, RateLimits, Session},
-    visibility::{SQL_SESSION_SEEN, Sight},
     waits,
     workspace::{IN_SCOPE, Scope},
 };
@@ -75,7 +74,7 @@ pub struct Analytics {
     /// waits answered within the parking time, and permission prompts.
     pub responses: Histogram,
     pub models: Vec<ModelCost>,
-    /// Per working directory, most working time first.
+    /// Per project, most working time first.
     pub projects: Vec<ProjectUse>,
     /// Per machine, most working time first; one row under a host filter.
     pub hosts: Vec<HostUse>,
@@ -97,9 +96,9 @@ pub struct Analytics {
 }
 
 impl Analytics {
-    /// Leaves out the details of the sessions in `hidden`, of the private
-    /// projects out of `sight`, and the directories out of it (`seen`, from
-    /// [`directories_in`]): who, where and what was said. The
+    /// Leaves out the details of the sessions in `hidden` and of the
+    /// private projects out of `sight`: who, where and what was said. What
+    /// ran outside every workspace is in a limited sight not at all. The
     /// totals (buckets, the heatmap, costs, models, machines) keep counting
     /// the private projects. A workspace out of `sight` is in no total:
     /// the scope the figures were made over leaves it out already
@@ -109,7 +108,6 @@ impl Analytics {
         &mut self,
         hidden: &std::collections::HashSet<String>,
         sight: &crate::visibility::Sight,
-        seen: &std::collections::HashSet<String>,
     ) {
         if sight.limited() {
             self.limits.shares.retain(|share| {
@@ -120,9 +118,10 @@ impl Analytics {
                         .is_some_and(|ws| sight.sees_workspace(ws))
             });
         }
-        // NOTE: `?` is what ran in a directory nobody knows
-        self.projects
-            .retain(|p| seen.contains(&p.cwd) || (p.cwd == "?" && !sight.limited()));
+        self.projects.retain(|p| match &p.workspace {
+            Some(ws) => sight.sees(ws, p.project.as_deref()),
+            None => !sight.limited(),
+        });
         self.context.sessions.retain(|s| !hidden.contains(&s.id));
         self.anatomy
             .slowest
@@ -152,22 +151,6 @@ impl Analytics {
     pub fn leave_out_worktrees(&mut self) {
         self.worktrees.oldest.clear();
     }
-}
-
-/// The directories, a worktree's being its repository's, in which a session
-/// in `sight` ran: the ones [`Analytics::hide`] leaves in.
-pub fn directories_in(
-    conn: &Connection,
-    sight: &Sight,
-) -> Result<std::collections::HashSet<String>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT DISTINCT x.cwd FROM sessions x WHERE {SQL_SESSION_SEEN}"
-    ))?;
-    let rows = stmt.query_map(named_params! {":sight": sight.sql()}, |r| {
-        r.get::<_, String>(0)
-    })?;
-    rows.map(|cwd| Ok(crate::worktrees::base_path(&cwd?)))
-        .collect()
 }
 
 #[derive(Debug, Default, Serialize, TS)]
@@ -245,10 +228,19 @@ pub struct Tally {
     pub peak_mem_bytes: u64,
 }
 
+/// What the sessions of one project came to: the project each counts
+/// under, wherever it ran.
 #[derive(Debug, Default, PartialEq, Serialize, TS)]
 #[ts(export_to = "types.ts")]
 pub struct ProjectUse {
-    pub cwd: String,
+    /// None for what ran outside every workspace.
+    pub workspace: Option<String>,
+    /// The project, or the directory of the workspace that is none; None
+    /// for the workspace itself.
+    pub project: Option<String>,
+    /// Outside every workspace: the directory, a worktree's being its
+    /// repository's. None where the hub does not know the session.
+    pub cwd: Option<String>,
     #[serde(flatten)]
     pub tally: Tally,
 }
@@ -266,28 +258,62 @@ pub struct HostUse {
 }
 
 /// The per-project and per-host totals, filled side by side.
-#[derive(Default)]
 pub(crate) struct Uses {
-    projects: BTreeMap<String, ProjectUse>,
+    /// Every place a session counts under; the first is for the sessions
+    /// the store does not have.
+    projects: Vec<ProjectUse>,
+    /// By session: which of `projects` it counts under.
+    of_session: HashMap<String, usize>,
     hosts: BTreeMap<String, HostUse>,
 }
 
 impl Uses {
-    /// Applies `add` to the project's and the host's tallies.
-    fn each(&mut self, cwd: &str, host: &str, mut add: impl FnMut(&mut Tally)) {
-        add(&mut self.project(cwd).tally);
-        add(&mut self.host(host).tally);
+    /// Nothing yet, for the places the store has the sessions in.
+    fn of(conn: &Connection) -> Result<Self> {
+        type Place = (Option<String>, Option<String>, Option<String>);
+        let mut projects = vec![ProjectUse::default()];
+        let mut places: HashMap<Place, usize> = HashMap::new();
+        let mut of_session = HashMap::new();
+        let mut stmt =
+            conn.prepare_cached("SELECT id, workspace, project, cwd FROM sessions_named")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let workspace: Option<String> = row.get(1)?;
+            let place: Place = match workspace {
+                // NOTE: a dot directory (`.claude/worktrees/…`) is the workspace itself
+                Some(ws) => {
+                    let project = row.get::<_, Option<String>>(2)?;
+                    (Some(ws), project.filter(|p| !p.starts_with('.')), None)
+                }
+                None => {
+                    let cwd = row.get::<_, String>(3)?;
+                    (None, None, Some(crate::worktrees::base_path(&cwd)))
+                }
+            };
+            let index = *places.entry(place).or_insert_with_key(|place| {
+                let (workspace, project, cwd) = place.clone();
+                projects.push(ProjectUse {
+                    workspace,
+                    project,
+                    cwd,
+                    tally: Tally::default(),
+                });
+                projects.len() - 1
+            });
+            of_session.insert(row.get(0)?, index);
+        }
+        Ok(Self {
+            projects,
+            of_session,
+            hosts: BTreeMap::new(),
+        })
     }
 
-    fn project(&mut self, cwd: &str) -> &mut ProjectUse {
-        // NOTE: a session in a worktree counts for its repository
-        let cwd = crate::worktrees::base_path(cwd);
-        self.projects
-            .entry(cwd.clone())
-            .or_insert_with(|| ProjectUse {
-                cwd,
-                ..ProjectUse::default()
-            })
+    /// Applies `add` to the tallies of the session's project and the host.
+    fn each(&mut self, session: &str, host: &str, mut add: impl FnMut(&mut Tally)) {
+        let index = self.of_session.get(session).copied().unwrap_or_default();
+        add(&mut self.projects[index].tally);
+        add(&mut self.host(host).tally);
     }
 
     fn host(&mut self, host: &str) -> &mut HostUse {
@@ -464,14 +490,14 @@ pub fn analytics(
             ..Bucket::default()
         })
         .collect();
-    let mut uses = Uses::default();
+    let mut uses = Uses::of(conn)?;
 
     let lanes = lanes(conn, scope, live)?;
     phases.done("lanes");
     for lane in &lanes {
-        uses.each(&lane.cwd, &lane.host, |t| t.sessions += 1);
+        uses.each(&lane.id, &lane.host, |t| t.sessions += 1);
         for &(from, to, activity) in &lane.segments {
-            uses.each(&lane.cwd, &lane.host, |t| match activity {
+            uses.each(&lane.id, &lane.host, |t| match activity {
                 Activity::Working => t.working_ms += to - from,
                 Activity::Permission => t.permission_ms += to - from,
                 Activity::YourTurn => t.your_turn_ms += to - from,
@@ -548,7 +574,7 @@ pub fn analytics(
     phases.done("events");
     for session in &events {
         for ev in &session.events {
-            uses.each(&session.cwd, &session.host, |t| match ev.kind.as_str() {
+            uses.each(&session.id, &session.host, |t| match ev.kind.as_str() {
                 "prompt" => t.prompts += 1,
                 "compact" => t.compactions += 1,
                 "tool" => {
@@ -579,7 +605,8 @@ pub fn analytics(
             .cmp(&(a.working_ms + a.permission_ms + a.your_turn_ms))
             .then_with(|| b.cost_usd.total_cmp(&a.cost_usd))
     };
-    let mut projects: Vec<ProjectUse> = uses.projects.into_values().collect();
+    let mut projects = uses.projects;
+    projects.retain(|p| p.tally != Tally::default());
     projects.sort_by(|a, b| busiest(&a.tally, &b.tally));
     let mut hosts: Vec<HostUse> = uses.hosts.into_values().collect();
     hosts.sort_by(|a, b| busiest(&a.tally, &b.tally));
@@ -710,7 +737,7 @@ fn sample_deltas(
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT s.session, s.ts, s.cost_usd, s.lines_added, s.lines_removed,
                 coalesce(s.model, 'unknown'), coalesce(x.started_at, 0) >= :since,
-                coalesce(x.cwd, '?'), coalesce(x.host, s.host)
+                coalesce(x.host, s.host)
             FROM samples s LEFT JOIN sessions x ON x.id = s.session
             WHERE s.ts >= :since AND s.ts < :until AND {IN_SCOPE}
             ORDER BY s.session, s.ts"
@@ -726,13 +753,12 @@ fn sample_deltas(
             r.get::<_, String>(5)?,
             r.get::<_, bool>(6)?,
             r.get::<_, String>(7)?,
-            r.get::<_, String>(8)?,
         ))
     })?;
     let mut prev: Option<(String, Totals)> = None;
     let mut models: BTreeMap<String, (f64, HashSet<String>)> = BTreeMap::new();
     for row in rows {
-        let (session, ts, cost, added, removed, model, started_in_range, cwd, host) = row?;
+        let (session, ts, cost, added, removed, model, started_in_range, host) = row?;
         let now = Totals {
             cost,
             added: added.map(|n| n as f64),
@@ -755,7 +781,7 @@ fn sample_deltas(
         bucket.cost_usd += cost_delta;
         bucket.lines_added += added_delta;
         bucket.lines_removed += removed_delta;
-        uses.each(&cwd, &host, |t| {
+        uses.each(&session, &host, |t| {
             t.cost_usd += cost_delta;
             t.lines_added += added_delta;
             t.lines_removed += removed_delta;
@@ -808,7 +834,7 @@ fn resources(
     uses: &mut Uses,
 ) -> Result<Vec<(i64, u64)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT p.ts, p.cpu_pct, p.mem_bytes, coalesce(x.cwd, '?'), coalesce(x.host, p.host)
+        "SELECT p.ts, p.cpu_pct, p.mem_bytes, p.session, coalesce(x.host, p.host)
             FROM proc_samples p LEFT JOIN sessions x ON x.id = p.session
             WHERE p.ts >= :since AND p.ts < :until AND {IN_SCOPE} ORDER BY p.ts"
     ))?;
@@ -824,12 +850,12 @@ fn resources(
     })?;
     let mut per_minute: BTreeMap<i64, u64> = BTreeMap::new();
     for row in rows {
-        let (ts, cpu_pct, rss, cwd, host) = row?;
+        let (ts, cpu_pct, rss, session, host) = row?;
         let rss = u64::try_from(rss).unwrap_or(0);
         let cpu_secs = cpu_pct / 100.0 * (PROC_SAMPLE_MS / 1000) as f64;
         buckets[clock.index(ts)].cpu_secs += cpu_secs;
         *per_minute.entry(ts / MINUTE_MS).or_default() += rss;
-        uses.each(&cwd, &host, |t| {
+        uses.each(&session, &host, |t| {
             t.cpu_secs += cpu_secs;
             t.peak_mem_bytes = t.peak_mem_bytes.max(rss);
         });

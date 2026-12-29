@@ -436,6 +436,11 @@ fn what_ran_in_a_directory_is_placed_by_whose_it_was_then() {
 #[test]
 fn sql_scope_matches_rust() {
     let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE workspaces (id INTEGER PRIMARY KEY, identifier TEXT NOT NULL);
+            INSERT INTO workspaces (identifier) VALUES ('a'), ('b'), ('c');",
+    )
+    .unwrap();
     let hit = |workspace: Option<&str>, scope: Option<&[&str]>, host: Option<&str>| -> bool {
         let scope = Scope {
             since: 0,
@@ -447,7 +452,8 @@ fn sql_scope_matches_rust() {
         let sql: bool = conn
             .query_row(
                 &format!(
-                    "SELECT COALESCE({IN_SCOPE}, 0) FROM (SELECT :ws AS workspace, 'h' AS host) x"
+                    "SELECT COALESCE({IN_SCOPE}, 0) FROM (SELECT 'h' AS host,
+                        (SELECT id FROM workspaces WHERE identifier = :ws) AS workspace_id) x"
                 ),
                 named_params! {
                     ":ws": workspace,
@@ -464,11 +470,9 @@ fn sql_scope_matches_rust() {
     assert!(!hit(Some("c"), Some(&["a", "b"]), None));
     assert!(!hit(Some("a"), Some(&[]), None));
     assert!(hit(Some("a"), None, None));
-    // outside every workspace: an empty one, or none
-    for outside in [Some(""), None] {
-        assert!(!hit(outside, Some(&["a"]), None));
-        assert!(hit(outside, None, None));
-    }
+    // outside every workspace
+    assert!(!hit(None, Some(&["a"]), None));
+    assert!(hit(None, None, None));
     assert!(hit(Some("a"), Some(&["a"]), Some("h")));
     assert!(!hit(Some("a"), Some(&["a"]), Some("other")));
 }

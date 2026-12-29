@@ -1029,7 +1029,8 @@ pub fn workspaces_param(workspaces: &[String]) -> String {
 /// ([`Scope::workspaces_param`]) and `:host` ([`Scope::host`]): the
 /// workspace it is recorded in, wherever that one's directory is now.
 pub const IN_SCOPE: &str = "((:host IS NULL OR x.host = :host)
-    AND (:workspaces IS NULL OR x.workspace IN (SELECT value FROM json_each(:workspaces))))";
+    AND (:workspaces IS NULL OR x.workspace_id IN (SELECT id FROM workspaces
+        WHERE identifier IN (SELECT value FROM json_each(:workspaces)))))";
 
 /// A host's chain of snapshots in a unit's repository on the hub:
 /// `<prefix>/<host>`, written only by that host. A unit's repository on a

@@ -27,10 +27,50 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::TS;
+use crate::{
+    TS,
+    db::{
+        Id,
+        record::{first, insert},
+    },
+    hub::{
+        projects::{self, ProjectRecord},
+        workspaces::{self, WorkspaceRecord},
+    },
+    nested, record, visibility,
+};
 
 pub mod defs;
 mod get;
+
+record! {
+    /// A setting's value where it is set: at a workspace, at a project, or
+    /// everywhere (neither).
+    #[derive(Debug, Clone)]
+    pub struct SettingRecord in "settings" [id] {
+        pub id: Id<SettingRecord>,
+        pub key: String,
+        pub workspace_id: Option<Id<WorkspaceRecord>>,
+        pub project_id: Option<Id<ProjectRecord>>,
+        /// As JSON; what the setting's definition does not take counts as
+        /// not set.
+        pub value: String,
+        pub created_at: i64,
+        pub updated_at: i64,
+        /// The token that set it.
+        pub updated_by: Option<i64>,
+    }
+}
+
+record! {
+    /// A key whose value was taken over from a daemon's file ([`seed`]).
+    #[derive(Debug, Clone)]
+    pub struct SeededRecord in "settings_seeded" [id] {
+        pub id: Id<SeededRecord>,
+        pub key: String,
+        pub at: i64,
+    }
+}
 
 /// What a setting is set at, the most general first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
@@ -50,13 +90,11 @@ impl ScopeKind {
             Self::Project => "project",
         }
     }
-
-    fn named(name: &str) -> Option<Self> {
-        [Self::Everywhere, Self::Workspace, Self::Project]
-            .into_iter()
-            .find(|kind| kind.name() == name)
-    }
 }
+
+/// The workspace or the project a row of `settings` is at; neither for
+/// everywhere.
+type Place = (Option<Id<WorkspaceRecord>>, Option<Id<ProjectRecord>>);
 
 /// One place a setting is set at: everywhere, a workspace, or a project
 /// of a workspace.
@@ -133,6 +171,20 @@ impl Scope {
                 None => (Some(&self.id), None),
             },
         }
+    }
+
+    /// The rows this scope stands for; none where nothing is kept under its
+    /// names, so nothing is set there.
+    fn place(&self, conn: &Connection) -> Result<Option<Place>> {
+        Ok(match self.names() {
+            (Some(workspace), Some(project)) => {
+                projects::id_of(conn, workspace, project)?.map(|id| (None, Some(id)))
+            }
+            (Some(workspace), None) => {
+                workspaces::id_of(conn, workspace)?.map(|id| (Some(id), None))
+            }
+            (None, _) => Some((None, None)),
+        })
     }
 
     /// Whether `other` is narrower than this one and inside it.
@@ -357,21 +409,26 @@ pub struct Settings {
 /// Every stored row a definition still takes, at the scope it is set at.
 fn rows(conn: &Connection) -> Result<Vec<(Scope, &'static Definition, Value)>> {
     let mut found = Vec::new();
-    let mut query =
-        conn.prepare_cached("SELECT scope, scope_id, key, value FROM settings ORDER BY scope_id")?;
+    let mut query = conn.prepare_cached(
+        "SELECT w.identifier, p.name, s.key, s.value FROM settings s
+            LEFT JOIN projects p ON p.id = s.project_id
+            LEFT JOIN workspaces w ON w.id = coalesce(s.workspace_id, p.workspace_id)
+            ORDER BY w.identifier, p.name",
+    )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
-        let (scope, id, key, text): (String, String, String, String) =
-            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-        // NOTE: other rows are markers (`seeded`) or from a version that knew more
-        let (Some(kind), Some(def)) = (ScopeKind::named(&scope), definition(&key)) else {
+        let (workspace, project): (Option<String>, Option<String>) = (row.get(0)?, row.get(1)?);
+        let (key, text): (String, String) = (row.get(2)?, row.get(3)?);
+        // NOTE: a key from a version that knew more
+        let Some(def) = definition(&key) else {
             continue;
         };
+        let scope = Scope::of_session(workspace.as_deref(), project.as_deref());
         let value = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|value| def.take(value).ok());
-        if let (true, Some(value)) = (def.scopes.contains(&kind), value) {
-            found.push((Scope { kind, id }, def, value));
+        if let (true, Some(value)) = (def.scopes.contains(&scope.kind), value) {
+            found.push((scope, def, value));
         }
     }
     Ok(found)
@@ -380,13 +437,16 @@ fn rows(conn: &Connection) -> Result<Vec<(Scope, &'static Definition, Value)>> {
 /// What is stored for `key` at exactly `scope`, when its definition still
 /// takes it.
 fn stored(conn: &Connection, def: &Definition, scope: &Scope) -> Result<Option<Held>> {
+    let Some((workspace, project)) = scope.place(conn)? else {
+        return Ok(None);
+    };
     let row = conn
         .prepare_cached(
             "SELECT s.value, s.updated_at, t.label FROM settings s
                 LEFT JOIN ui_tokens t ON t.id = s.updated_by
-                WHERE s.scope = ?1 AND s.scope_id = ?2 AND s.key = ?3",
+                WHERE s.key = ?1 AND s.workspace_id IS ?2 AND s.project_id IS ?3",
         )?
-        .query_row(params![scope.kind.name(), scope.id, def.key], |row| {
+        .query_row(params![def.key, workspace, project], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, i64>(1)?,
@@ -535,22 +595,22 @@ impl Effective {
 /// Returns whether the value was written.
 pub fn seed(conn: &Connection, key: &str, value: Value, now: i64) -> Result<bool> {
     let def = definition(key).unwrap_or_else(|| panic!("no setting {key}"));
-    let first = conn.execute(
-        "INSERT OR IGNORE INTO settings (scope, scope_id, key, value, updated_at)
-            VALUES ('seeded', '', ?1, 'true', ?2)",
-        params![key, now],
-    )? == 1;
-    let everywhere = Scope::everywhere();
-    if !first || value == def.default || stored(conn, def, &everywhere)?.is_some() {
+    if first::<SeededRecord>(conn, "WHERE key = ?1", [key])?.is_some() {
+        return Ok(false);
+    }
+    let seeded = SeededRecord {
+        id: Id::NEW,
+        key: key.to_owned(),
+        at: now,
+    };
+    insert(conn, &seeded)?;
+    if value == def.default || stored(conn, def, &Scope::everywhere())?.is_some() {
         return Ok(false);
     }
     let Ok(value) = def.take(value) else {
         return Ok(false);
     };
-    conn.execute(
-        "INSERT INTO settings (scope, scope_id, key, value, updated_at) VALUES ('everywhere', '', ?1, ?2, ?3)",
-        params![key, value.to_string(), now],
-    )?;
+    write(conn, key, (None, None), &value, None, now)?;
     Ok(true)
 }
 
@@ -608,6 +668,41 @@ pub enum Refused {
     Invalid(String),
 }
 
+fn write(
+    conn: &Connection,
+    key: &str,
+    (workspace_id, project_id): Place,
+    value: &Value,
+    by: Option<i64>,
+    now: i64,
+) -> Result<()> {
+    let known: Option<Id<SettingRecord>> = conn
+        .prepare_cached(
+            "SELECT id FROM settings WHERE key = ?1 AND workspace_id IS ?2 AND project_id IS ?3",
+        )?
+        .query_row(params![key, workspace_id, project_id], |r| r.get(0))
+        .optional()?;
+    if let Some(id) = known {
+        conn.execute(
+            "UPDATE settings SET value = ?2, updated_at = ?3, updated_by = ?4 WHERE id = ?1",
+            params![id, value.to_string(), now, by],
+        )?;
+        return Ok(());
+    }
+    let setting = SettingRecord {
+        id: Id::NEW,
+        key: key.to_owned(),
+        workspace_id,
+        project_id,
+        value: value.to_string(),
+        created_at: now,
+        updated_at: now,
+        updated_by: by,
+    };
+    insert(conn, &setting)?;
+    Ok(())
+}
+
 fn writable(key: &str, scope: &Scope) -> Result<&'static Definition, Refused> {
     let def = definition(key).ok_or_else(|| Refused::Unknown(format!("no setting {key}")))?;
     if !def.scopes.contains(&scope.kind) {
@@ -619,7 +714,8 @@ fn writable(key: &str, scope: &Scope) -> Result<&'static Definition, Refused> {
     Ok(def)
 }
 
-/// Sets `key` at `scope` and gives what is in effect there then.
+/// Sets `key` at `scope` and gives what is in effect there then. A name
+/// that is no project yet is held for the value ([`projects::reserve`]).
 ///
 /// # Errors
 ///
@@ -640,15 +736,18 @@ pub fn set(
         Ok(value) => value,
         Err(why) => return Ok(Err(Refused::Invalid(why))),
     };
-    conn.execute(
-        "INSERT INTO settings (scope, scope_id, key, value, updated_at, updated_by)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            ON CONFLICT (scope, scope_id, key) DO UPDATE SET
-                value = excluded.value, updated_at = excluded.updated_at,
-                updated_by = excluded.updated_by",
-        params![scope.kind.name(), scope.id, key, value.to_string(), now, by],
-    )?;
-    Ok(Ok(held(conn, def, scope)?))
+    let tx = nested::begin(conn)?;
+    let place = match scope.names() {
+        (Some(workspace), Some(project)) => {
+            (None, Some(projects::reserve(&tx, workspace, project, now)?))
+        }
+        (Some(workspace), None) => (Some(workspaces::reserve(&tx, workspace, now)?), None),
+        (None, _) => (None, None),
+    };
+    write(&tx, key, place, &value, by, now)?;
+    let held = held(&tx, def, scope)?;
+    tx.commit()?;
+    Ok(Ok(held))
 }
 
 /// Takes the value of `key` at `scope` away, so the next one up or the
@@ -662,11 +761,30 @@ pub fn unset(conn: &Connection, key: &str, scope: &Scope) -> Result<Result<Held,
         Ok(def) => def,
         Err(refused) => return Ok(Err(refused)),
     };
-    conn.execute(
-        "DELETE FROM settings WHERE scope = ?1 AND scope_id = ?2 AND key = ?3",
-        params![scope.kind.name(), scope.id, key],
-    )?;
+    if let Some((workspace, project)) = scope.place(conn)? {
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND workspace_id IS ?2 AND project_id IS ?3",
+            params![key, workspace, project],
+        )?;
+        if let Some(project) = project {
+            projects::release(conn, project)?;
+        }
+    }
     Ok(Ok(held(conn, def, scope)?))
+}
+
+/// Takes every value of its own away from a project that is removed, but
+/// for its private mark: its name and its archived notes stay out of sight,
+/// and it comes back private.
+pub fn clear_project(conn: &Connection, workspace: &str, project: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM settings WHERE project_id = ?1 AND key <> ?2",
+        params![
+            projects::id_of(conn, workspace, project)?,
+            visibility::SETTING
+        ],
+    )?;
+    Ok(())
 }
 
 /// The definitions as the panel is given them, in a file (indented with

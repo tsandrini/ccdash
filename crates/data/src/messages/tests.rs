@@ -79,11 +79,14 @@ fn the_hub_s_own_message_reaches_the_newest_copy() {
     let conn = crate::store::memory();
     let row = |id: &str, workspace: Option<&str>, continues: Option<&str>, at: i64| {
         conn.execute(
-            "INSERT INTO sessions (id, host, kind, workspace, continues, started_at, cwd)
-                VALUES (?1, 'navi', 'interactive', ?2, ?3, ?4, '/x')",
-            params![id, workspace, continues, at],
+            "INSERT INTO sessions (id, host, kind, continues, started_at, cwd)
+                VALUES (?1, 'navi', 'interactive', ?2, ?3, '/x')",
+            params![id, continues, at],
         )
         .unwrap();
+        if let Some(workspace) = workspace {
+            crate::store::put_in(&conn, id, workspace, None);
+        }
     };
     row("ended", Some("acme"), None, 1);
     row("outside", None, None, 1);

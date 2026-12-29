@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
+    hub::projects as registry,
     knowledge::{self, Upsert},
     time_range::RangeParams,
     visibility::{Private, Viewer},
@@ -196,12 +197,16 @@ fn progress_is_whole_across_its_pages_and_by_its_issue() {
 fn who_logged_an_entry_is_told_as_far_as_the_session_is_in_sight() {
     let conn = db();
     conn.execute(
-        "INSERT INTO sessions (id, host, cwd, title, kind, started_at, workspace, place) VALUES
-            ('session-of-ws', 'desk', '/', 'Seen', 'interactive', 0, 'ws', 'app'),
-            ('session-hidden', 'desk', '/', 'Secret work', 'interactive', 0, 'ws', 'secret')",
+        "INSERT INTO sessions (id, host, cwd, title, kind, started_at) VALUES
+            ('session-of-ws', 'desk', '/', 'Seen', 'interactive', 0),
+            ('session-hidden', 'desk', '/', 'Secret work', 'interactive', 0)",
         [],
     )
     .unwrap();
+    for (session, project) in [("session-of-ws", "app"), ("session-hidden", "secret")] {
+        registry::reserve(&conn, "ws", project, 0).unwrap();
+        crate::store::put_in(&conn, session, "ws", Some(project));
+    }
     for (slug, by) in [("a", "session-of-ws"), ("b", "session-hidden")] {
         note(&conn, slug, NoteKind::Progress, "app", "", 1);
         conn.execute(

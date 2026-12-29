@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Adding, Bounds, Entry, File, Kept, Kind, OriginKind, State, add, entries, files_of, machines,
-    merge, nested, tree_of, waiting,
+    merge, tree_of, waiting,
 };
-use crate::TS;
+use crate::{TS, nested};
 
 /// What the column `merged` of a version holds, as JSON.
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -204,7 +204,7 @@ async fn list(
     let (sight, all) = (seen.sight.clone(), ground.rows.clone());
     let rows = read(&app, move |conn| {
         let mut notes = conn.prepare(&format!(
-            "SELECT COUNT(*) FROM notes WHERE workspace = :ws AND {SQL_NOTE_SEEN}"
+            "SELECT COUNT(*) FROM notes_named n WHERE n.workspace = :ws AND {SQL_NOTE_SEEN}"
         ))?;
         let json = sight.sql();
         all.into_iter()
@@ -902,7 +902,7 @@ async fn rename(
     let name = free(&app, &body.name, Some(&id), unfit_name).await?;
     let (of, to) = (id.clone(), name.clone());
     app.store
-        .exec(move |conn| rows::rename(conn, &of, &to))
+        .exec(move |conn| rows::rename(conn, &of, &to, now_ms()))
         .await??;
     Keeper::from(&app).changed().await?;
     info!(
@@ -970,7 +970,7 @@ async fn restore(
     let (back, tokens) = app
         .store
         .exec(move |conn| -> anyhow::Result<_> {
-            let back = rows::restore(conn, &of)?;
+            let back = rows::restore(conn, &of, now_ms())?;
             Ok((back, rows::tokens_of(conn, &of)?))
         })
         .await??;
@@ -1103,7 +1103,7 @@ async fn notes_zip(
     let of = id.clone();
     let zip = read(&app, move |conn| {
         let refs: Vec<NoteRef> = conn
-            .prepare("SELECT slug FROM notes WHERE workspace = ?1 ORDER BY slug")?
+            .prepare("SELECT slug FROM notes_named WHERE workspace = ?1 ORDER BY slug")?
             .query_map([&of], |r| r.get::<_, String>(0))?
             .map(|slug| {
                 slug.map(|slug| NoteRef {

@@ -231,9 +231,12 @@ impl Task {
 /// worktrees, oldest first.
 fn tasks(conn: &Connection, scope: &Scope) -> Result<Vec<Task>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT host, path, workspace, project, name, first_at, known_start, gone_at, peak_files,
-                peak_ahead, last_files, last_ahead, sessions
-            FROM worktree_log WHERE first_at < ?1 ORDER BY first_at, rowid",
+        "SELECT l.host, l.path, w.identifier, coalesce(p.name, l.directory), l.name, l.first_at,
+                l.known_start, l.gone_at, l.peak_files, l.peak_ahead, l.last_files, l.last_ahead,
+                l.sessions
+            FROM worktree_log l JOIN workspaces w ON w.id = l.workspace_id
+                LEFT JOIN projects p ON p.id = l.project_id
+            WHERE l.first_at < ?1 ORDER BY l.first_at, l.id",
     )?;
     let rows = stmt.query_map([scope.until], |r| {
         Ok(Row {

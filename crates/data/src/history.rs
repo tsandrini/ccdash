@@ -317,7 +317,7 @@ fn sessions_overlapping(conn: &Connection, scope: &Scope) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, host, cwd, name, title, started_at, ended_at, COALESCE(launched, 0),
                 parent IS NOT NULL OR kind = 'background', workspace
-            FROM sessions
+            FROM sessions_named
             WHERE started_at < ?2 AND (ended_at IS NULL OR ended_at >= ?1)",
     )?;
     let rows = stmt.query_map(params![scope.since, scope.until], |r| {

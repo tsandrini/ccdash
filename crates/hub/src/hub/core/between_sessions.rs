@@ -283,7 +283,7 @@ impl Core {
         let (to, workspace) = (to.to_owned(), c.workspace.clone());
         let find = move |conn: &Connection| -> Result<(String, String)> {
             let mut stmt = conn.prepare(
-                "SELECT id, host, COALESCE(workspace, ''), ended_at, place FROM sessions
+                "SELECT id, host, COALESCE(workspace, ''), ended_at, project FROM sessions_named
                     WHERE id = ?1 OR id LIKE ?1 || '%' LIMIT 2",
             )?;
             type Row = (String, String, String, Option<i64>, Option<String>);

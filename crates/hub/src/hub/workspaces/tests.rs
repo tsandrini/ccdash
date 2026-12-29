@@ -21,6 +21,7 @@ use crate::{
     permissions::Grant,
     projects::ProjectOp,
     protocol::{Call, Injection, Reply, ToCollector, VERSION, Who, WorkspaceDir},
+    settings,
     store::Store,
     sync,
     wire::{self, Envelope, Source},
@@ -270,6 +271,35 @@ impl World {
             .unwrap();
     }
 
+    /// A note under the name `workspace`, whether there is such a workspace.
+    async fn note(&self, workspace: &'static str, slug: &'static str, kind: &'static str) {
+        self.store
+            .exec(move |conn| {
+                conn.execute(
+                    "INSERT INTO notes (workspace_id, slug, kind, title, created_at, updated_at, body)
+                        VALUES (?1, ?2, ?3, 'Plan', 1, 1, 'the text')",
+                    rusqlite::params![rows::reserve(conn, workspace, 1).unwrap(), slug, kind],
+                )
+            })
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Makes `project` of `acme` private.
+    async fn hide(&self, project: &'static str) {
+        self.store
+            .exec(move |conn| {
+                let scope = settings::Scope::project("acme", project);
+                settings::set(conn, "private.project", &scope, json!(true), None, 1)
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        self.hub.settings_changed().await.unwrap();
+    }
+
     /// A session of `desk` in `cwd`, a hook of which came in.
     async fn session(&self, id: &str, cwd: &str, event: &str) {
         self.session_on("desk", id, cwd, event).await;
@@ -445,11 +475,7 @@ async fn an_existing_directory_brings_its_projects_and_its_past_sessions() {
     w.session(ONE, &at.join("shop").to_string_lossy(), "SessionStart")
         .await;
     assert_eq!(w.placed(ONE).await, None);
-    w.run(
-        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
-            VALUES ('acme', 'old', 'memory', 'Old', 1, 1, 'x')",
-    )
-    .await;
+    w.note("acme", "old", "memory").await;
 
     let (_, seen) = w.get("/manage/directory?host=desk&path=~/code/acme").await;
     assert_eq!(
@@ -481,8 +507,8 @@ async fn an_existing_directory_brings_its_projects_and_its_past_sessions() {
     );
     assert_eq!(w.placed(ONE).await.as_deref(), Some("acme"), "live at once");
     assert_eq!(
-        w.sql("SELECT name FROM projects WHERE workspace = 'acme'"),
-        "shop"
+        w.sql("SELECT group_concat(name || ':' || state) FROM projects"),
+        "shop:listed"
     );
 }
 
@@ -493,14 +519,8 @@ async fn a_rename_changes_what_it_is_called_and_nothing_else() {
     w.make("~/code/acme").await;
     let at = w.home("desk").join("code/acme");
     w.session(ONE, &at.to_string_lossy(), "SessionStart").await;
-    w.run(
-        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
-            VALUES ('acme', 'plan', 'doc', 'Plan', 1, 1, 'the text');
-        INSERT INTO settings (scope, scope_id, key, value, updated_at)
-            VALUES ('project', 'acme/secret', 'private.project', 'true', 1);",
-    )
-    .await;
-    w.hub.settings_changed().await.unwrap();
+    w.note("acme", "plan", "doc").await;
+    w.hide("secret").await;
     let limited = key(&w.store, Grant::OWNER).await;
     w.run(r#"UPDATE ui_tokens SET workspaces = '["acme"]'"#)
         .await;
@@ -611,12 +631,8 @@ async fn the_notes_of_a_workspace_are_one_archive() {
     let (status, said) = read().await;
     assert_eq!(status, 404);
     assert!(said.contains("the workspace has no notes"), "{said}");
-    w.run(
-        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
-            VALUES ('acme', 'plan-of-acme', 'doc', 'Plan', 1, 1, 'x'),
-                ('other', 'plan-of-other', 'doc', 'Plan', 1, 1, 'x')",
-    )
-    .await;
+    w.note("acme", "plan-of-acme", "doc").await;
+    w.note("other", "plan-of-other", "doc").await;
     let (status, zip) = read().await;
     assert_eq!(status, 200, "{zip}");
     assert!(zip.starts_with("PK") && zip.contains("plan-of-acme"));
@@ -635,17 +651,16 @@ async fn a_deletion_says_what_is_left_on_the_machines() {
     assert_eq!(status, 201, "{made}");
     let at = w.home("desk").join("code/acme");
     fs::create_dir_all(at.join("shop/.git")).unwrap();
-    w.run(
-        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
-            VALUES ('acme', 'one', 'memory', 'One', 1, 1, 'x');
-        INSERT INTO projects (workspace, name, added_at, added_by, origin)
-            VALUES ('acme', 'shop', 1, 'panel', 'created'),
-                ('acme', 'secret', 1, 'panel', 'created');
-        INSERT INTO settings (scope, scope_id, key, value, updated_at)
-            VALUES ('project', 'acme/secret', 'private.project', 'true', 1);",
-    )
-    .await;
-    w.hub.settings_changed().await.unwrap();
+    w.note("acme", "one", "memory").await;
+    w.store
+        .exec(|conn| {
+            for name in ["shop", "secret"] {
+                registry::add(conn, "acme", name, "panel", registry::Origin::Created, 1).unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    w.hide("secret").await;
     fs::create_dir_all(w.dir.join("reports/acme")).unwrap();
     w.hub
         .send(Cmd::Dirs {
@@ -881,12 +896,7 @@ async fn a_directory_that_is_gone_is_found_again_and_no_other_taken() {
     for other in ["work", "other/acme"] {
         fs::create_dir_all(home.join(other)).unwrap();
     }
-    w.run(
-        "INSERT INTO settings (scope, scope_id, key, value, updated_at)
-            VALUES ('project', 'acme/secret', 'private.project', 'true', 1)",
-    )
-    .await;
-    w.hub.settings_changed().await.unwrap();
+    w.hide("secret").await;
     w.transcript(ONE, &secret.to_string_lossy(), "about the takeover")
         .await;
     let past = |private: bool| {
@@ -1113,12 +1123,12 @@ async fn a_note_that_waited_lands_in_an_archived_workspace_or_is_told_of() {
         .await
         .unwrap();
     for _ in 0..200 {
-        if w.sql("SELECT COUNT(*) || '' FROM notes WHERE workspace = 'acme'") == "1" {
+        if w.sql("SELECT COUNT(*) || '' FROM notes_named WHERE workspace = 'acme'") == "1" {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    assert_eq!(w.sql("SELECT workspace FROM notes"), "acme");
+    assert_eq!(w.sql("SELECT workspace FROM notes_named"), "acme");
     let (status, _) = w
         .post(
             "/manage/workspaces/acme/delete",

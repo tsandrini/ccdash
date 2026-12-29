@@ -87,7 +87,7 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
     remove(&conn, "ws", "cv", &retired.archived, 20).unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 2);
     // one of them moved away since: it stays where it went
-    conn.execute("UPDATE notes SET project = NULL WHERE slug = ?1", [&two])
+    conn.execute("UPDATE notes SET project_id = NULL WHERE slug = ?1", [&two])
         .unwrap();
     assert_eq!(tombstone(&conn, "ws", "cv").unwrap().unwrap().notes, 1);
 
@@ -109,89 +109,66 @@ fn a_restore_brings_back_the_notes_its_removal_archived_and_no_others() {
 fn a_rename_takes_the_row_and_its_open_request() {
     let conn = crate::store::memory();
     add(&conn, "ws", "old", "panel", Origin::Created, 1).unwrap();
-    rename(&conn, "ws", "old", "new").unwrap();
+    request_open(&conn, &asked("r1", "old", "s1")).unwrap();
+    rename(&conn, "ws", "old", "new", 2).unwrap();
     assert_eq!(listed(&conn, "ws").unwrap(), ["new"]);
+    assert_eq!(requests_pending(&conn).unwrap()[0].name, "new");
+    assert!(rename(&conn, "ws", "old", "newer", 3).is_err());
 }
 
 #[test]
-fn what_was_a_project_before_becomes_a_row() {
+fn a_name_that_is_no_project_is_held_for_what_is_kept_under_it() {
     let conn = crate::store::memory();
-    let now = 100 * 86_400_000;
-    let day = 86_400_000;
-    let note = |slug: &str, kind: &str, project: Option<&str>, status: &str, at: i64, extra| {
-        conn.execute(
-            "INSERT INTO notes (workspace, slug, kind, project, title, status, created_at,
-                updated_at, extra, body) VALUES ('ws', ?1, ?2, ?3, 'T', ?4, ?5, ?5, jsonb(?6), 'x')",
-            params![slug, kind, project, status, at, serde_json::to_string(&extra).unwrap()],
-        )
-        .unwrap();
-    };
-    let none = || json!({});
-    note("a", "memory", Some("live"), "active", now, none());
-    note("b", "memory", Some("flagged"), "stale", now, none());
-    note("c", "memory", None, "active", now, none());
-    note(
-        "d",
-        "issue",
-        Some("done"),
-        "archived",
-        now - 30 * day,
-        json!({ "closed_at": now - day }),
-    );
-    note(
-        "e",
-        "issue",
-        Some("long-done"),
-        "archived",
-        now - 30 * day,
-        json!({ "closed_at": now - 20 * day }),
-    );
-    note(
-        "f",
-        "memory",
-        Some("retired"),
-        "archived",
-        now - 5 * day,
-        none(),
-    );
-    note(
-        "g",
-        "memory",
-        Some("retired"),
-        "superseded",
-        now - 9 * day,
-        none(),
-    );
-    settings::set(
-        &conn,
-        crate::visibility::SETTING,
-        &Scope::project("ws", "quiet"),
-        json!(true),
-        None,
-        now,
-    )
-    .unwrap()
-    .unwrap();
-
-    assert_eq!(migrate(&conn, now, 7 * day).unwrap(), (4, 2));
-    assert_eq!(
-        listed(&conn, "ws").unwrap(),
-        ["done", "flagged", "live", "quiet"]
-    );
-    let gone: Vec<(String, i64)> = removed(&conn, "ws")
+    let private = |on: bool| {
+        let (key, at) = (crate::visibility::SETTING, Scope::project("ws", "cv"));
+        match on {
+            true => settings::set(&conn, key, &at, json!(true), None, 1),
+            false => settings::unset(&conn, key, &at),
+        }
         .unwrap()
-        .into_iter()
-        .map(|t| (t.name, t.removed_at))
-        .collect();
-    assert_eq!(
-        gone,
-        [
-            ("retired".to_owned(), now - 5 * day),
-            ("long-done".to_owned(), now - 30 * day)
-        ]
-    );
-    // run again, it adds nothing
-    assert_eq!(migrate(&conn, now, 7 * day).unwrap(), (0, 0));
+        .unwrap()
+    };
+    conn.execute_batch(
+        "INSERT INTO sessions (id, host, cwd, kind, started_at)
+            VALUES ('s', 'navi', '/ws/cv', 'interactive', 1)",
+    )
+    .unwrap();
+    crate::store::put_in(&conn, "s", "ws", Some("cv"));
+    let session = || -> (bool, String) {
+        conn.query_row(
+            "SELECT project_id IS NOT NULL, project FROM sessions_named",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(session(), (false, "cv".into()), "a directory of it");
+
+    // marked private while it is only being made: no project yet
+    private(true);
+    assert_eq!(standing(&conn, "ws", "cv").unwrap(), Standing::None);
+    assert!(listed(&conn, "ws").unwrap().is_empty());
+    assert!(is_taken(&conn, "ws", "cv").unwrap());
+    assert_eq!(session(), (true, "cv".into()));
+    // the making failed: nothing is left of the name
+    private(false);
+    assert!(id_of(&conn, "ws", "cv").unwrap().is_none());
+    assert_eq!(session(), (false, "cv".into()));
+
+    // it is made: the row is the project's, with what ran there before
+    private(true);
+    assert!(add(&conn, "ws", "cv", "panel", Origin::Created, 5).unwrap());
+    private(false);
+    assert_eq!(listed(&conn, "ws").unwrap(), ["cv"]);
+    assert_eq!(session(), (true, "cv".into()));
+
+    // a name that only its last note held can be given to another
+    remember(&conn, "old", "One", 6);
+    assert!(is_taken(&conn, "ws", "old").unwrap());
+    knowledge::retire_project(&conn, "ws", "old", &ProjectNotes::Delete, "panel", 7).unwrap();
+    assert!(!is_taken(&conn, "ws", "old").unwrap());
+    rename(&conn, "ws", "cv", "old", 8).unwrap();
+    assert_eq!(session(), (true, "old".into()));
 }
 
 fn asked(id: &str, name: &str, session: &str) -> Request {

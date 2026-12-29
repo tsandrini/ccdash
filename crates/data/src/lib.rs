@@ -24,6 +24,7 @@ pub mod history;
 pub mod knowledge;
 pub mod list;
 pub mod messages;
+mod nested;
 pub mod notify;
 pub mod permissions;
 pub mod push;

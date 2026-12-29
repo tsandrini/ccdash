@@ -443,7 +443,7 @@ fn notes(
     let statuses = serde_json::to_string(&statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM notes WHERE workspace = :ws
+            "SELECT {COLUMNS} FROM notes_named n WHERE workspace = :ws
                 AND status IN (SELECT value FROM json_each(:statuses)) AND {SQL_NOTE_SEEN}
                 ORDER BY updated_at DESC"
         ))?
@@ -503,7 +503,7 @@ pub fn graph(
     let nodes: Vec<GraphNode> = conn
         .prepare_cached(
             "SELECT id, slug, kind, title, project, status, created_at, updated_at, recalls
-                FROM notes WHERE workspace = ?1
+                FROM notes_named WHERE workspace = ?1
                 AND status IN (SELECT value FROM json_each(?2)) ORDER BY created_at",
         )?
         .query_map(params![workspace, statuses], |r| {
@@ -529,8 +529,8 @@ pub fn graph(
     let edges: Vec<GraphEdge> = conn
         .prepare_cached(
             "SELECT l.src, n.id, l.kind FROM links l
-                JOIN notes s ON s.id = l.src
-                JOIN notes n ON n.workspace = s.workspace AND n.slug = l.dst
+                JOIN notes_named s ON s.id = l.src
+                JOIN notes n ON n.workspace_id = s.workspace_id AND n.slug = l.dst
                 WHERE s.workspace = ?1 ORDER BY l.src, l.pos",
         )?
         .query_map([workspace], |r| {

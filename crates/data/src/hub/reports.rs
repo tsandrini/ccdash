@@ -76,37 +76,37 @@ pub struct ReportList {
 }
 
 /// When its file was last published (ms), else when its note changed.
-const PUBLISHED: &str = "CASE WHEN json_type(notes.extra, '$.published_at') = 'integer' \
-    AND typeof(notes.extra ->> '$.published_at') = 'integer' \
-    THEN notes.extra ->> '$.published_at' ELSE notes.updated_at END";
+const PUBLISHED: &str = "CASE WHEN json_type(n.extra, '$.published_at') = 'integer' \
+    AND typeof(n.extra ->> '$.published_at') = 'integer' \
+    THEN n.extra ->> '$.published_at' ELSE n.updated_at END";
 
 /// When it was made (ms): [`made_at`] in SQL, over the caller's zone.
-const MADE: &str = "report_made(notes.extra ->> '$.date', \
-    CASE WHEN json_type(notes.extra, '$.published_at') = 'integer' \
-    AND typeof(notes.extra ->> '$.published_at') = 'integer' \
-    THEN notes.extra ->> '$.published_at' ELSE notes.updated_at END)";
+const MADE: &str = "report_made(n.extra ->> '$.date', \
+    CASE WHEN json_type(n.extra, '$.published_at') = 'integer' \
+    AND typeof(n.extra ->> '$.published_at') = 'integer' \
+    THEN n.extra ->> '$.published_at' ELSE n.updated_at END)";
 
 /// What `GET /reports` can be asked.
 pub static REPORTS: Spec = Spec {
     orders: &[
         Order::desc("made", MADE),
         Order::desc("published", PUBLISHED),
-        Order::asc("title", "notes.title COLLATE NOCASE"),
+        Order::asc("title", "n.title COLLATE NOCASE"),
         Order::asc(
             "project",
-            "(notes.workspace || '/' || coalesce(notes.project, '')) COLLATE NOCASE",
+            "(n.workspace || '/' || coalesce(n.project, '')) COLLATE NOCASE",
         ),
-        Order::desc("recalls", "notes.recalls"),
+        Order::desc("recalls", "n.recalls"),
         Order::desc(
             "bytes",
-            "CASE json_type(notes.extra, '$.bytes') WHEN 'integer' \
-                THEN notes.extra ->> '$.bytes' END",
+            "CASE json_type(n.extra, '$.bytes') WHEN 'integer' \
+                THEN n.extra ->> '$.bytes' END",
         ),
-        Order::asc("host", "nullif(notes.extra ->> '$.host', '')"),
-        Order::desc("version", "notes.version"),
+        Order::asc("host", "nullif(n.extra ->> '$.host', '')"),
+        Order::desc("version", "n.version"),
     ],
     best: None,
-    id: "notes.id",
+    id: "n.id",
     search: true,
     turns: true,
 };
@@ -175,14 +175,14 @@ pub fn list(
         },
     )?;
     let (from, rows) = covers.rows(list, sight);
-    let rows = within(rows, MADE, range).always("notes.kind = 'report'");
+    let rows = within(rows, MADE, range).always("n.kind = 'report'");
     let passage = match list.q {
         Some(_) => "snippet(notes_fts, 2, char(2), char(3), '…', 24)",
         None => "NULL",
     };
     let page = list::page(
         conn,
-        &format!("{}, {passage}", columns("notes")),
+        &format!("{}, {passage}", columns("n")),
         from,
         &rows,
         &REPORTS,
@@ -199,9 +199,9 @@ pub fn list(
     let facet = |filter, expr| list::facet(conn, from, &rows, filter, expr);
     Ok(ReportList {
         page,
-        workspaces: facet("workspace", "notes.workspace")?,
+        workspaces: facet("workspace", "n.workspace")?,
         projects: facet("project", PROJECT_KEY)?,
-        statuses: facet("status", "notes.status")?,
+        statuses: facet("status", "n.status")?,
     })
 }
 

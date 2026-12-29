@@ -9,14 +9,13 @@ CREATE TABLE attachments (
     bytes INTEGER NOT NULL,
     sha256 TEXT NOT NULL,
     session TEXT,
-    workspace TEXT,
     created_at INTEGER NOT NULL,
     fetched_at INTEGER,
     pinned INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'panel',
     caption TEXT,
     metadata TEXT NOT NULL DEFAULT '{}'
-);
+, workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL);
 CREATE INDEX attachments_created ON attachments (created_at);
 
 CREATE TABLE claims (
@@ -77,20 +76,19 @@ CREATE TABLE harness_contents (
     content BLOB NOT NULL
 );
 
-CREATE TABLE harness_entries (
+CREATE TABLE "harness_entries" (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,
-    scope TEXT NOT NULL,
-    workspace TEXT NOT NULL DEFAULT '',
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     removed_at INTEGER,
     removed_by_kind TEXT,
     removed_by TEXT,
-    removed_by_id INTEGER,
-    UNIQUE (kind, scope, workspace, name)
-);
+    removed_by_id INTEGER
+) STRICT;
+CREATE UNIQUE INDEX harness_entries_name ON harness_entries (kind, coalesce(workspace_id, 0), name);
 
 CREATE TABLE harness_files (
     entry INTEGER NOT NULL,
@@ -102,10 +100,10 @@ CREATE TABLE harness_files (
     FOREIGN KEY (entry, version) REFERENCES harness_versions (entry, version) ON DELETE CASCADE
 );
 
-CREATE TABLE harness_found (
+CREATE TABLE "harness_found" (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    workspace TEXT NOT NULL DEFAULT '',
-    project TEXT NOT NULL DEFAULT '',
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
+    directory TEXT,
     kind TEXT NOT NULL,
     path TEXT NOT NULL,
     digest TEXT NOT NULL,
@@ -114,9 +112,10 @@ CREATE TABLE harness_found (
     bytes INTEGER NOT NULL,
     lines INTEGER,
     applies TEXT NOT NULL,
-    frontmatter INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (workspace, project, kind, path, digest)
-);
+    frontmatter INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE UNIQUE INDEX harness_found_item
+    ON harness_found (coalesce(workspace_id, 0), coalesce(directory, ''), kind, path, digest);
 
 CREATE TABLE harness_found_files (
     found INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
@@ -211,12 +210,12 @@ CREATE TABLE links (
 );
 CREATE INDEX links_dst ON links (dst, kind);
 
-CREATE TABLE notes (
+CREATE TABLE "notes" (
     id INTEGER PRIMARY KEY,
-    workspace TEXT NOT NULL,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects (id) ON DELETE CASCADE,
     slug TEXT NOT NULL,
     kind TEXT NOT NULL,
-    project TEXT,
     title TEXT NOT NULL,
     summary TEXT,
     status TEXT NOT NULL DEFAULT 'active',
@@ -232,9 +231,10 @@ CREATE TABLE notes (
     recalled_at INTEGER,
     extra BLOB,
     body TEXT NOT NULL,
-    UNIQUE (workspace, slug)
-);
-CREATE INDEX notes_ws_kind_status ON notes (workspace, kind, status, updated_at);
+    UNIQUE (workspace_id, slug)
+) STRICT;
+CREATE INDEX notes_place ON notes (workspace_id, kind, status, updated_at);
+CREATE INDEX notes_project ON notes (project_id);
 CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
     INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
         VALUES ('delete', old.id, old.title, old.summary, old.body);
@@ -256,6 +256,12 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(
     tokenize='unicode61 remove_diacritics 2'
 );
 
+CREATE VIEW notes_named AS
+    SELECT n.*, w.identifier AS workspace, p.name AS project
+        FROM notes n
+        JOIN workspaces w ON w.id = n.workspace_id
+        LEFT JOIN projects p ON p.id = n.project_id;
+
 CREATE TABLE proc_samples (
     ts INTEGER NOT NULL,
     host TEXT NOT NULL,
@@ -267,37 +273,42 @@ CREATE TABLE proc_samples (
 CREATE INDEX proc_samples_session_ts ON proc_samples (session, ts);
 CREATE INDEX proc_samples_ts ON proc_samples (ts);
 
-CREATE TABLE project_aliases (
-    workspace TEXT NOT NULL,
-    old TEXT NOT NULL,
-    new TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (workspace, old)
-);
+CREATE TABLE "project_aliases" (
+    id INTEGER PRIMARY KEY,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (workspace_id, name)
+) STRICT;
 
-CREATE TABLE project_removals (
-    workspace TEXT NOT NULL,
-    project TEXT NOT NULL,
+CREATE TABLE "project_removals" (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
     host TEXT NOT NULL,
     force INTEGER NOT NULL,
-    at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     error TEXT,
-    PRIMARY KEY (workspace, project, host)
-);
+    UNIQUE (project_id, host)
+) STRICT;
 
-CREATE TABLE project_renames (
-    workspace TEXT NOT NULL,
+CREATE TABLE "project_renames" (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    host TEXT NOT NULL,
     old TEXT NOT NULL,
     new TEXT NOT NULL,
-    host TEXT NOT NULL,
-    at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     error TEXT,
-    PRIMARY KEY (workspace, old, host)
-);
+    UNIQUE (project_id, old, host)
+) STRICT;
 
-CREATE TABLE project_requests (
-    id TEXT PRIMARY KEY,
-    workspace TEXT NOT NULL,
+CREATE TABLE "project_requests" (
+    id TEXT PRIMARY KEY NOT NULL,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     kind TEXT NOT NULL,
     session TEXT NOT NULL,
@@ -305,23 +316,27 @@ CREATE TABLE project_requests (
     also TEXT NOT NULL DEFAULT '[]',
     why TEXT,
     at INTEGER NOT NULL,
-    state TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'refused', 'withdrawn')),
     answered_by TEXT,
     answered_at INTEGER
-);
-CREATE UNIQUE INDEX project_requests_pending
-    ON project_requests (workspace, name) WHERE state = 'pending';
+) STRICT;
+CREATE UNIQUE INDEX project_requests_pending ON project_requests (workspace_id, name) WHERE state = 'pending';
 
-CREATE TABLE projects (
-    workspace TEXT NOT NULL,
+CREATE TABLE "projects" (
+    id INTEGER PRIMARY KEY,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    added_at INTEGER NOT NULL,
-    added_by TEXT NOT NULL,
-    origin TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('listed', 'removed', 'reserved')),
+    origin TEXT NOT NULL CHECK (origin IN ('created', 'existing', 'session', 'import', 'migration')),
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
     removed_at INTEGER,
     removed_notes TEXT,
-    PRIMARY KEY (workspace, name)
-);
+    metadata TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (workspace_id, name),
+    CHECK ((state = 'removed') = (removed_at IS NOT NULL))
+) STRICT;
 
 CREATE TABLE push_subscriptions (
     id INTEGER PRIMARY KEY,
@@ -359,9 +374,9 @@ CREATE TABLE samples (
 );
 CREATE INDEX samples_ts ON samples (ts);
 
-CREATE TABLE session_messages (
+CREATE TABLE "session_messages" (
     id INTEGER PRIMARY KEY,
-    workspace TEXT NOT NULL,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     from_session TEXT,
     from_host TEXT,
     from_label TEXT NOT NULL,
@@ -371,7 +386,7 @@ CREATE TABLE session_messages (
     sent_at INTEGER NOT NULL,
     delivered_at INTEGER,
     read_at INTEGER
-);
+) STRICT;
 CREATE INDEX session_messages_from ON session_messages (from_session, sent_at);
 CREATE INDEX session_messages_to ON session_messages (to_session, delivered_at);
 
@@ -386,26 +401,37 @@ CREATE TABLE sessions (
     ended_at INTEGER,
     branch TEXT,
     launched INTEGER,
-    cwd_key TEXT,
-    workspace TEXT,
-    place TEXT,
     parent TEXT,
-    project TEXT,
     continues TEXT,
     model TEXT,
     effort TEXT,
     model_id TEXT
-);
+, workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL, project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL, directory TEXT, placed_by TEXT CHECK (placed_by IN ('directory', 'pinned')));
 
-CREATE TABLE settings (
-    scope TEXT NOT NULL,
-    scope_id TEXT NOT NULL,
+CREATE VIEW sessions_named AS
+    SELECT s.*,
+            (SELECT w.identifier FROM workspaces w WHERE w.id = s.workspace_id) AS workspace,
+            coalesce((SELECT p.name FROM projects p WHERE p.id = s.project_id), s.directory) AS project
+        FROM sessions s;
+
+CREATE TABLE "settings" (
+    id INTEGER PRIMARY KEY,
     key TEXT NOT NULL,
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects (id) ON DELETE CASCADE,
     value TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     updated_by INTEGER,
-    PRIMARY KEY (scope, scope_id, key)
-) WITHOUT ROWID;
+    CHECK (workspace_id IS NULL OR project_id IS NULL)
+) STRICT;
+CREATE UNIQUE INDEX settings_place ON settings (key, coalesce(workspace_id, 0), coalesce(project_id, 0));
+
+CREATE TABLE settings_seeded (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE sqlite_sequence(name,seq);
 
@@ -525,19 +551,18 @@ CREATE TABLE workspace_cost (
     PRIMARY KEY (host, hour)
 );
 
-CREATE TABLE workspace_dirs (
+CREATE TABLE "workspace_dirs" (
     id INTEGER PRIMARY KEY,
-    workspace_id INTEGER NOT NULL REFERENCES workspaces (id),
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     host TEXT NOT NULL,
-    state TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('used', 'to_make', 'left_out', 'left')),
     path TEXT,
     real_path TEXT,
     since INTEGER NOT NULL,
     seen_at INTEGER,
     until INTEGER
-);
-CREATE UNIQUE INDEX workspace_dirs_now
-    ON workspace_dirs (workspace_id, host) WHERE until IS NULL;
+) STRICT;
+CREATE UNIQUE INDEX workspace_dirs_now ON workspace_dirs (workspace_id, host) WHERE until IS NULL;
 
 CREATE TABLE workspace_events (
     id INTEGER PRIMARY KEY,
@@ -579,16 +604,6 @@ CREATE TABLE workspace_seen (
     PRIMARY KEY (host, unit)
 );
 
-CREATE TABLE workspace_traces (
-    identifier TEXT NOT NULL,
-    host TEXT NOT NULL,
-    path TEXT NOT NULL,
-    real_path TEXT,
-    since INTEGER NOT NULL,
-    until INTEGER NOT NULL,
-    projects TEXT NOT NULL
-);
-
 CREATE TABLE workspace_traffic (
     host TEXT NOT NULL,
     hour INTEGER NOT NULL,
@@ -623,27 +638,32 @@ CREATE TABLE workspace_units (
     removed_at INTEGER
 );
 
-CREATE TABLE workspaces (
+CREATE TABLE "workspaces" (
     id INTEGER PRIMARY KEY,
     identifier TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     usual TEXT NOT NULL,
-    added_at INTEGER NOT NULL,
-    added_by TEXT NOT NULL,
-    origin TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('created', 'existing', 'migration')),
+    created_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
     archived_at INTEGER,
-    archived_by TEXT
-);
+    archived_by TEXT,
+    removed_at INTEGER,
+    metadata TEXT NOT NULL DEFAULT '{}'
+) STRICT;
 
 CREATE TABLE workspaces_owed (
     since INTEGER NOT NULL
 );
 
-CREATE TABLE worktree_log (
+CREATE TABLE "worktree_log" (
+    id INTEGER PRIMARY KEY,
     host TEXT NOT NULL,
     path TEXT NOT NULL,
-    workspace TEXT NOT NULL,
-    project TEXT,
+    workspace_id INTEGER NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
+    directory TEXT,
     name TEXT NOT NULL,
     branch TEXT,
     first_at INTEGER NOT NULL,
@@ -657,7 +677,7 @@ CREATE TABLE worktree_log (
     last_files INTEGER NOT NULL DEFAULT 0,
     last_ahead INTEGER NOT NULL DEFAULT 0,
     sessions TEXT NOT NULL DEFAULT '[]'
-);
+) STRICT;
 CREATE INDEX worktree_log_first ON worktree_log (first_at);
 CREATE INDEX worktree_log_host_path ON worktree_log (host, path, gone_at);
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{hub::projects, store};
 
 fn used(path: &str, seen_at: Option<i64>) -> Standing {
     Standing::Used {
@@ -54,49 +55,59 @@ fn shop() -> Connection {
         1,
     )
     .unwrap();
+    for name in ["app", "secret"] {
+        projects::add(&conn, "shop", name, "panel", projects::Origin::Created, 1).unwrap();
+    }
     conn.execute_batch(
-        "INSERT INTO notes (workspace, slug, kind, project, title, created_at, updated_at, body)
-            VALUES ('shop', 'one', 'memory', 'app', 'Shipping', 1, 1, 'parcels'),
-                ('shop', 'two', 'issue', NULL, 'Returns', 1, 1, 'x'),
-                ('shop', 'three', 'report', NULL, 'Q4', 1, 1, 'x'),
-                ('blog', 'one', 'memory', NULL, 'Blog', 1, 1, 'x');
-        INSERT INTO projects (workspace, name, added_at, added_by, origin)
-            VALUES ('shop', 'app', 1, 'panel', 'created'),
-                ('shop', 'secret', 1, 'panel', 'created');
-        INSERT INTO project_requests (id, workspace, name, kind, session, host, at, state)
-            VALUES ('r', 'shop', 'new', 'create', 's1', 'desk', 1, 'pending');
-        INSERT INTO project_removals (workspace, project, host, force, at)
-            VALUES ('shop', 'gone', 'lap', 0, 1);
-        INSERT INTO project_renames (workspace, old, new, host, at)
-            VALUES ('shop', 'a', 'b', 'lap', 1);
-        INSERT INTO project_aliases (workspace, old, new, at)
-            VALUES ('shop', 'a', 'b', 1), ('shop', 'hush', 'secret', 1);
-        INSERT INTO harness_entries (id, kind, scope, workspace, name, created_at, updated_at)
-            VALUES (1, 'skill', 'workspace', 'shop', 'tag', 1, 1);
-        INSERT INTO harness_found (workspace, kind, path, digest, files, bytes, applies)
-            VALUES ('shop', 'skill', 'p', 'd', 1, 1, '{}');
-        INSERT INTO session_messages (workspace, from_label, to_session, text, sent_at)
-            VALUES ('shop', 'panel', 's1', 'hi', 1);
-        INSERT INTO sessions (id, host, cwd, kind, started_at, workspace, place)
-            VALUES ('s1', 'desk', '/home/me/code/shop/app', 'interactive', 1, 'shop', 'app'),
-                ('s2', 'desk', '/home/me/code/shop/secret', 'interactive', 1, 'shop', 'secret'),
-                ('s3', 'desk', '/tmp', 'interactive', 1, '', NULL);
-        INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace, created_at)
-            VALUES ('f1', 'a.png', 'image', 'image/png', 1, 'x', 's1', 'shop', 1),
-                ('f2', 'b.png', 'image', 'image/png', 1, 'x', 's2', 'shop', 1);
-        INSERT INTO worktree_log (host, path, workspace, project, name, first_at, known_start, last_at)
-            VALUES ('desk', '/home/me/code/shop/app/.claude/worktrees/x', 'shop', 'app', 'x', 1, 1, 1);
-        INSERT INTO settings (scope, scope_id, key, value, updated_at)
-            VALUES ('workspace', 'shop', 'knowledge.worktrees', 'true', 1),
-                ('project', 'shop/app', 'knowledge.worktrees', 'true', 1),
-                ('project', 'shop/secret', 'private.project', 'true', 1),
-                ('project', 'shop2/x', 'private.project', 'true', 1),
-                ('everywhere', '', 'notify.workspaces', '[\"shop\",\"blog\"]', 1);
+        "INSERT INTO notes (workspace_id, slug, kind, title, created_at, updated_at, body)
+            SELECT id, 'one', 'memory', 'Shipping', 1, 1, 'parcels' FROM workspaces
+            UNION ALL SELECT id, 'two', 'issue', 'Returns', 1, 1, 'x' FROM workspaces
+                WHERE identifier = 'shop'
+            UNION ALL SELECT id, 'three', 'report', 'Q4', 1, 1, 'x' FROM workspaces
+                WHERE identifier = 'shop';
+        UPDATE notes SET project_id = (SELECT id FROM projects WHERE name = 'app')
+            WHERE slug = 'one' AND workspace_id = (SELECT id FROM workspaces WHERE identifier = 'shop');
+        INSERT INTO project_requests (id, workspace_id, name, kind, session, host, at, state)
+            SELECT 'r', id, 'new', 'create', 's1', 'desk', 1, 'pending' FROM workspaces
+                WHERE identifier = 'shop';
+        INSERT INTO project_removals (project_id, host, force, created_at, updated_at)
+            SELECT id, 'lap', 0, 1, 1 FROM projects;
+        INSERT INTO project_renames (project_id, old, new, host, created_at, updated_at)
+            SELECT id, 'was-' || name, name, 'lap', 1, 1 FROM projects;
+        INSERT INTO project_aliases (workspace_id, name, project_id, created_at, updated_at)
+            SELECT workspace_id, 'was-' || name, id, 1, 1 FROM projects;
+        INSERT INTO harness_entries (id, kind, workspace_id, name, created_at, updated_at)
+            SELECT 1, 'skill', id, 'tag', 1, 1 FROM workspaces WHERE identifier = 'shop';
+        INSERT INTO harness_found (workspace_id, kind, path, digest, files, bytes, applies)
+            SELECT id, 'skill', 'p', 'd', 1, 1, '{}' FROM workspaces WHERE identifier = 'shop';
+        INSERT INTO session_messages (workspace_id, from_label, to_session, text, sent_at)
+            SELECT id, 'panel', 's1', 'hi', 1 FROM workspaces WHERE identifier = 'shop';
+        INSERT INTO sessions (id, host, cwd, kind, started_at)
+            VALUES ('s1', 'desk', '/home/me/code/shop/app', 'interactive', 1),
+                ('s2', 'desk', '/home/me/code/shop/secret', 'interactive', 1),
+                ('s3', 'desk', '/tmp', 'interactive', 1);
+        INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace_id, created_at)
+            SELECT 'f1', 'a.png', 'image', 'image/png', 1, 'x', 's1', id, 1 FROM workspaces
+                WHERE identifier = 'shop'
+            UNION ALL SELECT 'f2', 'b.png', 'image', 'image/png', 1, 'x', 's2', id, 1 FROM workspaces
+                WHERE identifier = 'shop';
+        INSERT INTO worktree_log (host, path, workspace_id, project_id, name, first_at, known_start, last_at)
+            SELECT 'desk', '/home/me/code/shop/app/.claude/worktrees/x', workspace_id, id, 'x', 1, 1, 1
+                FROM projects WHERE name = 'app';
+        INSERT INTO settings (key, workspace_id, project_id, value, created_at, updated_at)
+            SELECT 'knowledge.worktrees', id, NULL, 'true', 1, 1 FROM workspaces
+                WHERE identifier = 'shop'
+            UNION ALL SELECT 'knowledge.worktrees', NULL, id, 'true', 1, 1 FROM projects
+            UNION ALL SELECT 'private.project', NULL, id, 'true', 1, 1 FROM projects
+                WHERE name = 'secret'
+            UNION ALL SELECT 'notify.workspaces', NULL, NULL, '[\"shop\",\"blog\"]', 1, 1;
         INSERT INTO ui_tokens (token_hash, label, created_at, workspaces)
             VALUES ('a', 'phone', 1, '[\"shop\"]'), ('b', 'tv', 1, '[\"blog\",\"shop\"]'),
                 ('c', 'desk', 1, NULL);",
     )
     .unwrap();
+    store::put_in(&conn, "s1", "shop", Some("app"));
+    store::put_in(&conn, "s2", "shop", Some("secret"));
     conn
 }
 
@@ -106,77 +117,71 @@ fn text(conn: &Connection, sql: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The rows of every table that names `workspace` in some column.
-fn mentions(conn: &Connection, workspace: &str) -> Vec<String> {
-    let tables: Vec<String> = conn
+/// The tables with rows of `workspace`, or of a project of it, as their
+/// foreign keys say.
+fn holding(conn: &Connection, workspace: &str) -> Vec<String> {
+    let keys: Vec<(String, String, String)> = conn
         .prepare(
-            "SELECT name FROM sqlite_schema WHERE type = 'table'
-                AND name NOT LIKE '%_fts%' AND name NOT LIKE 'sqlite_%'",
+            "SELECT m.name, f.\"from\", f.\"table\" FROM sqlite_schema m,
+                    pragma_foreign_key_list(m.name) f
+                WHERE m.type = 'table' AND f.\"table\" IN ('workspaces', 'projects')",
         )
         .unwrap()
-        .query_map([], |r| r.get(0))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    let mut found = Vec::new();
-    for table in tables {
-        let columns: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info(?1)")
-            .unwrap()
-            .query_map([&table], |r| r.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        for column in columns {
-            let sql = format!(
-                "SELECT COUNT(*) FROM {table} WHERE CAST({column} AS TEXT) = ?1
-                    OR CAST({column} AS TEXT) LIKE ?1 || '/%'
-                    OR CAST({column} AS TEXT) LIKE '%\"' || ?1 || '\"%'"
-            );
-            let count: i64 = conn.query_row(&sql, [workspace], |r| r.get(0)).unwrap();
-            if count > 0 {
-                found.push(format!("{table}.{column}"));
-            }
+    let mut found = BTreeSet::new();
+    for (table, column, of) in keys {
+        let of = match of.as_str() {
+            "projects" => "SELECT p.id FROM projects p JOIN workspaces w ON w.id = p.workspace_id",
+            _ => "SELECT w.id FROM workspaces w",
+        };
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} WHERE {column} IN ({of} WHERE w.identifier = ?1))"
+        );
+        if conn.query_row(&sql, [workspace], |r| r.get(0)).unwrap() {
+            found.insert(table);
         }
     }
-    found
+    found.into_iter().collect()
 }
 
-/// Every table with a `workspace` column is either emptied with the
-/// workspace, or known to be something else.
+/// `shop` has a row of everything that goes with a workspace, so its
+/// deletion is tried on all of it.
 #[test]
-fn no_table_that_names_a_workspace_is_forgotten() {
-    let conn = crate::store::memory();
-    let tables: Vec<String> = conn
-        .prepare(
-            "SELECT s.name FROM sqlite_schema s, pragma_table_info(s.name) c
-                WHERE s.type = 'table' AND c.name = 'workspace' ORDER BY s.name",
-        )
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    let mut known: Vec<&str> = [HELD, HISTORY, ELSEWHERE].concat();
-    known.sort_unstable();
-    assert_eq!(tables, known, "add it to HELD, HISTORY or ELSEWHERE");
+fn a_workspace_holds_what_the_schema_says() {
+    let conn = shop();
+    let mut all = going_with(&conn).unwrap();
+    assert!(all.len() > 9, "{all:?}");
+    all.extend(
+        [
+            "attachments",
+            "project_removals",
+            "project_renames",
+            "sessions",
+        ]
+        .map(str::to_owned),
+    );
+    all.sort_unstable();
+    assert_eq!(holding(&conn, "shop"), all, "give `shop` a row of it");
 }
 
 #[test]
 fn a_rename_is_the_name_alone() {
     let conn = shop();
-    let before = mentions(&conn, "shop");
-    rename(&conn, "shop", "Acme's shop (EU)").unwrap();
-    assert_eq!(mentions(&conn, "shop"), before, "all of it stays put");
+    let before = holding(&conn, "shop");
+    rename(&conn, "shop", "Acme's shop (EU)", 9).unwrap();
+    assert_eq!(holding(&conn, "shop"), before, "all of it stays put");
     let row = find(&conn, "shop").unwrap().unwrap();
     assert_eq!((&*row.id, &*row.name), ("shop", "Acme's shop (EU)"));
 
-    let refused = |to: &str| rename(&conn, "shop", to).unwrap_err().to_string();
+    let refused = |to: &str| rename(&conn, "shop", to, 9).unwrap_err().to_string();
     assert_eq!(refused("Blog"), "there is a workspace blog already");
-    rename(&conn, "shop", "SHOP").unwrap();
-    assert!(rename(&conn, "none", "new").is_err());
+    rename(&conn, "shop", "SHOP", 9).unwrap();
+    assert!(rename(&conn, "none", "new", 9).is_err());
     // neither the name nor the identifier of another can be a new one's
-    rename(&conn, "shop", "Store").unwrap();
+    rename(&conn, "shop", "Store", 9).unwrap();
     for (id, name) in [("store", "x"), ("x", "shop"), ("SHOP", "x")] {
         let added = add(&conn, (id, name), "~/x", Origin::Created, "panel", 3);
         assert!(
@@ -253,41 +258,45 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
     let conn = shop();
     let stakes = stakes(&conn, "shop").unwrap();
     assert_eq!((stakes.projects, stakes.sessions), (2, 2));
-    assert_eq!((stakes.harness, stakes.settings), (1, 3));
+    assert_eq!((stakes.harness, stakes.settings), (1, 4));
     assert_eq!(stakes.notes["memory"], 1);
     assert_eq!(stakes.tokens, ["phone", "tv"]);
 
     delete(&conn, "shop", 100).unwrap();
-    let mut left = mentions(&conn, "shop");
-    left.sort_unstable();
+    assert!(find(&conn, "shop").unwrap().is_none());
     assert_eq!(
-        left,
+        holding(&conn, "shop"),
         [
-            "attachments.workspace",
-            "project_aliases.workspace",
-            "sessions.workspace",
-            "settings.scope_id",
-            "workspace_traces.identifier",
+            "attachments",
+            "project_aliases",
+            "projects",
+            "sessions",
+            "settings",
+            "workspace_dirs",
         ]
     );
-    assert_eq!(text(&conn, "SELECT group_concat(slug) FROM notes"), "one");
-    assert_eq!(
-        text(
-            &conn,
-            "SELECT group_concat(id || ':' || workspace) FROM sessions"
-        ),
-        "s1:,s2:shop,s3:"
+    let is = |sql: &str, what: &str| assert_eq!(text(&conn, sql), what, "{sql}");
+    is("SELECT group_concat(slug) FROM notes", "one");
+    is(
+        "SELECT group_concat(name || ':' || state) FROM projects",
+        "secret:reserved",
     );
-    assert_eq!(
-        text(
-            &conn,
-            "SELECT group_concat(id) FROM attachments WHERE workspace IS NULL"
-        ),
-        "f1"
+    is(
+        "SELECT group_concat(name) FROM project_aliases",
+        "was-secret",
     );
-    assert_eq!(
-        text(&conn, "SELECT group_concat(old) FROM project_aliases"),
-        "hush"
+    is(
+        "SELECT group_concat(key) FROM settings WHERE project_id IS NOT NULL",
+        "private.project",
+    );
+    is("SELECT group_concat(state) FROM workspace_dirs", "left");
+    is(
+        "SELECT group_concat(id || ':' || coalesce(workspace || '/' || project, '')) FROM sessions_named",
+        "s1:,s2:shop/secret,s3:",
+    );
+    is(
+        "SELECT group_concat(id) FROM attachments WHERE workspace_id IS NULL",
+        "f1",
     );
     assert_eq!(
         text(&conn, "SELECT group_concat(workspaces, ';') FROM ui_tokens"),
@@ -311,12 +320,18 @@ fn a_deletion_leaves_only_what_keeps_private_projects_private() {
         workspaces.dir_of("desk", secret),
         Some("/home/me/code/shop".into())
     );
-    assert_eq!(place_again(&conn, &workspaces).unwrap(), 1);
+    assert_eq!(store::place_sessions(&conn, &workspaces).unwrap(), 1);
     assert_eq!(
-        text(&conn, "SELECT place FROM sessions WHERE id = 's1'"),
+        text(&conn, "SELECT project FROM sessions_named WHERE id = 's1'"),
         "app"
     );
+    assert!(projects::listed(&conn, "shop").unwrap().is_empty());
     assert!(delete(&conn, "none", 1).is_err());
+
+    // one without private projects goes with its row
+    delete(&conn, "blog", 300).unwrap();
+    assert!(id_of(&conn, "blog").unwrap().is_none());
+    assert_eq!(text(&conn, "SELECT group_concat(slug) FROM notes"), "");
 }
 
 #[test]
@@ -328,8 +343,8 @@ fn an_archived_workspace_comes_back() {
     assert_eq!(row.archived_at, Some(5));
     assert_eq!(kept(&conn).unwrap()[0].reach, Reach::Archived);
     assert_eq!(taken(&conn, "SHOP", None).unwrap().unwrap().id, "shop");
-    assert!(restore(&conn, "shop").unwrap());
-    assert!(!restore(&conn, "shop").unwrap());
+    assert!(restore(&conn, "shop", 7).unwrap());
+    assert!(!restore(&conn, "shop", 7).unwrap());
 }
 
 #[test]
@@ -345,10 +360,12 @@ fn a_hub_from_before_is_moved_once() {
     let migrate = |dirs: &[String], now| migrate(&conn, dirs, &machines, now).unwrap();
     assert_eq!(migrate(&named, 1), None, "a new hub");
 
-    owe(&conn, 1).unwrap();
-    conn.execute_batch(
-        "INSERT INTO notes (workspace, slug, kind, title, created_at, updated_at, body)
-            VALUES ('a', 'x', 'memory', 'X', 1, 1, 'x')",
+    insert(&conn, &OwedRecord { since: 1 }).unwrap();
+    let a = reserve(&conn, "a", 1).unwrap();
+    conn.execute(
+        "INSERT INTO notes (workspace_id, slug, kind, title, created_at, updated_at, body)
+            VALUES (?1, 'x', 'memory', 'X', 1, 1, 'x')",
+        [a],
     )
     .unwrap();
     assert_eq!(migrate(&[], 1), None);
@@ -359,6 +376,11 @@ fn a_hub_from_before_is_moved_once() {
     );
     assert_eq!(migrate(&named, 1).unwrap(), ["a", "b", "c"]);
     assert!(unclaimed(&conn).unwrap().is_empty());
+    assert_eq!(
+        id_of(&conn, "a").unwrap(),
+        Some(a),
+        "what was kept under it is its own"
+    );
     let usual: Vec<String> = all(&conn).unwrap().into_iter().map(|w| w.usual).collect();
     assert_eq!(usual, ["/home/me/pb/a", "~/b", "C:/w/c"]);
     // each machine has what counted as its directory until now, unseen

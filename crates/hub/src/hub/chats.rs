@@ -103,9 +103,9 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             started_at,
             ended_at,
             launched,
-            project,
             workspace,
-            place,
+            project,
+            pinned,
             parent,
             model,
             model_id,
@@ -121,9 +121,9 @@ pub fn on_disk(msg: &StoreMsg) -> Option<StoreMsg> {
             ended_at: *ended_at,
             branch: None,
             launched: *launched,
-            project: project.clone(),
             workspace: workspace.clone(),
-            place: place.clone(),
+            project: project.clone(),
+            pinned: *pinned,
             continues: None,
             parent: parent.clone(),
             model: model.clone(),
@@ -177,9 +177,9 @@ mod tests {
             ended_at: None,
             branch: Some("main".into()),
             launched: true,
-            project: None,
             workspace: Some("w".into()),
-            place: Some("secret".into()),
+            project: Some("secret".into()),
+            pinned: false,
             continues: None,
             parent: None,
             model: Some("Opus".into()),
@@ -201,14 +201,14 @@ mod tests {
             title,
             name,
             branch,
-            place,
+            project,
             ..
         }) = on_disk(&session("c"))
         else {
             panic!("the row goes, stripped");
         };
         assert_eq!((title, name, branch), (None, None, None));
-        assert_eq!(place.as_deref(), Some("secret"));
+        assert_eq!(project.as_deref(), Some("secret"));
         assert_eq!(session_of(&event), Some("c"));
         let draft = StoreMsg::Draft {
             key: "session:c".into(),

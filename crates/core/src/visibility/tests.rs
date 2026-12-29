@@ -111,12 +111,16 @@ fn nothing_private_is_clear() {
 fn the_sql_filters_match_sees() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch(
-        "CREATE TABLE notes (workspace TEXT, project TEXT, slug TEXT);
-            INSERT INTO notes VALUES ('w', 'secret', 'a'), ('w', NULL, 'b'), ('w', 'blog', 'c'),
-                ('x', 'secret', 'd'), ('other', NULL, 'e');
-            CREATE TABLE sessions (id TEXT, workspace TEXT, place TEXT);
-            INSERT INTO sessions VALUES ('a', 'w', 'secret'), ('b', 'w', NULL), ('c', 'w', 'blog'),
-                ('d', 'x', 'secret'), ('e', 'other', NULL), ('f', '', NULL), ('g', NULL, NULL);",
+        "CREATE TABLE workspaces (id INTEGER PRIMARY KEY, identifier TEXT NOT NULL);
+            INSERT INTO workspaces VALUES (1, 'w'), (2, 'x'), (3, 'other');
+            CREATE TABLE projects (id INTEGER PRIMARY KEY, workspace_id INTEGER, name TEXT);
+            INSERT INTO projects VALUES (1, 1, 'secret'), (2, 1, 'blog'), (3, 2, 'secret');
+            CREATE TABLE notes (workspace_id INTEGER, project_id INTEGER, slug TEXT);
+            INSERT INTO notes VALUES (1, 1, 'a'), (1, NULL, 'b'), (1, 2, 'c'), (2, 3, 'd'),
+                (3, NULL, 'e');
+            CREATE TABLE sessions (id TEXT, workspace_id INTEGER, project_id INTEGER);
+            INSERT INTO sessions VALUES ('a', 1, 1), ('b', 1, NULL), ('c', 1, 2), ('d', 2, 3),
+                ('e', 3, NULL), ('f', NULL, NULL);",
     )
     .unwrap();
     let read = |sql: String, sight: &Sight| -> Vec<String> {
@@ -131,7 +135,7 @@ fn the_sql_filters_match_sees() {
     };
     let notes = |s: &Sight| {
         read(
-            format!("SELECT slug FROM notes WHERE {SQL_NOTE_SEEN} ORDER BY slug"),
+            format!("SELECT slug FROM notes n WHERE {SQL_NOTE_SEEN} ORDER BY slug"),
             s,
         )
     };
@@ -143,7 +147,7 @@ fn the_sql_filters_match_sees() {
     };
     let beside = Viewer::session("w", Some("blog")).sight(&private());
     assert_eq!(notes(&beside), ["b", "c", "d", "e"]);
-    assert_eq!(sessions(&beside), ["b", "c", "d", "e", "f", "g"]);
+    assert_eq!(sessions(&beside), ["b", "c", "d", "e", "f"]);
     let held = limited(false, &["w", "x"]);
     assert_eq!(notes(&held), ["b", "c", "d"]);
     assert_eq!(sessions(&held), ["b", "c", "d"], "none of no workspace");

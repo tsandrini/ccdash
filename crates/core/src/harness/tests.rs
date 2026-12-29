@@ -1207,13 +1207,8 @@ fn the_names_the_store_and_the_api_use_read_back() {
     for scope in [everywhere, acme] {
         let read: Scope = serde_json::from_value(json!(scope)).unwrap();
         assert_eq!(read, scope);
-        let workspace = scope.of_workspace().unwrap_or_default();
-        assert_eq!(Scope::stored(scope.name(), workspace), Some(scope.clone()));
         assert_eq!(scope.check(), Ok(()));
     }
-    assert_eq!(Scope::stored("workspace", ""), None);
-    assert_eq!(Scope::stored("everywhere", "acme"), None);
-    assert_eq!(Scope::stored("project", "acme"), None);
     assert!(Scope::workspace("").check().is_err());
     assert!(Scope::workspace("a/b").check().is_err());
 

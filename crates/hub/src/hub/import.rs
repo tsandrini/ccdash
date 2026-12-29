@@ -55,7 +55,6 @@ pub fn import(source: &Path, dest: &Path) -> Result<Vec<(String, usize)>> {
         [],
     )?;
     added.push(("sessions".to_owned(), sessions));
-    store::fill_cwd_keys(&tx)?;
     for (table, columns) in TABLES {
         let on = columns
             .split(", ")
@@ -135,14 +134,6 @@ mod tests {
         }
         check(&src).unwrap();
         let first = import(&src, &dst).unwrap();
-        // NOTE: the copied sessions get their keys, so scoped queries find them
-        let key: String = rusqlite::Connection::open(&dst)
-            .unwrap()
-            .query_row("SELECT cwd_key FROM sessions WHERE id = 's2'", [], |r| {
-                r.get(0)
-            })
-            .unwrap();
-        assert_eq!(key, "c:/users/u/w");
         assert_eq!(
             first,
             [

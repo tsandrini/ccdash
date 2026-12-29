@@ -261,43 +261,27 @@ fn key_of(workspace: Option<&str>, project: Option<&str>) -> String {
     }
 }
 
-/// Where the store has a session: its workspace (none before it was placed,
-/// empty outside every one), its place there, and the project it was given.
-#[derive(Debug, Default)]
-struct Recorded {
-    workspace: Option<String>,
-    place: Option<String>,
-    label: Option<String>,
-}
-
-/// The session's workspace and project: where the store has it, wherever
-/// the workspace's directory is now. One the store does not have is placed
-/// by whose `cwd` was on `host` when it began.
+/// The session's workspace and project: where the store has it
+/// (`recorded`), wherever the workspace's directory is now. One the store
+/// has in none, or does not have, is placed by whose `cwd` was on `host`
+/// when it began.
 fn place(
     workspaces: &Workspaces,
     (host, cwd, at): (&str, &str, i64),
-    recorded: Recorded,
+    recorded: (Option<String>, Option<String>),
     aliases: &Aliases,
 ) -> (Option<String>, Option<String>) {
-    let Recorded {
-        workspace,
-        place,
-        label,
-    } = recorded;
-    let found = match workspace {
-        Some(ws) => (!ws.is_empty()).then_some((ws, place)),
-        None => workspaces.locate_at(host, cwd, at),
+    let found = match recorded {
+        (Some(ws), project) => Some((ws, project)),
+        (None, _) => workspaces.locate_at(host, cwd, at).map(|(ws, dir)| {
+            // NOTE: a renamed project's old directory
+            let now = dir.map(|d| aliases.get(&(ws.clone(), d.clone())).cloned().unwrap_or(d));
+            (ws, now)
+        }),
     };
     match found {
-        Some((ws, dir)) => {
-            // NOTE: a dot directory (`.claude/worktrees/…`) is the workspace itself
-            let dir = dir.filter(|d| !d.starts_with('.'));
-            // NOTE: a renamed project's old sessions are placed by their old directory
-            let project = label
-                .or(dir)
-                .map(|p| aliases.get(&(ws.clone(), p.clone())).cloned().unwrap_or(p));
-            (Some(ws), project)
-        }
+        // NOTE: a dot directory (`.claude/worktrees/…`) is the workspace itself
+        Some((ws, project)) => (Some(ws), project.filter(|p| !p.starts_with('.'))),
         None => (None, None),
     }
 }
@@ -307,12 +291,16 @@ type Aliases = HashMap<(String, String), String>;
 
 /// The store's renamed projects; none where the store has no such table.
 fn aliases(conn: &Connection) -> Aliases {
-    conn.prepare_cached("SELECT workspace, old, new FROM store.project_aliases")
-        .and_then(|mut stmt| {
-            stmt.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()
-        })
-        .unwrap_or_default()
+    conn.prepare_cached(
+        "SELECT w.identifier, a.name, p.name FROM store.project_aliases a
+            JOIN store.projects p ON p.id = a.project_id
+            JOIN store.workspaces w ON w.id = a.workspace_id",
+    )
+    .and_then(|mut stmt| {
+        stmt.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()
+    })
+    .unwrap_or_default()
 }
 
 /// What Claude Code calls itself where a person sits in front of it.
@@ -348,12 +336,12 @@ fn keep_own(conn: &Connection, all: &mut Vec<Light>) -> Result<()> {
 fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
     let mut stmt = conn.prepare_cached(
         "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_at, 0), COALESCE(c.last_at, 0),
-            c.size, c.prompts, c.cost_usd, c.host, s.project,
+            c.size, c.prompts, c.cost_usd, c.host,
             (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
-            s.workspace, s.place, c.entrypoint, c.continued_in,
+            s.workspace, s.project, c.entrypoint, c.continued_in,
             (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you'),
             s.parent IS NOT NULL AND COALESCE(s.launched, 0) = 0
-        FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id
+        FROM catalog c LEFT JOIN store.sessions_named s ON s.id = c.id
         WHERE c.prompts > 0
         ORDER BY c.last_at DESC",
     )?;
@@ -368,16 +356,12 @@ fn lights(conn: &Connection, workspaces: &Workspaces) -> Result<Vec<Light>> {
             r.get::<_, i64>(6)?,
             r.get::<_, Option<f64>>(7)?,
             r.get::<_, Option<String>>(8)?,
-            r.get::<_, Option<String>>(10)?,
-            Recorded {
-                label: r.get(9)?,
-                workspace: r.get(11)?,
-                place: r.get(12)?,
-            },
+            r.get::<_, Option<String>>(9)?,
+            (r.get(10)?, r.get(11)?),
+            r.get::<_, Option<String>>(12)?,
             r.get::<_, Option<String>>(13)?,
-            r.get::<_, Option<String>>(14)?,
-            r.get::<_, Option<i64>>(15)?,
-            r.get::<_, bool>(16)?,
+            r.get::<_, Option<i64>>(14)?,
+            r.get::<_, bool>(15)?,
         ))
     })?;
     let aliases = aliases(conn);
@@ -737,9 +721,9 @@ const SESSION: &str = "SELECT c.n, c.id, COALESCE(c.cwd, ''), COALESCE(c.first_a
         ORDER BY k.started_at DESC, k.id LIMIT 1)),
     COALESCE(c.host, ''), s.project, s.title, s.id IS NOT NULL,
     (SELECT group_concat(h.host, char(31)) FROM catalog_hosts h WHERE h.session = c.n),
-    s.workspace, s.place,
+    s.workspace,
     (SELECT MAX(t.at) FROM catalog_texts t WHERE t.session = c.n AND t.role = 'you')
-    FROM catalog c LEFT JOIN store.sessions s ON s.id = c.id";
+    FROM catalog c LEFT JOIN store.sessions_named s ON s.id = c.id";
 
 fn session(
     conn: &Connection,
@@ -763,11 +747,7 @@ fn session(
             if hosts.is_empty() && !host.is_empty() {
                 hosts.push(host.clone());
             }
-            let recorded = Recorded {
-                label: r.get(27)?,
-                workspace: r.get(31)?,
-                place: r.get(32)?,
-            };
+            let recorded = (r.get(31)?, r.get(27)?);
             let ran = (host.as_str(), cwd.as_str(), r.get(3)?);
             let (workspace, project) = place(workspaces, ran, recorded, &aliases);
             let card = |i: usize| -> rusqlite::Result<Option<String>> {
@@ -792,7 +772,7 @@ fn session(
                 last_reply: card(12)?,
                 first_at: r.get(3)?,
                 last_at: r.get(4)?,
-                prompted_at: r.get::<_, Option<i64>>(33)?.map_or_else(|| r.get(4), Ok)?,
+                prompted_at: r.get::<_, Option<i64>>(32)?.map_or_else(|| r.get(4), Ok)?,
                 size: r.get(5)?,
                 prompts: r.get(13)?,
                 replies: r.get(14)?,

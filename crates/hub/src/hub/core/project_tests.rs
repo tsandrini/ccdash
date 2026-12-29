@@ -270,7 +270,7 @@ async fn looks(hub: &Hub, rx: &mut mpsc::Receiver<ToCollector>, name: &str, exis
 fn row(dir: &Path, name: &str) -> (String, String) {
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     conn.query_row(
-        "SELECT origin, added_by FROM projects WHERE workspace = 'w' AND name = ?1",
+        "SELECT origin, created_by FROM projects WHERE name = ?1",
         [name],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -361,7 +361,7 @@ async fn a_directory_is_a_project_only_as_a_row() {
     assert_eq!(standing(&dir, "cv"), Standing::Listed);
     let (by, origin): (String, String) = conn
         .query_row(
-            "SELECT added_by, origin FROM projects WHERE workspace = 'w' AND name = 'cv'",
+            "SELECT created_by, origin FROM projects WHERE name = 'cv'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

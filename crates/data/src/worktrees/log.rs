@@ -14,66 +14,79 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::{
+    db::{
+        Id, Json,
+        record::{insert, select},
+    },
+    hub::{
+        projects::{ProjectRecord, Spot},
+        workspaces::{self, WorkspaceRecord},
+    },
+    record,
+};
+
 /// A worktree that is listed again this soon after it went missing from a
 /// report is the same one (a scan that failed, a machine that restarted),
 /// not a new one.
 const SAME_WITHIN_MS: i64 = 10 * 60_000;
 
-/// An open row as stored.
-struct Open {
-    rowid: i64,
-    branch: Option<String>,
-    travels: bool,
-    peak_files: u32,
-    peak_ahead: u32,
-    last_files: u32,
-    last_ahead: u32,
-    sessions: BTreeSet<String>,
+record! {
+    /// One life of a worktree on one machine.
+    #[derive(Debug, Clone)]
+    pub struct WorktreeRecord in "worktree_log" [id] {
+        pub id: Id<WorktreeRecord>,
+        pub host: String,
+        pub path: String,
+        pub workspace_id: Id<WorkspaceRecord>,
+        pub project_id: Option<Id<ProjectRecord>>,
+        /// The directory of the workspace its repository is, where that is
+        /// no project.
+        pub directory: Option<String>,
+        pub name: String,
+        pub branch: Option<String>,
+        pub first_at: i64,
+        /// Whether `first_at` is when it was made, and not only when it was
+        /// first reported.
+        pub known_start: bool,
+        /// When something about it last changed.
+        pub last_at: i64,
+        /// When a report no longer listed it.
+        pub gone_at: Option<i64>,
+        /// The session that made it.
+        pub made_by: Option<String>,
+        pub travels: bool,
+        pub peak_files: u32,
+        pub peak_ahead: u32,
+        pub last_files: u32,
+        pub last_ahead: u32,
+        /// The sessions seen in it.
+        pub sessions: Json<BTreeSet<String>>,
+    }
 }
 
 /// Takes a machine's report at `ts` into the log: new worktrees start a
 /// row, the ones no longer listed end theirs, and a listed one's row
-/// follows what changed about it.
+/// follows what changed about it. One of a workspace that was deleted since
+/// starts none.
 pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<()> {
     // NOTE: what a machine has at its first report was made before the log began
     let first_report = conn.execute(
         "INSERT OR IGNORE INTO worktree_log_hosts (host, since) VALUES (?1, ?2)",
         params![host, ts],
     )? == 1;
-    let mut open: HashMap<String, Open> = HashMap::new();
-    {
-        let mut stmt = conn.prepare_cached(
-            "SELECT rowid, path, branch, travels, peak_files, peak_ahead, last_files, last_ahead,
-                    sessions
-                FROM worktree_log WHERE host = ?1 AND gone_at IS NULL",
-        )?;
-        let rows = stmt.query_map([host], |r| {
-            Ok((
-                r.get::<_, String>(1)?,
-                Open {
-                    rowid: r.get(0)?,
-                    branch: r.get(2)?,
-                    travels: r.get(3)?,
-                    peak_files: r.get(4)?,
-                    peak_ahead: r.get(5)?,
-                    last_files: r.get(6)?,
-                    last_ahead: r.get(7)?,
-                    sessions: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default(),
-                },
-            ))
-        })?;
-        for row in rows {
-            let (path, row) = row?;
-            open.insert(path, row);
-        }
-    }
+    let mut open: HashMap<String, WorktreeRecord> =
+        select::<WorktreeRecord>(conn, "WHERE host = ?1 AND gone_at IS NULL", [host])?
+            .into_iter()
+            .map(|row| (row.path.clone(), row))
+            .collect();
 
     for w in seen {
         let Some(row) = open.remove(&w.path) else {
             start(conn, host, ts, w, first_report)?;
             continue;
         };
-        let mut sessions = row.sessions.clone();
+        let mut sessions = row.sessions.0.clone();
         sessions.extend(w.sessions.iter().cloned());
         let peak_files = row.peak_files.max(w.files);
         let peak_ahead = row.peak_ahead.max(w.ahead);
@@ -83,31 +96,31 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
             && row.peak_ahead == peak_ahead
             && row.last_files == w.files
             && row.last_ahead == w.ahead
-            && row.sessions == sessions;
+            && row.sessions.0 == sessions;
         if same {
             continue;
         }
         conn.execute(
             "UPDATE worktree_log SET branch = ?2, travels = ?3, peak_files = ?4, peak_ahead = ?5,
                     last_files = ?6, last_ahead = ?7, sessions = ?8, last_at = ?9
-                WHERE rowid = ?1",
+                WHERE id = ?1",
             params![
-                row.rowid,
+                row.id,
                 w.branch,
                 w.travels,
                 peak_files,
                 peak_ahead,
                 w.files,
                 w.ahead,
-                serde_json::to_string(&sessions)?,
+                Json(sessions),
                 ts
             ],
         )?;
     }
     for row in open.into_values() {
         conn.execute(
-            "UPDATE worktree_log SET gone_at = ?2 WHERE rowid = ?1",
-            params![row.rowid, ts],
+            "UPDATE worktree_log SET gone_at = ?2 WHERE id = ?1",
+            params![row.id, ts],
         )?;
     }
     Ok(())
@@ -116,44 +129,47 @@ pub fn record(conn: &Connection, host: &str, ts: i64, seen: &[Seen]) -> Result<(
 /// A row for a worktree that had none open: a new one, or the one that
 /// went missing a moment ago.
 fn start(conn: &Connection, host: &str, ts: i64, w: &Seen, first_report: bool) -> Result<()> {
-    let back: Option<i64> = conn
+    let back: Option<Id<WorktreeRecord>> = conn
         .query_row(
-            "SELECT rowid FROM worktree_log
+            "SELECT id FROM worktree_log
                 WHERE host = ?1 AND path = ?2 AND gone_at >= ?3 ORDER BY gone_at DESC LIMIT 1",
             params![host, w.path, ts - SAME_WITHIN_MS],
             |r| r.get(0),
         )
         .optional()?;
-    if let Some(rowid) = back {
+    if let Some(id) = back {
         conn.execute(
-            "UPDATE worktree_log SET gone_at = NULL, last_at = ?2 WHERE rowid = ?1",
-            params![rowid, ts],
+            "UPDATE worktree_log SET gone_at = NULL, last_at = ?2 WHERE id = ?1",
+            params![id, ts],
         )?;
         return Ok(());
     }
-    let sessions: BTreeSet<&String> = w.sessions.iter().chain(&w.made_by).collect();
-    conn.execute(
-        "INSERT INTO worktree_log (host, path, workspace, project, name, branch, first_at,
-                known_start, last_at, made_by, travels, peak_files, peak_ahead, last_files,
-                last_ahead, sessions)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?12, ?13, ?14)",
-        params![
-            host,
-            w.path,
-            w.workspace,
-            w.project,
-            w.name,
-            w.branch,
-            w.made_at.unwrap_or(ts).min(ts),
-            w.made_at.is_some() || !first_report,
-            ts,
-            w.made_by,
-            w.travels,
-            w.files,
-            w.ahead,
-            serde_json::to_string(&sessions)?,
-        ],
-    )?;
+    let Some(workspace_id) = workspaces::id_of(conn, &w.workspace)? else {
+        return Ok(());
+    };
+    let spot = Spot::of(conn, workspace_id, w.project.as_deref())?;
+    let row = WorktreeRecord {
+        id: Id::NEW,
+        host: host.to_owned(),
+        path: w.path.clone(),
+        workspace_id,
+        project_id: spot.project,
+        directory: spot.directory,
+        name: w.name.clone(),
+        branch: w.branch.clone(),
+        first_at: w.made_at.unwrap_or(ts).min(ts),
+        known_start: w.made_at.is_some() || !first_report,
+        last_at: ts,
+        gone_at: None,
+        made_by: w.made_by.clone(),
+        travels: w.travels,
+        peak_files: w.files,
+        peak_ahead: w.ahead,
+        last_files: w.files,
+        last_ahead: w.ahead,
+        sessions: Json(w.sessions.iter().chain(&w.made_by).cloned().collect()),
+    };
+    insert(conn, &row)?;
     Ok(())
 }
 

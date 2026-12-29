@@ -287,12 +287,15 @@ impl Replay {
         let (ws, project) = past.map(|p| (p.workspace, p.project)).unwrap_or_default();
         for msg in rows {
             if let StoreMsg::Session {
-                workspace, place, ..
+                workspace: in_workspace,
+                project: in_project,
+                pinned,
+                ..
             } = msg
             {
-                // NOTE: empty: outside every workspace, not one still to be placed
-                *workspace = Some(ws.clone().unwrap_or_default());
-                place.clone_from(&project);
+                in_workspace.clone_from(&ws);
+                in_project.clone_from(&project);
+                *pinned = false;
             }
         }
         Ok(())

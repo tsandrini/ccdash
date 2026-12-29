@@ -26,7 +26,7 @@ pub use migrations::{Migration, bring_up};
 pub use record::{Column, Record};
 #[doc(hidden)]
 pub use values::of as values_of;
-pub use values::{Field, Id, Json, NotInEnum};
+pub use values::{Field, Id, Json, Metadata, NotInEnum};
 
 /// Tells the tests what this connection runs, where they ask for it
 /// (`CCDASH_SQL_LOG`): every place that opens a database says so here.

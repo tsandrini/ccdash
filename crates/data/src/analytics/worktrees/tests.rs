@@ -17,6 +17,13 @@ fn seen(name: &str, files: u32, ahead: u32) -> Seen {
     }
 }
 
+/// With the workspace `ws` and its project `app`.
+fn db() -> Connection {
+    let conn = crate::store::memory();
+    crate::hub::projects::reserve(&conn, "ws", "app", 1).unwrap();
+    conn
+}
+
 fn stats(conn: &Connection, since: i64, until: i64, host: Option<&str>) -> WorktreeStats {
     let scope = Scope {
         since,
@@ -31,7 +38,7 @@ fn stats(conn: &Connection, since: i64, until: i64, host: Option<&str>) -> Workt
 
 #[test]
 fn worktrees_are_counted_once_with_how_they_ended() {
-    let conn = crate::store::memory();
+    let conn = db();
     let day = DAY_MS;
     let t = 100 * day;
     // what was there when the log began: counted as open, never as made
@@ -130,7 +137,7 @@ fn worktrees_are_counted_once_with_how_they_ended() {
 
 #[test]
 fn a_name_used_again_is_another_worktree() {
-    let conn = crate::store::memory();
+    let conn = db();
     let t = 100 * DAY_MS;
     log::record(&conn, "navi", t, &[]).unwrap();
     log::record(&conn, "navi", t + HOUR_MS, &[seen("fix", 1, 0)]).unwrap();

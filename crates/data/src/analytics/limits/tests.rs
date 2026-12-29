@@ -37,10 +37,13 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
     let now = 1_000 * HOUR_MS;
     for (id, workspace, cost) in [("a", "one", 3.0), ("b", "two", 2.0), ("c", "", 1.0)] {
         conn.execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES (?1, 'h', '/w', 'interactive', ?2, ?3)",
-            params![id, now - HOUR_MS, workspace],
+            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'h', '/w', 'interactive', ?2)",
+            params![id, now - HOUR_MS],
         )
         .unwrap();
+        if !workspace.is_empty() {
+            crate::store::put_in(&conn, id, workspace, None);
+        }
         conn.execute(
             "INSERT INTO samples (ts, host, session, cost_usd) VALUES (?1, 'h', ?2, ?3)",
             params![now - 1000, id, cost],

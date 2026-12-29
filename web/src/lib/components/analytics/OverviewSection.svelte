@@ -23,7 +23,9 @@
 		stateLegend,
 		type SortColumn
 	} from '#lib/charts.js';
-	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, place, plural } from '#lib/format.js';
+	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, plural } from '#lib/format.js';
+	import { live } from '#lib/live/store.svelte.js';
+	import { namedUses } from '#lib/project-use.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { ACTIVITY } from '#lib/session.js';
 	import BarRows from '../charts/BarRows.svelte';
@@ -91,13 +93,12 @@
 			}))
 	);
 	const cpu = $derived(
-		data.projects
+		namedUses(data.projects, (id) => live.wsName(id))
 			.filter((p) => p.cpu_secs > 0)
 			.sort((a, b) => b.cpu_secs - a.cpu_secs)
 			.slice(0, 8)
 			.map((p) => ({
 				...p,
-				label: place(p.cwd),
 				total: p.cpu_secs,
 				parts: [[p.cpu_secs, COLOR.neutral]] as [number, string][]
 			}))

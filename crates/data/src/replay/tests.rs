@@ -1,7 +1,7 @@
 use std::fs;
 
 use super::*;
-use crate::{config::HubConfig, conversation};
+use crate::{config::HubConfig, conversation, hub::projects};
 
 const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -476,10 +476,14 @@ fn a_copy_of_two_alike_goes_on_from_who_wrote_its_last_copied_line() {
 #[test]
 fn a_session_is_placed_where_the_list_had_it() {
     let f = Fixture::new("placed");
-    f.sql(
-        "INSERT INTO project_aliases (workspace, old, new, at) VALUES (?1, 'repo', 'hidden', 1)",
-        ["work".to_owned()],
-    );
+    let renamed = |conn: &mut rusqlite::Connection| -> anyhow::Result<usize> {
+        projects::add(conn, "work", "repo", "panel", projects::Origin::Created, 1)?;
+        crate::hub::removals::relabel(conn, "work", "repo", "hidden", 2)
+    };
+    f.store
+        .exec_waiting(move |conn| renamed(conn))
+        .unwrap()
+        .unwrap();
     f.transcript(A, &turn(A, 0, "Go"));
     let replay = f.replay();
     let before = {
@@ -495,7 +499,7 @@ fn a_session_is_placed_where_the_list_had_it() {
     let conn = f.store.reader().unwrap();
     let row: (Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT workspace, place FROM sessions WHERE id = ?1",
+            "SELECT workspace, project FROM sessions_named WHERE id = ?1",
             [A],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

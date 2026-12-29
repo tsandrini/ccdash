@@ -110,6 +110,13 @@ impl TestHub {
     async fn with(name: &str, min: u32, workspaces: Workspaces) -> Self {
         let dir = scratch(name);
         let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
+        let names = workspaces.names();
+        let made = store.exec(move |conn| {
+            for name in &names {
+                ccdash_data::hub::workspaces::reserve(conn, name, 1).unwrap();
+            }
+        });
+        made.await.unwrap();
         let hub = Hub::spawn(
             "hub".into(),
             "http://hub".into(),

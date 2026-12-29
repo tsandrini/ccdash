@@ -5,19 +5,25 @@
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
+use super::{
+    projects::{self, ProjectRecord},
+    workspaces::WorkspaceRecord,
+};
 use crate::{
-    db::record::{save, select},
+    db::{Id, record::insert},
     record,
 };
 
 record! {
     #[derive(Debug, Clone)]
-    pub struct RemovalRecord in "project_removals" [workspace, project, host] {
-        pub workspace: String,
-        pub project: String,
+    pub struct RemovalRecord in "project_removals" [id] {
+        pub id: Id<RemovalRecord>,
+        pub project_id: Id<ProjectRecord>,
         pub host: String,
         pub force: bool,
-        pub at: i64,
+        pub created_at: i64,
+        /// When it was last tried, or asked for.
+        pub updated_at: i64,
         /// Why the last try failed.
         pub error: Option<String>,
     }
@@ -25,12 +31,15 @@ record! {
 
 record! {
     #[derive(Debug, Clone)]
-    pub struct RenameRecord in "project_renames" [workspace, old, host] {
-        pub workspace: String,
+    pub struct RenameRecord in "project_renames" [id] {
+        pub id: Id<RenameRecord>,
+        pub project_id: Id<ProjectRecord>,
+        pub host: String,
+        /// What the directory is called there, and what it is to be called.
         pub old: String,
         pub new: String,
-        pub host: String,
-        pub at: i64,
+        pub created_at: i64,
+        pub updated_at: i64,
         pub error: Option<String>,
     }
 }
@@ -38,11 +47,14 @@ record! {
 record! {
     /// A project's former name.
     #[derive(Debug, Clone)]
-    pub struct AliasRecord in "project_aliases" [workspace, old] {
-        pub workspace: String,
-        pub old: String,
-        pub new: String,
-        pub at: i64,
+    pub struct AliasRecord in "project_aliases" [id] {
+        pub id: Id<AliasRecord>,
+        pub workspace_id: Id<WorkspaceRecord>,
+        pub name: String,
+        /// The project that was called so.
+        pub project_id: Id<ProjectRecord>,
+        pub created_at: i64,
+        pub updated_at: i64,
     }
 }
 
@@ -63,29 +75,40 @@ pub fn add(
     force: bool,
     now: i64,
 ) -> Result<()> {
+    let project_id = projects::held_by(conn, workspace, project)?;
+    conn.execute(
+        "DELETE FROM project_removals WHERE project_id = ?1 AND host = ?2",
+        params![project_id, host],
+    )?;
     let removal = RemovalRecord {
-        workspace: workspace.to_owned(),
-        project: project.to_owned(),
+        id: Id::NEW,
+        project_id,
         host: host.to_owned(),
         force,
-        at: now,
+        created_at: now,
+        updated_at: now,
         error: None,
     };
-    save(conn, &removal)?;
+    insert(conn, &removal)?;
     Ok(())
 }
 
 /// The removals waiting for `host`.
 pub fn of_host(conn: &Connection, host: &str) -> Result<Vec<Removal>> {
-    let waiting = select::<RemovalRecord>(conn, "WHERE host = ?1 ORDER BY at", [host])?;
-    Ok(waiting
-        .into_iter()
-        .map(|r| Removal {
-            workspace: r.workspace,
-            project: r.project,
-            force: r.force,
-        })
-        .collect())
+    Ok(conn
+        .prepare_cached(
+            "SELECT w.identifier, p.name, r.force FROM project_removals r
+                JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
+                WHERE r.host = ?1 ORDER BY r.updated_at",
+        )?
+        .query_map([host], |r| {
+            Ok(Removal {
+                workspace: r.get(0)?,
+                project: r.get(1)?,
+                force: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The machines a project's removal still waits for, with why the last
@@ -95,12 +118,13 @@ pub fn of_project(
     workspace: &str,
     project: &str,
 ) -> Result<Vec<(String, Option<String>)>> {
-    let waiting = select::<RemovalRecord>(
-        conn,
-        "WHERE workspace = ?1 AND project = ?2 ORDER BY host",
-        [workspace, project],
-    )?;
-    Ok(waiting.into_iter().map(|r| (r.host, r.error)).collect())
+    let of = projects::id_of(conn, workspace, project)?;
+    Ok(conn
+        .prepare_cached(
+            "SELECT host, error FROM project_removals WHERE project_id = ?1 ORDER BY host",
+        )?
+        .query_map([of], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records what `host` answered: done takes the row away, a refusal is
@@ -112,30 +136,26 @@ pub fn answered(
     error: Option<String>,
     now: i64,
 ) -> Result<bool> {
-    let key = params![removal.workspace, removal.project, host];
+    let of = projects::id_of(conn, &removal.workspace, &removal.project)?;
     match error {
-        None => {
-            conn.execute(
-                "DELETE FROM project_removals WHERE workspace = ?1 AND project = ?2 AND host = ?3",
-                key,
-            )?;
-        }
-        Some(why) => {
-            conn.execute(
-                "UPDATE project_removals SET error = ?4, at = ?5
-                    WHERE workspace = ?1 AND project = ?2 AND host = ?3",
-                params![removal.workspace, removal.project, host, why, now],
-            )?;
-        }
-    }
+        None => conn.execute(
+            "DELETE FROM project_removals WHERE project_id = ?1 AND host = ?2",
+            params![of, host],
+        )?,
+        Some(why) => conn.execute(
+            "UPDATE project_removals SET error = ?3, updated_at = ?4
+                WHERE project_id = ?1 AND host = ?2",
+            params![of, host, why, now],
+        )?,
+    };
     Ok(of_project(conn, &removal.workspace, &removal.project)?.is_empty())
 }
 
 /// Forgets a project's waiting removals (it was made again).
 pub fn cancel(conn: &Connection, workspace: &str, project: &str) -> Result<()> {
     conn.execute(
-        "DELETE FROM project_removals WHERE workspace = ?1 AND project = ?2",
-        params![workspace, project],
+        "DELETE FROM project_removals WHERE project_id = ?1",
+        [projects::id_of(conn, workspace, project)?],
     )?;
     Ok(())
 }
@@ -148,31 +168,44 @@ pub struct Rename {
     pub to: String,
 }
 
-/// Notes that `host` still has to move the project's directory.
+/// Notes that `host` still has to move the project's directory; the project
+/// is called `rename.to` by now.
 pub fn add_rename(conn: &Connection, rename: &Rename, host: &str, now: i64) -> Result<()> {
+    let project_id = projects::held_by(conn, &rename.workspace, &rename.to)?;
+    conn.execute(
+        "DELETE FROM project_renames WHERE project_id = ?1 AND old = ?2 AND host = ?3",
+        params![project_id, rename.from, host],
+    )?;
     let rename = RenameRecord {
-        workspace: rename.workspace.clone(),
+        id: Id::NEW,
+        project_id,
+        host: host.to_owned(),
         old: rename.from.clone(),
         new: rename.to.clone(),
-        host: host.to_owned(),
-        at: now,
+        created_at: now,
+        updated_at: now,
         error: None,
     };
-    save(conn, &rename)?;
+    insert(conn, &rename)?;
     Ok(())
 }
 
 /// The renames waiting for `host`.
 pub fn renames_of_host(conn: &Connection, host: &str) -> Result<Vec<Rename>> {
-    let waiting = select::<RenameRecord>(conn, "WHERE host = ?1 ORDER BY at", [host])?;
-    Ok(waiting
-        .into_iter()
-        .map(|r| Rename {
-            workspace: r.workspace,
-            from: r.old,
-            to: r.new,
-        })
-        .collect())
+    Ok(conn
+        .prepare_cached(
+            "SELECT w.identifier, r.old, r.new FROM project_renames r
+                JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
+                WHERE r.host = ?1 ORDER BY r.updated_at",
+        )?
+        .query_map([host], |r| {
+            Ok(Rename {
+                workspace: r.get(0)?,
+                from: r.get(1)?,
+                to: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// The machines a rename still waits for, with why the last try failed.
@@ -181,12 +214,14 @@ pub fn renames_of(
     workspace: &str,
     from: &str,
 ) -> Result<Vec<(String, Option<String>)>> {
-    let waiting = select::<RenameRecord>(
-        conn,
-        "WHERE workspace = ?1 AND old = ?2 ORDER BY host",
-        [workspace, from],
-    )?;
-    Ok(waiting.into_iter().map(|r| (r.host, r.error)).collect())
+    Ok(conn
+        .prepare_cached(
+            "SELECT r.host, r.error FROM project_renames r
+                JOIN projects p ON p.id = r.project_id JOIN workspaces w ON w.id = p.workspace_id
+                WHERE w.identifier = ?1 AND r.old = ?2 ORDER BY r.host",
+        )?
+        .query_map([workspace, from], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records what `host` answered to a rename: done takes the row away, a
@@ -199,25 +234,25 @@ pub fn renamed(
     error: Option<String>,
     now: i64,
 ) -> Result<bool> {
+    const OF: &str = "host = ?3 AND old = ?2 AND project_id IN (SELECT p.id FROM projects p
+        JOIN workspaces w ON w.id = p.workspace_id WHERE w.identifier = ?1)";
     match error {
         None => conn.execute(
-            "DELETE FROM project_renames WHERE workspace = ?1 AND old = ?2 AND host = ?3",
+            &format!("DELETE FROM project_renames WHERE {OF}"),
             params![rename.workspace, rename.from, host],
         )?,
         Some(why) => conn.execute(
-            "UPDATE project_renames SET error = ?4, at = ?5
-                WHERE workspace = ?1 AND old = ?2 AND host = ?3",
+            &format!("UPDATE project_renames SET error = ?4, updated_at = ?5 WHERE {OF}"),
             params![rename.workspace, rename.from, host, why, now],
         )?,
     };
     Ok(renames_of(conn, &rename.workspace, &rename.from)?.is_empty())
 }
 
-/// Moves everything the hub keeps under the project `from` to `to`: its
-/// row of the registry, its notes, its settings, the sessions placed in
-/// it, waiting removals and requests; and
-/// notes the old name as an alias, for what is placed by an old directory
-/// (past sessions' transcripts). Returns how many notes moved.
+/// Calls the project `from` `to`. What the hub keeps of it is the
+/// project's, whatever it is called; the old name is noted as one it had,
+/// for what is placed by an old directory (past sessions' transcripts, a
+/// machine that has not moved it yet). Returns how many notes it has.
 pub fn relabel(
     conn: &Connection,
     workspace: &str,
@@ -226,45 +261,32 @@ pub fn relabel(
     now: i64,
 ) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    let notes = tx.execute(
-        "UPDATE notes SET project = ?3 WHERE workspace = ?1 AND project = ?2",
-        params![workspace, from, to],
+    let project_id = projects::rename(&tx, workspace, from, to, now)?;
+    let workspace_id: Id<WorkspaceRecord> = tx.query_row(
+        "SELECT workspace_id FROM projects WHERE id = ?1",
+        [project_id],
+        |r| r.get(0),
     )?;
     tx.execute(
-        "UPDATE settings SET scope_id = ?2 WHERE scope = 'project' AND scope_id = ?1",
-        params![format!("{workspace}/{from}"), format!("{workspace}/{to}")],
-    )?;
-    tx.execute(
-        "UPDATE sessions SET project = ?3 WHERE workspace = ?1 AND project = ?2",
-        params![workspace, from, to],
-    )?;
-    tx.execute(
-        "UPDATE sessions SET place = ?3 WHERE workspace = ?1 AND place = ?2",
-        params![workspace, from, to],
-    )?;
-    tx.execute(
-        "UPDATE project_removals SET project = ?3 WHERE workspace = ?1 AND project = ?2",
-        params![workspace, from, to],
-    )?;
-    crate::hub::projects::rename(&tx, workspace, from, to)?;
-    // NOTE: an alias of an alias follows the newest name
-    tx.execute(
-        "UPDATE project_aliases SET new = ?3 WHERE workspace = ?1 AND new = ?2",
-        params![workspace, from, to],
-    )?;
-    tx.execute(
-        "DELETE FROM project_aliases WHERE workspace = ?1 AND old = ?2",
-        params![workspace, to],
+        "DELETE FROM project_aliases WHERE workspace_id = ?1 AND name IN (?2, ?3)",
+        params![workspace_id, from, to],
     )?;
     let alias = AliasRecord {
-        workspace: workspace.to_owned(),
-        old: from.to_owned(),
-        new: to.to_owned(),
-        at: now,
+        id: Id::NEW,
+        workspace_id,
+        name: from.to_owned(),
+        project_id,
+        created_at: now,
+        updated_at: now,
     };
-    save(&tx, &alias)?;
+    insert(&tx, &alias)?;
+    let notes: i64 = tx.query_row(
+        "SELECT count(*) FROM notes WHERE project_id = ?1",
+        [project_id],
+        |r| r.get(0),
+    )?;
     tx.commit()?;
-    Ok(notes)
+    Ok(usize::try_from(notes)?)
 }
 
 #[cfg(test)]

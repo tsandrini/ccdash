@@ -172,6 +172,10 @@ impl<T: Serialize + DeserializeOwned> Field for Json<T> {
     const KIND: &'static str = "TEXT";
 }
 
+/// The `metadata` every table of things has: facts that have no column of
+/// their own yet, by name.
+pub type Metadata = Json<serde_json::Map<String, serde_json::Value>>;
+
 /// A column holds a word its [`text_enum!`](crate::text_enum) has not.
 #[derive(Debug)]
 pub struct NotInEnum {

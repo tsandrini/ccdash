@@ -58,7 +58,7 @@ seconds apart.
 | `events`           | prompts (up to 8 KiB), task notifications, subagent messages and Claude's messages and replies (up to 32 KiB), tool calls (name, path or first command line, duration, output up to 8 KiB), permission requests and answers, tasks, subagents (the task and every message, up to 32 KiB each, their tool calls as above, the result), compactions, state changes, resolved marks |
 | `samples`          | once a minute per session from the statusline: context, cost, limits, model, lines                                                                                                                                                                                                                                                                                               |
 | `proc_samples`     | once a minute per session: CPU, memory, process count                                                                                                                                                                                                                                                                                                                            |
-| `sessions`         | id, directory, title, kind, start and end, branch, the session that started it                                                                                                                                                                                                                                                                                                   |
+| `sessions`         | id, directory, title, kind, start and end, branch, the session that started it; its workspace and project                                                                                                                                                                                                                                                                        |
 | `limit_samples`    | per-model weekly limits from each `/usage` poll                                                                                                                                                                                                                                                                                                                                  |
 | `telemetry`        | with telemetry on: API requests (tokens, cost, latency), errors, approvals, commits, edits, active time                                                                                                                                                                                                                                                                          |
 | `session_messages` | messages between sessions and from you                                                                                                                                                                                                                                                                                                                                           |
@@ -68,10 +68,12 @@ seconds apart.
 
 Claims end with their session or their deadline; revoked device tokens and
 keys, and keys past their expiry, go after a while. Not pruned: `replayed`,
-`notes`, `links`, `notes_fts` (knowledge), `settings` (the shared settings:
-a row per setting that is not at its default, with when and from which
-device it was set; and a `seeded` row per key that moved out of the hub's
-file, so its value there is taken over once only), live device tokens and
+`workspaces`, `projects` and what goes with them
+([the database](database.md#5-workspaces-and-projects)), `notes`, `links`,
+`notes_fts` (knowledge), `settings` (the shared settings: a row per setting
+that is not at its default, with when and from which device it was set),
+`settings_seeded` (a row per key that moved out of the hub's file, so its
+value there is taken over once only), live device tokens and
 keys and their push subscriptions, `sync_files`, `sync_history`,
 `sync_conflicts`, `sync_growth` (state sync), `workspace_units`,
 `workspace_refs`, `workspace_conflicts`, `workspace_config`,
@@ -177,4 +179,4 @@ The nightly copy goes through SQLite's backup API and is checked with
 `PRAGMA integrity_check`; `backup.keep` copies are kept. Delete the
 database to start over. An update that changes the database copies it
 first, to `ccdash.v<number>.db` beside it
-([going back](database.md#7-an-update-and-going-back)).
+([going back](database.md#8-an-update-and-going-back)).

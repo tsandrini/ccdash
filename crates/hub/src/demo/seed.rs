@@ -64,6 +64,13 @@ pub async fn seed(
     now: i64,
     limits: &mut Limits,
 ) -> Result<()> {
+    // NOTE: before the sessions, whose rows name their workspace and project by id
+    store
+        .exec(move |conn| -> Result<()> {
+            keep_workspaces(conn, now)?;
+            keep_projects(conn, now)
+        })
+        .await??;
     let earliest = HISTORY
         .iter()
         .max_by_key(|s| s.ago_min)
@@ -159,8 +166,6 @@ pub async fn seed(
             keep_files(conn, &files, now)?;
             keep_harness(conn, now)?;
             keep_away(conn, now)?;
-            keep_workspaces(conn, now)?;
-            keep_projects(conn, now)?;
             // NOTE: on the earliest session, which no figure counts twice
             usage::keep(conn, &usage, earliest.id, earliest.host)?;
             let mut slugs = HashMap::new();

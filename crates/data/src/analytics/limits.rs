@@ -440,8 +440,8 @@ fn forecast(
 fn shares(conn: &Connection, scope: &Scope, since: i64) -> Result<Vec<Share>> {
     let mut stmt = conn.prepare_cached(
         "SELECT min(s.cost_usd), max(s.cost_usd), coalesce(x.started_at, 0), coalesce(x.host, ''),
-            NULLIF(x.workspace, '')
-            FROM samples s LEFT JOIN sessions x ON x.id = s.session
+            x.workspace
+            FROM samples s LEFT JOIN sessions_named x ON x.id = s.session
             WHERE s.ts >= ?1 AND s.ts < ?2 AND s.cost_usd IS NOT NULL
             GROUP BY s.session",
     )?;

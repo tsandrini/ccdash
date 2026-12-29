@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::{
     fsx::Scratch,
+    hub::projects,
     store::{open_writer, schema::MIGRATIONS},
 };
 
@@ -51,7 +52,7 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     )
     .unwrap();
     conn.execute(
-        r"INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('w', 'h', 'C:\Users\U\w', 'interactive', 0)",
+        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES ('s', 'h', '/w', 'interactive', 0)",
         [],
     )
     .unwrap();
@@ -59,12 +60,6 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     drop(conn);
 
     let conn = open_writer(&path).unwrap();
-    let key: String = conn
-        .query_row("SELECT cwd_key FROM sessions WHERE id = 'w'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(key, "c:/users/u/w");
     let kinds: Vec<String> = conn
         .prepare("SELECT kind FROM events ORDER BY rowid")
         .unwrap()
@@ -142,6 +137,59 @@ fn notifications_and_subagent_messages_stored_as_prompts_get_their_kind_once() {
     assert_eq!(rows, 7);
     drop(conn);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn what_was_a_project_before_becomes_a_row() {
+    let dir = Scratch::new("legacy-projects");
+    let path = dir.join("t.db");
+    let conn = from_before(&path);
+    let day = 86_400_000;
+    let now = crate::util::now_ms();
+    let note = |slug: &str, kind: &str, project: Option<&str>, status: &str, at: i64, extra| {
+        conn.execute(
+            "INSERT INTO notes (workspace, slug, kind, project, title, status, created_at,
+                updated_at, extra, body) VALUES ('ws', ?1, ?2, ?3, 'T', ?4, ?5, ?5, jsonb(?6), 'x')",
+            params![slug, kind, project, status, at, Value::to_string(&extra)],
+        )
+        .unwrap();
+    };
+    let none = || json!({});
+    note("a", "memory", Some("live"), "active", now, none());
+    note("b", "memory", Some("flagged"), "stale", now, none());
+    note("c", "memory", None, "active", now, none());
+    let closed = |days: i64| json!({ "closed_at": now - days * day });
+    let old = now - 30 * day;
+    note("d", "issue", Some("done"), "archived", old, closed(1));
+    note("e", "issue", Some("long-done"), "archived", old, closed(20));
+    let retired = Some("retired");
+    note("f", "memory", retired, "archived", now - 5 * day, none());
+    note("g", "memory", retired, "superseded", now - 9 * day, none());
+    conn.execute_batch(
+        "INSERT INTO settings (scope, scope_id, key, value, updated_at)
+            VALUES ('project', 'ws/quiet', 'private.project', 'true', 1);
+        PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    drop(conn);
+
+    let conn = open_writer(&path).unwrap();
+    assert_eq!(
+        projects::listed(&conn, "ws").unwrap(),
+        ["done", "flagged", "live", "quiet"]
+    );
+    let gone: Vec<(String, i64)> = projects::removed(&conn, "ws")
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.name, t.removed_at))
+        .collect();
+    let gone_at = |name: &str, at: i64| (name.to_owned(), at);
+    assert_eq!(
+        gone,
+        [gone_at("retired", now - 5 * day), gone_at("long-done", old)]
+    );
+    // the workspace has only its notes until the configuration's are taken over
+    assert!(crate::hub::workspaces::all(&conn).unwrap().is_empty());
 }
 
 #[test]

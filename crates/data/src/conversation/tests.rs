@@ -555,12 +555,12 @@ fn prompts_are_distinct_and_scoped() {
     use serde_json::json;
     let conn = db();
     conn.execute(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES
-                ('s', 'h', '/work/a', 'interactive', 0, 'work'),
-                ('t', 'h', '/other', 'interactive', 0, '')",
+        "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES
+                ('s', 'h', '/work/a', 'interactive', 0), ('t', 'h', '/other', 'interactive', 0)",
         [],
     )
     .unwrap();
+    crate::store::put_in(&conn, "s", "work", Some("a"));
     event(&conn, 1, "prompt", json!({"text": "first"}));
     event(&conn, 2, "prompt", json!({"text": "second"}));
     event(&conn, 3, "prompt", json!({"text": "first "}));

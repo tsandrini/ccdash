@@ -3,10 +3,10 @@
 //! from `CREATE TABLE IF NOT EXISTS`, its later columns from a list, its
 //! changes of data from numbered steps in Rust.
 //!
-//! Closed: a change is a file in `migrations/`. This goes once no database
-//! below 8 is left, and at the latest when a migration changes a table the
-//! code it calls writes to (`hub::projects`, `hub::workspaces`); the tests
-//! that start from an older table (`harness`, `push`, `tokens`) go with it.
+//! Closed: a change is a file in `migrations/`. What runs here writes the
+//! tables as they were at version 8, so it calls nothing that writes them as
+//! they are. This goes once no database below 8 is left, and the tests that
+//! start from an older table (`harness`, `push`, `tokens`) with it.
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -160,11 +160,7 @@ fn rewrite(conn: &Connection) -> Result<()> {
     if done < 6 {
         let tx = conn.unchecked_transaction()?;
         // A project was whatever notes named; now it is a row.
-        let (listed, removed) = crate::hub::projects::migrate(
-            &tx,
-            crate::util::now_ms(),
-            knowledge::projects::DONE_MS,
-        )?;
+        let (listed, removed) = list_projects(&tx, crate::util::now_ms())?;
         if listed + removed > 0 {
             info!(
                 "store: {listed} projects listed from their notes and settings, {removed} more kept as removed"
@@ -200,12 +196,48 @@ fn rewrite(conn: &Connection) -> Result<()> {
             |r| r.get(0),
         )?;
         if used {
-            crate::hub::workspaces::owe(&tx, crate::util::now_ms())?;
+            tx.execute(
+                "INSERT INTO workspaces_owed (since) VALUES (?1)",
+                [crate::util::now_ms()],
+            )?;
         }
         tx.pragma_update(None, "user_version", 8)?;
         tx.commit()?;
     }
     Ok(())
+}
+
+/// The rows for what was a project before projects were rows (step 6): what
+/// the board listed (live notes, or an issue closed within the last days),
+/// and every project with settings of its own. A project with nothing but
+/// retired notes becomes a tombstone, so it can be restored. Returns how
+/// many are listed and how many are tombstones.
+fn list_projects(conn: &Connection, now: i64) -> Result<(usize, usize)> {
+    let listed = conn.execute(
+        "INSERT OR IGNORE INTO projects (workspace, name, added_at, added_by, origin)
+            SELECT DISTINCT workspace, project, ?1, 'migration', 'migration' FROM notes
+            WHERE project IS NOT NULL AND project != '' AND (
+                status IN ('active', 'stale')
+                OR (kind = 'issue' AND status = 'archived' AND COALESCE(
+                    json_extract(extra, '$.closed_at'),
+                    CASE WHEN version = 1 AND updated_by = 'import' THEN 0 ELSE updated_at END
+                ) >= ?2))",
+        params![now, now - knowledge::projects::DONE_MS],
+    )?;
+    let scoped = conn.execute(
+        "INSERT OR IGNORE INTO projects (workspace, name, added_at, added_by, origin)
+            SELECT DISTINCT substr(scope_id, 1, instr(scope_id, '/') - 1),
+                    substr(scope_id, instr(scope_id, '/') + 1), ?1, 'migration', 'migration'
+                FROM settings WHERE scope = 'project' AND instr(scope_id, '/') > 0",
+        [now],
+    )?;
+    let tombstones = conn.execute(
+        "INSERT OR IGNORE INTO projects (workspace, name, added_at, added_by, origin, removed_at)
+            SELECT workspace, project, ?1, 'migration', 'migration', max(updated_at) FROM notes
+            WHERE project IS NOT NULL AND project != '' GROUP BY workspace, project",
+        [now],
+    )?;
+    Ok((listed + scoped, tombstones))
 }
 
 /// An event's payload without the keys that hold long text (a prompt's

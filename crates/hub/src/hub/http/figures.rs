@@ -159,8 +159,7 @@ pub(super) async fn analytics(
             snapshot.rate_limits.as_ref(),
         )?;
         let hidden = seen.hidden_sessions(&conn, &snapshot.sessions)?;
-        let directories = analytics::directories_in(&conn, &seen.sight)?;
-        analytics.hide(&hidden, &seen.sight, &directories);
+        analytics.hide(&hidden, &seen.sight);
         if !seen.may(Permission::SessionsRead) {
             analytics.leave_out_sessions();
         }

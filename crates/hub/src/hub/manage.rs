@@ -954,12 +954,7 @@ async fn remove(
             let now = now_ms();
             let tx = conn.unchecked_transaction()?;
             let retired = knowledge::retire_project(&tx, &ws, &n, &action, &by, now)?;
-            // NOTE: the private mark stays with the tombstone: its name and its
-            // archived notes stay out of sight, and it comes back private
-            tx.execute(
-                "DELETE FROM settings WHERE scope = 'project' AND scope_id = ?1 AND key != ?2",
-                [format!("{ws}/{n}").as_str(), visibility::SETTING],
-            )?;
+            settings::clear_project(&tx, &ws, &n)?;
             registry::remove(&tx, &ws, &n, &retired.archived, now)?;
             tx.commit()?;
             Ok(retired)
@@ -1155,7 +1150,7 @@ async fn notes_zip(
     let zip = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<u8>>> {
         let conn = store.reader()?;
         let refs: Vec<NoteRef> = conn
-            .prepare("SELECT slug FROM notes WHERE workspace = ?1 AND project = ?2")?
+            .prepare("SELECT slug FROM notes_named WHERE workspace = ?1 AND project = ?2")?
             .query_map([&ws, &n], |r| r.get::<_, String>(0))?
             .map(|slug| {
                 slug.map(|slug| NoteRef {
@@ -1229,21 +1224,11 @@ async fn rename(
     }
     let target = app.hub.project_places(&workspace, &to).await?;
     let (ws, t) = (workspace.clone(), to.clone());
-    let noted = app
+    let taken = app
         .store
-        .exec(move |conn| -> anyhow::Result<bool> {
-            let settings: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM settings WHERE scope = 'project' AND scope_id = ?1)",
-                [format!("{ws}/{t}")],
-                |r| r.get(0),
-            )?;
-            // NOTE: a removed project holds its name too: it can be restored
-            Ok(settings
-                || knowledge::has_project(conn, &ws, &t)?
-                || registry::standing(conn, &ws, &t)? != Standing::None)
-        })
+        .exec(move |conn| registry::is_taken(conn, &ws, &t))
         .await??;
-    if noted || target.hosts.iter().any(|h| h.has_dir == Some(true)) {
+    if taken || target.hosts.iter().any(|h| h.has_dir == Some(true)) {
         return Err(refuse(
             StatusCode::CONFLICT,
             format!("{workspace} has a project {to} already"),

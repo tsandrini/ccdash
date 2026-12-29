@@ -6,8 +6,11 @@ pub use ccdash_core::attachments::*;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-const COLUMNS: &str = "id, name, kind, mime, bytes, sha256, session, workspace, created_at, \
-    fetched_at, pinned, source, caption, metadata";
+use crate::hub::workspaces;
+
+const COLUMNS: &str = "id, name, kind, mime, bytes, sha256, session, \
+    (SELECT w.identifier FROM workspaces w WHERE w.id = workspace_id), created_at, fetched_at, \
+    pinned, source, caption, metadata";
 
 fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
@@ -32,8 +35,12 @@ fn from_row(r: &Row) -> rusqlite::Result<Attachment> {
 }
 
 pub fn insert(conn: &Connection, a: &Attachment) -> Result<()> {
+    let workspace = match &a.workspace {
+        Some(name) => workspaces::id_of(conn, name)?,
+        None => None,
+    };
     conn.execute(
-        "INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace,
+        "INSERT INTO attachments (id, name, kind, mime, bytes, sha256, session, workspace_id,
             created_at, fetched_at, pinned, source, caption, metadata)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
@@ -44,7 +51,7 @@ pub fn insert(conn: &Connection, a: &Attachment) -> Result<()> {
             a.bytes as i64,
             a.sha256,
             a.session,
-            a.workspace,
+            workspace,
             a.created_at,
             a.fetched_at,
             a.pinned,

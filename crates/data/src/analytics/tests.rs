@@ -113,10 +113,11 @@ fn workspace_scope_and_day_buckets() {
     let t0 = 20 * DAY_MS;
     for (id, workspace) in [("a", "one"), ("b", "two")] {
         conn.execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace) VALUES (?1, 'h', '/w', 'interactive', ?2, ?3)",
-            params![id, t0, workspace],
+            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'h', '/w', 'interactive', ?2)",
+            params![id, t0],
         )
         .unwrap();
+        crate::store::put_in(&conn, id, workspace, None);
         event(&conn, id, t0 + 1000, "prompt", r#"{"text":"x"}"#);
     }
     event(&conn, "a", t0 + 3 * DAY_MS, "prompt", r#"{"text":"x"}"#);

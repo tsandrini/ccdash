@@ -29,7 +29,7 @@ use ccdash_core::knowledge::ymd;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{TS, visibility::Sight};
+use crate::{TS, hub::workspaces, nested, visibility::Sight};
 
 /// The most lines of an entry's log that are read, the newest.
 pub const MAX_LOG: usize = 500;
@@ -549,13 +549,38 @@ fn kept_applies(kept: Option<String>) -> Applies {
     read.unwrap_or(Applies::Unread)
 }
 
-/// The kind and the scope the columns from `at` of `row` name (a kind, a
-/// scope, a workspace); None where this version knows one of them not.
+/// The kind and the scope the columns from `at` of `row` name (a kind, and
+/// the workspace it is for: NULL for everywhere); None for a kind this
+/// version does not know.
 fn place_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<(Kind, Scope)>> {
     let kind = known("kind", &row.get::<_, String>(at)?, Kind::parse);
-    let (scope, workspace): (String, String) = (row.get(at + 1)?, row.get(at + 2)?);
-    let scope = known("scope", &scope, |name| Scope::stored(name, &workspace));
-    Ok(kind.zip(scope))
+    let workspace: Option<String> = row.get(at + 1)?;
+    Ok(kind.zip(Some(scope_in(workspace))))
+}
+
+/// The scope that `workspace` is; everywhere without one.
+fn scope_in(workspace: Option<String>) -> Scope {
+    workspace.map_or(Scope::Everywhere, |name| Scope::workspace(&name))
+}
+
+/// The entry of `kind` called `name` in `scope`: its id, and since when it
+/// is removed.
+fn entry_at(
+    conn: &Connection,
+    kind: Kind,
+    scope: &Scope,
+    name: &str,
+) -> Result<Option<(i64, Option<i64>)>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT e.id, e.removed_at FROM harness_entries e
+                LEFT JOIN workspaces w ON w.id = e.workspace_id
+                WHERE e.kind = ?1 AND w.identifier IS ?2 AND e.name = ?3",
+        )?
+        .query_row(params![kind.name(), scope.of_workspace(), name], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?)
 }
 
 /// The drafts that wait, by their entry, the newest first: of the entry
@@ -585,23 +610,24 @@ fn waiting(conn: &Connection, only: Option<i64>) -> Result<HashMap<i64, Vec<Vers
 fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<Entry>> {
     let mut drafts = waiting(conn, only)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT e.id, e.kind, e.scope, e.workspace, e.name, e.created_at, e.updated_at,
+        "SELECT e.id, e.kind, w.identifier, e.name, e.created_at, e.updated_at,
             e.removed_at, e.removed_by_kind, e.removed_by, e.removed_by_id,
             {VERSION_COLUMNS}
         FROM harness_entries e
+        LEFT JOIN workspaces w ON w.id = e.workspace_id
         LEFT JOIN harness_versions v ON v.entry = e.id AND v.state = 'published'
         WHERE (?1 IS NULL OR e.id = ?1)
             AND (?2 OR e.removed_at IS NULL OR EXISTS (SELECT 1 FROM harness_versions d
                 WHERE d.entry = e.id AND d.state = 'draft'))
-        ORDER BY e.kind, e.scope, e.workspace, e.name"
+        ORDER BY e.kind, w.identifier, e.name"
     ))?;
     let rows = stmt.query_map(params![only, removed], |row| {
-        let published = match row.get::<_, Option<u32>>(11)? {
-            Some(_) => version_of(row, 11)?.map(Some),
+        let published = match row.get::<_, Option<u32>>(10)? {
+            Some(_) => version_of(row, 10)?.map(Some),
             None => Some(None),
         };
         let (Some((kind, scope)), Some(removed_by), Some(published)) =
-            (place_of(row, 1)?, who_of(row, 8)?, published)
+            (place_of(row, 1)?, who_of(row, 7)?, published)
         else {
             return Ok(None);
         };
@@ -609,10 +635,10 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
             id: row.get(0)?,
             kind,
             scope,
-            name: row.get(4)?,
-            created_at: row.get(5)?,
-            updated_at: row.get(6)?,
-            removed_at: row.get(7)?,
+            name: row.get(3)?,
+            created_at: row.get(4)?,
+            updated_at: row.get(5)?,
+            removed_at: row.get(6)?,
             removed_by,
             published,
             drafts: Vec::new(),
@@ -949,16 +975,7 @@ pub fn create(
         return Ok(Err(Refused::Missing("no such workspace".into())));
     }
     let tx = nested::begin(conn)?;
-    let workspace = new.scope.of_workspace().unwrap_or_default();
-    let there: Option<(i64, Option<i64>)> = tx
-        .query_row(
-            "SELECT id, removed_at FROM harness_entries
-                WHERE kind = ?1 AND scope = ?2 AND workspace = ?3 AND name = ?4",
-            params![new.kind.name(), new.scope.name(), workspace, new.name],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (id, what) = match there {
+    let (id, what) = match entry_at(&tx, new.kind, &new.scope, &new.name)? {
         Some((_, None)) => {
             let place = match new.scope.of_workspace() {
                 Some(workspace) => format!("in {workspace}"),
@@ -988,10 +1005,14 @@ pub fn create(
                     and the hub keeps no more of them: some have to be published or removed first"
                 ))));
             }
+            let workspace = match new.scope.of_workspace() {
+                Some(name) => Some(workspaces::reserve(&tx, name, now)?),
+                None => None,
+            };
             tx.execute(
-                "INSERT INTO harness_entries (kind, scope, workspace, name, created_at, updated_at)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![new.kind.name(), new.scope.name(), workspace, new.name, now],
+                "INSERT INTO harness_entries (kind, workspace_id, name, created_at, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?4)",
+                params![new.kind.name(), workspace, new.name, now],
             )?;
             (tx.last_insert_rowid(), What::Made)
         }
@@ -1457,18 +1478,19 @@ pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Insta
 fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
     // NOTE: by the state alone: who made or published a version is not read here
     let mut stmt = tx.prepare_cached(
-        "SELECT e.id, e.kind, e.scope, e.workspace, e.name, v.version
+        "SELECT e.id, e.kind, w.identifier, e.name, v.version
             FROM harness_entries e
+            LEFT JOIN workspaces w ON w.id = e.workspace_id
             JOIN harness_versions v ON v.entry = e.id AND v.state = 'published'
             WHERE e.removed_at IS NULL
-            ORDER BY e.kind, e.scope, e.workspace, e.name",
+            ORDER BY e.kind, w.identifier, e.name",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             place_of(row, 1)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, u32>(5)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, u32>(4)?,
         ))
     })?;
     let mut installed = Vec::new();
@@ -1493,6 +1515,5 @@ fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
 pub mod found;
 pub mod machines;
 pub mod merging;
-mod nested;
 #[cfg(test)]
 mod tests;

@@ -265,6 +265,7 @@ fn writes_and_restores() {
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     let t = now_ms();
+    workspaces::reserve(&open_writer(&dir.join("t.db")).unwrap(), "w", t).unwrap();
     store.send(
         "testhost",
         StoreMsg::Session {
@@ -277,9 +278,9 @@ fn writes_and_restores() {
             ended_at: None,
             branch: Some("main".into()),
             launched: true,
-            project: Some("q".into()),
             workspace: Some("w".into()),
-            place: Some("q".into()),
+            project: Some("q".into()),
+            pinned: true,
             continues: Some("s0".into()),
             parent: None,
             model: Some("Opus 5.5".into()),
@@ -299,9 +300,9 @@ fn writes_and_restores() {
             ended_at: Some(t + 9),
             branch: None,
             launched: false,
-            project: Some("q".into()),
             workspace: Some("w".into()),
-            place: Some("q".into()),
+            project: Some("q".into()),
+            pinned: true,
             continues: None,
             parent: None,
             model: None,
@@ -405,7 +406,8 @@ fn writes_and_restores() {
     assert_eq!(saved.tasks[0].subject, "Ship");
     assert_eq!(saved.branch.as_deref(), Some("main"));
     assert!(saved.launched);
-    assert_eq!(saved.project.as_deref(), Some("q"));
+    assert_eq!(saved.place, Some(("w".into(), Some("q".into()))));
+    assert!(saved.pinned);
     assert_eq!(
         saved.continues.as_deref(),
         Some("s0"),
@@ -598,9 +600,9 @@ fn a_session_is_on_the_machine_it_was_opened_on_last() {
         ended_at,
         branch: None,
         launched: true,
-        project: None,
         workspace: Some("w".into()),
-        place: None,
+        project: None,
+        pinned: false,
         continues: None,
         parent: None,
         model: None,

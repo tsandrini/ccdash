@@ -18,10 +18,10 @@ use serde::Serialize;
 use super::{
     Body, Bounds, Draft, Entry, Event, File, FoundFile, Gone, Installed, Kept, Kind, MAX_ON,
     MAX_ON_WHY, NewEntry, On, OnState, Origin, OriginKind, Proposal, Refused, Scope, State,
-    Version, Wanted, WantedFile, What, Written, create, decide, draft, entries, files_of,
-    installed, known, log, merging, nested, place_of, published, tree, tree_of, written,
+    Version, Wanted, WantedFile, What, Written, create, decide, draft, entries, entry_at, files_of,
+    installed, known, log, merging, place_of, published, tree, tree_of, written,
 };
-use crate::{TS, util::truncate, visibility::Sight};
+use crate::{TS, nested, util::truncate, visibility::Sight};
 
 /// The most drafts of sessions and machines that wait, all together.
 pub const MAX_PROPOSED: u32 = 60;
@@ -167,10 +167,6 @@ pub fn stuck(conn: &Connection, written: &Written) -> Result<Vec<Stuck>> {
 /// The database's own.
 pub fn wanted(conn: &Connection, workspaces: &[String]) -> Result<(Vec<Wanted>, Vec<Gone>)> {
     let tx = conn.unchecked_transaction()?;
-    let mut ids = conn.prepare_cached(
-        "SELECT id FROM harness_entries
-            WHERE kind = ?1 AND scope = ?2 AND workspace = ?3 AND name = ?4",
-    )?;
     let mut all = Vec::new();
     for one in installed(&tx, workspaces)? {
         let Installed {
@@ -180,10 +176,9 @@ pub fn wanted(conn: &Connection, workspaces: &[String]) -> Result<(Vec<Wanted>, 
             version,
             files,
         } = one;
-        let workspace = scope.of_workspace().unwrap_or_default();
-        let id = ids.query_row(params![kind.name(), scope.name(), workspace, name], |row| {
-            row.get(0)
-        })?;
+        let Some((id, _)) = entry_at(&tx, kind, &scope, &name)? else {
+            continue;
+        };
         let files = files.into_iter().map(|file| WantedFile {
             path: file.path,
             digest: file.digest,
@@ -201,11 +196,12 @@ pub fn wanted(conn: &Connection, workspaces: &[String]) -> Result<(Vec<Wanted>, 
     }
     // NOTE: one that was never published was never written
     let mut stmt = tx.prepare_cached(
-        "SELECT e.kind, e.scope, e.workspace, e.name FROM harness_entries e
+        "SELECT e.kind, w.identifier, e.name FROM harness_entries e
+            LEFT JOIN workspaces w ON w.id = e.workspace_id
             WHERE e.removed_at IS NOT NULL AND EXISTS (SELECT 1 FROM harness_versions v
                 WHERE v.entry = e.id AND v.state IN ('published', 'replaced'))",
     )?;
-    let rows = stmt.query_map([], |row| Ok((place_of(row, 0)?, row.get::<_, String>(3)?)))?;
+    let rows = stmt.query_map([], |row| Ok((place_of(row, 0)?, row.get::<_, String>(2)?)))?;
     let mut gone = Vec::new();
     for row in rows {
         if let (Some((kind, scope)), name) = row?
@@ -391,9 +387,9 @@ pub fn refuse(conn: &Connection, host: &str, id: i64, why: Option<&str>) -> Resu
 /// The database's own.
 pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT o.host, o.entry, o.version, o.state, o.why, o.at, e.kind, e.scope, e.workspace,
-            o.refused
+        "SELECT o.host, o.entry, o.version, o.state, o.why, o.at, e.kind, w.identifier, o.refused
             FROM harness_on o JOIN harness_entries e ON e.id = o.entry
+                LEFT JOIN workspaces w ON w.id = e.workspace_id
             WHERE e.removed_at IS NULL ORDER BY o.entry, o.host",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -410,7 +406,7 @@ pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
             entry: row.get(1)?,
             version: row.get(2)?,
             state,
-            why: match row.get::<_, Option<String>>(9)? {
+            why: match row.get::<_, Option<String>>(8)? {
                 Some(refused) => Some(format!(
                     "It was changed there, and the hub cannot keep the change as a draft: \
                         {refused}. It stays on that machine as it is"
@@ -440,13 +436,14 @@ pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
 /// The database's own.
 pub fn written_on(conn: &Connection, host: &str) -> Result<Vec<(Kind, Scope, String)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT e.kind, e.scope, e.workspace, e.name FROM harness_on o
+        "SELECT e.kind, w.identifier, e.name FROM harness_on o
             JOIN harness_entries e ON e.id = o.entry
+            LEFT JOIN workspaces w ON w.id = e.workspace_id
             WHERE o.host = ?1 AND o.version IS NOT NULL AND e.removed_at IS NULL
-            ORDER BY e.scope DESC, e.kind, e.name",
+            ORDER BY e.workspace_id IS NULL, e.kind, e.name",
     )?;
     let rows = stmt.query_map([host], |row| {
-        Ok((place_of(row, 0)?, row.get::<_, String>(3)?))
+        Ok((place_of(row, 0)?, row.get::<_, String>(2)?))
     })?;
     let mut all = Vec::new();
     for row in rows {
@@ -679,21 +676,8 @@ pub fn propose(
     } else {
         Scope::workspace(workspace)
     };
-    let id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM harness_entries
-                WHERE kind = ?1 AND scope = ?2 AND workspace = ?3 AND name = ?4",
-            params![
-                proposal.kind.name(),
-                scope.name(),
-                scope.of_workspace().unwrap_or_default(),
-                proposal.name
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let entry = match id {
-        Some(id) => entries(&tx, Some(id), true)?.pop(),
+    let entry = match entry_at(&tx, proposal.kind, &scope, &proposal.name)? {
+        Some((id, _)) => entries(&tx, Some(id), true)?.pop(),
         None => None,
     };
     let origin = Origin::new(OriginKind::Session, session);

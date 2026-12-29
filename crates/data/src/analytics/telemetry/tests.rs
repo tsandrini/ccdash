@@ -23,15 +23,16 @@ fn what_claude_code_sent_is_summed_for_the_workspaces_in_scope() {
         telemetry(&conn, &scope, &clock, buckets, uses).unwrap()
     };
     let mut buckets = vec![Bucket::default(), Bucket::default()];
-    let mut uses = Uses::default();
-    assert!(sums(&mut buckets, &mut uses).is_none(), "nothing was sent");
-
     conn.execute_batch(
-        "INSERT INTO sessions (id, host, cwd, kind, started_at, workspace)
-            VALUES ('in', 'desk', '/w/app', 'interactive', 1, 'w'),
-                ('out', 'desk', '/x', 'interactive', 1, 'x')",
+        "INSERT INTO sessions (id, host, cwd, kind, started_at)
+            VALUES ('in', 'desk', '/w/app', 'interactive', 1),
+                ('out', 'desk', '/x', 'interactive', 1)",
     )
     .unwrap();
+    crate::store::put_in(&conn, "in", "w", Some("app"));
+    crate::store::put_in(&conn, "out", "x", None);
+    let mut uses = Uses::of(&conn).unwrap();
+    assert!(sums(&mut buckets, &mut uses).is_none(), "nothing was sent");
     let request = |cost: f64, ms: i64| {
         serde_json::json!({ "input": 1, "output": 2, "cache_read": 3, "cache_write": 4,
             "cost": cost, "ms": ms, "ttft": 5, "model": "opus", "source": "main" })

@@ -8,6 +8,8 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 
 use super::{CONVERSATION, Catalog, PAST, Query, conversation, detail, find, list};
+use ccdash_data::hub::projects as registry;
+
 use crate::{
     list::List,
     sync::hub::{Put, Tree, put},
@@ -149,10 +151,12 @@ fn seed(f: &mut Fixture) {
     );
     f.store
         .execute(
-            "INSERT INTO sessions (id, host, cwd, kind, started_at, project) VALUES (?1, 'flat', '/home/me/w', 'interactive', 0, 'ccdash')",
+            "INSERT INTO sessions (id, host, cwd, kind, started_at) VALUES (?1, 'flat', '/home/me/w', 'interactive', 0)",
             params![B],
         )
         .unwrap();
+    registry::reserve(&f.store, "w", "ccdash", 0).unwrap();
+    crate::store::put_in(&f.store, B, "w", Some("ccdash"));
     f.write(
         "navi",
         "-home-me-w",

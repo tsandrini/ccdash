@@ -15,25 +15,25 @@ use crate::{
 
 /// A note's project as a filter's choices name it: `workspace/project`,
 /// `workspace/` for the notes of the whole workspace.
-pub const PROJECT_KEY: &str = "notes.workspace || '/' || coalesce(notes.project, '')";
+pub const PROJECT_KEY: &str = "n.workspace || '/' || coalesce(n.project, '')";
 
 /// How well a note matches, the title above the summary above the body,
 /// and a live one always above a retired one.
 const BEST: Order = Order::desc(
     "relevance",
-    "(notes.status NOT IN ('archived', 'superseded')) * 1e6 - bm25(notes_fts, 5.0, 3.0, 1.0)",
+    "(n.status NOT IN ('archived', 'superseded')) * 1e6 - bm25(notes_fts, 5.0, 3.0, 1.0)",
 );
 
 /// What `GET /notes` can be asked.
 pub static NOTES: Spec = Spec {
     orders: &[
-        Order::desc("updated", "notes.updated_at"),
-        Order::desc("created", "notes.created_at"),
-        Order::desc("recalls", "notes.recalls"),
-        Order::asc("title", "notes.title COLLATE NOCASE"),
+        Order::desc("updated", "n.updated_at"),
+        Order::desc("created", "n.created_at"),
+        Order::desc("recalls", "n.recalls"),
+        Order::asc("title", "n.title COLLATE NOCASE"),
     ],
     best: Some(&BEST),
-    id: "notes.id",
+    id: "n.id",
     search: true,
     turns: true,
 };
@@ -41,11 +41,11 @@ pub static NOTES: Spec = Spec {
 /// What `GET /progress` can be asked.
 pub static PROGRESS: Spec = Spec {
     orders: &[
-        Order::desc("logged", "notes.created_at"),
-        Order::desc("updated", "notes.updated_at"),
+        Order::desc("logged", "n.created_at"),
+        Order::desc("updated", "n.updated_at"),
     ],
     best: None,
-    id: "notes.id",
+    id: "n.id",
     search: true,
     turns: true,
 };
@@ -74,16 +74,11 @@ impl Covers {
         let rows = Where::default()
             .always(SQL_NOTE_SEEN)
             .bind(":sight", sight.sql())
-            .always("notes.workspace IN (SELECT value FROM json_each(:among))")
+            .always("n.workspace IN (SELECT value FROM json_each(:among))")
             .bind(":among", among)
-            .one_of(
-                "workspace",
-                "notes.workspace",
-                ":workspaces",
-                &self.workspaces,
-            )
-            .one_of("kind", "notes.kind", ":kinds", &kinds)
-            .one_of("status", "notes.status", ":statuses", &statuses);
+            .one_of("workspace", "n.workspace", ":workspaces", &self.workspaces)
+            .one_of("kind", "n.kind", ":kinds", &kinds)
+            .one_of("status", "n.status", ":statuses", &statuses);
         let rows = if self.projects.is_empty() {
             rows
         } else {
@@ -91,15 +86,15 @@ impl Covers {
                 "project",
                 format!(
                     "{PROJECT_KEY} IN (SELECT value FROM json_each(:projects))
-                        OR notes.project IN (SELECT value FROM json_each(:projects))"
+                        OR n.project IN (SELECT value FROM json_each(:projects))"
                 ),
             )
             .bind(":projects", serde_json::json!(self.projects).to_string())
         };
         match &list.q {
-            None => ("notes", rows),
+            None => ("notes_named n", rows),
             Some(q) => (
-                "notes_fts JOIN notes ON notes.id = notes_fts.rowid",
+                "notes_fts JOIN notes_named n ON n.id = notes_fts.rowid",
                 rows.always("notes_fts MATCH :q")
                     // NOTE: nothing to look for (only signs) is nothing found, not everything
                     .bind(":q", fts_words(q).unwrap_or_else(|| "\"\"".to_owned())),
@@ -147,11 +142,11 @@ pub fn notes(
     sight: &Sight,
 ) -> Result<Page<Hit>> {
     let (from, rows) = covers.rows(list, sight);
-    let rows = within(rows, "notes.updated_at", range);
+    let rows = within(rows, "n.updated_at", range);
     let passage = passage(list);
     list::page(
         conn,
-        &format!("{}, {passage}", columns("notes")),
+        &format!("{}, {passage}", columns("n")),
         from,
         &rows,
         &NOTES,
@@ -176,21 +171,13 @@ pub fn progress(
     sight: &Sight,
 ) -> Result<Page<Entry>> {
     let (from, rows) = covers.rows(list, sight);
-    let mut rows = within(rows, "notes.created_at", range).always("notes.kind = 'progress'");
+    let mut rows = within(rows, "n.created_at", range).always("n.kind = 'progress'");
     if let Some(issue) = issue {
         rows = rows
-            .when("issue", "notes.extra ->> '$.issue' = :issue")
+            .when("issue", "n.extra ->> '$.issue' = :issue")
             .bind(":issue", issue.to_owned());
     }
-    let page: Page<Note> = list::page(
-        conn,
-        &columns("notes"),
-        from,
-        &rows,
-        &PROGRESS,
-        list,
-        row_note,
-    )?;
+    let page: Page<Note> = list::page(conn, &columns("n"), from, &rows, &PROGRESS, list, row_note)?;
     let items = page
         .items
         .iter()

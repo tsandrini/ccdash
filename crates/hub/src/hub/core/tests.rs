@@ -769,7 +769,10 @@ async fn a_removal_waits_for_its_machine_and_settles_when_it_comes_back() {
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::open(&dir.join("t.db"), Default::default()).unwrap();
     store
-        .exec(|conn| removals::add(conn, "w", "gone", "navi", true, 1))
+        .exec(|conn| {
+            registry::add(conn, "w", "gone", "panel", registry::Origin::Created, 1)?;
+            removals::add(conn, "w", "gone", "navi", true, 1)
+        })
         .await
         .unwrap()
         .unwrap();
@@ -1792,9 +1795,12 @@ async fn a_message_finds_a_session_only_the_store_knows_unless_it_ended() {
                     ('2bbb', 'navi', '/w', 'interactive', ?1, ?1)",
             [now],
         )
+        .unwrap();
+        for session in ["2aaa", "2bbb"] {
+            crate::store::put_in(conn, session, "w", None);
+        }
     })
     .await
-    .unwrap()
     .unwrap();
     let (tx, mut rx) = mpsc::channel(64);
     hub.send(Cmd::CollectorOpen {

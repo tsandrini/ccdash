@@ -596,7 +596,7 @@ keeps.
 | Waits       | how long sessions waited on you and how fast you replied, apart from parked time                                   |
 | Parallel    | how many sessions worked or waited at once; time everything waited with nothing working                            |
 | Limits      | how often each limit ran out, what a week leaves, a typical day and how spiky, this week against the usual         |
-| Projects    | time, prompts, cost, lines, tool calls, compactions and CPU per directory                                          |
+| Projects    | time, prompts, cost, lines, tool calls, compactions and CPU per project, wherever its sessions ran                 |
 | Worktrees   | how many were made, landed or dropped, how long one lives, per repository, which are open the longest              |
 | Turns       | what fills a turn, the slowest tools and commands, the commands that fail most                                     |
 | Context     | compactions and how full sessions got                                                                              |

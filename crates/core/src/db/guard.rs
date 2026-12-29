@@ -1,7 +1,8 @@
 //! What the tests hold a database's code to: the schema is written out as
 //! it is ([`written`]), a file that landed stays as it landed
 //! ([`landed`]), a record says of its table what the schema says
-//! ([`record`]), the SQL in the source is SQL the schema takes
+//! ([`record`]), a new table has the standard columns ([`standard`]), the
+//! SQL in the source is SQL the schema takes
 //! ([`source`]), and every statement of it is run by some test ([`ran`]).
 //!
 //! `just schema` writes the files anew (`CCDASH_UPDATE_SCHEMA`).
@@ -30,8 +31,8 @@ fn lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// The schema as SQL: every table by name, its indexes and triggers under
-/// it, as SQLite keeps them.
+/// The schema as SQL: every table and view by name, its indexes and
+/// triggers under it, as SQLite keeps them.
 pub fn schema(conn: &Connection) -> rusqlite::Result<String> {
     // NOTE: a full-text index keeps itself in tables of its own (`shadow`)
     let mut stmt = conn.prepare(
@@ -43,7 +44,8 @@ pub fn schema(conn: &Connection) -> rusqlite::Result<String> {
     let mut out = String::new();
     for sql in stmt.query_map([], |r| r.get::<_, String>(0))? {
         let sql = sql?;
-        if sql.starts_with("CREATE TABLE") || sql.starts_with("CREATE VIRTUAL TABLE") {
+        let own = ["CREATE TABLE", "CREATE VIRTUAL TABLE", "CREATE VIEW"];
+        if own.iter().any(|kind| sql.starts_with(kind)) {
             out.push('\n');
         }
         let _ = writeln!(out, "{sql};");
@@ -224,6 +226,36 @@ pub fn record<T: Record>(conn: &Connection) -> Vec<String> {
         ));
     }
     wrong
+}
+
+/// What the table lacks of what every new one has (docs/database.md §4):
+/// it is `STRICT`, its key is `id`, and it says when: `created_at` and
+/// `updated_at` for a thing that is made and edited, `at` for one that
+/// happened. Empty when it has them.
+pub fn standard(conn: &Connection, table: &str) -> Vec<&'static str> {
+    let has = |sql: &str| -> bool { conn.query_row(sql, [table], |r| r.get(0)).unwrap() };
+    let column = |name: &str| {
+        has(&format!(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = '{name}')"
+        ))
+    };
+    let mut lacks = Vec::new();
+    if !has("SELECT coalesce(max(strict), 0) FROM pragma_table_list WHERE name = ?1") {
+        lacks.push("STRICT");
+    }
+    if !has(
+        "SELECT coalesce(group_concat(name), '') = 'id' FROM pragma_table_info(?1) WHERE pk > 0",
+    ) {
+        lacks.push("id as its key");
+    }
+    if !column("at") {
+        for name in ["created_at", "updated_at"] {
+            if !column(name) {
+                lacks.push(name);
+            }
+        }
+    }
+    lacks
 }
 
 /// The tables of `conn`, without SQLite's own and a full-text index's.
