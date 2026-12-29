@@ -11,7 +11,9 @@
 //! left alone and noted (`snapshot::left_alone`); remotes and upstreams
 //! the unit lacks are added (`remotes.rs`). The working tree is written
 //! through `read-tree -u -m`, which refuses when a file changed underneath
-//! (the pass retries after the next snapshot). See
+//! (the pass retries after the next snapshot). Someone may run git here at
+//! the same time: only what the apply changes is written, and a branch only
+//! while it stands where the snapshot saw it ([`set_refs`]). See
 //! `meta/plans/ccdash-hub/h9.md`.
 
 use std::{
@@ -25,14 +27,12 @@ use tracing::debug;
 
 use super::{
     ConflictMode, ConflictReport, Diverged, EMPTY_TREE, Rules, Side, UnitKind,
-    git::{Conflicted, Git, Opts, Repo},
+    git::{Conflicted, EMPTY_OID, Git, Opts, Repo},
     remotes,
     snapshot::{Local, Meta, expand, left_alone, set_left_alone, work_index},
     units::{RefNames, blocker, checked_out_elsewhere},
 };
 use crate::util::now_ms;
-
-const EMPTY_OID: &str = "0000000000000000000000000000000000000000";
 
 /// What applying came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,26 +342,9 @@ pub fn apply(a: &Apply) -> Result<Report> {
     };
 
     // nothing may have moved under the snapshot
-    if !creating {
-        let real_index = a.repo.git_dir.join("index");
-        let check = a.scratch.join("idx-check");
-        match fs::copy(&real_index, &check) {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(&check);
-            }
-            Err(e) => return Err(e).context("copying the index"),
-        }
-        if a.git.write_tree(a.repo, &check)? != local.index {
-            report.outcome = Outcome::Retry("the index changed since the snapshot".into());
-            return Ok(report);
-        }
-        if a.git.rev(a.repo, "HEAD")? != local.meta.head
-            || a.git.head_branch(a.repo)? != local.meta.branch
-        {
-            report.outcome = Outcome::Retry("HEAD moved since the snapshot".into());
-            return Ok(report);
-        }
+    if !creating && let Some(what) = moved(a, local)? {
+        report.outcome = Outcome::Retry(what);
+        return Ok(report);
     }
 
     // NOTE: a branch belongs to the checkout that has it checked out; this
@@ -420,47 +403,24 @@ pub fn apply(a: &Apply) -> Result<Report> {
     }
 
     // the working tree
-    let real_index = a.repo.git_dir.join("index");
     if a.repo.git_dir.join("index.lock").exists() {
         report.outcome = Outcome::Retry("git is running (index.lock)".into());
         return Ok(report);
     }
-    let backup = a.scratch.join("idx-stage");
-    if creating {
-        a.git
-            .ok(Some(a.repo), &["read-tree", "--empty"], &Opts::default())?;
-    } else {
-        fs::copy(work_index(a.scratch), &real_index).context("installing the work index")?;
-    }
-    let changed = a.git.diff_names(a.repo, &local.work, &written_work)?;
-    report.files = changed.len() as u64;
-    let checkout = a.git.run(
-        Some(a.repo),
-        &["read-tree", "-u", "-m", &local.work, &written_work],
-        &Opts {
-            excludes: a.excludes,
-            ..Opts::default()
-        },
-    )?;
-    if !checkout.ok {
-        if !creating {
-            // NOTE: nothing was written; the staged index goes back in place
-            if fs::copy(&backup, &real_index).is_err() {
-                let _ = fs::remove_file(&real_index);
-            }
-        }
-        report.outcome = Outcome::Retry(format!(
-            "the working tree changed underneath: {}",
-            checkout
-                .stderr
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("read-tree refused")
-                .trim()
-        ));
+    // NOTE: once more, right before writing: finding out what to write took a while
+    if !creating && let Some(what) = moved(a, local)? {
+        report.outcome = Outcome::Retry(what);
         return Ok(report);
     }
-    set_staged(a.git, a.repo, &written_work, &target_index)?;
+    let Some((moves, left)) = ref_moves(a, &target_meta, &held, &mut report)? else {
+        return Ok(report);
+    };
+    let changes = creating || local.work != written_work || local.index != target_index;
+    if changes && let Some(why) = write_files(a, local, &written_work, &target_index, &mut report)?
+    {
+        report.outcome = Outcome::Retry(why);
+        return Ok(report);
+    }
     for dir in &target_meta.dirs {
         if !dir.contains("..") {
             let _ = fs::create_dir_all(a.repo.work_tree.join(dir));
@@ -468,14 +428,17 @@ pub fn apply(a: &Apply) -> Result<Report> {
     }
 
     // refs, HEAD, stashes
-    if worktree {
-        for (name, sha) in &target_meta.refs {
-            if a.git.rev(a.repo, name)?.as_deref() != Some(sha.as_str()) {
-                a.git.update_ref(a.repo, name, sha)?;
-            }
+    for (name, from, to) in &moves {
+        if !a
+            .git
+            .move_ref(a.repo, name, from.as_deref(), to.as_deref())?
+        {
+            report.outcome = Outcome::Retry(format!("{name} moved since the snapshot"));
+            return Ok(report);
         }
-    } else {
-        set_refs(a, &target_meta, &held, &mut report)?;
+    }
+    if !worktree && left != left_alone(a.scratch) {
+        set_left_alone(a.scratch, &left)?;
     }
     for d in &report.diverged {
         if a.git.rev(a.repo, &d.remote)?.is_some() {
@@ -483,7 +446,10 @@ pub fn apply(a: &Apply) -> Result<Report> {
                 .update_ref(a.repo, &a.refs.diverged(&d.host, &d.branch), &d.remote)?;
         }
     }
-    set_head(a, &target_meta)?;
+    if !set_head(a, &target_meta)? {
+        report.outcome = Outcome::Retry("HEAD moved since the snapshot".into());
+        return Ok(report);
+    }
     // NOTE: a worktree's snapshot carries none: the stashes are its repository's
     let wanted = !target_meta.stash.is_empty();
     let have: BTreeSet<String> = if wanted && a.git.rev(a.repo, "refs/stash")?.is_some() {
@@ -966,16 +932,97 @@ fn set_staged(git: &Git, repo: &Repo, work_tree: &str, index_tree: &str) -> Resu
     Ok(())
 }
 
-/// Makes the repository's branches, tags and remote-tracking refs the
-/// target's, deleting those it lacks. A branch another checkout has
-/// checked out (`held`) is left alone and noted; one that was left alone
-/// before and is free now follows only when nothing is lost with that.
-fn set_refs(
+/// What of the index and HEAD is no longer as `local` has it; None when
+/// nothing is.
+fn moved(a: &Apply, local: &Local) -> Result<Option<String>> {
+    let check = a.scratch.join("idx-check");
+    match fs::copy(a.repo.git_dir.join("index"), &check) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = fs::remove_file(&check);
+        }
+        Err(e) => return Err(e).context("copying the index"),
+    }
+    if a.git.write_tree(a.repo, &check)? != local.index {
+        return Ok(Some("the index changed since the snapshot".into()));
+    }
+    if a.git.rev(a.repo, "HEAD")? != local.meta.head
+        || a.git.head_branch(a.repo)? != local.meta.branch
+    {
+        return Ok(Some("HEAD moved since the snapshot".into()));
+    }
+    Ok(None)
+}
+
+/// Brings the working tree from `local`'s to `work`, with `index` staged.
+/// Why not, when a file changed underneath: nothing is written then.
+fn write_files(
+    a: &Apply,
+    local: &Local,
+    work: &str,
+    index: &str,
+    report: &mut Report,
+) -> Result<Option<String>> {
+    let creating = a.local.is_none();
+    let real_index = a.repo.git_dir.join("index");
+    if creating {
+        a.git
+            .ok(Some(a.repo), &["read-tree", "--empty"], &Opts::default())?;
+    } else {
+        fs::copy(work_index(a.scratch), &real_index).context("installing the work index")?;
+    }
+    let changed = a.git.diff_names(a.repo, &local.work, work)?;
+    report.files = changed.len() as u64;
+    let checkout = a.git.run(
+        Some(a.repo),
+        &["read-tree", "-u", "-m", &local.work, work],
+        &Opts {
+            excludes: a.excludes,
+            ..Opts::default()
+        },
+    )?;
+    if !checkout.ok {
+        if !creating {
+            // NOTE: nothing was written; the staged index goes back in place
+            if fs::copy(a.scratch.join("idx-stage"), &real_index).is_err() {
+                let _ = fs::remove_file(&real_index);
+            }
+        }
+        return Ok(Some(format!(
+            "the working tree changed underneath: {}",
+            checkout
+                .stderr
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("read-tree refused")
+                .trim()
+        )));
+    }
+    set_staged(a.git, a.repo, work, index)?;
+    Ok(None)
+}
+
+/// A ref to move: its name, where it is and where it goes, None being no
+/// such ref.
+type RefMove = (String, Option<String>, Option<String>);
+
+/// What makes the repository's branches, tags and remote-tracking refs the
+/// target's. One the target has where the snapshot saw it is none of it,
+/// wherever it is by now: the next snapshot tells the others. One the
+/// apply has to move, or to delete, and that is no longer where the
+/// snapshot saw it makes the apply retry (None, with the outcome set).
+///
+/// A branch another checkout has checked out (`held`) is left alone and
+/// returned beside the moves, for `set_left_alone`; one that was left alone
+/// before and is free now follows only when nothing is lost with that. A
+/// worktree's apply moves the branch it is on and no other.
+fn ref_moves(
     a: &Apply,
     target_meta: &Meta,
     held: &BTreeMap<String, std::path::PathBuf>,
     report: &mut Report,
-) -> Result<()> {
+) -> Result<Option<(Vec<RefMove>, BTreeSet<String>)>> {
+    let worktree = a.kind == UnitKind::Worktree;
     let current: BTreeMap<String, String> = super::snapshot::REF_PREFIXES
         .into_iter()
         .map(|p| a.git.refs(a.repo, p))
@@ -983,56 +1030,86 @@ fn set_refs(
         .into_iter()
         .flatten()
         .collect();
-    let was_left = left_alone(a.scratch);
+    let was_left = if worktree {
+        BTreeSet::new()
+    } else {
+        left_alone(a.scratch)
+    };
+    let mut seen = a
+        .local
+        .map_or_else(|| current.clone(), |local| local.meta.refs.clone());
+    // NOTE: of the ones left alone the snapshot repeats the chain's value, and
+    // a branch a worktree moves onto is in no snapshot of it
+    let unseen = target_meta.refs.keys().filter(|_| worktree);
+    let unseen: Vec<_> = unseen.filter(|name| !seen.contains_key(*name)).collect();
+    for name in was_left.iter().chain(unseen) {
+        match current.get(name) {
+            Some(sha) => seen.insert(name.clone(), sha.clone()),
+            None => seen.remove(name),
+        };
+    }
+    if worktree {
+        seen.retain(|name, _| target_meta.refs.contains_key(name));
+    }
     let mut left = BTreeSet::new();
-    for (name, sha) in &target_meta.refs {
+    let mut moves = Vec::new();
+    let names: BTreeSet<&String> = target_meta.refs.keys().chain(seen.keys()).collect();
+    for name in names {
+        let (from, to) = (seen.get(name), target_meta.refs.get(name));
         let here = current.get(name);
-        if here == Some(sha) {
+        if here == to || from == to {
             continue;
         }
-        if held.contains_key(name) {
+        if !worktree && held.contains_key(name) {
             left.insert(name.clone());
             continue;
         }
-        if let Some(here) = here
-            && was_left.contains(name)
-            && !a.git.is_ancestor(a.repo, here, sha)?
+        if was_left.contains(name)
+            && let Some(here) = here
         {
-            // NOTE: its worktree let go of it with commits the snapshot lacks:
-            // they stay, and what the others have is set aside when it holds more
-            if !a.git.is_ancestor(a.repo, sha, here)? {
-                report.diverged.push(Diverged {
-                    branch: name.clone(),
-                    local: here.clone(),
-                    remote: sha.clone(),
-                    host: a.other.to_owned(),
-                });
+            let Some(to) = to else {
+                continue;
+            };
+            if !a.git.is_ancestor(a.repo, here, to)? {
+                // NOTE: its worktree let go of it with commits the snapshot lacks:
+                // they stay, and what the others have is set aside when it holds more
+                if !a.git.is_ancestor(a.repo, to, here)? {
+                    report.diverged.push(Diverged {
+                        branch: name.clone(),
+                        local: here.clone(),
+                        remote: to.clone(),
+                        host: a.other.to_owned(),
+                    });
+                }
+                continue;
             }
-            continue;
         }
-        a.git.update_ref(a.repo, name, sha)?;
-    }
-    for name in current.keys() {
-        if target_meta.refs.contains_key(name) {
-            continue;
+        if here != from {
+            report.outcome = Outcome::Retry(format!("{name} moved since the snapshot"));
+            return Ok(None);
         }
-        if held.contains_key(name) {
-            left.insert(name.clone());
-        } else if !was_left.contains(name) {
-            a.git.delete_ref(a.repo, name)?;
-        }
+        moves.push((name.clone(), from.cloned(), to.cloned()));
     }
-    if left != was_left {
-        set_left_alone(a.scratch, &left)?;
-    }
-    Ok(())
+    Ok(Some((moves, left)))
 }
 
-/// HEAD as the target meta has it.
-fn set_head(a: &Apply, target: &Meta) -> Result<()> {
+/// HEAD as the target meta has it. One the apply does not change stays
+/// wherever it is by now. False when it is to change, and is on another
+/// branch than the snapshot saw.
+fn set_head(a: &Apply, target: &Meta) -> Result<bool> {
+    let on = a.git.head_branch(a.repo)?;
+    if let Some(local) = a.local {
+        let same = target.branch == local.meta.branch;
+        if same && (target.branch.is_some() || target.head == local.meta.head) {
+            return Ok(true);
+        }
+        if on != local.meta.branch {
+            return Ok(false);
+        }
+    }
     match &target.branch {
         Some(branch) => {
-            if a.git.head_branch(a.repo)?.as_deref() != Some(branch.as_str()) {
+            if on.as_deref() != Some(branch.as_str()) {
                 a.git.ok(
                     Some(a.repo),
                     &["symbolic-ref", "HEAD", branch],
@@ -1052,7 +1129,7 @@ fn set_head(a: &Apply, target: &Meta) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Fast-forwards an empty repository to `remote` (a unit the hub has and
@@ -2478,7 +2555,14 @@ mod tests {
 
         /// A pass's apply of `from`'s snapshot, after a fresh one here.
         fn try_pull(&self, from: &Self) -> Result<Report> {
+            self.try_pull_during(from, || ())
+        }
+
+        /// The same, with `meanwhile` done here between the snapshot and
+        /// the apply.
+        fn try_pull_during(&self, from: &Self, meanwhile: impl FnOnce()) -> Result<Report> {
             let local = self.fresh();
+            meanwhile();
             let names = RefNames::default();
             let remote = own_snapshot(&from.git, &from.repo, &names, &from.git.host)?.unwrap();
             carry(&from.repo, &self.repo, &self.git, &from.git.host);
@@ -2715,6 +2799,121 @@ mod tests {
         navi.pull(&flat);
         assert_eq!(navi.fresh().commit, flat.fresh().commit);
         (dir, navi, flat)
+    }
+
+    /// A commit, a new branch and a deleted one that come between the
+    /// snapshot and the apply are no change of the other host's: they stay,
+    /// and the next snapshot tells of them.
+    #[test]
+    fn what_git_does_here_during_an_apply_stays() {
+        let (dir, navi, flat) = two_hosts("during", &["mine", "theirs", "gone"]);
+        let theirs = navi.commit_on("theirs", "n.txt", None);
+        navi.fresh();
+        let index = flat.repo.git_dir.join("index");
+        let written = || fs::metadata(&index).unwrap().modified().unwrap();
+        let before = written();
+        let mut mine = String::new();
+        let r = flat
+            .try_pull_during(&navi, || {
+                mine = flat.commit_on("mine", "f.txt", None);
+                flat.git
+                    .update_ref(&flat.repo, "refs/heads/new", &mine)
+                    .unwrap();
+                flat.git.delete_ref(&flat.repo, "refs/heads/gone").unwrap();
+            })
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(flat.tip("theirs"), Some(theirs.clone()));
+        assert_eq!(flat.tip("mine"), Some(mine.clone()));
+        assert_eq!(flat.tip("new"), Some(mine.clone()));
+        assert_eq!(flat.tip("gone"), None);
+        assert_eq!(
+            written(),
+            before,
+            "no file changed: the index is not written"
+        );
+
+        flat.fresh();
+        let r = navi.pull(&flat);
+        assert!(matches!(r.outcome, Outcome::FastForward { .. }), "{r:?}");
+        assert_eq!(navi.tip("mine"), Some(mine.clone()));
+        assert_eq!(navi.tip("new"), Some(mine));
+        assert_eq!(navi.tip("gone"), None);
+        assert_eq!(navi.tip("theirs"), Some(theirs));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A branch the other host moved, or deleted, and that is moved here
+    /// between the snapshot and the apply: nothing is written, and the next
+    /// pass sees both.
+    #[test]
+    fn a_branch_moved_on_both_sides_during_an_apply_is_tried_again() {
+        let (dir, navi, flat) = two_hosts("both", &["both", "dropped"]);
+        let theirs = navi.commit_on("both", "n.txt", None);
+        fs::write(navi.repo.work_tree.join("new.txt"), "x").unwrap();
+        navi.fresh();
+        let chain = || {
+            let own = RefNames::default().chain(&flat.git.host);
+            flat.git.rev(&flat.repo, &own).unwrap()
+        };
+        let before = chain();
+        let mut mine = String::new();
+        let r = flat
+            .try_pull_during(&navi, || mine = flat.commit_on("both", "f.txt", None))
+            .unwrap();
+        let Outcome::Retry(why) = &r.outcome else {
+            panic!("{r:?}")
+        };
+        assert!(why.contains("refs/heads/both"), "{why}");
+        assert_eq!(flat.tip("both"), Some(mine.clone()));
+        assert!(!flat.repo.work_tree.join("new.txt").exists());
+        assert_eq!(chain(), before);
+        let r = flat.pull(&navi);
+        assert!(matches!(r.outcome, Outcome::Merged { .. }), "{r:?}");
+        assert_eq!(r.diverged[0].remote, theirs);
+        assert_eq!(flat.tip("both"), Some(mine));
+        assert!(flat.repo.work_tree.join("new.txt").exists());
+
+        navi.pull(&flat);
+        navi.git
+            .delete_ref(&navi.repo, "refs/heads/dropped")
+            .unwrap();
+        navi.fresh();
+        let mut kept = String::new();
+        let r = flat
+            .try_pull_during(&navi, || kept = flat.commit_on("dropped", "k.txt", None))
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Retry(_)), "{r:?}");
+        assert_eq!(flat.tip("dropped"), Some(kept));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A merge in the checkout, with the files it brings, between the
+    /// snapshot and the apply.
+    #[test]
+    fn a_fast_forward_of_the_checked_out_branch_during_an_apply_stays() {
+        let (dir, navi, flat) = two_hosts("merged", &["task", "other"]);
+        let task = flat.commit_on("task", "t.txt", None);
+        navi.commit_on("other", "n.txt", None);
+        navi.fresh();
+        let merge = || {
+            flat.git
+                .ok(
+                    Some(&flat.repo),
+                    &["merge", "-q", "--ff-only", "task"],
+                    &Opts::default(),
+                )
+                .unwrap();
+        };
+        flat.try_pull_during(&navi, merge).unwrap();
+        let branch = flat.git.head_branch(&flat.repo).unwrap().unwrap();
+        let on = || flat.git.rev(&flat.repo, &branch).unwrap();
+        assert_eq!(on(), Some(task.clone()));
+        assert_eq!(status(&flat.git, &flat.repo), "");
+        flat.pull(&navi);
+        assert_eq!(on(), Some(task));
+        assert_eq!(status(&flat.git, &flat.repo), "");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A branch a linked worktree has checked out is that worktree's: the

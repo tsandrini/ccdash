@@ -30,6 +30,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use tracing::debug;
 
+/// What git calls no object: the old value of a ref that is not there.
+pub const EMPTY_OID: &str = "0000000000000000000000000000000000000000";
 /// Ordinary plumbing finishes in milliseconds; a whole-tree `add -A` of a
 /// huge unit in seconds.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -535,6 +537,33 @@ impl Git {
     pub fn update_ref(&self, repo: &Repo, name: &str, sha: &str) -> Result<()> {
         self.ok(Some(repo), &["update-ref", name, sha], &Opts::default())?;
         Ok(())
+    }
+
+    /// Moves the ref `name` from `from` to `to`, None being no such ref.
+    /// False, and nothing done, when it is not at `from` (any more): whoever
+    /// moved it meanwhile keeps what they did.
+    ///
+    /// # Errors
+    ///
+    /// git fails for another reason.
+    pub fn move_ref(
+        &self,
+        repo: &Repo,
+        name: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<bool> {
+        let from_oid = from.unwrap_or(EMPTY_OID);
+        let args = match (from, to) {
+            (_, Some(to)) => vec!["update-ref", name, to, from_oid],
+            (Some(from), None) => vec!["update-ref", "-d", name, from],
+            (None, None) => return Ok(self.rev(repo, name)?.is_none()),
+        };
+        let out = self.run(Some(repo), &args, &Opts::default())?;
+        if !out.ok && self.rev(repo, name)?.as_deref() == from {
+            bail!("moving {name}: {}", out.stderr.trim());
+        }
+        Ok(out.ok)
     }
 
     pub fn delete_ref(&self, repo: &Repo, name: &str) -> Result<()> {

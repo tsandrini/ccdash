@@ -133,6 +133,12 @@ four worker threads (a unit is in one pass at a time):
   remote was rewritten between two fetches) stays as it is here and is
   never shown as diverged, the next `git fetch` settles it. Stashes from
   the snapshot are recreated when missing (`git stash store`).
+- **Git at the same time.** An apply writes only what it changes. It moves
+  or deletes a branch only while that branch is where `L` saw it, and
+  leaves HEAD, the index and the files alone when nothing about them
+  changes. So a commit, a merge or a new branch made here in the meantime
+  stays, and the next snapshot tells the others. When both changed the same
+  branch, the pass ends and tries again with a fresh snapshot.
 - **Branches under a worktree.** A branch that a linked worktree of the
   repository has checked out belongs to that worktree, whose files stand
   on it: an apply neither moves nor deletes it. Until this copy holds what
