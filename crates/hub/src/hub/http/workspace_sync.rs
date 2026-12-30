@@ -22,8 +22,10 @@ use crate::{
     util::now_ms,
     workspace::{
         self as ws, Coverage, HeldAction, HeldView, HistoryEntry, Preview, Side, UnitView,
-        WorkspaceStats, WorkspaceView,
-        hub::{self as wshub, GitState, UnitOp},
+        WorkspaceStats, WorkspaceView, conflicts, coverage,
+        hub::{self as wshub, GitState},
+        setup::{self, Standing, UnitOp},
+        traffic,
     },
 };
 
@@ -69,13 +71,13 @@ pub(super) async fn workspace_view(
                 .map(|r| r.bytes)
                 .sum::<u64>();
             Ok((
-                wshub::units(&conn)?,
-                wshub::refs(&conn)?,
-                wshub::conflicts(&conn)?,
-                wshub::new_dirs(&conn, &state.config)?,
+                setup::units(&conn)?,
+                setup::refs(&conn)?,
+                conflicts::open(&conn)?,
+                setup::new_dirs(&conn, &state.config)?,
                 bytes,
-                wshub::hosts(&conn)?,
-                wshub::growth(&conn, 30, &in_sight)?,
+                setup::hosts(&conn)?,
+                traffic::growth(&conn, 30, &in_sight)?,
             ))
         })
         .await
@@ -106,7 +108,7 @@ pub(super) async fn workspace_view(
     let mut held = Vec::new();
     let mut units: Vec<UnitView> = rows
         .into_iter()
-        .filter(|u| u.state == "included")
+        .filter(|u| u.state == Standing::Included)
         .map(|u| {
             let hosts: std::collections::BTreeMap<String, ws::UnitStatus> = state
                 .reports
@@ -126,10 +128,10 @@ pub(super) async fn workspace_view(
                 paused: state.config.units.get(&u.unit).is_some_and(|o| o.paused),
                 refs: refs.get(&u.unit).cloned().unwrap_or_default(),
                 hosts,
+                workspace: ws::WorkspaceConfig::bundle_of(&u.unit).to_owned(),
                 unit: u.unit,
-                workspace: u.workspace,
                 kind: u.kind,
-                state: u.state,
+                state: u.state.name().to_owned(),
                 size: u.size,
                 version: u.version,
                 at: u.at,
@@ -204,7 +206,7 @@ pub(super) async fn workspace_stats(
         if seen.limited() {
             repos.retain(|r| in_sight(&r.unit));
         }
-        wshub::stats(&store.reader()?, since, until, repos, now, &in_sight)
+        traffic::stats(&store.reader()?, since, until, repos, now, &in_sight)
     })
     .await
     .context("workspace stats")??;
@@ -234,7 +236,7 @@ pub(super) async fn workspace_coverage(
             .filter(|r| !seen.limited() || in_sight(&r.unit))
             .map(|r| r.bytes)
             .sum();
-        wshub::coverage(
+        coverage::coverage(
             &store.reader()?,
             &state.config,
             &state.reports,
@@ -258,7 +260,7 @@ pub(super) async fn workspace_preview(
     let (store, workspaces) = (app.store.clone(), app.workspaces.clone());
     let preview = tokio::task::spawn_blocking(move || -> Result<_> {
         // NOTE: a glob is counted over the units in sight: no count tells of another
-        wshub::preview(&store.reader()?, &body.config, &|unit| {
+        coverage::preview(&store.reader()?, &body.config, &|unit| {
             seen.unit(&workspaces, unit)
         })
     })
@@ -296,7 +298,7 @@ pub(super) async fn workspace_config(
     }
     let version = app
         .store
-        .exec(move |conn| wshub::save_config(conn, &body.config, now_ms()))
+        .exec(move |conn| setup::save_config(conn, &body.config, now_ms()))
         .await??;
     app.hub.send(Cmd::WorkspaceSetupChanged).await?;
     Ok(Json(json!({ "version": version })).into_response())
@@ -355,7 +357,7 @@ pub(super) async fn workspace_unit(
     let unit2 = unit.clone();
     let changed = app
         .store
-        .exec(move |conn| wshub::unit_op(conn, &unit2, &op, now_ms()))
+        .exec(move |conn| setup::unit_op(conn, &unit2, &op, now_ms()))
         .await??
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     if changed {
@@ -454,7 +456,7 @@ pub(super) async fn workspace_conflict(
         "dismiss" => {
             let found = app
                 .store
-                .exec(move |conn| wshub::dismiss_conflict(conn, id, now_ms()))
+                .exec(move |conn| conflicts::dismiss(conn, id, now_ms()))
                 .await??;
             if !found {
                 return Err(ApiError(
@@ -473,7 +475,7 @@ pub(super) async fn workspace_conflict(
     };
     let conflict = app
         .store
-        .exec(move |conn| wshub::request_conflict(conn, id, side))
+        .exec(move |conn| conflicts::request(conn, id, side, now_ms()))
         .await??
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     let blob = match side {
@@ -495,7 +497,7 @@ pub(super) async fn workspace_conflict(
     if let Err(e) = sent {
         let (error, host) = (e.clone(), conflict.host.clone());
         app.store
-            .exec(move |conn| wshub::conflict_resolved(conn, &host, id, Some(&error), now_ms()))
+            .exec(move |conn| conflicts::resolved(conn, &host, id, Some(&error), now_ms()))
             .await??;
         return Err(ApiError(StatusCode::CONFLICT, e));
     }
@@ -512,7 +514,7 @@ pub(super) struct BlobQuery {
 /// same for one of a unit out of sight.
 async fn seen_conflict(app: &App, seen: &Seen, id: i64) -> Result<ws::WorkspaceConflict, ApiError> {
     let store = app.store.clone();
-    tokio::task::spawn_blocking(move || wshub::conflict(&store.reader()?, id))
+    tokio::task::spawn_blocking(move || conflicts::one(&store.reader()?, id))
         .await
         .context("conflict")??
         .filter(|c| seen.unit(&app.workspaces, &c.unit))

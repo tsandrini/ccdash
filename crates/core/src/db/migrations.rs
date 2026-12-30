@@ -201,9 +201,15 @@ pub fn bring_up(
     };
     before(conn)?;
     run(conn, all).with_context(|| match &copied {
+        // NOTE: each file is a transaction of its own: those before the one that failed stay
         Some(copy) => format!(
-            "{} stays as it was; its copy is {}",
+            "{} is {}; its copy from before is {}",
             path.display(),
+            match version(conn) {
+                Ok(at) if at == from => "as it was".to_owned(),
+                Ok(at) => format!("at version {at} now, it was at {from}"),
+                Err(_) => "not to be read".to_owned(),
+            },
             copy.display()
         ),
         None => format!("opening {}", path.display()),

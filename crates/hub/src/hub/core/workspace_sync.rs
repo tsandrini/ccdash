@@ -23,8 +23,9 @@ use crate::{
     util::now_ms,
     workspace::{
         HeldAction, SeenUnit, Transfer, UnitKind, UnitState, UnitStatus, WorkspaceHost,
-        WorkspaceStatus,
-        hub::{self as wshub, Leaving, Left, TRANSFER_MIN},
+        WorkspaceStatus, conflicts,
+        setup::{self, Leaving, Left},
+        traffic::{self, TRANSFER_MIN},
     },
 };
 
@@ -105,15 +106,13 @@ impl Core {
         }
         if !leaving.is_empty() {
             let host = host.to_owned();
-            self.workspace_left(move |conn| wshub::left(conn, &host, &leaving, now_ms()));
+            self.workspace_left(move |conn| setup::left(conn, &host, &leaving, now_ms()));
         }
         tokio::spawn(async move {
             for (unit, conflicts) in changed {
                 let host = host_owned.clone();
                 let done = store
-                    .exec(move |conn| {
-                        wshub::reconcile_conflicts(conn, &host, &unit, &conflicts, now_ms())
-                    })
+                    .exec(move |conn| conflicts::follow(conn, &host, &unit, &conflicts, now_ms()))
                     .await;
                 if let Err(e) = done.and_then(|r| r) {
                     warn!("recording workspace conflicts: {e:#}");
@@ -166,7 +165,7 @@ impl Core {
         let (store, cmds, host) = (self.store.clone(), self.cmds.clone(), host.to_owned());
         tokio::spawn(async move {
             match store
-                .exec(move |conn| wshub::seen(conn, &host, &units, now_ms(), travels))
+                .exec(move |conn| setup::seen(conn, &host, &units, now_ms(), travels))
                 .await
             {
                 Ok(Ok(changed)) => {
@@ -205,7 +204,7 @@ impl Core {
             };
             let (unit3, host3) = (unit.clone(), host.clone());
             let result = store
-                .exec(move |conn| wshub::set_refs(conn, &unit3, &refs, &host3, bytes, now_ms()))
+                .exec(move |conn| setup::set_refs(conn, &unit3, &refs, &host3, bytes, now_ms()))
                 .await;
             match result {
                 Ok(Ok((moved, version))) => {
@@ -268,7 +267,7 @@ impl Core {
             let store = self.store.clone();
             tokio::spawn(async move {
                 if let Err(e) = store
-                    .exec(move |conn| wshub::add_transfer(conn, &t))
+                    .exec(move |conn| traffic::add_transfer(conn, &t))
                     .await
                     .and_then(|r| r)
                 {
@@ -299,10 +298,10 @@ impl Core {
             let result = store
                 .exec(move |conn| {
                     for ((host, kind), d) in &traffic {
-                        wshub::add_traffic(conn, host, hour, kind, d)?;
+                        traffic::add_traffic(conn, host, hour, kind, d, now)?;
                     }
                     for (host, c) in &cost {
-                        wshub::add_cost(conn, host, hour, c)?;
+                        traffic::add_cost(conn, host, hour, c, now)?;
                     }
                     Ok(())
                 })
@@ -377,14 +376,14 @@ impl Core {
         let Some(conn) = &self.reader else {
             return;
         };
-        let setup = match wshub::setup(conn) {
+        let setup = match setup::current(conn) {
             Ok(setup) => setup,
             Err(e) => {
                 warn!("loading the workspace setup: {e:#}");
                 return;
             }
         };
-        ws.waiting = wshub::new_dirs(conn, &setup.config)
+        ws.waiting = setup::new_dirs(conn, &setup.config)
             .unwrap_or_default()
             .into_iter()
             .filter(|n| n.state == "waiting")

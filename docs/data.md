@@ -79,10 +79,8 @@ one that did something that is still there
 that is not at its default, with when and from which device it was set),
 `settings_seeded` (a row per key that moved out of the hub's file, so its
 value there is taken over once only), live device tokens and
-keys and their push subscriptions, `sync_files`, `sync_history`,
-`sync_conflicts`, `sync_growth` (state sync), `workspace_units`,
-`workspace_refs`, `workspace_conflicts`, `workspace_config`,
-`workspace_seen` (workspace sync; `workspace_events` keeps 90 days),
+keys and their push subscriptions, what the two syncs keep but for
+their figures ([the two syncs](database.md#11-the-two-syncs)),
 `harness_entries`, `harness_versions`, `harness_files`, `harness_contents`,
 `harness_log` (Claude Code's instructions and skills: every version of each
 with its files, also of a removed one and of a draft that was rejected or
@@ -184,4 +182,4 @@ The nightly copy goes through SQLite's backup API and is checked with
 `PRAGMA integrity_check`; `backup.keep` copies are kept. Delete the
 database to start over. An update that changes the database copies it
 first, to `ccdash.v<number>.db` beside it
-([going back](database.md#12-an-update-and-going-back)).
+([going back](database.md#13-an-update-and-going-back)).

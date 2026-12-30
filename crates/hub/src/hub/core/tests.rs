@@ -15,7 +15,7 @@ use crate::{
     state::AgentEntry,
     store,
     wire::{Envelope, Source},
-    workspace::{Held, Kept, SeenUnit, UnitKind, UnitState, WorkspaceStatus, hub as wshub},
+    workspace::{Held, Kept, SeenUnit, UnitKind, UnitState, WorkspaceStatus, setup},
     worktrees::{UnitSync, WorktreeAsk, WorktreeView},
 };
 
@@ -40,7 +40,7 @@ pub(super) fn envelope(source: Source, launch: Option<&str>, payload: Value) -> 
 fn cost_counters_fold_into_deltas_and_survive_restarts() {
     let dir = std::env::temp_dir().join(format!("ccdash-wscost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let repos = Arc::new(Repos::open(&dir, wshub::Travels::UNITS).unwrap());
+    let repos = Arc::new(Repos::open(&dir, setup::Travels::UNITS).unwrap());
     let mut ws = WorkspaceCore {
         repos,
         setup: WorkspaceSetup::default(),
@@ -1242,7 +1242,7 @@ async fn a_launch_for_an_issue_claims_it_when_the_session_reports() {
 async fn a_worktrees_removal_reaches_the_other_machines_and_its_card() {
     let dir = std::env::temp_dir().join(format!("ccdash-wsleft-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let repos = Arc::new(Repos::open(&dir.join("repos"), wshub::Travels::BOTH).unwrap());
+    let repos = Arc::new(Repos::open(&dir.join("repos"), setup::Travels::BOTH).unwrap());
     let hub = Hub::spawn(
         "hub".into(),
         "http://hub".into(),
@@ -1410,6 +1410,26 @@ async fn a_worktrees_removal_reaches_the_other_machines_and_its_card() {
     assert!(!kept_repo.exists(), "the hub's repository went with it");
     let (_, sync) = card(hub.clone()).await;
     assert_eq!(sync.and_then(|s| s.removed_on), None);
+
+    // a machine that is forgotten has no say in any unit
+    let reported = |hub: Hub| async move {
+        let state = hub.workspace_state().await.unwrap().unwrap();
+        state.reports.into_keys().collect::<BTreeSet<_>>()
+    };
+    assert!(reported(hub.clone()).await.contains("flat"));
+    hub.send(Cmd::CollectorClosed {
+        host: "flat".into(),
+        conn: 2,
+    })
+    .await
+    .unwrap();
+    ask(&hub, |reply| Cmd::ForgetHost {
+        host: "flat".into(),
+        reply,
+    })
+    .await
+    .unwrap();
+    assert!(!reported(hub.clone()).await.contains("flat"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

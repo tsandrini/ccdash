@@ -24,9 +24,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Applies, Bounds, Draft, Encoding, File, FileBody, Found, FoundKind, Kept, Kind,
+    Applies, Bounds, ContentRecord, Draft, Encoding, File, FileBody, Found, FoundKind, Kept, Kind,
     MAX_FOUND_BYTES, MAX_FOUND_ITEMS, MAX_NOTE, NewEntry, Origin, Place, Publish, Refused,
-    SKILL_FILE, Scope, State, as_entry, check_files, check_found_files, check_path, digest,
+    SKILL_FILE, Scope, State, as_entry, check_files, check_found_files, check_path, content_of,
     found_at_entry, found_digest, found_file_name, found_name, opens_with_frontmatter, tidy,
     unread_digest, with_paths,
 };
@@ -50,6 +50,8 @@ record! {
     #[derive(Debug, Clone)]
     pub struct CopyRecord in "harness_found" [id] {
         pub id: Id<CopyRecord>,
+        /// When a machine first reported it.
+        pub at: i64,
         /// The workspace it lies in; none in a machine's Claude directory.
         pub workspace_id: Option<Id<WorkspaceRecord>>,
         /// The project's directory it lies in.
@@ -76,12 +78,25 @@ record! {
     pub struct FoundOnRecord in "harness_found_on" [id] {
         pub id: Id<FoundOnRecord>,
         pub machine_id: Id<MachineRecord>,
-        pub found: Id<CopyRecord>,
+        pub found_id: Id<CopyRecord>,
         /// Where its path leads, when that is a link.
         pub link: Option<String>,
         pub created_at: i64,
         /// When the machine last reported it.
         pub updated_at: i64,
+    }
+}
+
+record! {
+    /// A file of a copy.
+    #[derive(Debug, Clone)]
+    pub struct FoundFileRecord in "harness_found_files" [id] {
+        pub id: Id<FoundFileRecord>,
+        pub at: i64,
+        pub found_id: Id<CopyRecord>,
+        pub path: String,
+        pub content_id: Id<ContentRecord>,
+        pub executable: bool,
     }
 }
 
@@ -519,6 +534,7 @@ fn copy_of(conn: &Connection, item: &Taken, now: i64) -> Result<i64> {
     let (lines, applies, frontmatter) = main_of(item.kind, &item.files);
     let copy = CopyRecord {
         id: Id::NEW,
+        at: now,
         workspace_id: workspace,
         directory: directory.clone(),
         kind: item.kind,
@@ -531,20 +547,19 @@ fn copy_of(conn: &Connection, item: &Taken, now: i64) -> Result<i64> {
         applies: Json(applies),
         frontmatter,
     };
-    let id = insert(conn, &copy)?.get();
-    let mut keep = conn.prepare_cached(
-        "INSERT OR IGNORE INTO harness_contents (digest, content) VALUES (?1, ?2)",
-    )?;
-    let mut insert = conn.prepare_cached(
-        "INSERT INTO harness_found_files (found, path, digest, executable)
-            VALUES (?1, ?2, ?3, ?4)",
-    )?;
+    let found_id = insert(conn, &copy)?;
     for file in &item.files {
-        let digest = digest(&file.content);
-        keep.execute(params![digest, file.content])?;
-        insert.execute(params![id, file.path, digest, file.executable])?;
+        let file = FoundFileRecord {
+            id: Id::NEW,
+            at: now,
+            found_id,
+            path: file.path.clone(),
+            content_id: content_of(conn, &file.content, now)?,
+            executable: file.executable,
+        };
+        insert(conn, &file)?;
     }
-    Ok(id)
+    Ok(found_id.get())
 }
 
 /// Deletes the copies no machine has any more, and the contents that
@@ -552,13 +567,13 @@ fn copy_of(conn: &Connection, item: &Taken, now: i64) -> Result<i64> {
 /// stays, whoever else had it.
 pub(super) fn drop_unheld(conn: &Connection) -> Result<()> {
     conn.execute(
-        "DELETE FROM harness_found WHERE id NOT IN (SELECT found FROM harness_found_on)",
+        "DELETE FROM harness_found WHERE id NOT IN (SELECT found_id FROM harness_found_on)",
         [],
     )?;
     conn.execute(
         "DELETE FROM harness_contents
-            WHERE digest NOT IN (SELECT digest FROM harness_files)
-            AND digest NOT IN (SELECT digest FROM harness_found_files)",
+            WHERE id NOT IN (SELECT content_id FROM harness_files)
+            AND id NOT IN (SELECT content_id FROM harness_found_files)",
         [],
     )?;
     Ok(())
@@ -570,13 +585,13 @@ fn held_on(
     machine: Id<MachineRecord>,
 ) -> Result<HashMap<i64, (FoundOnRecord, Scope)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT w.identifier, {} FROM harness_found_on o JOIN harness_found f ON f.id = o.found
+        "SELECT w.identifier, {} FROM harness_found_on o JOIN harness_found f ON f.id = o.found_id
             LEFT JOIN workspaces w ON w.id = f.workspace_id WHERE o.machine_id = ?1",
         columns::<FoundOnRecord>("o")
     ))?;
     let rows = stmt.query_map([machine], |row| {
         let on = FoundOnRecord::read_at(row, 1)?;
-        Ok((on.found.get(), (on, super::scope_in(row.get(0)?))))
+        Ok((on.found_id.get(), (on, super::scope_in(row.get(0)?))))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -610,9 +625,9 @@ pub fn replace(
             scopes.insert(item.place.scope());
         }
         tx.prepare_cached(
-            "INSERT INTO harness_found_on (machine_id, found, link, created_at, updated_at)
+            "INSERT INTO harness_found_on (machine_id, found_id, link, created_at, updated_at)
                 VALUES (?1, ?2, ?3, ?4, ?4)
-                ON CONFLICT (machine_id, found) DO UPDATE SET link = excluded.link,
+                ON CONFLICT (machine_id, found_id) DO UPDATE SET link = excluded.link,
                     updated_at = excluded.updated_at",
         )?
         .execute(params![machine, id, item.link, now])?;
@@ -669,7 +684,7 @@ fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT f.id, w.identifier, f.directory, f.kind, f.path, f.digest, f.problem, f.files,
             f.bytes, f.lines, f.applies, f.frontmatter, m.name, o.link, o.updated_at
-        FROM harness_found f JOIN harness_found_on o ON o.found = f.id
+        FROM harness_found f JOIN harness_found_on o ON o.found_id = f.id
             JOIN machines m ON m.id = o.machine_id
             LEFT JOIN workspaces w ON w.id = f.workspace_id
         WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM harness_found a WHERE a.id = ?1
@@ -710,9 +725,10 @@ fn rows(conn: &Connection, of: Option<i64>) -> Result<Vec<Row>> {
         });
     }
     let mut stmt = conn.prepare_cached(
-        "SELECT h.found, h.path, h.digest, h.executable FROM harness_found_files h
+        "SELECT h.found_id, h.path, c.digest, h.executable FROM harness_found_files h
+            JOIN harness_contents c ON c.id = h.content_id
         WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM harness_found a, harness_found f
-            WHERE a.id = ?1 AND f.id = h.found AND a.workspace_id IS f.workspace_id
+            WHERE a.id = ?1 AND f.id = h.found_id AND a.workspace_id IS f.workspace_id
             AND a.directory IS f.directory AND a.kind = f.kind AND a.path = f.path)",
     )?;
     let mut held: HashMap<i64, Vec<(String, String, bool)>> = HashMap::new();
@@ -751,7 +767,7 @@ struct Held {
 fn held(conn: &Connection) -> Result<Vec<Held>> {
     let mut stmt = conn.prepare_cached(
         "SELECT e.id, e.kind, w.identifier, e.name, v.version, v.state, v.found, v.created_at
-        FROM harness_entries e JOIN harness_versions v ON v.entry = e.id
+        FROM harness_entries e JOIN harness_versions v ON v.entry_id = e.id
             LEFT JOIN workspaces w ON w.id = e.workspace_id
         WHERE e.removed_at IS NULL ORDER BY e.id, v.version DESC",
     )?;
@@ -759,12 +775,9 @@ fn held(conn: &Connection) -> Result<Vec<Held>> {
     let mut entries: Vec<Held> = Vec::new();
     while let Some(row) = read.next()? {
         let id: i64 = row.get(0)?;
-        let Some(state) = State::parse(&row.get::<_, String>(5)?) else {
-            continue;
-        };
         let version = Ver {
             number: row.get(4)?,
-            state,
+            state: row.get(5)?,
             made_at: row.get(7)?,
             files: BTreeSet::new(),
             from: kept_from(row.get(6)?),
@@ -773,9 +786,7 @@ fn held(conn: &Connection) -> Result<Vec<Held>> {
             last.versions.push(version);
             continue;
         }
-        let Some((kind, scope)) = super::place_of(row, 1)? else {
-            continue;
-        };
+        let (kind, scope) = super::place_of(row, 1)?;
         entries.push(Held {
             id,
             kind,
@@ -785,8 +796,8 @@ fn held(conn: &Connection) -> Result<Vec<Held>> {
         });
     }
     let mut stmt = conn.prepare_cached(
-        "SELECT f.entry, f.version, f.path, f.digest, f.executable FROM harness_files f
-        JOIN harness_versions v ON v.entry = f.entry AND v.version = f.version
+        "SELECT v.entry_id, v.version, f.path, c.digest, f.executable FROM harness_files f
+        JOIN harness_versions v ON v.id = f.version_id JOIN harness_contents c ON c.id = f.content_id
         WHERE v.state IN ('published', 'draft')",
     )?;
     let mut files: HashMap<(i64, u32), Files> = HashMap::new();
@@ -991,9 +1002,9 @@ fn shown_name(row: &Row, standing: &Standing) -> String {
 /// The files of the copy `id`, by path, as they were found.
 fn files_of(conn: &Connection, id: i64) -> Result<Vec<Kept>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.path, f.digest, c.content, f.executable
-            FROM harness_found_files f JOIN harness_contents c ON c.digest = f.digest
-            WHERE f.found = ?1 ORDER BY f.path",
+        "SELECT f.path, c.digest, c.content, f.executable
+            FROM harness_found_files f JOIN harness_contents c ON c.id = f.content_id
+            WHERE f.found_id = ?1 ORDER BY f.path",
     )?;
     let rows = stmt.query_map([id], |row| {
         Ok(Kept {
@@ -1253,8 +1264,8 @@ fn import_one(
         digest: row.digest.clone(),
     };
     conn.execute(
-        "UPDATE harness_versions SET found = ?3 WHERE entry = ?1 AND version = ?2",
-        params![id, version, serde_json::to_string(&from)?],
+        "UPDATE harness_versions SET found = ?3, updated_at = ?4 WHERE entry_id = ?1 AND version = ?2",
+        params![id, version, serde_json::to_string(&from)?, now],
     )?;
     let mut imported = Imported {
         found: item.found,
@@ -1331,7 +1342,7 @@ fn removed_versions(
         return Ok(None);
     };
     let mut stmt = conn.prepare_cached(
-        "SELECT version, state = 'draft', found FROM harness_versions WHERE entry = ?1
+        "SELECT version, state = 'draft', found FROM harness_versions WHERE entry_id = ?1
             ORDER BY version DESC",
     )?;
     let versions = stmt.query_map([id], |row| {

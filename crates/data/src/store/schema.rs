@@ -23,6 +23,8 @@ pub(crate) const MIGRATIONS: &[Migration] = migrations!(
     "0013-notes-keep-their-versions",
     "0014-numbers-by-id",
     "0015-who-did-it",
+    "0016-the-syncs-by-id",
+    "0017-the-last-old-tables",
 );
 
 /// The whole schema as it was when the migrations became files.

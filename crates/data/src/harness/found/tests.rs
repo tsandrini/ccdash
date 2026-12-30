@@ -143,8 +143,8 @@ fn entries_as_kept(conn: &Connection) -> Vec<String> {
     let mut kept = Vec::new();
     for (table, order) in [
         ("harness_entries", "id"),
-        ("harness_versions", "entry, version"),
-        ("harness_files", "entry, version, path"),
+        ("harness_versions", "entry_id, version"),
+        ("harness_files", "version_id, path"),
         ("harness_log", "id"),
     ] {
         let mut stmt = conn
@@ -162,13 +162,17 @@ fn entries_as_kept(conn: &Connection) -> Vec<String> {
     let mut stmt = conn
         .prepare(
             "SELECT c.digest, c.content FROM harness_contents c
-            WHERE c.digest IN (SELECT digest FROM harness_files) ORDER BY c.digest",
+            WHERE c.id IN (SELECT content_id FROM harness_files) ORDER BY c.digest",
         )
         .unwrap();
     let mut read = stmt.query([]).unwrap();
     while let Some(row) = read.next().unwrap() {
         let (name, content): (String, Vec<u8>) = (row.get(0).unwrap(), row.get(1).unwrap());
-        assert_eq!(digest(&content), name, "a content under another's digest");
+        assert_eq!(
+            harness::digest(&content),
+            name,
+            "a content under another's digest"
+        );
         kept.push(format!("content {name}: {} bytes", content.len()));
     }
     kept
@@ -509,7 +513,7 @@ fn a_machine_fills_no_more_than_its_bounds_and_touches_nothing_of_another() {
     assert_eq!((replaced.kept, replaced.refused), (32, 8));
     let held: i64 = conn
         .query_row(
-            "SELECT sum(f.bytes) FROM harness_found f JOIN harness_found_on o ON o.found = f.id
+            "SELECT sum(f.bytes) FROM harness_found f JOIN harness_found_on o ON o.found_id = f.id
                 JOIN machines m ON m.id = o.machine_id WHERE m.name = 'desk'",
             [],
             |row| row.get(0),
@@ -594,7 +598,7 @@ fn a_machine_fills_no_more_than_its_bounds_and_touches_nothing_of_another() {
     let replaced = reports(&conn, "desk", hostile, 40);
     assert_eq!((replaced.kept, replaced.refused), (1, sent - 1));
     let of_desk: Vec<String> = conn
-        .prepare("SELECT f.path FROM harness_found f JOIN harness_found_on o ON o.found = f.id JOIN machines m ON m.id = o.machine_id WHERE m.name = 'desk'")
+        .prepare("SELECT f.path FROM harness_found f JOIN harness_found_on o ON o.found_id = f.id JOIN machines m ON m.id = o.machine_id WHERE m.name = 'desk'")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
@@ -1720,7 +1724,7 @@ fn an_import_keeps_a_draft_with_where_it_came_from_or_nothing() {
     // the draft, with where it came from: the item says what was made and why it waits
     conn.execute_batch(
         "CREATE TEMP TRIGGER removed AFTER INSERT ON harness_versions
-            BEGIN UPDATE harness_entries SET removed_at = NEW.created_at WHERE id = NEW.entry;
+            BEGIN UPDATE harness_entries SET removed_at = NEW.created_at WHERE id = NEW.entry_id;
             END;",
     )
     .unwrap();
@@ -1732,7 +1736,7 @@ fn an_import_keeps_a_draft_with_where_it_came_from_or_nothing() {
     assert!(matches!(why, Refused::Removed { .. }), "{why:?}");
     let kept: (String, String) = conn
         .query_row(
-            "SELECT state, found FROM harness_versions WHERE entry = ?1 AND version = 1",
+            "SELECT state, found FROM harness_versions WHERE entry_id = ?1 AND version = 1",
             [waits],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

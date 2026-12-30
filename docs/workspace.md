@@ -369,16 +369,12 @@ of waiting for the others to come over to a commit only it holds.
 Without the guard three hosts merging the same pair at once re-triggered
 one conflict eight times. Plain snapshots are never refused.
 
-Tables: `workspace_units` (unit, bundle, kind, state, size, version),
-`workspace_refs` (host → snapshot per unit), `workspace_conflicts`,
-`workspace_events` (pushes with their bytes, the growth), `workspace_config`
-(the one configuration, versioned), `workspace_seen` (what each host sees at
-unit depth, with the bytes under each never-travelling name and why a
-directory cannot be a unit), `workspace_traffic` (per host, hour and
-direction: requests, bytes in and out, time, failures), `workspace_cost`
-(per host and hour: the sync's CPU, git's CPU, calls, disk I/O, passes,
-snapshots, pushes, fetches, failures, the peak resident set, the watches),
-`workspace_transfers` (the last 300 transfers over 64 kB). `ccdash gc` runs
+Its tables are listed in [the database](database.md#11-the-two-syncs).
+`workspace_seen` has the bytes under each never-travelling name and why a
+directory cannot be a unit; `workspace_traffic` counts requests, bytes in
+and out, time and failures by direction; `workspace_cost` the sync's CPU,
+git's CPU, calls, disk I/O, passes, snapshots, pushes, fetches, failures,
+the peak resident set and the watches. `ccdash gc` runs
 `git gc --quiet` over every repository; the module's timer runs it nightly
 at 03:30. Snapshot history is kept whole for now; retention is a later knob;
 traffic and cost rows are kept for a year.
@@ -394,8 +390,8 @@ like any unit's; on the machines it is `refs/worktree/sync/<host>`, a
 ref only that worktree has, which goes when the worktree does.
 
 A worktree removed on a machine leaves the setup at once and is kept as
-`removed` (`workspace_units.removed_by`, `removed_at`) while a machine
-may hold a copy: `workspace_removed` has one row per such machine, with
+`removed` (`workspace_units.removed_by_id`, `removed_at`) while a machine
+may hold a copy: `workspace_holders` has one row per such machine, with
 why its copy stays once it said so. Those are the machines that had a
 chain in the worktree's repository or offered a worktree at its place.
 Each answers in its unit reports (`removed`: nothing of it here, `kept`:

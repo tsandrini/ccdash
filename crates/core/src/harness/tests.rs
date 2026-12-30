@@ -1187,7 +1187,7 @@ fn the_names_the_store_and_the_api_use_read_back() {
         assert_eq!(Kind::parse(kind.name()), Some(kind));
         assert_eq!(json!(kind), json!(kind.name()));
     }
-    for state in State::ALL {
+    for &state in State::ALL {
         assert_eq!(State::parse(state.name()), Some(state));
         assert_eq!(json!(state), json!(state.name()));
     }

@@ -50,7 +50,9 @@ use crate::{
     push,
     visibility::{Private, Viewer},
     wire::{Envelope, Source},
-    workspace::{Place, SeenUnit, UnitKind, UnitState, UnitStatus, WorkspaceStatus},
+    workspace::{
+        Place, SeenUnit, Transfer, UnitKind, UnitState, UnitStatus, WorkspaceStatus, setup, traffic,
+    },
     worktrees::Worktree,
 };
 
@@ -655,7 +657,7 @@ pub(super) async fn world(name: &str) -> World {
         (THEIRS, &[(HOST, &format!("{ROOT}/{THEIRS}"))]),
     ]);
     let repos =
-        Arc::new(wshub::Repos::open(&dir.join("workspace"), wshub::Travels::UNITS).unwrap());
+        Arc::new(wshub::Repos::open(&dir.join("workspace"), setup::Travels::UNITS).unwrap());
     // NOTE: the composer started long ago: what the seed opens notifies
     let (notes_tx, notes) = watch::channel(Vec::new());
     let delays = Delays::new(3, 15, 120);
@@ -816,7 +818,7 @@ pub(super) async fn world(name: &str) -> World {
             files: 4,
             error: Some(format!(
                 "cannot read projects/{}",
-                sync::hub::dir_name(&cwd(THEIRS))
+                sync::dir_name(&cwd(THEIRS))
             )),
             ..sync::SyncStatus::default()
         },
@@ -948,18 +950,19 @@ pub(super) async fn world(name: &str) -> World {
                     [unit(ws)],
                     |r| r.get::<_, i64>(0),
                 )?);
-                conn.execute(
-                    "INSERT INTO workspace_events (unit, host, kind, files, bytes, at)
-                        VALUES (?1, ?2, 'push', 2, 700, ?3)",
-                    rusqlite::params![unit(ws), HOST, now],
-                )?;
-                conn.execute(
-                    "INSERT INTO workspace_transfers (host, unit, kind, bytes, ms, at)
-                        VALUES (?1, ?2, 'push', 700, 12, ?3)",
-                    rusqlite::params![HOST, unit(ws), now],
-                )?;
+                let moved = BTreeMap::from([(HOST.to_owned(), "a".repeat(40))]);
+                setup::set_refs(conn, &unit(ws), &moved, HOST, 700, now)?;
+                let transfer = Transfer {
+                    host: HOST.into(),
+                    unit: unit(ws),
+                    kind: "push".into(),
+                    bytes: 700,
+                    ms: 12,
+                    at: now,
+                };
+                traffic::add_transfer(conn, &transfer)?;
                 // the state sync: the past session's transcript, and a conflict on it
-                let path = format!("projects/{}/{past}.jsonl", sync::hub::dir_name(&cwd(ws)));
+                let path = format!("projects/{}/{past}.jsonl", sync::dir_name(&cwd(ws)));
                 let put = sync::hub::put(
                     conn,
                     &tree,
@@ -972,11 +975,14 @@ pub(super) async fn world(name: &str) -> World {
                     now,
                 )?;
                 assert!(matches!(put, sync::hub::Put::Done(_)), "{path}");
-                conn.execute(
-                    "INSERT INTO sync_conflicts (path, host, size, copy, at)
-                        VALUES (?1, ?2, 9, ?3, ?4)",
-                    rusqlite::params![path, HOST, format!("{path}.conflict"), now],
-                )?;
+                let conflict = sync::ConflictReport {
+                    copy: format!("{path}.conflict"),
+                    path,
+                    size: 9,
+                    details: None,
+                    former_hub: false,
+                };
+                sync::conflicts::add(conn, HOST, &conflict, now)?;
             }
             Ok(conflicts)
         })

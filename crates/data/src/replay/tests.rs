@@ -1,7 +1,13 @@
 use std::fs;
 
 use super::*;
-use crate::{actors::Actor, config::HubConfig, conversation, events, hub::projects};
+use crate::{
+    actors::Actor,
+    config::HubConfig,
+    conversation, events,
+    hub::projects,
+    sync::files::{Written, wrote},
+};
 
 const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -68,12 +74,6 @@ impl Fixture {
         }
     }
 
-    fn sql<P: rusqlite::Params + Send + 'static>(&self, sql: &'static str, params: P) {
-        self.store
-            .exec_waiting(move |conn| conn.execute(sql, params).unwrap())
-            .unwrap();
-    }
-
     /// A transcript as the state sync has it, read into the catalog.
     fn transcript(&self, id: &str, lines: &[Value]) -> PathBuf {
         self.transcript_in("-work-repo", id, lines)
@@ -84,11 +84,19 @@ impl Fixture {
         fs::create_dir_all(self.tree.join("projects").join(dir)).unwrap();
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         fs::write(self.tree.join(&path), &text).unwrap();
-        self.sql(
-            "INSERT INTO sync_files (path, size, version, base, host, session, at)
-                VALUES (?1, ?2, 1, 1, 'desk', ?3, 1)",
-            (path.clone(), text.len() as i64, id.to_owned()),
-        );
+        let (at, size) = (path.clone(), text.len() as u64);
+        self.store
+            .exec_waiting(move |conn| {
+                let written = Written {
+                    path: &at,
+                    size,
+                    appended: false,
+                    host: "desk",
+                    mtime: None,
+                };
+                wrote(conn, written, 1).unwrap();
+            })
+            .unwrap();
         self.catalog.pass_now(&self.tree);
         self.tree.join(path)
     }

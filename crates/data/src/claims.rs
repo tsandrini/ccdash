@@ -10,7 +10,7 @@ use rusqlite::{Connection, params};
 
 use crate::{
     db::{
-        Id, Json,
+        Id, Json, Metadata,
         record::{first, insert},
     },
     knowledge::valid_slug,
@@ -32,6 +32,7 @@ record! {
         pub until: Option<i64>,
         pub created_at: i64,
         pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -185,6 +186,7 @@ pub fn save(conn: &Connection, session: &str, claim: Option<&Claim>) -> Result<(
             until: c.until,
             created_at: c.since,
             updated_at: c.since,
+            metadata: Metadata::default(),
         };
         insert(conn, &claim)?;
     }

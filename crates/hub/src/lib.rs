@@ -31,13 +31,13 @@ pub mod catalog {
 }
 
 pub mod sync {
-    pub use ccdash_core::sync::*;
+    pub use ccdash_data::sync::*;
 
     pub mod hub;
 }
 
 pub mod workspace {
-    pub use ccdash_core::workspace::*;
+    pub use ccdash_data::workspace::*;
 
     pub mod hub;
 }

@@ -32,7 +32,7 @@ use crate::{
     sessions,
     store::Store,
     util::now_ms,
-    workspace::{Clash, WorkspaceConfig, Workspaces, hub::load_config},
+    workspace::{Clash, WorkspaceConfig, Workspaces, setup::load_config},
 };
 
 mod projects;

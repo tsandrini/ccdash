@@ -274,7 +274,7 @@ pub fn open_writer(path: &Path) -> Result<Connection> {
 /// older hub left without what is worked out here.
 fn catch_up(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    let read = crate::harness::fill_applies(&tx)?;
+    let read = crate::harness::fill_applies(&tx, now_ms())?;
     if read > 0 {
         info!("store: {read} versions of the harness read for when Claude Code has them");
     }

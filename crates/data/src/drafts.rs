@@ -5,21 +5,25 @@
 //! `issue:<slug>`, `resume:<id>`).
 
 use anyhow::{Result, bail};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 use crate::{
     actions::MAX_PROMPT,
-    db::record::{save, select},
+    db::{Id, Metadata, record::select},
     model::Draft,
     record,
 };
 
 record! {
+    /// A prompt being written.
     #[derive(Debug, Clone)]
-    pub struct DraftRecord in "drafts" [key] {
+    pub struct DraftRecord in "drafts" [id] {
+        pub id: Id<DraftRecord>,
         pub key: String,
         pub text: String,
+        pub created_at: i64,
         pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -63,12 +67,11 @@ pub fn put(conn: &Connection, key: &str, text: &str, now: i64) -> Result<()> {
     if let Err(e) = check(key, text) {
         bail!("{e}");
     }
-    let draft = DraftRecord {
-        key: key.to_owned(),
-        text: text.to_owned(),
-        updated_at: now,
-    };
-    save(conn, &draft)?;
+    conn.execute(
+        "INSERT INTO drafts (key, text, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)
+            ON CONFLICT (key) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
+        params![key, text, now],
+    )?;
     conn.execute(
         "DELETE FROM drafts WHERE updated_at < ?1",
         [now.saturating_sub(KEEP_MS)],

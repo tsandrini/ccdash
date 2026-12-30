@@ -77,7 +77,7 @@ impl Fixture {
             data.push(b'\n');
         }
         let done = put(
-            &mut self.store,
+            &self.store,
             &self.tree,
             host,
             &path,
@@ -581,7 +581,7 @@ fn skips_subagents_and_empty_sessions_and_partial_lines() {
     let path = format!("projects/-home-me-w/{A}.jsonl");
     let line = serde_json::to_vec(&prompt("2026-10-20T10:00:00Z", "/home/me/w", "halves")).unwrap();
     let (head, tail) = line.split_at(20);
-    put(&mut f.store, &f.tree, "navi", &path, 0, 0, head, None, 1).unwrap();
+    put(&f.store, &f.tree, "navi", &path, 0, 0, head, None, 1).unwrap();
     f.pass();
     assert_eq!(f.list("", Query::default()).page.total, 0);
     let version: i64 = f
@@ -595,7 +595,7 @@ fn skips_subagents_and_empty_sessions_and_partial_lines() {
     let mut rest = tail.to_vec();
     rest.push(b'\n');
     put(
-        &mut f.store,
+        &f.store,
         &f.tree,
         "navi",
         &path,

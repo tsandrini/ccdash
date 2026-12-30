@@ -44,7 +44,7 @@ record! {
     pub struct OnRecord in "harness_on" [id] {
         pub id: Id<OnRecord>,
         pub machine_id: Id<MachineRecord>,
-        pub entry: Id<EntryRecord>,
+        pub entry_id: Id<EntryRecord>,
         /// The version that lies there; none where ccdash wrote none.
         pub version: Option<u32>,
         pub state: OnState,
@@ -227,14 +227,13 @@ pub fn wanted(conn: &Connection, workspaces: &[String]) -> Result<(Vec<Wanted>, 
         "SELECT e.kind, w.identifier, e.name FROM harness_entries e
             LEFT JOIN workspaces w ON w.id = e.workspace_id
             WHERE e.removed_at IS NOT NULL AND EXISTS (SELECT 1 FROM harness_versions v
-                WHERE v.entry = e.id AND v.state IN ('published', 'replaced'))",
+                WHERE v.entry_id = e.id AND v.state IN ('published', 'replaced'))",
     )?;
     let rows = stmt.query_map([], |row| Ok((place_of(row, 0)?, row.get::<_, String>(2)?)))?;
     let mut gone = Vec::new();
     for row in rows {
-        if let (Some((kind, scope)), name) = row?
-            && scope.reaches(workspaces)
-        {
+        let ((kind, scope), name) = row?;
+        if scope.reaches(workspaces) {
             gone.push(Gone { kind, scope, name });
         }
     }
@@ -247,12 +246,12 @@ pub fn wanted(conn: &Connection, workspaces: &[String]) -> Result<(Vec<Wanted>, 
 /// replaced since (a machine that slept through both still has it).
 fn refused(conn: &Connection, id: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT v.version, f.path, f.digest FROM harness_versions v
-            JOIN harness_files f ON f.entry = v.entry AND f.version = v.version
+        "SELECT v.version, f.path, c.digest FROM harness_versions v
+            JOIN harness_files f ON f.version_id = v.id JOIN harness_contents c ON c.id = f.content_id
             JOIN actors a ON a.id = v.created_by_id
-            WHERE v.entry = ?1 AND ((v.state = 'rejected' AND v.decided_at >=
+            WHERE v.entry_id = ?1 AND ((v.state = 'rejected' AND v.decided_at >=
                 (SELECT p.decided_at FROM harness_versions p
-                    WHERE p.entry = ?1 AND p.state = 'published'))
+                    WHERE p.entry_id = ?1 AND p.state = 'published'))
                 OR (v.state = 'replaced' AND a.kind = 'machine'))",
     )?;
     let rows = stmt.query_map([id], |row| {
@@ -276,7 +275,7 @@ fn refused(conn: &Connection, id: i64) -> Result<Vec<String>> {
     // NOTE: a change that was merged is on its machine as it was before that
     let since: Option<i64> = conn
         .query_row(
-            "SELECT decided_at FROM harness_versions WHERE entry = ?1 AND state = 'published'",
+            "SELECT decided_at FROM harness_versions WHERE entry_id = ?1 AND state = 'published'",
             [id],
             |row| row.get(0),
         )
@@ -339,7 +338,7 @@ pub fn stands(conn: &Connection, host: &str, on: &[On], now: i64) -> Result<bool
     let before: HashMap<i64, OnRecord> =
         select::<OnRecord>(&tx, "WHERE machine_id = ?1", [machine])?
             .into_iter()
-            .map(|was| (was.entry.get(), was))
+            .map(|was| (was.entry_id.get(), was))
             .collect();
     tx.execute("DELETE FROM harness_on WHERE machine_id = ?1", [machine])?;
     let mut changed = false;
@@ -357,7 +356,7 @@ pub fn stands(conn: &Connection, host: &str, on: &[On], now: i64) -> Result<bool
         // NOTE: an entry the hub does not have is none of its machines'
         kept += tx
             .prepare_cached(
-                "INSERT OR REPLACE INTO harness_on (machine_id, entry, version, state, why, at, refused)
+                "INSERT OR REPLACE INTO harness_on (machine_id, entry_id, version, state, why, at, refused)
                     SELECT ?1, id, ?3, ?4, ?5, ?6, ?7 FROM harness_entries WHERE id = ?2",
             )?
             .execute(params![
@@ -387,7 +386,8 @@ pub fn stands(conn: &Connection, host: &str, on: &[On], now: i64) -> Result<bool
 pub fn refuse(conn: &Connection, host: &str, id: i64, why: Option<&str>) -> Result<bool> {
     let why = why.map(|why| truncate(why, MAX_ON_WHY));
     let changed = conn.execute(
-        "UPDATE harness_on SET refused = ?3 WHERE machine_id = ?1 AND entry = ?2 AND refused IS NOT ?3",
+        "UPDATE harness_on SET refused = ?3 WHERE machine_id = ?1 AND entry_id = ?2
+            AND refused IS NOT ?3",
         params![machines::id_of(conn, host)?, id, why],
     )?;
     Ok(changed > 0)
@@ -402,19 +402,17 @@ pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.name, e.kind, w.identifier, {}
             FROM harness_on o JOIN machines m ON m.id = o.machine_id
-                JOIN harness_entries e ON e.id = o.entry
+                JOIN harness_entries e ON e.id = o.entry_id
                 LEFT JOIN workspaces w ON w.id = e.workspace_id
-            WHERE e.removed_at IS NULL ORDER BY o.entry, m.name",
+            WHERE e.removed_at IS NULL ORDER BY o.entry_id, m.name",
         columns::<OnRecord>("o")
     ))?;
     let rows = stmt.query_map([], |row| {
-        let Some((_, scope)) = place_of(row, 1)? else {
-            return Ok(None);
-        };
+        let (_, scope) = place_of(row, 1)?;
         let on = OnRecord::read_at(row, 3)?;
         let on = OnMachine {
             host: row.get(0)?,
-            entry: on.entry.get(),
+            entry: on.entry_id.get(),
             version: on.version,
             state: on.state,
             why: match on.refused {
@@ -426,13 +424,12 @@ pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
             },
             at: on.at,
         };
-        Ok(Some((scope, on)))
+        Ok((scope, on))
     })?;
     let mut all = Vec::new();
     for row in rows {
-        if let Some((scope, on)) = row?
-            && scope.seen_by(sight)
-        {
+        let (scope, on) = row?;
+        if scope.seen_by(sight) {
             all.push(on);
         }
     }
@@ -448,7 +445,7 @@ pub fn machines(conn: &Connection, sight: &Sight) -> Result<Vec<OnMachine>> {
 pub fn written_on(conn: &Connection, host: &str) -> Result<Vec<(Kind, Scope, String)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT e.kind, w.identifier, e.name FROM harness_on o
-            JOIN harness_entries e ON e.id = o.entry
+            JOIN harness_entries e ON e.id = o.entry_id
             LEFT JOIN workspaces w ON w.id = e.workspace_id
             WHERE o.machine_id = ?1 AND o.version IS NOT NULL AND e.removed_at IS NULL
             ORDER BY e.workspace_id IS NULL, e.kind, e.name",
@@ -458,9 +455,8 @@ pub fn written_on(conn: &Connection, host: &str) -> Result<Vec<(Kind, Scope, Str
     })?;
     let mut all = Vec::new();
     for row in rows {
-        if let (Some((kind, scope)), name) = row? {
-            all.push((kind, scope, name));
-        }
+        let ((kind, scope), name) = row?;
+        all.push((kind, scope, name));
     }
     Ok(all)
 }
@@ -518,7 +514,7 @@ pub fn proposed(conn: &Connection) -> Result<Vec<Proposed>> {
 /// entry `id` or altogether; `replacing` is one that goes for it.
 fn full(conn: &Connection, id: Option<i64>, replacing: bool) -> Result<Result<(), Refused>> {
     let (all, here): (u32, u32) = conn.query_row(
-        "SELECT count(*), coalesce(sum(v.entry = ?1), 0) FROM harness_versions v
+        "SELECT count(*), coalesce(sum(v.entry_id = ?1), 0) FROM harness_versions v
             JOIN actors a ON a.id = v.created_by_id
             WHERE v.state = 'draft' AND a.kind IN ('session', 'machine')",
         [id],
@@ -539,24 +535,20 @@ fn full(conn: &Connection, id: Option<i64>, replacing: bool) -> Result<Result<()
 /// line of it goes on as the line of `new`.
 pub(super) fn supersede(conn: &Connection, id: i64, old: u32, new: u32) -> Result<()> {
     conn.execute(
-        "DELETE FROM harness_log WHERE entry = ?1 AND version = ?2 AND what = 'draft'",
+        "DELETE FROM harness_log WHERE entry_id = ?1 AND version = ?2 AND what = 'draft'",
         params![id, new],
     )?;
     conn.execute(
         "UPDATE harness_log SET version = ?3, at = (SELECT created_at FROM harness_versions
-            WHERE entry = ?1 AND version = ?3) WHERE entry = ?1 AND version = ?2",
+            WHERE entry_id = ?1 AND version = ?3) WHERE entry_id = ?1 AND version = ?2",
         params![id, old, new],
     )?;
     conn.execute(
-        "UPDATE harness_log SET from_version = ?3 WHERE entry = ?1 AND from_version = ?2",
+        "UPDATE harness_log SET from_version = ?3 WHERE entry_id = ?1 AND from_version = ?2",
         params![id, old, new],
     )?;
     conn.execute(
-        "DELETE FROM harness_files WHERE entry = ?1 AND version = ?2",
-        params![id, old],
-    )?;
-    conn.execute(
-        "DELETE FROM harness_versions WHERE entry = ?1 AND version = ?2 AND state = 'draft'",
+        "DELETE FROM harness_versions WHERE entry_id = ?1 AND version = ?2 AND state = 'draft'",
         params![id, old],
     )?;
     super::found::drop_unheld(conn)
@@ -623,7 +615,7 @@ pub fn changed(
     };
     // NOTE: a hub that is behind its machines (a backup) has no such version
     let ever: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM harness_versions WHERE entry = ?1 AND version = ?2
+        "SELECT EXISTS (SELECT 1 FROM harness_versions WHERE entry_id = ?1 AND version = ?2
             AND state IN ('published', 'replaced'))",
         params![entry.id, body.version],
         |row| row.get(0),

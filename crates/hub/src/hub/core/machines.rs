@@ -21,7 +21,7 @@ use crate::{
     sessions,
     state::{Effects, State, StoreMsg},
     util::now_ms,
-    workspace::{Place, hub as wshub},
+    workspace::{Place, setup},
 };
 
 impl Core {
@@ -555,7 +555,10 @@ impl Core {
         self.harness_found_gone(host);
         // NOTE: a removed worktree does not wait for a machine that is gone
         let gone = host.to_owned();
-        self.workspace_left(move |conn| wshub::forget_holder(conn, &gone, now_ms()));
+        if let Some(ws) = &mut self.workspace {
+            ws.reports.remove(host);
+        }
+        self.workspace_left(move |conn| setup::forget_holder(conn, &gone, now_ms()));
         self.hosts_changed();
         Ok(())
     }

@@ -32,10 +32,7 @@ use crate::{
     terminal::{TerminalAsk, hub::HostShells},
     util::now_ms,
     visibility::Private,
-    workspace::{
-        HeldAction, Kept, Workspaces,
-        hub::{self as wshub, Repos},
-    },
+    workspace::{HeldAction, Kept, Workspaces, hub::Repos, setup},
     worktrees::{HostWorktrees, WorktreeAsk, WorktreeReply},
 };
 
@@ -80,8 +77,8 @@ impl Hub {
             let (setup, waiting) = reader
                 .as_ref()
                 .map(|conn| {
-                    let setup = wshub::setup(conn).unwrap_or_default();
-                    let waiting = wshub::new_dirs(conn, &setup.config)
+                    let setup = setup::current(conn).unwrap_or_default();
+                    let waiting = setup::new_dirs(conn, &setup.config)
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|n| n.state == "waiting")

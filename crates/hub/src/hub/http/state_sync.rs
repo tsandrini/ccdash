@@ -48,7 +48,7 @@ pub(super) async fn continues_elsewhere(
         return Ok(known);
     }
     let (store, session) = (app.store.clone(), session.to_owned());
-    tokio::task::spawn_blocking(move || sync::hub::holds_transcript(&store.reader()?, &session))
+    tokio::task::spawn_blocking(move || sync::files::holds_transcript(&store.reader()?, &session))
         .await
         .context("transcript lookup")?
 }
@@ -62,7 +62,7 @@ pub(super) async fn sync_view(
     let store = app.store.clone();
     let ((files, bytes), conflicts) = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = store.reader()?;
-        Ok((sync::hub::totals(&conn)?, sync::hub::conflicts(&conn)?))
+        Ok((sync::files::totals(&conn)?, sync::conflicts::open(&conn)?))
     })
     .await
     .context("sync view")??;
@@ -120,7 +120,7 @@ pub(super) async fn sync_resolve(
     seen_state_conflict(&app, seen, id).await?;
     let conflict = app
         .store
-        .exec(move |conn| sync::hub::request(conn, id, body.keep))
+        .exec(move |conn| sync::conflicts::request(conn, id, body.keep, now_ms()))
         .await??
         .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     let sent = app
@@ -139,7 +139,9 @@ pub(super) async fn sync_resolve(
         let error = e.clone();
         let host = conflict.host.clone();
         app.store
-            .exec(move |conn| sync::hub::resolved(conn, &host, id, Some(&error), None, now_ms()))
+            .exec(move |conn| {
+                sync::conflicts::resolved(conn, &host, id, Some(&error), None, now_ms())
+            })
             .await??;
         return Err(ApiError(StatusCode::CONFLICT, e));
     }
@@ -154,7 +156,7 @@ async fn seen_state_conflict(app: &App, seen: Seen, id: i64) -> Result<(), ApiEr
     let found = tokio::task::spawn_blocking(move || -> Result<bool> {
         let conn = store.reader()?;
         let state = seen.state(&conn, &live)?;
-        Ok(sync::hub::conflicts(&conn)?
+        Ok(sync::conflicts::open(&conn)?
             .iter()
             .any(|c| c.id == id && state.sees(&c.path, c.session.as_deref())))
     })
@@ -191,15 +193,15 @@ pub(super) async fn sync_stats(
             .filter_map(|(host, cwd, at)| {
                 let (ws, project) = workspaces.locate_at(host, cwd, *at)?;
                 let label = project.map_or_else(|| ws.clone(), |p| format!("{ws}/{p}"));
-                Some((format!("projects/{}", sync::hub::dir_name(cwd)), label))
+                Some((format!("projects/{}", sync::dir_name(cwd)), label))
             })
             .collect();
         let roots: Vec<(String, String)> = workspaces
             .entries()
             .into_iter()
-            .map(|w| (sync::hub::dir_name(&w.dir), w.name))
+            .map(|w| (sync::dir_name(&w.dir), w.name))
             .collect();
-        let mut stats = sync::hub::stats(&conn, &labels, &roots)?;
+        let mut stats = sync::files::stats(&conn, &labels, &roots)?;
         let state = seen.state(&conn, &[])?;
         stats
             .projects
@@ -220,7 +222,7 @@ pub(super) async fn sync_dismiss(
     seen_state_conflict(&app, seen, id).await?;
     let found = app
         .store
-        .exec(move |conn| sync::hub::dismiss(conn, id, now_ms()))
+        .exec(move |conn| sync::conflicts::dismiss(conn, id, now_ms()))
         .await??;
     if !found {
         return Err(ApiError(

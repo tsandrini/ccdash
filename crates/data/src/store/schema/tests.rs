@@ -15,8 +15,8 @@ use crate::{
     events::{self, EventRecord, EventTexts, Happened},
     fsx::Scratch,
     harness::{
-        EntryRecord,
-        found::{CopyRecord, FoundOnRecord},
+        self, ContentRecord, EntryRecord, LogRecord,
+        found::{CopyRecord, FoundFileRecord, FoundOnRecord},
         machines::OnRecord,
     },
     hub::{
@@ -28,12 +28,24 @@ use crate::{
     knowledge::records::{LinkRecord, NoteRecord, ReportRecord, VersionRecord},
     limit_readings::ReadingRecord,
     messages::MessageRecord,
+    push::SubscriptionRecord,
+    replay::ReplayedRecord,
     samples::{ProcSampleRecord, SampleRecord},
     sessions::SessionRecord,
     settings::{SeededRecord, SettingRecord},
     store,
+    sync::{
+        conflicts::FileConflictRecord,
+        files::{self, CounterRecord, GrowthRecord},
+        history::HistoryRecord,
+    },
     telemetry::{ApiRequestRecord, MetricRecord},
     tokens::TokenRecord,
+    workspace::{
+        conflicts::ConflictRecord,
+        setup::{ConfigRecord, HolderRecord, RefRecord, SeenRecord, UnitRecord},
+        traffic::{CostRecord, PushRecord, TrafficRecord, TransferRecord},
+    },
     worktrees::log::WorktreeRecord,
 };
 
@@ -46,14 +58,25 @@ const RECORDS: &[(&str, Check)] = &[
     of::<ApiRequestRecord>(),
     of::<AttachmentRecord>(),
     of::<ClaimRecord>(),
+    of::<ConfigRecord>(),
+    of::<ConflictRecord>(),
+    of::<ContentRecord>(),
     of::<CopyRecord>(),
+    of::<CostRecord>(),
+    of::<CounterRecord>(),
     of::<DirRecord>(),
     of::<DraftRecord>(),
     of::<EntryRecord>(),
     of::<EventRecord>(),
     of::<EventTexts>(),
+    of::<FileConflictRecord>(),
+    of::<FoundFileRecord>(),
     of::<FoundOnRecord>(),
+    of::<GrowthRecord>(),
+    of::<HistoryRecord>(),
+    of::<HolderRecord>(),
     of::<LinkRecord>(),
+    of::<LogRecord>(),
     of::<MachineRecord>(),
     of::<MessageRecord>(),
     of::<MetricRecord>(),
@@ -62,50 +85,35 @@ const RECORDS: &[(&str, Check)] = &[
     of::<OwedRecord>(),
     of::<ProcSampleRecord>(),
     of::<ProjectRecord>(),
+    of::<PushRecord>(),
     of::<ReadingRecord>(),
+    of::<RefRecord>(),
     of::<RemovalRecord>(),
     of::<RenameRecord>(),
+    of::<ReplayedRecord>(),
     of::<ReportRecord>(),
     of::<RequestRecord>(),
     of::<SampleRecord>(),
     of::<SeededRecord>(),
+    of::<SeenRecord>(),
     of::<SessionRecord>(),
     of::<SettingRecord>(),
+    of::<SubscriptionRecord>(),
     of::<TokenRecord>(),
+    of::<TrafficRecord>(),
+    of::<TransferRecord>(),
+    of::<UnitRecord>(),
     of::<VersionRecord>(),
     of::<WorkspaceRecord>(),
     of::<WorktreeRecord>(),
+    of::<files::FileRecord>(),
+    of::<harness::FileRecord>(),
+    of::<harness::VersionRecord>(),
 ];
 
 const fn of<T: Record>() -> (&'static str, Check) {
     (T::TABLE, guard::record::<T>)
 }
-
-/// Tables from before there were records, still read column by column. One
-/// goes from here when its code is next worked on; none is added.
-const WITHOUT_RECORD: &[&str] = &[
-    "harness_contents",
-    "harness_files",
-    "harness_found_files",
-    "harness_log",
-    "harness_versions",
-    "push_subscriptions",
-    "replayed",
-    "sync_conflicts",
-    "sync_files",
-    "sync_growth",
-    "sync_history",
-    "workspace_config",
-    "workspace_conflicts",
-    "workspace_cost",
-    "workspace_events",
-    "workspace_refs",
-    "workspace_removed",
-    "workspace_seen",
-    "workspace_traffic",
-    "workspace_transfers",
-    "workspace_units",
-];
 
 fn at(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
@@ -152,13 +160,12 @@ fn every_record_is_its_table() {
 }
 
 #[test]
-fn every_table_has_a_record_or_is_from_before_there_were_any() {
-    let mut known: Vec<&str> = RECORDS
-        .iter()
-        .map(|(table, _)| *table)
-        .chain(WITHOUT_RECORD.iter().copied())
-        .collect();
-    known.sort_unstable();
+fn every_table_has_a_record() {
+    let known: Vec<&str> = {
+        let mut known: Vec<&str> = RECORDS.iter().map(|(table, _)| *table).collect();
+        known.sort_unstable();
+        known
+    };
     let tables = guard::tables(&store::memory());
     let without: Vec<&String> = tables
         .iter()
@@ -171,52 +178,16 @@ fn every_table_has_a_record_or_is_from_before_there_were_any() {
     assert_eq!(tables, known, "a table that is gone, or is named twice");
 }
 
-/// Tables from before the standard columns (docs/database.md §4). One goes
-/// from here when it is rebuilt; none is added.
-const NOT_STANDARD: &[&str] = &[
-    "drafts",
-    "harness_contents",
-    "harness_files",
-    "harness_found",
-    "harness_found_files",
-    "harness_versions",
-    "push_subscriptions",
-    "replayed",
-    "sync_conflicts",
-    "sync_files",
-    "sync_growth",
-    "sync_history",
-    "workspace_config",
-    "workspace_conflicts",
-    "workspace_cost",
-    "workspace_events",
-    "workspace_refs",
-    "workspace_removed",
-    "workspace_seen",
-    "workspace_traffic",
-    "workspace_transfers",
-    "workspace_units",
-    "workspaces_owed",
-];
-
 #[test]
-fn a_new_table_has_the_standard_columns() {
+fn every_table_has_the_standard_columns() {
     let conn = store::memory();
-    let (mut wrong, mut lacking) = (Vec::new(), Vec::new());
-    for table in guard::tables(&conn) {
-        let lacks = guard::standard(&conn, &table);
-        if !lacks.is_empty() {
-            if !NOT_STANDARD.contains(&table.as_str()) {
-                wrong.push(format!("{table} lacks {}", lacks.join(", ")));
-            }
-            lacking.push(table);
-        }
-    }
+    let wrong: Vec<String> = guard::tables(&conn)
+        .iter()
+        .map(|table| (table, guard::standard(&conn, table)))
+        .filter(|(_, lacks)| !lacks.is_empty())
+        .map(|(table, lacks)| format!("{table} lacks {}", lacks.join(", ")))
+        .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert_eq!(
-        lacking, NOT_STANDARD,
-        "take what is gone or standard now out"
-    );
 }
 
 /// The statements of this crate, those that read `catalog.db` apart: it has
@@ -1256,4 +1227,305 @@ fn who_did_it_is_a_row_everything_refers_to_from_15_on() {
         ),
         ["1|21"]
     );
+}
+
+/// The two syncs and the last tables of the first days, as a database of
+/// before 16 has them. `lap` is known by its name alone.
+const AT_15: &str = r#"
+    INSERT INTO machines (id, name, created_at, updated_at) VALUES (1, 'desk', 1, 1), (2, 'krup', 1, 1);
+    INSERT INTO workspaces (id, identifier, name, usual, origin, created_at, updated_at)
+        VALUES (1, 'ws', 'ws', '~/ws', 'migration', 1, 1);
+    INSERT INTO tokens (id, kind, label, token_hash, created_at, updated_at) VALUES (3, 'device', 'Phone', 'h', 1, 1);
+    INSERT INTO actors (id, kind, created_at, updated_at) VALUES (1, 'ccdash', 1, 1);
+
+    INSERT INTO sync_files (path, size, version, base, host, session, at)
+        VALUES ('plans/b.md', 5, 7, 7, 'desk', NULL, 70), ('projects/-w/s1.jsonl', 9, 4, 2, 'lap', 's1', 40);
+    INSERT INTO sync_growth (day, grp, bytes, files) VALUES ('2026-07-01', 'plans', 5, 1);
+    INSERT INTO sync_history (id, host, digest, line, at) VALUES (2, 'desk', x'01', '{}', 5), (9, 'lap', x'02', '{}', 6);
+    INSERT INTO sync_conflicts (id, path, host, size, copy, at, dismissed_at, details, former_hub, pending, error,
+            resolved_at, resolution)
+        VALUES (1, 'a', 'desk', 1, 'a.conflict', 10, 12, NULL, NULL, NULL, NULL, NULL, NULL),
+            (2, 'b', 'desk', 1, 'b.conflict', 20, NULL, '{"hub":{}}', 1, 'hub', 'busy', NULL, NULL),
+            (3, 'c', 'krup', 1, 'c.conflict', 30, NULL, NULL, NULL, NULL, NULL, 33, 'kept the hub''s');
+    INSERT INTO workspace_config (scope, json, version, at) VALUES ('root', '{"include":["ts/*"]}', 6, 60);
+    INSERT INTO workspace_units (unit, workspace, kind, state, size, version, at, removed_by, removed_at)
+        VALUES ('ts/app', 'ts', 'git', 'included', 100, 3, 50, NULL, NULL),
+            ('ts/app/.claude/worktrees/x', 'ts', 'worktree', 'removed', 10, 1, 90, 'krup', 80);
+    INSERT INTO workspace_removed (unit, host, why, at) VALUES ('ts/app/.claude/worktrees/x', 'desk', 'changed files', 85);
+    INSERT INTO workspace_refs (unit, host, ref, commit_id, at)
+        VALUES ('ts/app', 'desk', 'sync', 'c1', 51), ('ts/app', 'lap', 'sync', 'c2', 52);
+    INSERT INTO workspace_seen (host, unit, kind, size, selected, at, excluded, unsyncable)
+        VALUES ('desk', 'ts/app', 'git', 100, 1, 50, '{"target":4}', NULL), ('krup', 'x', 'plain', 1, 0, 50, NULL, 'no');
+    INSERT INTO workspace_conflicts (id, unit, host, path, kind, ours, theirs, other_host, at, resolved_at, how, pending,
+            error)
+        VALUES (4, 'ts/app', 'desk', 'f', 'text', 'o', 't', 'krup', 20, 25, 'mine', 'mine', NULL),
+            (5, 'ts/app', 'desk', 'g', 'text', 'o', 't', '', 30, NULL, NULL, 'theirs', 'busy');
+    INSERT INTO workspace_events (id, unit, host, kind, files, bytes, at) VALUES (8, 'ts/app', 'desk', 'merge', 0, 77, 30);
+    INSERT INTO workspace_transfers (id, host, unit, kind, bytes, ms, at) VALUES (6, 'krup', 'ts/app', 'fetch', 5, 6, 31);
+    INSERT INTO workspace_traffic (host, hour, kind, requests, bytes_in) VALUES ('desk', 3600000, 'push', 2, 300);
+    INSERT INTO workspace_cost (host, hour, cpu_ms, watches) VALUES ('desk', 3600000, 12, 4);
+
+    INSERT INTO drafts (key, text, updated_at) VALUES ('new', 'half a prompt', 44);
+    INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, created_at, last_success_at, token_id, categories, desk)
+        VALUES (1, 'https://p/1', 'p', 'a', 5, 9, 3, '["waiting"]', 1), (2, 'https://p/2', 'p', 'a', 6, NULL, 99, NULL, NULL),
+            (3, 'https://p/3', 'p', 'a', 7, NULL, NULL, NULL, NULL);
+    INSERT INTO replayed (session, at, events, until) VALUES ('gone', 3, 12, 2);
+    INSERT INTO workspaces_owed (since) VALUES (11), (10);
+    INSERT INTO harness_entries (id, kind, workspace_id, name, created_at, updated_at)
+        VALUES (1, 'skill', 1, 'release', 10, 30), (2, 'instruction', NULL, 'commits', 5, 5);
+    INSERT INTO harness_contents (digest, content) VALUES ('d1', x'61'), ('d2', x'62'), ('d3', x'63');
+    INSERT INTO harness_versions (entry, version, state, base, note, bytes, lines, created_at, created_by_id, decided_at,
+            decided_by_id)
+        VALUES (1, 1, 'replaced', NULL, 'first', 1, 1, 10, 1, 30, 1), (1, 2, 'published', 1, '', 2, 1, 20, 1, 30, 1),
+            (2, 1, 'draft', NULL, '', 1, 1, 5, 1, NULL, NULL);
+    INSERT INTO harness_files (entry, version, path, digest, executable)
+        VALUES (1, 1, 'SKILL.md', 'd1', 0), (1, 2, 'SKILL.md', 'd2', 0), (1, 2, 'run.sh', 'd1', 1),
+            (2, 1, 'commits.md', 'd1', 0);
+    INSERT INTO harness_log (id, entry, at, what, version, replaced, by_id) VALUES (7, 1, 30, 'published', 2, 1, 1);
+    INSERT INTO harness_on (id, machine_id, entry, version, state, at) VALUES (1, 1, 1, 2, 'written', 31);
+    INSERT INTO harness_found (id, workspace_id, kind, path, digest, files, bytes, applies)
+        VALUES (4, 1, 'rule', '.claude/rules/a.md', 'f', 1, 1, '{"when":"always"}'), (8, NULL, 'skill', 's', 'g', 1, 1, '{}');
+    DELETE FROM harness_found WHERE id = 8;
+    INSERT INTO harness_found_on (id, machine_id, found, created_at, updated_at) VALUES (1, 1, 4, 15, 16), (2, 2, 4, 14, 16);
+    INSERT INTO harness_found_files (found, path, digest) VALUES (4, 'a.md', 'd3');
+"#;
+
+/// A database of version 15 with [`AT_15`] in it, taken to `version`.
+fn from_15(version: usize) -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    // NOTE: the first file makes version 8
+    db::migrations::run(&conn, &MIGRATIONS[..8]).unwrap();
+    conn.execute_batch(AT_15).unwrap();
+    let files = version - 15;
+    let ran = db::migrations::run(&conn, &MIGRATIONS[..8 + files]).unwrap();
+    assert_eq!(ran, files);
+    let broken: i64 = conn
+        .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(broken, 0);
+    conn
+}
+
+#[test]
+fn the_syncs_tell_a_machine_by_its_row_from_16_on() {
+    let conn = from_15(16);
+    let told = |sql: &str| told(&conn, sql);
+    // a machine only these tables knew is held by its name, and is in no list
+    assert_eq!(
+        told("SELECT name, created_at, removed_at IS NULL FROM machines ORDER BY id"),
+        ["desk|1|1", "krup|1|1", "lap|6|0"]
+    );
+    let of = |table: &str, columns: &str, order: &str| {
+        told(&format!(
+            "SELECT m.name, {columns} FROM {table} t JOIN machines m ON m.id = t.machine_id ORDER BY {order}"
+        ))
+    };
+    assert_eq!(
+        of(
+            "sync_files",
+            "path, size, version, base, session_uuid, t.created_at, t.updated_at",
+            "t.id"
+        ),
+        [
+            "lap|projects/-w/s1.jsonl|9|4|2|s1|40|40",
+            "desk|plans/b.md|5|7|7|-|70|70"
+        ]
+    );
+    assert_eq!(
+        told("SELECT id, version, created_at, updated_at FROM sync_counter"),
+        ["1|7|40|70"]
+    );
+    let growth = "SELECT directory, bytes, files, date(created_at / 1000, 'unixepoch', 'localtime'), updated_at = created_at
+        FROM sync_growth";
+    assert_eq!(told(growth), ["plans|5|1|2026-07-01|1"]);
+    assert_eq!(
+        of("sync_history", "t.id, hex(digest), line, at", "t.id"),
+        ["desk|2|01|{}|5", "lap|9|02|{}|6"]
+    );
+    assert_eq!(
+        of(
+            "sync_conflicts",
+            "t.id, path, details, former_hub, pending, error, dismissed_at, resolved_at, resolution, t.created_at,
+                t.updated_at",
+            "t.id"
+        ),
+        [
+            "desk|1|a|-|0|-|-|12|-|-|10|12",
+            r#"desk|2|b|{"hub":{}}|1|hub|busy|-|-|-|20|20"#,
+            "krup|3|c|-|0|-|-|-|33|kept the hub's|30|33",
+        ]
+    );
+    assert_eq!(
+        told("SELECT id, config, version, created_at, updated_at FROM workspace_config"),
+        [r#"1|{"include":["ts/*"]}|6|60|60"#]
+    );
+    // a unit is as old as the first push of it; who removed one is an actor
+    assert_eq!(
+        told(
+            "SELECT u.path, u.kind, u.state, u.size, u.version, u.created_at, u.updated_at, u.removed_at, a.kind, a.name
+                FROM workspace_units u LEFT JOIN actors_named a ON a.id = u.removed_by_id ORDER BY u.id"
+        ),
+        [
+            "ts/app|git|included|100|3|30|50|-|-|-",
+            "ts/app/.claude/worktrees/x|worktree|removed|10|1|90|90|80|machine|krup",
+        ]
+    );
+    assert_eq!(
+        told(
+            "SELECT u.path, m.name, h.why, h.created_at FROM workspace_holders h
+                JOIN workspace_units u ON u.id = h.unit_id JOIN machines m ON m.id = h.machine_id"
+        ),
+        ["ts/app/.claude/worktrees/x|desk|changed files|85"]
+    );
+    assert_eq!(
+        of("workspace_refs", "unit, commit_sha, t.updated_at", "t.id"),
+        ["desk|ts/app|c1|51", "lap|ts/app|c2|52"]
+    );
+    assert_eq!(
+        of(
+            "workspace_seen",
+            "unit, kind, size, excluded, unsyncable, at",
+            "t.id"
+        ),
+        [
+            r#"desk|ts/app|git|100|{"target":4}|-|50"#,
+            "krup|x|plain|1|-|no|50"
+        ]
+    );
+    assert_eq!(
+        of(
+            "workspace_conflicts",
+            "t.id, path, (SELECT name FROM machines WHERE id = other_machine_id), pending, error, resolved_at,
+                resolution, t.created_at, t.updated_at",
+            "t.id"
+        ),
+        [
+            "desk|4|f|krup|mine|-|25|mine|20|25",
+            "desk|5|g|-|theirs|busy|-|-|30|30"
+        ]
+    );
+    assert_eq!(
+        of("workspace_pushes", "t.id, unit, kind, bytes, at", "t.id"),
+        ["desk|8|ts/app|merge|77|30"]
+    );
+    assert_eq!(
+        of(
+            "workspace_transfers",
+            "t.id, unit, kind, bytes, ms, at",
+            "t.id"
+        ),
+        ["krup|6|ts/app|fetch|5|6|31"]
+    );
+    assert_eq!(
+        of(
+            "workspace_traffic",
+            "hour, kind, requests, bytes_in, bytes_out, t.created_at",
+            "t.id"
+        ),
+        ["desk|3600000|push|2|300|0|3600000"]
+    );
+    assert_eq!(
+        of(
+            "workspace_cost",
+            "hour, cpu_ms, git_calls, watches, t.updated_at",
+            "t.id"
+        ),
+        ["desk|3600000|12|0|4|3600000"]
+    );
+}
+
+#[test]
+fn no_table_of_the_first_days_is_left_from_17_on() {
+    let conn = from_15(17);
+    let told = |sql: &str| told(&conn, sql);
+    assert_eq!(
+        told("SELECT id, key, text, created_at, updated_at, metadata FROM drafts"),
+        ["1|new|half a prompt|44|44|{}"]
+    );
+    // the device whose token is gone gets nothing; the hub's own token has none
+    assert_eq!(
+        told(
+            "SELECT id, token_id, endpoint, categories, desk, created_at, updated_at FROM push_subscriptions ORDER BY id"
+        ),
+        [
+            r#"1|3|https://p/1|["waiting"]|1|5|9"#,
+            "3|-|https://p/3|-|-|7|7"
+        ]
+    );
+    assert_eq!(
+        told("SELECT session_uuid, at, events, until FROM replayed"),
+        ["gone|3|12|2"]
+    );
+    assert_eq!(told("SELECT id, at FROM workspaces_owed"), ["1|10"]);
+    assert_eq!(
+        told(
+            "SELECT id, kind, workspace_id, name, created_at, updated_at FROM harness_entries ORDER BY id"
+        ),
+        ["1|skill|1|release|10|30", "2|instruction|-|commits|5|5"]
+    );
+    assert_eq!(
+        told(
+            "SELECT entry_id, version, state, base, note, created_at, updated_at, decided_at FROM harness_versions
+                ORDER BY id"
+        ),
+        [
+            "2|1|draft|-||5|5|-",
+            "1|1|replaced|-|first|10|30|30",
+            "1|2|published|1||20|30|30",
+        ]
+    );
+    // a file is of a version, and its content is as old as the first that had it
+    assert_eq!(
+        told(
+            "SELECT v.entry_id, v.version, f.path, c.digest, hex(c.content), f.executable, f.at, c.at FROM harness_files f
+                JOIN harness_versions v ON v.id = f.version_id JOIN harness_contents c ON c.id = f.content_id
+                ORDER BY f.id"
+        ),
+        [
+            "2|1|commits.md|d1|61|0|5|5",
+            "1|1|SKILL.md|d1|61|0|10|5",
+            "1|2|SKILL.md|d2|62|0|20|20",
+            "1|2|run.sh|d1|61|1|20|5",
+        ]
+    );
+    assert_eq!(
+        told("SELECT id, entry_id, at, what, version, replaced FROM harness_log"),
+        ["7|1|30|published|2|1"]
+    );
+    assert_eq!(
+        told("SELECT machine_id, entry_id, version, state, at FROM harness_on"),
+        ["1|1|2|written|31"]
+    );
+    assert_eq!(
+        told(
+            "SELECT f.id, f.at, f.workspace_id, f.kind, f.path, f.digest, p.path, c.digest, p.at, c.at FROM harness_found f
+                JOIN harness_found_files p ON p.found_id = f.id JOIN harness_contents c ON c.id = p.content_id"
+        ),
+        ["4|14|1|rule|.claude/rules/a.md|f|a.md|d3|14|14"]
+    );
+    assert_eq!(
+        told("SELECT machine_id, found_id FROM harness_found_on ORDER BY id"),
+        ["1|4", "2|4"]
+    );
+    // the number of a copy that is gone is given to no other
+    conn.execute(
+        "INSERT INTO harness_found (at, kind, path, digest, files, bytes, applies, frontmatter)
+            VALUES (1, 'rule', 'x', 'x', 1, 1, '{}', 0)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(told("SELECT max(id) FROM harness_found"), ["9"]);
+    for table in [
+        "claims",
+        "project_requests",
+        "session_messages",
+        "settings",
+        "worktree_log",
+    ] {
+        let column =
+            format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = 'metadata'");
+        assert_eq!(told(&column), ["1"], "{table}");
+    }
 }

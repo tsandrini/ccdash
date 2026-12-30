@@ -22,8 +22,8 @@ use super::{
 use crate::{TS, nested};
 
 /// What the column `merged` of a version holds, as JSON.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Merged {
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Merged {
     /// The version it was brought onto last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     onto: Option<u32>,
@@ -52,17 +52,17 @@ struct Stopped {
 /// What is kept of the version `version` of the entry `id`.
 fn kept(conn: &Connection, id: i64, version: u32) -> Result<Merged> {
     let kept: Option<String> = conn
-        .prepare_cached("SELECT merged FROM harness_versions WHERE entry = ?1 AND version = ?2")?
+        .prepare_cached("SELECT merged FROM harness_versions WHERE entry_id = ?1 AND version = ?2")?
         .query_row(params![id, version], |row| row.get(0))?;
     Ok(kept
         .and_then(|kept| serde_json::from_str(&kept).ok())
         .unwrap_or_default())
 }
 
-fn keep(conn: &Connection, id: i64, version: u32, merged: &Merged) -> Result<()> {
+fn keep(conn: &Connection, id: i64, version: u32, merged: &Merged, now: i64) -> Result<()> {
     conn.execute(
-        "UPDATE harness_versions SET merged = ?3 WHERE entry = ?1 AND version = ?2",
-        params![id, version, serde_json::to_string(merged)?],
+        "UPDATE harness_versions SET merged = ?3, updated_at = ?4 WHERE entry_id = ?1 AND version = ?2",
+        params![id, version, serde_json::to_string(merged)?, now],
     )?;
     Ok(())
 }
@@ -175,7 +175,7 @@ pub(super) fn catch_up(
         };
         let Some((new, warnings)) = made else {
             merged.stopped = Some(stopped);
-            keep(conn, id, draft.version, &merged)?;
+            keep(conn, id, draft.version, &merged, now)?;
             continue;
         };
         if draft.origin.kind == OriginKind::Machine && merged.trees.is_empty() {
@@ -183,12 +183,12 @@ pub(super) fn catch_up(
         }
         merged.onto = Some(published);
         merged.stopped = None;
-        keep(conn, id, new, &merged)?;
+        keep(conn, id, new, &merged, now)?;
         conn.execute(
-            "UPDATE harness_versions SET created_at = ?3,
-                found = (SELECT found FROM harness_versions WHERE entry = ?1 AND version = ?4)
-                WHERE entry = ?1 AND version = ?2",
-            params![id, new, draft.created_at, draft.version],
+            "UPDATE harness_versions SET created_at = ?3, updated_at = ?5,
+                found = (SELECT found FROM harness_versions WHERE entry_id = ?1 AND version = ?4)
+                WHERE entry_id = ?1 AND version = ?2",
+            params![id, new, draft.created_at, draft.version, now],
         )?;
         machines::supersede(conn, id, draft.version, new)?;
         brought.push(Brought { new, warnings });
@@ -241,11 +241,11 @@ pub(super) fn behind(conn: &Connection, entry: &Entry) -> Result<Vec<Behind>> {
 pub(super) fn trees(conn: &Connection, id: i64) -> Result<Vec<(State, Option<i64>, String)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT state, decided_at, merged FROM harness_versions
-            WHERE entry = ?1 AND merged IS NOT NULL",
+            WHERE entry_id = ?1 AND merged IS NOT NULL",
     )?;
     let rows = stmt.query_map([id], |row| {
         Ok((
-            row.get::<_, String>(0)?,
+            row.get::<_, State>(0)?,
             row.get::<_, Option<i64>>(1)?,
             row.get::<_, String>(2)?,
         ))
@@ -253,9 +253,6 @@ pub(super) fn trees(conn: &Connection, id: i64) -> Result<Vec<(State, Option<i64
     let mut all = Vec::new();
     for row in rows {
         let (state, at, merged) = row?;
-        let Some(state) = State::parse(&state) else {
-            continue;
-        };
         let merged: Merged = serde_json::from_str(&merged).unwrap_or_default();
         all.extend(merged.trees.into_iter().map(|tree| (state, at, tree)));
     }

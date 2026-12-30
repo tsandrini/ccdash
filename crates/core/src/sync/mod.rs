@@ -126,16 +126,18 @@ pub struct ConflictState {
     pub copies: Vec<ConflictReport>,
 }
 
-/// Which version of a conflicted file stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Keep {
-    /// The version in place: the copy is deleted.
-    Hub,
-    /// The copy: it replaces the hub's version on every machine, and the
-    /// version it replaced is set aside in its place.
-    Copy,
+crate::text_enum! {
+    /// Which version of a conflicted file stays.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Keep {
+        /// The version in place: the copy is deleted.
+        Hub = "hub",
+        /// The copy: it replaces the hub's version on every machine, and the
+        /// version it replaced is set aside in its place.
+        Copy = "copy",
+    }
 }
 
 /// What a collector reports about its copy (`ToHub::Sync`).

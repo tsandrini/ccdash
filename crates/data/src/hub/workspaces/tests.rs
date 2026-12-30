@@ -96,8 +96,8 @@ fn shop() -> Connection {
             SELECT workspace_id, 'was-' || name, id, 1, 1 FROM projects;
         INSERT INTO harness_entries (id, kind, workspace_id, name, created_at, updated_at)
             SELECT 1, 'skill', id, 'tag', 1, 1 FROM workspaces WHERE identifier = 'shop';
-        INSERT INTO harness_found (workspace_id, kind, path, digest, files, bytes, applies)
-            SELECT id, 'skill', 'p', 'd', 1, 1, '{}' FROM workspaces WHERE identifier = 'shop';
+        INSERT INTO harness_found (at, workspace_id, kind, path, digest, files, bytes, applies, frontmatter)
+            SELECT 1, id, 'skill', 'p', 'd', 1, 1, '{}', 0 FROM workspaces WHERE identifier = 'shop';
         INSERT INTO session_messages (workspace_id, sent_by_id, from_label, to_session_id, text, created_at,
                 updated_at)
             SELECT w.id, w.created_by_id, 'the owner', s.id, 'hi', 1, 1 FROM workspaces w, sessions s
@@ -398,7 +398,11 @@ fn a_hub_from_before_is_moved_once() {
     let migrate = |dirs: &[String], now| migrate(&conn, dirs, &machines, now).unwrap();
     assert_eq!(migrate(&named, 1), None, "a new hub");
 
-    insert(&conn, &OwedRecord { since: 1 }).unwrap();
+    let owed = OwedRecord {
+        id: Id::new(1),
+        at: 1,
+    };
+    insert(&conn, &owed).unwrap();
     let a = reserve(&conn, "a", 1).unwrap();
     conn.execute(
         "INSERT INTO notes (workspace_id, slug, kind, title, created_at, updated_at, body)

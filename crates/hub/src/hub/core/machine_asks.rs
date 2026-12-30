@@ -18,7 +18,7 @@ use crate::{
     protocol::ToCollector,
     terminal::TerminalAsk,
     util::now_ms,
-    workspace::hub as wshub,
+    workspace::setup,
     worktrees::{HostWorktrees, UnitSync, WorktreeAsk, WorktreeReply, WorktreeView},
 };
 
@@ -117,7 +117,7 @@ impl Core {
         tokio::spawn(async move {
             let gone = unit.clone();
             match store
-                .exec(move |conn| wshub::forget_unit(conn, &gone, now_ms()))
+                .exec(move |conn| setup::forget_unit(conn, &gone, now_ms()))
                 .await
             {
                 Ok(Ok(())) => {}

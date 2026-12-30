@@ -23,6 +23,8 @@ pub struct Column {
     pub nullable: bool,
     /// The table whose id it holds.
     pub table: Option<&'static str>,
+    /// The words it holds one of; none when it may hold any value.
+    pub words: &'static [&'static str],
 }
 
 /// A row of a table. Made by [`record!`](crate::record).
@@ -76,6 +78,7 @@ macro_rules! record {
                 kind: <$type as $crate::db::Field>::KIND,
                 nullable: <$type as $crate::db::Field>::NULLABLE,
                 table: <$type as $crate::db::Field>::TABLE,
+                words: <$type as $crate::db::Field>::WORDS,
             }),+];
             const KEY: &'static [&'static str] = &[$(stringify!($key)),*];
 

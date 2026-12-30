@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
     actors::{Actor, ActorRecord},
     db::{
-        Id, Json,
+        Id, Json, Metadata,
         record::{insert, select},
     },
     hub::{
@@ -64,6 +64,7 @@ record! {
         pub created_at: i64,
         /// When something about it last changed.
         pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -180,6 +181,7 @@ fn start(
         sessions: Json(w.sessions.iter().chain(&w.made_by).cloned().collect()),
         created_at: ts,
         updated_at: ts,
+        metadata: Metadata::default(),
     };
     insert(conn, &row)?;
     Ok(())

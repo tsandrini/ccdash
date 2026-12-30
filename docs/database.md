@@ -10,8 +10,9 @@
 8. [Numbers](#8-numbers)
 9. [Notes](#9-notes)
 10. [Who did it](#10-who-did-it)
-11. [What the tests hold to](#11-what-the-tests-hold-to)
-12. [An update, and going back](#12-an-update-and-going-back)
+11. [The two syncs](#11-the-two-syncs)
+12. [What the tests hold to](#12-what-the-tests-hold-to)
+13. [An update, and going back](#13-an-update-and-going-back)
 
 What is stored where, and for how long: [data](data.md). This page is for
 changing it.
@@ -55,7 +56,7 @@ With a new migration in the checkout, the copy shows the data as it will be.
 
 ## 3. Changing a table
 
-1. Write the next file, `crates/data/migrations/0016-what-it-does.sql`.
+1. Write the next file, `crates/data/migrations/0018-what-it-does.sql`.
 2. Name it in `MIGRATIONS` (`crates/data/src/store/schema.rs`).
 3. Run `just schema` and read the difference of `schema.sql`.
 4. Change the table's record ([6](#6-records)) and the statements.
@@ -89,7 +90,7 @@ What to know about the files:
 
 ## 4. What a table looks like
 
-For a new table, and for an old one when it is rebuilt:
+Every table is one of two:
 
 - **A thing that is made and edited** has `id INTEGER PRIMARY KEY`,
   `created_at`, `updated_at`, `metadata TEXT NOT NULL DEFAULT '{}'`, and
@@ -99,12 +100,16 @@ For a new table, and for an old one when it is rebuilt:
   never changed.
 - What it belongs to is the other table's `id`, with a foreign key that
   says what a deletion does (`CASCADE`: it goes too, `SET NULL`: it stays).
-  A name is never copied into another table.
+  A name is never copied into another table, and the column is called
+  after what it refers to: `machine_id`, `created_by_id`.
+- What comes from outside and names no row is called what it is:
+  `session_uuid`, `commit_sha`.
 - `STRICT`; a `CHECK` on every state and kind; times are milliseconds
   since 1970 in an `INTEGER`.
 
-A test holds a new table to `STRICT`, to `id` and to the times. The tables
-from before stand on its list (`NOT_STANDARD`), which only gets shorter.
+A test holds every table to `STRICT`, to `id`, to the times and to the
+names of its references. `metadata` is for what one makes: a link between
+two rows, a counter and what a machine reports have none.
 
 ## 5. Workspaces, projects, machines and sessions
 
@@ -142,8 +147,7 @@ row: where many rows are filtered, filter by id.
   and `machines::reserve` holds a name for what comes in before the
   machine's first report. A machine that is forgotten keeps its row
   (`removed_at` is set) for what happened there, and is the same one when
-  it reports again. The two syncs still carry its name, in a column
-  `host`.
+  it reports again.
 - **A session has two ids.** `sessions.id` is the row's, for what refers to
   it; `uuid` is the one Claude Code gave it, for the wire and the
   addresses. Mixing them up is no error to SQLite: `WHERE id = ?1` with a
@@ -187,7 +191,8 @@ save(conn, &draft)?;                    // over the row with the same key
   else is SQL, written out: there is no query builder, on purpose.
 - `Id<WorkspaceRecord>` is no `Id<ProjectRecord>`: mixing them up does not
   compile. `Json<T>` is a column that holds a list or an object. A word a
-  `text_enum!` does not know is an error on reading.
+  `text_enum!` does not know is an error on reading, so its words are the
+  column's `CHECK`: a new one needs a migration.
 - A record never goes over the wire. What the panel and the collectors
   get are the types of `model.rs`, made from it with `From`: so a table
   can change without the protocol.
@@ -342,15 +347,57 @@ SELECT n.slug, a.kind, a.name FROM notes n JOIN actors_named a ON a.id = n.updat
   label stays.
 - A row that nothing refers to any more goes with the nightly sweep.
 
-## 11. What the tests hold to
+## 11. The two syncs
+
+A file of the state sync and a directory that travels (a **unit**) are told
+by their path: it is the same on every machine, and never changes. So the
+other tables of the workspace sync name a `unit` by its path, also one that
+is no unit any more. The machines are rows here too (`machine_id`).
+
+| Table                                 | A row for                                                                               |
+| ------------------------------------- | --------------------------------------------------------------------------------------- |
+| `sync_files`                          | a file the hub holds, and the `version` it is at                                        |
+| `sync_counter`                        | one row: the last `version` that was given to a file                                    |
+| `sync_history`                        | a line of the prompt history                                                            |
+| `sync_conflicts`                      | a copy a machine kept when a file had changed on both sides                             |
+| `sync_growth`                         | a day and a directory: bytes and files that came                                        |
+| `workspace_config`                    | one row: what travels, as set in the panel                                              |
+| `workspace_units`                     | a directory that travels, waits, is ignored, cannot travel, or was removed (`state`)    |
+| `workspace_holders`                   | a machine that still has a copy of a worktree removed elsewhere                         |
+| `workspace_refs`                      | the last snapshot of a unit from a machine                                              |
+| `workspace_seen`                      | a directory as a machine last reported it                                               |
+| `workspace_conflicts`                 | a file with conflict markers on a machine                                               |
+| `workspace_pushes`                    | a push that reached the hub (90 days)                                                   |
+| `workspace_transfers`                 | one of the last 300 transfers over 64 kB                                                |
+| `workspace_traffic`, `workspace_cost` | an hour of a machine: what went over the network, and what the sync took there (a year) |
+
+```sql
+SELECT m.name, count(*), sum(s.size) FROM workspace_seen s JOIN machines m ON m.id = s.machine_id GROUP BY m.name;
+SELECT path, resolution FROM workspace_conflicts WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC;
+```
+
+- **A number the machines go by is given once.** They ask for the files
+  after the last `version` they have, and for the lines after the last
+  `id`. The newest file can be deleted (a private chat's), and its number
+  must not come back for another: a machine that has it would never ask
+  for that one. Hence `sync_counter`, and `AUTOINCREMENT` in
+  `sync_history`.
+- **Who holds a removed worktree** is only asked of machines that are
+  there. One that is forgotten is taken off the lists, and its rows in
+  `workspace_seen` go; its refs, conflicts and hours stay.
+- The code is `crates/data/src/sync/` and `crates/data/src/workspace/`, a
+  file for each of these subjects. What the hub does with files and
+  repositories is in its own crate, under the same names.
+
+## 12. What the tests hold to
 
 | A test fails when                                                                 | Then                                                         |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | a file that landed was edited, or a new one has no digest                         | a new file for the change; `just schema`                     |
 | `schema.sql` is not what the files make                                           | `just schema`                                                |
-| a record's fields are not its table's columns, by name, type or `NULL`            | change the record                                            |
-| a new table has no record                                                         | `record!`, and a line in `RECORDS` (`store/schema/tests.rs`) |
-| a new table is not `STRICT`, or lacks `id` or its times                           | the columns of [4](#4-what-a-table-looks-like)               |
+| a record's fields are not its table's columns: name, type, `NULL`, words          | change the record                                            |
+| a table has no record                                                             | `record!`, and a line in `RECORDS` (`store/schema/tests.rs`) |
+| a table is not `STRICT`, lacks `id` or its times, or a reference has another name | the columns of [4](#4-what-a-table-looks-like)               |
 | the schema does not take a statement in the source: a column that is gone, a typo | it names the file and line                                   |
 | a statement changes a row and leaves its `updated_at`                             | set it; it names the file and line                           |
 | no test ran a statement (`just test` without a filter, and the flake's check)     | write the test                                               |
@@ -360,18 +407,15 @@ only the last one covers is a statement put together with `format!`, and
 the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `updated_at`: there it is when someone wrote the text or the value.
 
-`WITHOUT_RECORD` lists the tables from before there were records. It only
-gets shorter: a table leaves it when its code is next worked on.
-
-## 12. An update, and going back
+## 13. An update, and going back
 
 Before the first new file runs on a database in use, the hub copies it to
 `ccdash.v<number>.db` beside it (checked, its owner's alone), and deletes
 older such copies once all files ran. So the update needs that much free
 space, and does not start without. A file that fails changes nothing: the
-hub stops with the file's name and the reason, and its database is as it
-was after the file before. Started again it tries again, and keeps the copy
-it has.
+hub stops with the file's name, the reason and the version it came to, and
+its database is as it was after the file before. Started again it tries
+again, and keeps the copies it has.
 
 An older ccdash refuses a database that a newer one changed. To go back,
 also after a rollback of the machine, put the copy in its place; what the

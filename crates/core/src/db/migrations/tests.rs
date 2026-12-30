@@ -193,6 +193,33 @@ fn a_migration_that_fails_at_every_start_makes_one_copy() {
 }
 
 #[test]
+fn a_database_says_how_far_it_came_before_a_file_failed() {
+    let dir = Scratch::new("ccdash-migrations-half");
+    let path = dir.join("t.db");
+    let conn = open(&path);
+    bring_up(&conn, &path, &[ONE], |_| Ok(())).unwrap();
+    with_things(&conn);
+    let bad = Migration {
+        file: "0004-bad",
+        sql: "CREATE TABLE half (id INTEGER PRIMARY KEY); UPDATE nothing SET a = 1",
+    };
+    let failed = || {
+        let error = bring_up(&conn, &path, &[ONE, FILL, bad], |_| Ok(())).unwrap_err();
+        format!("{error:#}")
+    };
+    let first = failed();
+    assert!(
+        first.contains("is at version 3 now, it was at 1;") && first.contains("t.v1.db"),
+        "{first}"
+    );
+    assert_eq!(count(&conn, "sqlite_master WHERE name = 'half'"), 0);
+    // the next start begins where the last one ended, and leaves the first copy
+    let next = failed();
+    assert!(next.contains("is as it was;"), "{next}");
+    assert_eq!(names(&dir), ["t.db", "t.v1.db", "t.v3.db"]);
+}
+
+#[test]
 fn without_its_copy_a_database_is_not_changed() {
     let dir = Scratch::new("ccdash-migrations-no-copy");
     let path = dir.join("t.db");

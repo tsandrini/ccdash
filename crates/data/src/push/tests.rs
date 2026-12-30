@@ -511,7 +511,7 @@ async fn a_note_goes_to_the_desk_and_to_the_others_each_at_its_time_and_once() {
                 None,
                 1,
             )?;
-            set_categories(conn, "https://p/quiet", Some(&["turn".to_owned()]))
+            set_categories(conn, "https://p/quiet", Some(&["turn".to_owned()]), 5)
         })
         .await
         .unwrap()
@@ -542,7 +542,7 @@ async fn a_note_goes_to_the_desk_and_to_the_others_each_at_its_time_and_once() {
     );
     // a device that changed sides after it was told is not told again
     store
-        .exec(|conn| set_desk(conn, "https://p/phone", true))
+        .exec(|conn| set_desk(conn, "https://p/phone", true, 5))
         .await
         .unwrap()
         .unwrap();
@@ -678,16 +678,16 @@ fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
     // the panel sends its guess again at every start: the answer stays
     assert!(stands(at, Some(false)) && stands(at, None));
     // the device's own choice, which no later guess overwrites
-    assert!(set_desk(&conn, at, false).unwrap());
+    assert!(set_desk(&conn, at, false, 5).unwrap());
     assert!(!stands(at, Some(true)));
     // its kinds are another matter
-    assert!(set_categories(&conn, at, Some(&["turn".to_owned()])).unwrap());
-    assert!(set_desk(&conn, at, true).unwrap());
+    assert!(set_categories(&conn, at, Some(&["turn".to_owned()]), 5).unwrap());
+    assert!(set_desk(&conn, at, true, 5).unwrap());
     let [sub] = subscriptions(&conn).unwrap().try_into().unwrap();
     assert!(sub.desk && sub.wants(Category::Turn) && !sub.wants(Category::Permission));
     // what a device sets: one of the two leaves the other as it is
     let prefs = |kinds: Option<Option<&[String]>>, desk: Option<bool>| {
-        assert!(set_prefs(&conn, at, kinds, desk).unwrap());
+        assert!(set_prefs(&conn, at, kinds, desk, 5).unwrap());
         let [sub] = subscriptions(&conn).unwrap().try_into().unwrap();
         (sub.categories.map(|kinds| kinds.join(",")), sub.desk)
     };
@@ -699,7 +699,7 @@ fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
         (Some("plan".into()), true)
     );
     assert_eq!(prefs(None, None), (Some("plan".into()), true));
-    assert!(!set_prefs(&conn, "https://p/none", Some(None), Some(true)).unwrap());
+    assert!(!set_prefs(&conn, "https://p/none", Some(None), Some(true), 5).unwrap());
     // a panel that says nothing (an older one): not at the desk, until one says
     let quiet = "https://p/quiet";
     assert!(!stands(quiet, None) && stands(quiet, Some(true)));
@@ -707,7 +707,7 @@ fn where_a_device_stands_is_guessed_once_and_then_its_own_choice() {
     assert!(unsubscribe(&conn, at).unwrap());
     assert!(!stands(at, Some(false)));
     assert!(subscribed(&conn, at).unwrap() && !subscribed(&conn, "https://p/none").unwrap());
-    assert!(!set_desk(&conn, "https://p/none", true).unwrap());
+    assert!(!set_desk(&conn, "https://p/none", true, 5).unwrap());
     // what the browser hands over has no such field: read as no guess
     let plain: Subscribe = serde_json::from_value(json!({
         "endpoint": at,
@@ -789,6 +789,12 @@ fn a_button_s_key_is_one_subscription_s_and_one_prompt_s() {
 #[test]
 fn subscriptions_are_validated_stored_and_settled() {
     let conn = crate::store::memory();
+    conn.execute(
+        "INSERT INTO tokens (id, token_hash, label, kind, created_at, updated_at)
+            VALUES (7, 'h', 'phone', 'device', 1, 1)",
+        [],
+    )
+    .unwrap();
     let sub = Subscribe {
         endpoint: "https://push.example.org/send/one".into(),
         keys: SubscribeKeys {
@@ -830,15 +836,15 @@ fn subscriptions_are_validated_stored_and_settled() {
     );
     // every kind until the device chooses; the choice survives a re-subscribe
     assert!(again.wants(Category::WsHeld) && again.wants(Category::Turn));
-    assert!(set_categories(&conn, &sub.endpoint, Some(&["permission".to_owned()])).unwrap());
-    assert!(!set_categories(&conn, "https://push.example.org/none", None).unwrap());
+    assert!(set_categories(&conn, &sub.endpoint, Some(&["permission".to_owned()]), 5).unwrap());
+    assert!(!set_categories(&conn, "https://push.example.org/none", None, 5).unwrap());
     let chosen = subscribe(&conn, &sub, Some("Chrome 2"), None, 3_000).unwrap();
     assert_eq!(
         chosen.categories.as_deref(),
         Some(&["permission".to_owned()][..])
     );
     assert!(chosen.wants(Category::Permission) && !chosen.wants(Category::Turn));
-    assert!(set_categories(&conn, &sub.endpoint, None).unwrap());
+    assert!(set_categories(&conn, &sub.endpoint, None, 5).unwrap());
     assert!(subscriptions(&conn).unwrap()[0].wants(Category::Turn));
     settle(
         &conn,

@@ -1499,7 +1499,7 @@ fn a_content_is_kept_once_however_many_versions_name_it() {
     );
     let named: i64 = conn
         .query_row(
-            "SELECT count(DISTINCT digest) FROM harness_files",
+            "SELECT count(DISTINCT content_id) FROM harness_files",
             [],
             |r| r.get(0),
         )
@@ -1946,7 +1946,7 @@ fn an_entry_s_log_says_what_happened_to_it_when_and_by_whom() {
             "by": { "kind": "panel", "detail": "owner", "token": 1 },
         })
     );
-    for what in What::ALL {
+    for &what in What::ALL {
         assert_eq!(What::parse(what.name()), Some(what));
         assert_eq!(json!(what), json!(what.name()));
     }
@@ -1971,8 +1971,8 @@ fn an_entry_s_log_says_what_happened_to_it_when_and_by_whom() {
     );
     for n in 0..600 {
         conn.execute(
-            "INSERT INTO harness_log (entry, at, what, version, by_id)
-                SELECT ?1, ?2, 'draft', 1, min(by_id) FROM harness_log",
+            "INSERT INTO harness_log (entry_id, at, what, version, was_over, brought_back, by_id)
+                SELECT ?1, ?2, 'draft', 1, 0, 0, min(by_id) FROM harness_log",
             params![long, 1000 + n],
         )
         .unwrap();
@@ -2271,95 +2271,25 @@ fn a_draft_is_withdrawn_only_by_whoever_made_it() {
     assert_eq!(entry(&conn, id).drafts.len(), 1);
 }
 
+/// What the store reads back is one of the words it knows: a row with
+/// another is refused when it is written, by whoever writes it.
 #[test]
-fn a_row_this_version_does_not_know_is_left_out_and_fails_nothing() {
+fn the_database_itself_refuses_a_word_nobody_knows() {
     let conn = db();
-    let known = made(
+    let id = made(
         &conn,
         &instruction(Scope::Everywhere, "commits", "one\n"),
         100,
     );
-    published_as(&conn, known, 1, 110);
-    let second = drafted(&conn, known, "commits", Some(1), "two\n", 120);
-    let third = drafted(&conn, known, "commits", Some(1), "three\n", 121);
-    // as a later version of the hub may have written them, before it was rolled back
-    conn.execute_batch(
-        "INSERT INTO harness_entries (id, kind, name, created_at, updated_at)
-            VALUES (901, 'agent', 'reviewer', 1, 1);
-        INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
-                created_at)
-            SELECT 901, 1, 'published', min(id), 2, 1, 1 FROM actors;
-        INSERT INTO harness_contents (digest, content) VALUES ('d1', x'780a');
-        INSERT INTO harness_files (entry, version, path, digest)
-            VALUES (901, 1, 'reviewer.md', 'd1');",
-    )
-    .unwrap();
-    conn.execute(
-        "UPDATE harness_versions SET state = 'archived' WHERE entry = ?1 AND version IN (?2, ?3)",
-        params![known, second, third],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO harness_log (entry, at, what, by_id)
-            SELECT ?1, 130, 'archived', min(id) FROM actors",
-        [known],
-    )
-    .unwrap();
-
-    // the list has what this version reads, and fails for none of the rest
-    let listed = list(&conn, true, &all()).unwrap();
-    assert_eq!(listed.iter().map(|e| e.id).collect::<Vec<_>>(), [known]);
-    assert!(listed[0].drafts.is_empty());
-    assert_eq!(listed[0].published.as_ref().map(|p| p.version), Some(1));
-    assert_eq!(list(&conn, false, &all()).unwrap(), listed);
-    let seen = view(&conn, known, None, &all()).unwrap().unwrap();
-    assert_eq!(
-        seen.versions.iter().map(|v| v.version).collect::<Vec<_>>(),
-        [1]
-    );
-    assert_eq!(
-        seen.log.iter().map(|e| (e.at, e.what)).collect::<Vec<_>>(),
-        [
-            (121, What::Draft),
-            (120, What::Draft),
-            (110, What::Published),
-            (100, What::Made)
-        ]
-    );
-    // what is left out is not there when asked for by its number or id
-    for number in [second, third] {
-        assert_eq!(
-            view(&conn, known, Some(number), &all())
-                .unwrap()
-                .unwrap_err(),
-            Refused::Missing("no such version".into())
-        );
-        let refused = publish(&conn, known, number, over(None), &who("owner"), &all(), 140);
-        assert_eq!(
-            refused.unwrap().unwrap_err(),
-            Refused::Missing("no such version".into())
-        );
+    for sql in [
+        "INSERT INTO harness_entries (kind, name, created_at, updated_at) VALUES ('agent', 'reviewer', 1, 1)",
+        "UPDATE harness_versions SET state = 'archived'",
+        "UPDATE harness_log SET what = 'archived'",
+    ] {
+        let refused = conn.execute(sql, []).unwrap_err().to_string();
+        assert!(refused.contains("CHECK constraint failed"), "{refused}");
     }
-    assert_eq!(
-        view(&conn, 901, None, &all()).unwrap().unwrap_err(),
-        Refused::Missing("no such entry".into())
-    );
-
-    // a machine is to have what is published and can be placed
-    let installed = for_machine(&conn, &["acme".into()]).unwrap();
-    assert_eq!(
-        installed
-            .iter()
-            .map(|i| (i.name.as_str(), i.version))
-            .collect::<Vec<_>>(),
-        [("commits", 1)]
-    );
-
-    // and the writes go on: the next version is numbered after all there are
-    let fourth = drafted(&conn, known, "commits", Some(1), "four\n", 150);
-    assert_eq!(fourth, 4);
-    published_as(&conn, known, fourth, 160);
-    assert_eq!(for_machine(&conn, &[]).unwrap()[0].version, 4);
+    assert_eq!(states(&conn, id), [State::Draft]);
 }
 
 #[test]
@@ -2374,7 +2304,7 @@ fn the_database_itself_refuses_a_second_published_version_of_an_entry() {
     let second = drafted(&conn, id, "commits", Some(1), "two\n", 120);
     let twice = conn
         .execute(
-            "UPDATE harness_versions SET state = 'published' WHERE entry = ?1 AND version = ?2",
+            "UPDATE harness_versions SET state = 'published' WHERE entry_id = ?1 AND version = ?2",
             params![id, second],
         )
         .unwrap_err();
@@ -2384,9 +2314,9 @@ fn the_database_itself_refuses_a_second_published_version_of_an_entry() {
     );
     let inserted = conn
         .execute(
-            "INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
-                    created_at)
-                SELECT ?1, 9, 'published', min(id), 0, 0, 1 FROM actors",
+            "INSERT INTO harness_versions (entry_id, version, state, note, created_by_id, bytes,
+                    lines, created_at, updated_at)
+                SELECT ?1, 9, 'published', '', min(id), 0, 0, 1, 1 FROM actors",
             [id],
         )
         .unwrap_err();
@@ -2398,9 +2328,9 @@ fn the_database_itself_refuses_a_second_published_version_of_an_entry() {
 
     // of any other state an entry has as many as it likes, and another entry its own published one
     let replaced = conn.execute(
-        "INSERT INTO harness_versions (entry, version, state, created_by_id, bytes, lines,
-                created_at)
-            SELECT ?1, n.value, 'replaced', (SELECT min(id) FROM actors), 0, 0, 1
+        "INSERT INTO harness_versions (entry_id, version, state, note, created_by_id, bytes,
+                lines, created_at, updated_at)
+            SELECT ?1, n.value, 'replaced', '', (SELECT min(id) FROM actors), 0, 0, 1, 1
                 FROM json_each('[8, 9]') n",
         [id],
     );
@@ -2426,7 +2356,8 @@ fn files_that_the_rules_of_today_refuse_are_neither_published_nor_restored() {
     let second = drafted(&conn, id, "commits", Some(1), "two\n", 120);
     // as the rules of an earlier day may have let them in
     conn.execute(
-        "UPDATE harness_files SET path = 'COMMITS.MD' WHERE entry = ?1",
+        "UPDATE harness_files SET path = 'COMMITS.MD' WHERE version_id IN
+            (SELECT id FROM harness_versions WHERE entry_id = ?1)",
         [id],
     )
     .unwrap();
@@ -2498,7 +2429,8 @@ fn an_entry_s_page_says_of_the_shown_version_what_a_write_of_it_would() {
 
     // a version the rules of today would refuse says so, and is still read
     conn.execute(
-        "UPDATE harness_files SET path = 'other.md' WHERE entry = ?1 AND version = 1",
+        "UPDATE harness_files SET path = 'other.md' WHERE version_id =
+            (SELECT id FROM harness_versions WHERE entry_id = ?1 AND version = 1)",
         [id],
     )
     .unwrap();
@@ -2585,7 +2517,7 @@ fn a_text_with_characters_a_reader_does_not_see_is_said_at_every_write_and_such_
 /// The `applies` the store keeps of a version, as it stands there.
 fn kept(conn: &Connection, id: i64, version: u32) -> Option<String> {
     conn.query_row(
-        "SELECT applies FROM harness_versions WHERE entry = ?1 AND version = ?2",
+        "SELECT applies FROM harness_versions WHERE entry_id = ?1 AND version = ?2",
         params![id, version],
         |row| row.get(0),
     )
@@ -2776,12 +2708,10 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
         old.execute_batch(
             "INSERT INTO harness_entries (id, kind, scope, workspace, name, created_at, updated_at)
                 VALUES (1, 'instruction', 'workspace', 'acme', 'tests', 1, 1),
-                    (2, 'skill', 'everywhere', '', 'release', 1, 1),
-                    (3, 'agent', 'everywhere', '', 'reviewer', 1, 1);
+                    (2, 'skill', 'everywhere', '', 'release', 1, 1);
             INSERT INTO harness_versions (entry, version, state, origin, bytes, lines, created_at)
                 VALUES (1, 1, 'replaced', 'panel', 2, 1, 1), (1, 2, 'published', 'panel', 2, 1, 1),
-                    (1, 3, 'draft', 'session', 2, 1, 1), (2, 1, 'published', 'panel', 2, 1, 1),
-                    (3, 1, 'published', 'panel', 2, 1, 1);",
+                    (1, 3, 'draft', 'session', 2, 1, 1), (2, 1, 'published', 'panel', 2, 1, 1);",
         )
         .unwrap();
         for (digest, content) in [
@@ -2799,7 +2729,7 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
         old.execute_batch(
             "INSERT INTO harness_files (entry, version, path, digest)
                 VALUES (1, 1, 'tests.md', 'd1'), (1, 2, 'tests.md', 'd2'), (1, 3, 'tests.md', 'd3'),
-                    (2, 1, 'SKILL.md', 'd4'), (2, 1, 'notes.md', 'd2'), (3, 1, 'reviewer.md', 'd2');",
+                    (2, 1, 'SKILL.md', 'd4'), (2, 1, 'notes.md', 'd2');",
         )
         .unwrap();
     }
@@ -2823,7 +2753,7 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
         };
         assert_eq!(came(page(&conn)), [None, None, None]);
         conn.execute(
-            "UPDATE harness_versions SET found = ?1 WHERE entry = 1 AND version = 3",
+            "UPDATE harness_versions SET found = ?1 WHERE entry_id = 1 AND version = 3",
             [serde_json::to_string(&from).unwrap()],
         )
         .unwrap();
@@ -2844,13 +2774,11 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].published.as_ref().unwrap().applies, both);
         assert_eq!(listed[0].drafts[0].applies, Applies::Unread);
-        // one of a kind this version does not know is left as it is, and fails nothing
-        assert_eq!(kept(&conn, 3, 1), None);
 
         // as an older hub writes a version since, and a later one a form of its own
         conn.execute_batch(
-            "UPDATE harness_versions SET applies = NULL WHERE entry = 1 AND version = 2;
-            UPDATE harness_versions SET applies = '{\"when\":\"never\"}' WHERE entry = 2;",
+            "UPDATE harness_versions SET applies = NULL WHERE entry_id = 1 AND version = 2;
+            UPDATE harness_versions SET applies = '{\"when\":\"never\"}' WHERE entry_id = 2;",
         )
         .unwrap();
         assert_eq!(
@@ -2864,5 +2792,5 @@ fn an_older_database_gets_the_columns_and_its_versions_are_read_when_the_store_o
     assert_eq!(applies(&conn, 1), [Applies::Always, both, Applies::Unread]);
     assert_eq!(applies(&conn, 2), [Applies::Unread]);
     assert_eq!(kept(&conn, 2, 1).as_deref(), Some(r#"{"when":"never"}"#));
-    assert_eq!(fill_applies(&conn).unwrap(), 0);
+    assert_eq!(fill_applies(&conn, 9).unwrap(), 0);
 }

@@ -36,7 +36,7 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -46,11 +46,16 @@ use crate::{
     TS,
     actors::Actor,
     config,
+    db::{
+        Id, Json, Metadata,
+        record::{first, select},
+    },
     fsx::ModeExt,
     notify::{Audience, Category, Note},
     permissions::{Grant, Permission},
+    record,
     store::Store,
-    tokens,
+    tokens::{self, TokenRecord},
     util::{self, now_ms, truncate},
     visibility::{Private, Sight, Viewer},
     workspace::Workspaces,
@@ -328,26 +333,48 @@ impl Subscription {
     }
 }
 
-const COLUMNS: &str = "id, endpoint, p256dh, auth, user_agent, created_at, \
-    last_success_at, last_failure_at, last_failure, token_id, categories, desk";
+record! {
+    /// A [`Subscription`] as it is kept.
+    #[derive(Debug, Clone)]
+    pub struct SubscriptionRecord in "push_subscriptions" [id] {
+        pub id: Id<SubscriptionRecord>,
+        /// None on the hub's configured token. The row goes with its token,
+        /// and is never left without one: it would hold everything.
+        pub token_id: Option<Id<TokenRecord>>,
+        pub endpoint: String,
+        pub p256dh: String,
+        pub auth: String,
+        pub user_agent: Option<String>,
+        pub categories: Option<Json<Vec<String>>>,
+        /// None until the device said.
+        pub desk: Option<bool>,
+        pub last_success_at: Option<i64>,
+        pub last_failure_at: Option<i64>,
+        pub last_failure: Option<String>,
+        pub created_at: i64,
+        /// When what it wants or how it was reached last changed.
+        pub updated_at: i64,
+        pub metadata: Metadata,
+    }
+}
 
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
-    Ok(Subscription {
-        id: r.get(0)?,
-        endpoint: r.get(1)?,
-        p256dh: r.get(2)?,
-        auth: r.get(3)?,
-        user_agent: r.get(4)?,
-        created_at: r.get(5)?,
-        last_success_at: r.get(6)?,
-        last_failure_at: r.get(7)?,
-        last_failure: r.get(8)?,
-        token_id: r.get(9)?,
-        categories: r
-            .get::<_, Option<String>>(10)?
-            .and_then(|j| serde_json::from_str(&j).ok()),
-        desk: r.get::<_, Option<bool>>(11)?.unwrap_or(false),
-    })
+impl From<SubscriptionRecord> for Subscription {
+    fn from(row: SubscriptionRecord) -> Self {
+        Self {
+            id: row.id.get(),
+            endpoint: row.endpoint,
+            p256dh: row.p256dh,
+            auth: row.auth,
+            user_agent: row.user_agent,
+            created_at: row.created_at,
+            last_success_at: row.last_success_at,
+            last_failure_at: row.last_failure_at,
+            last_failure: row.last_failure,
+            token_id: row.token_id.map(Id::get),
+            categories: row.categories.map(|kinds| kinds.0),
+            desk: row.desk.unwrap_or(false),
+        }
+    }
 }
 
 /// Sets which kinds the device at `endpoint` wants (None: every kind);
@@ -356,11 +383,12 @@ pub fn set_categories(
     conn: &Connection,
     endpoint: &str,
     categories: Option<&[String]>,
+    now: i64,
 ) -> Result<bool> {
     let json = categories.map(serde_json::to_string).transpose()?;
     Ok(conn.execute(
-        "UPDATE push_subscriptions SET categories = ?2 WHERE endpoint = ?1",
-        params![endpoint, json],
+        "UPDATE push_subscriptions SET categories = ?2, updated_at = ?3 WHERE endpoint = ?1",
+        params![endpoint, json, now],
     )? > 0)
 }
 
@@ -375,10 +403,10 @@ pub fn subscribed(conn: &Connection, endpoint: &str) -> Result<bool> {
 
 /// Sets whether the device at `endpoint` stands at the desk; `false` when
 /// the endpoint is unknown.
-pub fn set_desk(conn: &Connection, endpoint: &str, desk: bool) -> Result<bool> {
+pub fn set_desk(conn: &Connection, endpoint: &str, desk: bool, now: i64) -> Result<bool> {
     Ok(conn.execute(
-        "UPDATE push_subscriptions SET desk = ?2 WHERE endpoint = ?1",
-        params![endpoint, desk],
+        "UPDATE push_subscriptions SET desk = ?2, updated_at = ?3 WHERE endpoint = ?1",
+        params![endpoint, desk, now],
     )? > 0)
 }
 
@@ -391,25 +419,23 @@ pub fn set_prefs(
     endpoint: &str,
     categories: Option<Option<&[String]>>,
     desk: Option<bool>,
+    now: i64,
 ) -> Result<bool> {
     if !subscribed(conn, endpoint)? {
         return Ok(false);
     }
     if let Some(kinds) = categories {
-        set_categories(conn, endpoint, kinds)?;
+        set_categories(conn, endpoint, kinds, now)?;
     }
     if let Some(desk) = desk {
-        set_desk(conn, endpoint, desk)?;
+        set_desk(conn, endpoint, desk, now)?;
     }
     Ok(true)
 }
 
 pub fn subscriptions(conn: &Connection) -> Result<Vec<Subscription>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM push_subscriptions ORDER BY id"
-    ))?;
-    let rows = stmt.query_map([], row)?.collect::<rusqlite::Result<_>>()?;
-    Ok(rows)
+    let rows = select::<SubscriptionRecord>(conn, "ORDER BY id", [])?;
+    Ok(rows.into_iter().map(Subscription::from).collect())
 }
 
 // --- devices ----------------------------------------------------------------
@@ -603,16 +629,10 @@ impl Press {
         let Some((id, mac)) = Self::parse(key) else {
             return Ok(None);
         };
-        let sub = conn
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM push_subscriptions WHERE id = ?1"),
-                [id],
-                row,
-            )
-            .optional()?;
-        let Some(sub) = sub else {
+        let Some(sub) = first::<SubscriptionRecord>(conn, "WHERE id = ?1", [id])? else {
             return Ok(None);
         };
+        let sub = Subscription::from(sub);
         Ok(
             device_of(conn, &sub, known, private, now)?.map(|device| Self {
                 sub: sub.id,
@@ -650,12 +670,12 @@ pub fn subscribe(
 ) -> Result<Subscription> {
     conn.execute(
         "INSERT INTO push_subscriptions
-                (endpoint, p256dh, auth, user_agent, created_at, token_id, desk)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                (endpoint, p256dh, auth, user_agent, created_at, updated_at, token_id, desk)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)
             ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
                 user_agent = excluded.user_agent, token_id = excluded.token_id,
                 desk = COALESCE(push_subscriptions.desk, excluded.desk),
-                last_failure_at = NULL, last_failure = NULL",
+                updated_at = excluded.updated_at, last_failure_at = NULL, last_failure = NULL",
         params![
             sub.endpoint,
             sub.keys.p256dh,
@@ -666,13 +686,9 @@ pub fn subscribe(
             sub.desk
         ],
     )?;
-    conn.query_row(
-        &format!("SELECT {COLUMNS} FROM push_subscriptions WHERE endpoint = ?1"),
-        [&sub.endpoint],
-        row,
-    )
-    .optional()?
-    .context("subscription vanished")
+    first::<SubscriptionRecord>(conn, "WHERE endpoint = ?1", [&sub.endpoint])?
+        .map(Subscription::from)
+        .context("subscription vanished")
 }
 
 /// Removes the subscription; `false` when there was none.
@@ -687,14 +703,15 @@ fn settle(conn: &Connection, id: i64, outcome: &Outcome, now: i64) -> Result<()>
     match outcome {
         Outcome::Sent => conn.execute(
             "UPDATE push_subscriptions SET last_success_at = ?2, last_failure_at = NULL,
-                last_failure = NULL WHERE id = ?1",
+                last_failure = NULL, updated_at = ?2 WHERE id = ?1",
             params![id, now],
         )?,
         Outcome::Dropped { .. } => {
             conn.execute("DELETE FROM push_subscriptions WHERE id = ?1", [id])?
         }
         Outcome::Failed { error } => conn.execute(
-            "UPDATE push_subscriptions SET last_failure_at = ?2, last_failure = ?3 WHERE id = ?1",
+            "UPDATE push_subscriptions SET last_failure_at = ?2, last_failure = ?3, updated_at = ?2
+                WHERE id = ?1",
             params![id, now, error],
         )?,
     };

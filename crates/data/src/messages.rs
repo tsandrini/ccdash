@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Params, params};
 use crate::{
     actors::{Actor, ActorRecord},
     db::{
-        Id, Record,
+        Id, Metadata, Record,
         record::{columns, insert},
     },
     hub::{
@@ -42,6 +42,7 @@ record! {
         /// When it was sent.
         pub created_at: i64,
         pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -136,6 +137,7 @@ pub fn send(conn: &Connection, out: &Outgoing<'_>, now: i64) -> Result<Message> 
         read_at: None,
         created_at: now,
         updated_at: now,
+        metadata: Metadata::default(),
     };
     Ok(Message {
         id: insert(conn, &sent)?.get(),

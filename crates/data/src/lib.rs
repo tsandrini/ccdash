@@ -8,8 +8,8 @@
 
 pub use ccdash_core::{
     TS, actions, agent_message, ask, config, db, event, fsx, git, machine, markdown, migrations,
-    model, paths, projects, protocol, record, report, state, sync, task_notification, terminal,
-    text_enum, util, visibility, wire, workspace, wrap_up,
+    model, paths, projects, protocol, record, report, state, task_notification, terminal,
+    text_enum, util, visibility, wire, wrap_up,
 };
 
 pub mod actors;
@@ -45,6 +45,25 @@ pub mod worktrees {
     pub use ccdash_core::worktrees::*;
 
     pub mod log;
+}
+
+// NOTE: the rows of the two syncs; what moves the files and the commits is the hub's
+
+pub mod sync {
+    pub use ccdash_core::sync::*;
+
+    pub mod conflicts;
+    pub mod files;
+    pub mod history;
+}
+
+pub mod workspace {
+    pub use ccdash_core::workspace::*;
+
+    pub mod conflicts;
+    pub mod coverage;
+    pub mod setup;
+    pub mod traffic;
 }
 
 // NOTE: the rows of the hub's own modules, under the paths the hub has them at

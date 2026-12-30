@@ -15,6 +15,7 @@ use crate::{
     harness,
     model::HostStatus,
     record,
+    workspace::setup,
 };
 
 record! {
@@ -112,7 +113,8 @@ pub fn forget(conn: &Connection, name: &str, now: i64) -> Result<()> {
     )?;
     workspaces::displace(conn, id, now)?;
     harness::machines::forget(conn, id)?;
-    harness::found::forget(conn, id)
+    harness::found::forget(conn, id)?;
+    setup::forget_seen(conn, id)
 }
 
 #[cfg(test)]

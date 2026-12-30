@@ -471,7 +471,7 @@ impl Seen {
         let (mut sessions, mut dirs, mut others) = (HashSet::new(), HashSet::new(), HashSet::new());
         for row in rows {
             let (id, cwd, seen) = row?;
-            let dir = sync::hub::dir_name(&cwd);
+            let dir = sync::dir_name(&cwd);
             if seen && !hidden.contains(&id) {
                 sessions.insert(id);
                 dirs.insert(dir);

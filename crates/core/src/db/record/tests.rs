@@ -84,6 +84,44 @@ fn a_row_is_inserted_saved_and_read() {
     assert_eq!((on.name.as_str(), on.id, read), ("right", right, book));
 }
 
+crate::text_enum! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Cover {
+        Soft = "soft",
+        Hard = "hard",
+    }
+}
+
+crate::record! {
+    #[derive(Debug, Clone, PartialEq)]
+    struct Copy in "copies" [id] {
+        id: Id<Copy>,
+        cover: Option<Cover>,
+    }
+}
+
+#[test]
+fn the_words_of_a_column_are_those_of_its_check() {
+    let wrong = |check: &str| {
+        let table = format!("CREATE TABLE copies (id INTEGER PRIMARY KEY, cover TEXT {check})");
+        guard::record::<Copy>(&db(&table)).join("\n")
+    };
+    assert_eq!(wrong("CHECK (cover IN ('soft', 'hard'))"), "");
+    assert_eq!(wrong("CHECK (cover IN ('hard',\n        'soft'))"), "");
+    let says = r#"copies.cover: one of ["hard", "soft"] in the record, "#;
+    for (check, has) in [
+        ("CHECK (cover IN ('soft'))", r#"of ["soft"]"#),
+        (
+            "CHECK (cover IN ('soft', 'hard', 'none'))",
+            r#"of ["hard", "none", "soft"]"#,
+        ),
+        ("CHECK (cover <> '')", "nothing"),
+        ("", "nothing"),
+    ] {
+        assert_eq!(wrong(check), format!("{says}{has} in the table's CHECK"));
+    }
+}
+
 #[test]
 fn a_record_that_is_not_its_table_is_told_apart() {
     assert_eq!(guard::record::<Shelf>(&db(TABLES)), [] as [&str; 0]);

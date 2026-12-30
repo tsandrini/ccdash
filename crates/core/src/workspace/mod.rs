@@ -1078,24 +1078,26 @@ pub const HELD_SHARE: f64 = 0.2;
 /// Directories whose `sync_ignored` entries are quiescent by default.
 pub const QUIESCENT_PREFIX: &str = ".devenv/state";
 
-/// A git repository, a plain directory or a repository's worktree under
-/// the workspace root.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum UnitKind {
-    /// Has its own `.git` (a repository at unit depth, nested deeper, or a
-    /// bundle root).
-    #[default]
-    Git,
-    /// A directory without `.git`: a hidden repository under the state dir
-    /// snapshots it.
-    Plain,
-    /// A linked worktree of a unit's repository, at
-    /// `<repository>/.claude/worktrees/<name>`: its files, its staged
-    /// state, its HEAD and the branch it has checked out. Everything else
-    /// of the repository stays with the repository's own unit.
-    Worktree,
+crate::text_enum! {
+    /// A git repository, a plain directory or a repository's worktree under
+    /// the workspace root.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum UnitKind {
+        /// Has its own `.git` (a repository at unit depth, nested deeper, or a
+        /// bundle root).
+        #[default]
+        Git = "git",
+        /// A directory without `.git`: a hidden repository under the state dir
+        /// snapshots it.
+        Plain = "plain",
+        /// A linked worktree of a unit's repository, at
+        /// `<repository>/.claude/worktrees/<name>`: its files, its staged
+        /// state, its HEAD and the branch it has checked out. Everything else
+        /// of the repository stays with the repository's own unit.
+        Worktree = "worktree",
+    }
 }
 
 /// How a text conflict lands in the working tree.
@@ -1556,15 +1558,17 @@ pub struct WorkspaceStatus {
     pub cost: Option<Cost>,
 }
 
-/// Which side a conflict is resolved to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts")]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    /// This host's version (`ours`).
-    Mine,
-    /// The other host's version (`theirs`).
-    Theirs,
+crate::text_enum! {
+    /// Which side a conflict is resolved to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts")]
+    #[serde(rename_all = "snake_case")]
+    pub enum Side {
+        /// This host's version (`ours`).
+        Mine = "mine",
+        /// The other host's version (`theirs`).
+        Theirs = "theirs",
+    }
 }
 
 /// What to do with a held snapshot.

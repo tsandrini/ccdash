@@ -79,13 +79,16 @@ CREATE TABLE "claims" (
     until INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-) STRICT;
+, metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))) STRICT;
 
-CREATE TABLE drafts (
-    key TEXT PRIMARY KEY,
+CREATE TABLE "drafts" (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
     text TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))
+) STRICT;
 
 CREATE TABLE event_texts (
     id INTEGER PRIMARY KEY REFERENCES events (id) ON DELETE CASCADE,
@@ -116,117 +119,126 @@ CREATE INDEX events_at ON events (at);
 CREATE INDEX events_prompts ON events (at) WHERE kind = 'prompt';
 CREATE INDEX events_session ON events (session_id, at);
 
-CREATE TABLE harness_contents (
-    digest TEXT PRIMARY KEY,
+CREATE TABLE "harness_contents" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
     content BLOB NOT NULL
-);
+) STRICT;
 
 CREATE TABLE "harness_entries" (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('instruction', 'skill')),
     workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     removed_at INTEGER,
-    removed_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT
+    removed_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))
 ) STRICT;
 CREATE UNIQUE INDEX harness_entries_name ON harness_entries (kind, coalesce(workspace_id, 0), name);
 
-CREATE TABLE harness_files (
-    entry INTEGER NOT NULL,
-    version INTEGER NOT NULL,
+CREATE TABLE "harness_files" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    version_id INTEGER NOT NULL REFERENCES harness_versions (id) ON DELETE CASCADE,
     path TEXT NOT NULL,
-    digest TEXT NOT NULL REFERENCES harness_contents (digest),
-    executable INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (entry, version, path),
-    FOREIGN KEY (entry, version) REFERENCES harness_versions (entry, version) ON DELETE CASCADE
-);
+    content_id INTEGER NOT NULL REFERENCES harness_contents (id) ON DELETE RESTRICT,
+    executable INTEGER NOT NULL,
+    UNIQUE (version_id, path)
+) STRICT;
+CREATE INDEX harness_files_content ON harness_files (content_id);
 
 CREATE TABLE "harness_found" (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
     workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
     directory TEXT,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'rule', 'skill')),
     path TEXT NOT NULL,
     digest TEXT NOT NULL,
     problem TEXT,
     files INTEGER NOT NULL,
     bytes INTEGER NOT NULL,
     lines INTEGER,
-    applies TEXT NOT NULL,
-    frontmatter INTEGER NOT NULL DEFAULT 0
+    applies TEXT NOT NULL CHECK (json_valid(applies)),
+    frontmatter INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX harness_found_item
     ON harness_found (coalesce(workspace_id, 0), coalesce(directory, ''), kind, path, digest);
 
-CREATE TABLE harness_found_files (
-    found INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
+CREATE TABLE "harness_found_files" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    found_id INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
     path TEXT NOT NULL,
-    digest TEXT NOT NULL REFERENCES harness_contents (digest),
-    executable INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (found, path)
-);
-CREATE INDEX harness_found_files_digest ON harness_found_files (digest);
+    content_id INTEGER NOT NULL REFERENCES harness_contents (id) ON DELETE RESTRICT,
+    executable INTEGER NOT NULL,
+    UNIQUE (found_id, path)
+) STRICT;
+CREATE INDEX harness_found_files_content ON harness_found_files (content_id);
 
 CREATE TABLE "harness_found_on" (
     id INTEGER PRIMARY KEY,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-    found INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
+    found_id INTEGER NOT NULL REFERENCES harness_found (id) ON DELETE CASCADE,
     link TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    UNIQUE (machine_id, found)
+    UNIQUE (machine_id, found_id)
 ) STRICT;
-CREATE INDEX harness_found_on_found ON harness_found_on (found);
+CREATE INDEX harness_found_on_found ON harness_found_on (found_id);
 
 CREATE TABLE "harness_log" (
     id INTEGER PRIMARY KEY,
-    entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
     at INTEGER NOT NULL,
-    what TEXT NOT NULL,
+    entry_id INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
+    what TEXT NOT NULL
+        CHECK (what IN ('made', 'draft', 'restored', 'published', 'rejected', 'withdrawn', 'removed')),
     version INTEGER,
     from_version INTEGER,
     replaced INTEGER,
-    was_over INTEGER NOT NULL DEFAULT 0,
-    brought_back INTEGER NOT NULL DEFAULT 0,
+    was_over INTEGER NOT NULL,
+    brought_back INTEGER NOT NULL,
     by_id INTEGER NOT NULL REFERENCES actors (id) ON DELETE RESTRICT
 ) STRICT;
-CREATE INDEX harness_log_entry ON harness_log (entry, id);
+CREATE INDEX harness_log_entry ON harness_log (entry_id, id);
 
 CREATE TABLE "harness_on" (
     id INTEGER PRIMARY KEY,
     machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-    entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
+    entry_id INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
     version INTEGER,
     state TEXT NOT NULL CHECK (state IN ('written', 'taken', 'changed', 'failed')),
     why TEXT,
     refused TEXT,
     at INTEGER NOT NULL,
-    UNIQUE (machine_id, entry)
+    UNIQUE (machine_id, entry_id)
 ) STRICT;
 
 CREATE TABLE "harness_versions" (
-    entry INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES harness_entries (id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
-    state TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('draft', 'published', 'replaced', 'rejected', 'withdrawn')),
     base INTEGER,
-    note TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL,
     bytes INTEGER NOT NULL,
     lines INTEGER NOT NULL,
+    applies TEXT CHECK (json_valid(applies)),
+    found TEXT CHECK (json_valid(found)),
+    merged TEXT CHECK (json_valid(merged)),
     created_at INTEGER NOT NULL,
     created_by_id INTEGER NOT NULL REFERENCES actors (id) ON DELETE RESTRICT,
+    updated_at INTEGER NOT NULL,
     decided_at INTEGER,
     decided_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
-    applies TEXT,
-    found TEXT,
-    merged TEXT,
-    PRIMARY KEY (entry, version)
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
+    UNIQUE (entry_id, version)
 ) STRICT;
-CREATE UNIQUE INDEX harness_versions_published
-    ON harness_versions (entry) WHERE state = 'published';
-CREATE INDEX harness_versions_waiting
-    ON harness_versions (entry) WHERE state = 'draft';
+CREATE UNIQUE INDEX harness_versions_published ON harness_versions (entry_id) WHERE state = 'published';
+CREATE INDEX harness_versions_waiting ON harness_versions (entry_id) WHERE state = 'draft';
 
 CREATE TABLE limit_readings (
     id INTEGER PRIMARY KEY,
@@ -428,7 +440,7 @@ CREATE TABLE "project_requests" (
     answered_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-) STRICT;
+, metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))) STRICT;
 CREATE UNIQUE INDEX project_requests_pending ON project_requests (workspace_id, name) WHERE state = 'pending';
 CREATE INDEX project_requests_session ON project_requests (session_id);
 
@@ -448,27 +460,31 @@ CREATE TABLE "projects" (
     CHECK ((state = 'removed') = (removed_at IS NOT NULL))
 ) STRICT;
 
-CREATE TABLE push_subscriptions (
+CREATE TABLE "push_subscriptions" (
     id INTEGER PRIMARY KEY,
+    token_id INTEGER REFERENCES tokens (id) ON DELETE CASCADE,
     endpoint TEXT NOT NULL UNIQUE,
     p256dh TEXT NOT NULL,
     auth TEXT NOT NULL,
     user_agent TEXT,
-    created_at INTEGER NOT NULL,
+    categories TEXT CHECK (json_valid(categories)),
+    desk INTEGER,
     last_success_at INTEGER,
     last_failure_at INTEGER,
     last_failure TEXT,
-    token_id INTEGER,
-    categories TEXT,
-    desk INTEGER
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))
+) STRICT;
+CREATE INDEX push_subscriptions_token ON push_subscriptions (token_id);
 
-CREATE TABLE replayed (
-    session TEXT PRIMARY KEY,
+CREATE TABLE "replayed" (
+    id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
+    session_uuid TEXT NOT NULL UNIQUE,
     events INTEGER NOT NULL,
     until INTEGER NOT NULL
-);
+) STRICT;
 
 CREATE TABLE reports (
     id INTEGER PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
@@ -510,7 +526,7 @@ CREATE TABLE "session_messages" (
     read_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-) STRICT;
+, metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))) STRICT;
 CREATE INDEX session_messages_from ON session_messages (sent_by_id, created_at);
 CREATE INDEX session_messages_to ON session_messages (to_session_id, delivered_at);
 
@@ -560,7 +576,7 @@ CREATE TABLE "settings" (
     value TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    updated_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
+    updated_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT, metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
     CHECK (workspace_id IS NULL OR project_id IS NULL)
 ) STRICT;
 CREATE UNIQUE INDEX settings_place ON settings (key, coalesce(workspace_id, 0), coalesce(project_id, 0));
@@ -571,49 +587,63 @@ CREATE TABLE settings_seeded (
     at INTEGER NOT NULL
 ) STRICT;
 
-CREATE TABLE sync_conflicts (
+CREATE TABLE "sync_conflicts" (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL,
-    host TEXT NOT NULL,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
     size INTEGER NOT NULL,
     copy TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    dismissed_at INTEGER,
-    details TEXT,
-    former_hub INTEGER,
-    pending TEXT,
+    details TEXT CHECK (json_valid(details)),
+    former_hub INTEGER NOT NULL DEFAULT 0,
+    pending TEXT CHECK (pending IN ('hub', 'copy')),
     error TEXT,
     resolved_at INTEGER,
-    resolution TEXT
-);
+    resolution TEXT,
+    dismissed_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))
+) STRICT;
 
-CREATE TABLE sync_files (
-    path TEXT PRIMARY KEY,
+CREATE TABLE sync_counter (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE "sync_files" (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
     size INTEGER NOT NULL,
     version INTEGER NOT NULL,
     base INTEGER NOT NULL,
-    host TEXT NOT NULL,
-    session TEXT,
-    at INTEGER NOT NULL
-);
-CREATE INDEX sync_files_session ON sync_files (session);
-CREATE INDEX sync_files_version ON sync_files (version);
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
+    session_uuid TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX sync_files_session ON sync_files (session_uuid);
+CREATE UNIQUE INDEX sync_files_version ON sync_files (version);
 
-CREATE TABLE sync_growth (
+CREATE TABLE "sync_growth" (
+    id INTEGER PRIMARY KEY,
     day TEXT NOT NULL,
-    grp TEXT NOT NULL,
+    directory TEXT NOT NULL,
     bytes INTEGER NOT NULL,
     files INTEGER NOT NULL,
-    PRIMARY KEY (day, grp)
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (day, directory)
+) STRICT;
 
-CREATE TABLE sync_history (
-    id INTEGER PRIMARY KEY,
-    host TEXT NOT NULL,
+CREATE TABLE "sync_history" (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
     digest BLOB NOT NULL UNIQUE,
     line TEXT NOT NULL,
     at INTEGER NOT NULL
-);
+) STRICT;
 
 CREATE TABLE tokens (
     id INTEGER PRIMARY KEY,
@@ -635,51 +665,56 @@ CREATE TABLE tokens (
     CHECK (token_hash IS NOT NULL OR revoked_at IS NOT NULL)
 ) STRICT;
 
-CREATE TABLE workspace_config (
-    scope TEXT PRIMARY KEY,
-    json TEXT NOT NULL,
+CREATE TABLE "workspace_config" (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    config TEXT NOT NULL CHECK (json_valid(config)),
     version INTEGER NOT NULL,
-    at INTEGER NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 
-CREATE TABLE workspace_conflicts (
+CREATE TABLE "workspace_conflicts" (
     id INTEGER PRIMARY KEY,
     unit TEXT NOT NULL,
-    host TEXT NOT NULL,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
     path TEXT NOT NULL,
     kind TEXT NOT NULL,
     ours TEXT NOT NULL,
     theirs TEXT NOT NULL,
-    other_host TEXT NOT NULL,
-    at INTEGER NOT NULL,
+    other_machine_id INTEGER REFERENCES machines (id) ON DELETE RESTRICT,
+    pending TEXT CHECK (pending IN ('mine', 'theirs')),
+    error TEXT,
     resolved_at INTEGER,
-    how TEXT,
-    pending TEXT,
-    error TEXT
-);
-CREATE INDEX workspace_conflicts_open ON workspace_conflicts (unit, host)
-    WHERE resolved_at IS NULL;
+    resolution TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))
+) STRICT;
+CREATE INDEX workspace_conflicts_open ON workspace_conflicts (unit, machine_id) WHERE resolved_at IS NULL;
 
-CREATE TABLE workspace_cost (
-    host TEXT NOT NULL,
+CREATE TABLE "workspace_cost" (
+    id INTEGER PRIMARY KEY,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
     hour INTEGER NOT NULL,
-    cpu_ms INTEGER NOT NULL DEFAULT 0,
-    git_cpu_ms INTEGER NOT NULL DEFAULT 0,
-    git_calls INTEGER NOT NULL DEFAULT 0,
-    git_wall_ms INTEGER NOT NULL DEFAULT 0,
-    io_read INTEGER NOT NULL DEFAULT 0,
-    io_write INTEGER NOT NULL DEFAULT 0,
-    passes INTEGER NOT NULL DEFAULT 0,
-    snapshots INTEGER NOT NULL DEFAULT 0,
-    pushes INTEGER NOT NULL DEFAULT 0,
-    fetches INTEGER NOT NULL DEFAULT 0,
-    push_ms INTEGER NOT NULL DEFAULT 0,
-    fetch_ms INTEGER NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
-    rss_kb INTEGER NOT NULL DEFAULT 0,
-    watches INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (host, hour)
-);
+    cpu_ms INTEGER NOT NULL,
+    git_cpu_ms INTEGER NOT NULL,
+    git_calls INTEGER NOT NULL,
+    git_wall_ms INTEGER NOT NULL,
+    io_read INTEGER NOT NULL,
+    io_write INTEGER NOT NULL,
+    passes INTEGER NOT NULL,
+    snapshots INTEGER NOT NULL,
+    pushes INTEGER NOT NULL,
+    fetches INTEGER NOT NULL,
+    push_ms INTEGER NOT NULL,
+    fetch_ms INTEGER NOT NULL,
+    failures INTEGER NOT NULL,
+    rss_kb INTEGER NOT NULL,
+    watches INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (hour, machine_id)
+) STRICT;
 
 CREATE TABLE "workspace_dirs" (
     id INTEGER PRIMARY KEY,
@@ -696,79 +731,88 @@ CREATE TABLE "workspace_dirs" (
 ) STRICT;
 CREATE UNIQUE INDEX workspace_dirs_now ON workspace_dirs (workspace_id, machine_id) WHERE until IS NULL;
 
-CREATE TABLE workspace_events (
+CREATE TABLE workspace_holders (
     id INTEGER PRIMARY KEY,
-    unit TEXT NOT NULL,
-    host TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    files INTEGER NOT NULL,
-    bytes INTEGER NOT NULL,
-    at INTEGER NOT NULL
-);
-CREATE INDEX workspace_events_at ON workspace_events (at);
-
-CREATE TABLE workspace_refs (
-    unit TEXT NOT NULL,
-    host TEXT NOT NULL,
-    ref TEXT NOT NULL,
-    commit_id TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (unit, host, ref)
-);
-
-CREATE TABLE workspace_removed (
-    unit TEXT NOT NULL,
-    host TEXT NOT NULL,
+    unit_id INTEGER NOT NULL REFERENCES workspace_units (id) ON DELETE CASCADE,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
     why TEXT,
-    at INTEGER NOT NULL,
-    PRIMARY KEY (unit, host)
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (unit_id, machine_id)
+) STRICT;
 
-CREATE TABLE workspace_seen (
-    host TEXT NOT NULL,
-    unit TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    size INTEGER NOT NULL,
-    selected INTEGER NOT NULL,
-    at INTEGER NOT NULL,
-    excluded TEXT,
-    unsyncable TEXT,
-    PRIMARY KEY (host, unit)
-);
-
-CREATE TABLE workspace_traffic (
-    host TEXT NOT NULL,
-    hour INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    requests INTEGER NOT NULL DEFAULT 0,
-    bytes_in INTEGER NOT NULL DEFAULT 0,
-    bytes_out INTEGER NOT NULL DEFAULT 0,
-    ms INTEGER NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (host, hour, kind)
-);
-
-CREATE TABLE workspace_transfers (
+CREATE TABLE workspace_pushes (
     id INTEGER PRIMARY KEY,
-    host TEXT NOT NULL,
+    at INTEGER NOT NULL,
     unit TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    bytes INTEGER NOT NULL,
-    ms INTEGER NOT NULL,
-    at INTEGER NOT NULL
-);
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
+    kind TEXT NOT NULL CHECK (kind IN ('snapshot', 'merge')),
+    bytes INTEGER NOT NULL
+) STRICT;
+CREATE INDEX workspace_pushes_at ON workspace_pushes (at);
 
-CREATE TABLE workspace_units (
-    unit TEXT PRIMARY KEY,
-    workspace TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    state TEXT NOT NULL,
+CREATE TABLE "workspace_refs" (
+    id INTEGER PRIMARY KEY,
+    unit TEXT NOT NULL,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
+    commit_sha TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (unit, machine_id)
+) STRICT;
+
+CREATE TABLE "workspace_seen" (
+    id INTEGER PRIMARY KEY,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+    unit TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('git', 'plain', 'worktree')),
+    size INTEGER NOT NULL,
+    excluded TEXT CHECK (json_valid(excluded)),
+    unsyncable TEXT,
+    at INTEGER NOT NULL,
+    UNIQUE (machine_id, unit)
+) STRICT;
+CREATE INDEX workspace_seen_unit ON workspace_seen (unit);
+
+CREATE TABLE "workspace_traffic" (
+    id INTEGER PRIMARY KEY,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
+    hour INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('push', 'fetch')),
+    requests INTEGER NOT NULL,
+    bytes_in INTEGER NOT NULL,
+    bytes_out INTEGER NOT NULL,
+    ms INTEGER NOT NULL,
+    failures INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (hour, machine_id, kind)
+) STRICT;
+
+CREATE TABLE "workspace_transfers" (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    unit TEXT NOT NULL,
+    machine_id INTEGER NOT NULL REFERENCES machines (id) ON DELETE RESTRICT,
+    kind TEXT NOT NULL CHECK (kind IN ('push', 'fetch')),
+    bytes INTEGER NOT NULL,
+    ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE "workspace_units" (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('git', 'plain', 'worktree')),
+    state TEXT NOT NULL CHECK (state IN ('included', 'waiting', 'ignored', 'unsyncable', 'removed')),
     size INTEGER NOT NULL DEFAULT 0,
     version INTEGER NOT NULL DEFAULT 0,
-    at INTEGER NOT NULL,
-    removed_by TEXT,
-    removed_at INTEGER
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    removed_at INTEGER,
+    removed_by_id INTEGER REFERENCES actors (id) ON DELETE RESTRICT,
+    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata)),
+    CHECK ((state = 'removed') = (removed_at IS NOT NULL))
+) STRICT;
 
 CREATE TABLE "workspaces" (
     id INTEGER PRIMARY KEY,
@@ -785,9 +829,10 @@ CREATE TABLE "workspaces" (
     metadata TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 
-CREATE TABLE workspaces_owed (
-    since INTEGER NOT NULL
-);
+CREATE TABLE "workspaces_owed" (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    at INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE "worktree_log" (
     id INTEGER PRIMARY KEY,
@@ -810,6 +855,6 @@ CREATE TABLE "worktree_log" (
     sessions TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-) STRICT;
+, metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata))) STRICT;
 CREATE INDEX worktree_log_first ON worktree_log (first_at);
 CREATE INDEX worktree_log_machine_path ON worktree_log (machine_id, path, gone_at);

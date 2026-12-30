@@ -554,6 +554,7 @@ record! {
         pub answered_by_id: Option<Id<ActorRecord>>,
         pub created_at: i64,
         pub updated_at: i64,
+        pub metadata: Metadata,
     }
 }
 
@@ -640,6 +641,7 @@ pub fn request_open(conn: &Connection, asked: &Request) -> Result<Request> {
             answered_by_id: None,
             created_at: new.at,
             updated_at: new.at,
+            metadata: Metadata::default(),
         };
         insert(conn, &request)?;
         return Ok(new);

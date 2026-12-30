@@ -157,13 +157,18 @@ fn a_table_without_the_standard_columns_says_what_it_lacks() {
         "CREATE TABLE made (id INTEGER PRIMARY KEY, created_at INTEGER, updated_at INTEGER) STRICT;
         CREATE TABLE happened (id TEXT PRIMARY KEY NOT NULL, at INTEGER) STRICT;
         CREATE TABLE loose (name TEXT PRIMARY KEY, created_at INTEGER);
-        CREATE TABLE pair (id INTEGER, other INTEGER, at INTEGER, PRIMARY KEY (id, other)) STRICT;",
+        CREATE TABLE pair (id INTEGER, other INTEGER, at INTEGER, PRIMARY KEY (id, other)) STRICT;
+        CREATE TABLE more (id INTEGER PRIMARY KEY REFERENCES made (id), made_id INTEGER REFERENCES made (id),
+            at INTEGER) STRICT;
+        CREATE TABLE named (id INTEGER PRIMARY KEY, made INTEGER REFERENCES made (id), at INTEGER) STRICT;",
     )
     .unwrap();
     let lacks = |table: &str| standard(&conn, table);
     assert!(lacks("made").is_empty() && lacks("happened").is_empty());
     assert_eq!(lacks("loose"), ["STRICT", "id as its key", "updated_at"]);
     assert_eq!(lacks("pair"), ["id as its key"]);
+    assert!(lacks("more").is_empty());
+    assert_eq!(lacks("named"), ["_id at the end of a reference's name"]);
 }
 
 #[test]

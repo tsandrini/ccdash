@@ -31,7 +31,7 @@ use crate::{
     TS,
     actors::{Actor, ActorRecord},
     db::{
-        Id,
+        Id, Metadata,
         record::{first, insert},
     },
     hub::{
@@ -61,6 +61,7 @@ record! {
         pub created_at: i64,
         pub updated_at: i64,
         pub updated_by_id: Option<Id<ActorRecord>>,
+        pub metadata: Metadata,
     }
 }
 
@@ -701,6 +702,7 @@ fn write(
         created_at: now,
         updated_at: now,
         updated_by_id: Some(by),
+        metadata: Metadata::default(),
     };
     insert(conn, &setting)?;
     Ok(())

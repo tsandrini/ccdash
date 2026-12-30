@@ -24,7 +24,7 @@ use crate::{
     store::Store,
     util::now_ms,
     visibility,
-    workspace::{UnitOverride, hub as wshub},
+    workspace::{UnitOverride, setup},
 };
 
 /// A machine asked to make a directory answers within this, or the
@@ -121,12 +121,12 @@ pub(crate) async fn make(
         .exec(move |conn| removals::cancel(conn, &ws, &name))
         .await??;
     if let Some(unit) = new.unit.clone() {
-        let op = wshub::UnitOp {
+        let op = setup::UnitOp {
             op: "override".into(),
             value: Some(UnitOverride::default()),
         };
         if let Ok(Ok(true)) = store
-            .exec(move |conn| wshub::unit_op(conn, &unit, &op, now_ms()))
+            .exec(move |conn| setup::unit_op(conn, &unit, &op, now_ms()))
             .await?
         {
             send(Cmd::WorkspaceSetupChanged).await?;

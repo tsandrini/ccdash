@@ -139,7 +139,7 @@ pub(super) async fn push_prefs(
         .store
         .exec(move |conn| {
             let kinds = body.categories.0.as_ref().map(|kinds| kinds.as_deref());
-            push::set_prefs(conn, &body.endpoint, kinds, body.desk)
+            push::set_prefs(conn, &body.endpoint, kinds, body.desk, now_ms())
         })
         .await??;
     if !found {

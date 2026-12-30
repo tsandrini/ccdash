@@ -35,15 +35,32 @@ use tracing::{info, warn};
 use self::hooks::{Cost, Read, Told, What};
 use crate::{
     catalog::{self, Catalog},
+    db::{Id, record::insert},
     event::Event,
     model::Activity,
-    sessions,
+    record, sessions,
     state::{Effects, State, StoreMsg},
     store::{self, Store},
     util::{now_ms, parse_rfc3339},
     wire::{Envelope, Source},
     workspace::Workspaces,
 };
+
+record! {
+    /// A session whose transcripts were read for what the store does not
+    /// have of it, so that no pass does it again. By its uuid: one that is
+    /// past its age has no row any more, and stays replayed.
+    #[derive(Debug, Clone)]
+    pub struct ReplayedRecord in "replayed" [id] {
+        pub id: Id<ReplayedRecord>,
+        pub at: i64,
+        pub session_uuid: String,
+        /// The rows that came of it.
+        pub events: i64,
+        /// Up to when the transcripts were read.
+        pub until: i64,
+    }
+}
 
 /// Sessions whose lines are held at once.
 const RELATIVES: usize = 12;
@@ -192,8 +209,8 @@ impl Replay {
         let mut stmt = conn.prepare(
             "SELECT c.id, c.n, c.path, coalesce(c.host, ''),
                     coalesce(c.custom_title, c.ai_title, c.summary), c.first_at, c.last_at
-                FROM catalog c LEFT JOIN store.replayed r ON r.session = c.id
-                WHERE r.session IS NULL AND c.first_at IS NOT NULL AND c.last_at IS NOT NULL
+                FROM catalog c LEFT JOIN store.replayed r ON r.session_uuid = c.id
+                WHERE r.id IS NULL AND c.first_at IS NOT NULL AND c.last_at IS NOT NULL
                 ORDER BY c.last_at DESC, c.size DESC",
         )?;
         let mut rows = stmt.query([])?;
@@ -410,10 +427,14 @@ impl Replay {
             if let Some(from) = from {
                 link(&tx, &host, &id, &from)?;
             }
-            tx.execute(
-                "INSERT INTO replayed (session, at, events, until) VALUES (?1, ?2, ?3, ?4)",
-                params![id, now_ms(), i64::try_from(events)?, until],
-            )?;
+            let replayed = ReplayedRecord {
+                id: Id::NEW,
+                at: now_ms(),
+                session_uuid: id,
+                events: i64::try_from(events)?,
+                until,
+            };
+            insert(&tx, &replayed)?;
             tx.commit()?;
             Ok(events)
         })?

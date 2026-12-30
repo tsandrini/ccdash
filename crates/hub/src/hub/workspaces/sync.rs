@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::{
     TS,
     workspace::{
-        hub::{forget_unit, load_config, save_config, units},
+        setup::{forget_unit, load_config, save_config, units},
         units::worktree_of,
     },
 };
@@ -90,13 +90,16 @@ pub(super) fn let_in(conn: &Connection, prefix: &str, now: i64) -> Result<bool> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::{UnitKind, UnitOverride, hub::upsert_unit};
+    use crate::workspace::{
+        UnitKind, UnitOverride,
+        setup::{Standing, put_unit},
+    };
 
     #[test]
     fn a_deleted_workspace_travels_no_more_until_it_is_made_again() {
         let conn = crate::store::memory();
         for unit in ["a", "a/app", "a/app/.claude/worktrees/x", "ab/app", "b/app"] {
-            upsert_unit(&conn, unit, UnitKind::Git, Some("included"), Some(10), 1).unwrap();
+            put_unit(&conn, unit, UnitKind::Git, Standing::Included, Some(10), 1).unwrap();
         }
         let (mut config, _) = load_config(&conn).unwrap();
         let forced = UnitOverride {

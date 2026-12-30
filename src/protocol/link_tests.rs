@@ -279,22 +279,20 @@ fn harness_as_kept(conn: &rusqlite::Connection) -> Vec<String> {
     let outside = format!("created_by_id IN {not_the_owner} AND state = 'draft'");
     conn.execute_batch(&format!(
         "DELETE FROM harness_log WHERE what = 'draft' AND by_id IN {not_the_owner}
-            AND (entry, version) IN (SELECT entry, version FROM harness_versions WHERE {outside});
-        DELETE FROM harness_files WHERE (entry, version) IN
-            (SELECT entry, version FROM harness_versions WHERE {outside});
+            AND (entry_id, version) IN (SELECT entry_id, version FROM harness_versions WHERE {outside});
         DELETE FROM harness_versions WHERE {outside};
         UPDATE harness_entries SET updated_at = 0;"
     ))
     .unwrap();
     for (table, order) in [
         ("harness_entries", "id"),
-        ("harness_versions", "entry, version"),
-        ("harness_files", "entry, version, path"),
+        ("harness_versions", "entry_id, version"),
+        ("harness_files", "version_id, path"),
         ("harness_log", "id"),
         ("harness_contents", "digest"),
     ] {
         let named = match table {
-            "harness_contents" => "WHERE digest IN (SELECT digest FROM harness_files)",
+            "harness_contents" => "WHERE id IN (SELECT content_id FROM harness_files)",
             _ => "",
         };
         let sql = format!("SELECT * FROM {table} {named} ORDER BY {order}");

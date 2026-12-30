@@ -524,7 +524,7 @@ just rig up          # a hub, a collector and the built panel to try the change 
   fails.
 - Without a filter the tests also write down the SQL they run, and a
   statement of the source that none ran fails at the end
-  ([what the tests hold to](database.md#11-what-the-tests-hold-to)).
+  ([what the tests hold to](database.md#12-what-the-tests-hold-to)).
 - `just test [FILTER…] [-- ARGS…]`: a test runs when its path contains
   one of the filters, and what follows `--` goes to every test binary as
   `cargo test` hands it on (`-- --nocapture`, `-- --ignored`,
@@ -723,13 +723,13 @@ ccdash-core  <-  ccdash-collector  <-  ccdash (the binary)
 ccdash-core  <-  ccdash-data  <-  ccdash-hub  <-  ccdash
 ```
 
-| Crate                                   | Holds                                                                                                                                       | Lines  | A one-line change: `just check`, test binaries, `just build` |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------ |
-| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem  | 26 800 | 3.3, 4.0, 3.6 s                                              |
-| `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half       | 27 050 | 0.9, 1.3, 1.2 s                                              |
-| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications | 21 000 | 1.8, 2.6, 2.2 s                                              |
-| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                    | 31 450 | 1.3, 2.0, 1.7 s                                              |
-| `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                       | 1 900  | 0.3, 0.4, 0.5 s                                              |
+| Crate                                   | Holds                                                                                                                                                            | Lines  | A one-line change: `just check`, test binaries, `just build` |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------ |
+| `crates/core` (`ccdash-core`)           | what both daemons share: the protocol, the models, the session reducer, the configuration, the helpers, the shared half of every subsystem                       | 27 800 | 3.3, 4.0, 3.6 s                                              |
+| `crates/collector` (`ccdash-collector`) | a machine: the collector, the hooks, the MCP server, the CLI's client, the machine side of the syncs and the shells, the Windows half                            | 33 300 | 0.9, 1.3, 1.2 s                                              |
+| `crates/data` (`ccdash-data`)           | the hub's data, under its core and its HTTP API: the store, tokens, permissions, settings, knowledge, the catalog, analytics, notifications, what the syncs keep | 29 050 | 1.8, 2.6, 2.2 s                                              |
+| `crates/hub` (`ccdash-hub`)             | the hub: its core, the HTTP API, the hub side of the syncs and the shells, the demo, the generated types                                                         | 34 000 | 1.3, 2.0, 1.7 s                                              |
+| `src/` (`ccdash`)                       | the binary: the CLI, and the protocol's link tests, which start a hub and a collector                                                                            | 1 900  | 0.3, 0.4, 0.5 s                                              |
 
 Each of the three as the first command after the change (a 32-thread
 workstation, the dev shell's settings, a change that moves no line).

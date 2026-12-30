@@ -148,7 +148,7 @@ fn sha256(text: &str) -> String {
 
 /// What the record `T` says of its table that the schema does not: a
 /// column it lacks or has not, another type, emptiness, key, or table an
-/// id is of. Empty when they agree.
+/// id is of, or no `CHECK` of the same words. Empty when they agree.
 pub fn record<T: Record>(conn: &Connection) -> Vec<String> {
     let table = T::TABLE;
     let kept: BTreeMap<String, (String, bool, bool)> = conn
@@ -174,11 +174,21 @@ pub fn record<T: Record>(conn: &Connection) -> Vec<String> {
     if kept.is_empty() {
         return vec![format!("{table}: no such table")];
     }
+    let sql: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+            [table],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // NOTE: a long list is broken into lines
+    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     for Column {
         name,
         kind,
         nullable,
         table: of,
+        words,
     } in T::COLUMNS
     {
         let Some((kept_kind, kept_nullable, key)) = kept.get(*name) else {
@@ -208,6 +218,16 @@ pub fn record<T: Record>(conn: &Connection) -> Vec<String> {
                 to.map_or("nothing", String::as_str)
             )),
         }
+        let mut words = words.to_vec();
+        words.sort_unstable();
+        match checked(&sql, name) {
+            _ if words.is_empty() => {}
+            Some(checked) if checked == words => {}
+            checked => wrong.push(format!(
+                "{table}.{name}: one of {words:?} in the record, {} in the table's CHECK",
+                checked.map_or("nothing".into(), |checked| format!("of {checked:?}"))
+            )),
+        }
     }
     for name in kept.keys() {
         if !T::COLUMNS.iter().any(|c| c.name == name) {
@@ -230,10 +250,22 @@ pub fn record<T: Record>(conn: &Connection) -> Vec<String> {
     wrong
 }
 
+/// The words the `CHECK (<column> IN (…))` of a table's `sql` lets in,
+/// sorted; none when it has no such one.
+fn checked<'a>(sql: &'a str, column: &str) -> Option<Vec<&'a str>> {
+    let (_, rest) = sql.split_once(&format!("CHECK ({column} IN ("))?;
+    let (list, _) = rest.split_once(')')?;
+    let mut words: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+    words.sort_unstable();
+    Some(words)
+}
+
 /// What the table lacks of what every new one has (docs/database.md §4):
 /// it is `STRICT`, its key is `id`, and it says when: `created_at` and
 /// `updated_at` for a thing that is made and edited, `at` for one that
-/// happened. Empty when it has them.
+/// happened. A column that refers to another table is called after it
+/// (`…_id`), but for a key that is the other's as well. Empty when it has
+/// them.
 pub fn standard(conn: &Connection, table: &str) -> Vec<&'static str> {
     let has = |sql: &str| -> bool { conn.query_row(sql, [table], |r| r.get(0)).unwrap() };
     let column = |name: &str| {
@@ -256,6 +288,11 @@ pub fn standard(conn: &Connection, table: &str) -> Vec<&'static str> {
                 lacks.push(name);
             }
         }
+    }
+    if has(r#"SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_list(?1)
+            WHERE "from" <> 'id' AND "from" NOT LIKE '%\_id' ESCAPE '\')"#)
+    {
+        lacks.push("_id at the end of a reference's name");
     }
     lacks
 }

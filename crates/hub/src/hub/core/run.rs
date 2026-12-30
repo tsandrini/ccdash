@@ -15,7 +15,7 @@ use crate::{
     terminal::hub::HostShells,
     util::now_ms,
     wire::Envelope,
-    workspace::hub as wshub,
+    workspace::{conflicts, setup},
     worktrees::WorktreeReply,
     wrap_up,
 };
@@ -644,7 +644,7 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 tokio::spawn(async move {
                     let done = store
                         .exec(move |conn| {
-                            crate::sync::hub::resolved(
+                            crate::sync::conflicts::resolved(
                                 conn,
                                 &host,
                                 id,
@@ -751,7 +751,7 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 tokio::spawn(async move {
                     let done = store
                         .exec(move |conn| {
-                            wshub::conflict_resolved(conn, &host, id, error.as_deref(), now_ms())
+                            conflicts::resolved(conn, &host, id, error.as_deref(), now_ms())
                         })
                         .await;
                     if let Err(e) = done.and_then(|r| r) {
@@ -773,11 +773,11 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                     tokio::spawn(async move {
                         let saved = store
                             .exec(move |conn| -> Result<bool> {
-                                let (_, version) = wshub::load_config(conn)?;
+                                let (_, version) = setup::load_config(conn)?;
                                 if version != 0 {
                                     return Ok(false);
                                 }
-                                wshub::save_config(conn, &config, now_ms())?;
+                                setup::save_config(conn, &config, now_ms())?;
                                 Ok(true)
                             })
                             .await;

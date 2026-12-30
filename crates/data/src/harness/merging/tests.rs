@@ -219,16 +219,11 @@ fn drafts_an_older_hub_left_are_merged_at_the_next_open() {
     conn.execute(set, []).unwrap();
     let old = RULE.replace("Tag it.", "Sign it.");
     let write = |text: &str| {
-        let digest = crate::harness::digest(text.as_bytes());
+        let content = crate::harness::content_of(&conn, text.as_bytes(), 5).unwrap();
         conn.execute(
-            "INSERT OR IGNORE INTO harness_contents (digest, content) VALUES (?1, ?2)",
-            params![digest, text.as_bytes()],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE harness_files SET digest = ?1 WHERE entry = ?2 AND version =
-                (SELECT version FROM harness_versions WHERE entry = ?2 AND state = 'draft')",
-            params![digest, id],
+            "UPDATE harness_files SET content_id = ?1 WHERE version_id =
+                (SELECT id FROM harness_versions WHERE entry_id = ?2 AND state = 'draft')",
+            params![content, id],
         )
         .unwrap();
     };

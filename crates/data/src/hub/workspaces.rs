@@ -110,8 +110,10 @@ record! {
 record! {
     /// There while the configuration's workspaces are to be taken over.
     #[derive(Debug, Clone)]
-    pub struct OwedRecord in "workspaces_owed" [] {
-        pub since: i64,
+    pub struct OwedRecord in "workspaces_owed" [id] {
+        /// Always 1: there is one, or none.
+        pub id: Id<OwedRecord>,
+        pub at: i64,
     }
 }
 

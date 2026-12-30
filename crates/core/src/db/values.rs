@@ -24,6 +24,9 @@ pub trait Field: ToSql + FromSql {
     const NULLABLE: bool = false;
     /// The table whose id it is.
     const TABLE: Option<&'static str> = None;
+    /// The words it is one of ([`text_enum!`](crate::text_enum)); none when
+    /// it is no such.
+    const WORDS: &'static [&'static str] = &[];
 }
 
 macro_rules! fields {
@@ -48,6 +51,7 @@ impl<F: Field> Field for Option<F> {
     const KIND: &'static str = F::KIND;
     const NULLABLE: bool = true;
     const TABLE: Option<&'static str> = F::TABLE;
+    const WORDS: &'static [&'static str] = F::WORDS;
 }
 
 /// The integer id of a row of the table `T` is a row of. An id of another
@@ -262,6 +266,7 @@ macro_rules! text_enum {
 
         impl $crate::db::Field for $name {
             const KIND: &'static str = "TEXT";
+            const WORDS: &'static [&'static str] = &[$($word),+];
         }
     };
 }

@@ -37,7 +37,7 @@ use crate::{
     settings::{self, Scope},
     util::now_ms,
     visibility,
-    workspace::{UnitOverride, hub as wshub},
+    workspace::{UnitOverride, setup},
 };
 
 /// The API's routes, behind its token check: all of them part of making,
@@ -679,14 +679,14 @@ async fn include_unit(app: &App, unit: Option<&str>) -> Result<(), ApiError> {
     };
     let (u, op) = (
         unit.to_owned(),
-        wshub::UnitOp {
+        setup::UnitOp {
             op: "override".into(),
             value: Some(UnitOverride::default()),
         },
     );
     if let Ok(Ok(true)) = app
         .store
-        .exec(move |conn| wshub::unit_op(conn, &u, &op, now_ms()))
+        .exec(move |conn| setup::unit_op(conn, &u, &op, now_ms()))
         .await?
     {
         app.hub.send(Cmd::WorkspaceSetupChanged).await?;
@@ -1036,13 +1036,13 @@ async fn everywhere(
     if let Some(unit) = &places.unit {
         let (u, op) = (
             unit.clone(),
-            wshub::UnitOp {
+            setup::UnitOp {
                 op: "exclude".into(),
                 value: None,
             },
         );
         app.store
-            .exec(move |conn| wshub::unit_op(conn, &u, &op, now_ms()))
+            .exec(move |conn| setup::unit_op(conn, &u, &op, now_ms()))
             .await??
             .map_err(|e| refuse(StatusCode::CONFLICT, e))?;
         app.hub.send(Cmd::WorkspaceSetupChanged).await?;
@@ -1345,22 +1345,22 @@ async fn hand_over(app: &App, old: &str, new: &str) -> Result<(), ApiError> {
     let (old, new) = (old.to_owned(), new.to_owned());
     app.store
         .exec(move |conn| -> anyhow::Result<Result<(), String>> {
-            let (config, _) = wshub::load_config(conn)?;
+            let (config, _) = setup::load_config(conn)?;
             let mut carried = config.units.get(&old).cloned().unwrap_or_default();
             carried.include = Some(true);
             let now = now_ms();
-            let carry = wshub::UnitOp {
+            let carry = setup::UnitOp {
                 op: "override".into(),
                 value: Some(carried),
             };
-            if let Err(e) = wshub::unit_op(conn, &new, &carry, now)? {
+            if let Err(e) = setup::unit_op(conn, &new, &carry, now)? {
                 return Ok(Err(e));
             }
-            let stop = wshub::UnitOp {
+            let stop = setup::UnitOp {
                 op: "exclude".into(),
                 value: None,
             };
-            Ok(wshub::unit_op(conn, &old, &stop, now)?.map(|_| ()))
+            Ok(setup::unit_op(conn, &old, &stop, now)?.map(|_| ()))
         })
         .await??
         .map_err(|e| refuse(StatusCode::CONFLICT, e))?;

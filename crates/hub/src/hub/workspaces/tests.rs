@@ -26,11 +26,7 @@ use crate::{
     store::Store,
     sync,
     wire::{self, Envelope, Source},
-    workspace::{
-        Place, Workspaces,
-        hub::{Repos, Travels},
-        slashed,
-    },
+    workspace::{Place, Workspaces, hub::Repos, setup::Travels, slashed},
 };
 
 mod new_project;
@@ -335,7 +331,7 @@ impl World {
 
     /// A past session of `desk` in `cwd`, known by its transcript alone.
     async fn transcript(&self, id: &str, cwd: &str, says: &str) {
-        let path = format!("projects/{}/{id}.jsonl", sync::hub::dir_name(cwd));
+        let path = format!("projects/{}/{id}.jsonl", sync::dir_name(cwd));
         let line = |n: u32, kind: &str, content: Value| {
             let line = json!({ "type": kind, "sessionId": id, "cwd": cwd,
                 "uuid": format!("{id}-{n}"), "timestamp": "2026-11-01T10:00:00.000Z",
@@ -1076,7 +1072,7 @@ async fn workspaces_of_the_configuration_are_there_where_they_are() {
     let machines = ["desk", "lap"].map(|host| (host.to_owned(), homes(host)));
     w.store
         .exec(move |conn| {
-            conn.execute("INSERT INTO workspaces_owed (since) VALUES (1)", [])?;
+            conn.execute("INSERT INTO workspaces_owed (id, at) VALUES (1, 1)", [])?;
             rows::migrate(conn, &["~/code/acme".into()], &machines, 1)
         })
         .await

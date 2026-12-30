@@ -13,15 +13,12 @@
 //! its digest, however many versions name it. Every function that takes a
 //! [`Sight`] answers for an entry out of it as for one that is not there.
 //!
-//! A row with a kind, a scope, a state or an origin this version of the
-//! code does not know (a later one wrote it, and the hub was rolled back)
-//! is left out of what is read, and said once in the log. A version's
-//! `applies` it does not know, or a missing one, is answered as unread
-//! ([`Applies::Unread`]).
+//! A version's `applies` this version of the code does not know, or a
+//! missing one, is answered as unread ([`Applies::Unread`]).
 
 pub use ccdash_core::harness::*;
 
-use std::{collections::HashMap, sync::Once};
+use std::collections::HashMap;
 
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
@@ -32,9 +29,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     TS,
     actors::{Actor, ActorKind, ActorRecord},
-    db::{Id, record::insert},
+    db::{Id, Json, Metadata, record::insert},
     hub::workspaces::{self, WorkspaceRecord},
-    nested, record,
+    nested, record, text_enum,
     visibility::Sight,
 };
 
@@ -76,6 +73,75 @@ record! {
         pub updated_at: i64,
         pub removed_at: Option<i64>,
         pub removed_by_id: Option<Id<ActorRecord>>,
+        pub metadata: Metadata,
+    }
+}
+
+record! {
+    /// A version of an entry; its files are [`FileRecord`]s.
+    #[derive(Debug, Clone)]
+    pub struct VersionRecord in "harness_versions" [id] {
+        pub id: Id<VersionRecord>,
+        pub entry_id: Id<EntryRecord>,
+        /// Counted from 1 within the entry.
+        pub version: u32,
+        pub state: State,
+        pub base: Option<u32>,
+        pub note: String,
+        pub bytes: i64,
+        pub lines: u32,
+        /// None in a row from before the column, until the next opening.
+        pub applies: Option<Json<Applies>>,
+        pub found: Option<Json<found::FoundFrom>>,
+        pub merged: Option<Json<merging::Merged>>,
+        pub created_at: i64,
+        pub created_by_id: Id<ActorRecord>,
+        pub updated_at: i64,
+        pub decided_at: Option<i64>,
+        pub decided_by_id: Option<Id<ActorRecord>>,
+        pub metadata: Metadata,
+    }
+}
+
+record! {
+    /// A file of a version.
+    #[derive(Debug, Clone)]
+    pub struct FileRecord in "harness_files" [id] {
+        pub id: Id<FileRecord>,
+        pub at: i64,
+        pub version_id: Id<VersionRecord>,
+        pub path: String,
+        pub content_id: Id<ContentRecord>,
+        pub executable: bool,
+    }
+}
+
+record! {
+    /// What a file holds, kept once however many versions and copies have
+    /// it.
+    #[derive(Debug, Clone)]
+    pub struct ContentRecord in "harness_contents" [id] {
+        pub id: Id<ContentRecord>,
+        pub at: i64,
+        pub digest: String,
+        pub content: Vec<u8>,
+    }
+}
+
+record! {
+    /// An [`Event`].
+    #[derive(Debug, Clone)]
+    pub struct LogRecord in "harness_log" [id] {
+        pub id: Id<LogRecord>,
+        pub at: i64,
+        pub entry_id: Id<EntryRecord>,
+        pub what: What,
+        pub version: Option<u32>,
+        pub from_version: Option<u32>,
+        pub replaced: Option<u32>,
+        pub was_over: bool,
+        pub brought_back: bool,
+        pub by_id: Id<ActorRecord>,
     }
 }
 
@@ -201,52 +267,24 @@ pub struct Entry {
     pub drafts: Vec<Version>,
 }
 
-/// What happened to an entry, as its log names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessWhat")]
-#[serde(rename_all = "snake_case")]
-pub enum What {
-    /// The entry was made, with its first draft.
-    Made,
-    /// A draft was added.
-    Draft,
-    /// A draft was added with the files of an earlier version.
-    Restored,
-    Published,
-    Rejected,
-    /// A draft was taken back by whoever made it.
-    Withdrawn,
-    /// The entry was removed.
-    Removed,
-}
-
-impl What {
-    pub const ALL: [Self; 7] = [
-        Self::Made,
-        Self::Draft,
-        Self::Restored,
-        Self::Published,
-        Self::Rejected,
-        Self::Withdrawn,
-        Self::Removed,
-    ];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Made => "made",
-            Self::Draft => "draft",
-            Self::Restored => "restored",
-            Self::Published => "published",
-            Self::Rejected => "rejected",
-            Self::Withdrawn => "withdrawn",
-            Self::Removed => "removed",
-        }
-    }
-
-    /// What a stored name stands for.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|what| what.name() == name)
+text_enum! {
+    /// What happened to an entry, as its log names it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessWhat")]
+    #[serde(rename_all = "snake_case")]
+    pub enum What {
+        /// The entry was made, with its first draft.
+        Made = "made",
+        /// A draft was added.
+        Draft = "draft",
+        /// A draft was added with the files of an earlier version.
+        Restored = "restored",
+        Published = "published",
+        Rejected = "rejected",
+        /// A draft was taken back by whoever made it.
+        Withdrawn = "withdrawn",
+        /// The entry was removed.
+        Removed = "removed",
     }
 }
 
@@ -497,52 +535,33 @@ macro_rules! accept {
 /// [`version_of`] reads them.
 const VERSION_COLUMNS: &str = "v.version, v.state, v.base,
     o.kind, o.name, o.token_id, v.note, v.bytes, v.lines,
-    (SELECT count(*) FROM harness_files f WHERE f.entry = v.entry AND f.version = v.version),
+    (SELECT count(*) FROM harness_files f WHERE f.version_id = v.id),
     v.created_at, v.decided_at, d.kind, d.name, d.token_id, v.applies, v.found, v.merged";
 
 /// Who made the version `v`, and who decided it.
 const BY_WHOM: &str = "LEFT JOIN actors_named o ON o.id = v.created_by_id
     LEFT JOIN actors_named d ON d.id = v.decided_by_id";
 
-/// What a stored name stands for. None for one this version of the code
-/// does not know, as a later one may have written: the row is then left
-/// out, and that is said once in the log.
-fn known<T>(what: &str, name: &str, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
-    static SAID: Once = Once::new();
-    let parsed = parse(name);
-    if parsed.is_none() {
-        SAID.call_once(|| {
-            tracing::warn!(
-                what,
-                name,
-                "the harness holds a row this version of ccdash does not know: \
-                such rows are left out"
-            );
-        });
-    }
-    parsed
-}
-
 /// Who the three columns from `at` of `row` name, which are `kind`, `name`
-/// and `token_id` of `actors_named`; None where no one is noted.
-fn who_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Origin>> {
-    let kind: Option<ActorKind> = row.get(at)?;
-    let (name, token) = (row.get(at + 1)?, row.get(at + 2)?);
-    Ok(kind.map(|kind| kind.origin(name, token)))
+/// and `token_id` of `actors_named`.
+fn who_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Origin> {
+    let kind: ActorKind = row.get(at)?;
+    Ok(kind.origin(row.get(at + 1)?, row.get(at + 2)?))
 }
 
-/// The version whose [`VERSION_COLUMNS`] start at column `at` of `row`;
-/// None for one this version of the code does not know ([`known`]).
-fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
-    let state = known("state", &row.get::<_, String>(at + 1)?, State::parse);
-    let (Some(state), Some(origin)) = (state, who_of(row, at + 3)?) else {
-        return Ok(None);
-    };
-    Ok(Some(Version {
+/// [`who_of`], where it may be that no one is noted.
+fn who_if_any(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Origin>> {
+    let noted = row.get::<_, Option<ActorKind>>(at)?.is_some();
+    noted.then(|| who_of(row, at)).transpose()
+}
+
+/// The version whose [`VERSION_COLUMNS`] start at column `at` of `row`.
+fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Version> {
+    Ok(Version {
         version: row.get(at)?,
-        state,
+        state: row.get(at + 1)?,
         base: row.get(at + 2)?,
-        origin,
+        origin: who_of(row, at + 3)?,
         note: row.get(at + 6)?,
         bytes: u64::try_from(row.get::<_, i64>(at + 7)?).unwrap_or(0),
         lines: row.get(at + 8)?,
@@ -552,8 +571,8 @@ fn version_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Version>> {
         merged: merging::onto(row.get(at + 17)?),
         created_at: row.get(at + 10)?,
         decided_at: row.get(at + 11)?,
-        decided_by: who_of(row, at + 12)?,
-    }))
+        decided_by: who_if_any(row, at + 12)?,
+    })
 }
 
 /// What a kept `applies` stands for. Unread for none (a row an older hub
@@ -564,13 +583,10 @@ fn kept_applies(kept: Option<String>) -> Applies {
     read.unwrap_or(Applies::Unread)
 }
 
-/// The kind and the scope the columns from `at` of `row` name (a kind, and
-/// the workspace it is for: NULL for everywhere); None for a kind this
-/// version does not know.
-fn place_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<(Kind, Scope)>> {
-    let kind = known("kind", &row.get::<_, String>(at)?, Kind::parse);
-    let workspace: Option<String> = row.get(at + 1)?;
-    Ok(kind.zip(Some(scope_in(workspace))))
+/// The kind and the scope the columns from `at` of `row` name: a kind, and
+/// the workspace it is for (NULL for everywhere).
+fn place_of(row: &Row<'_>, at: usize) -> rusqlite::Result<(Kind, Scope)> {
+    Ok((row.get(at)?, scope_in(row.get(at + 1)?)))
 }
 
 /// The scope that `workspace` is; everywhere without one.
@@ -602,18 +618,17 @@ fn entry_at(
 /// `only`, or of all.
 fn waiting(conn: &Connection, only: Option<i64>) -> Result<HashMap<i64, Vec<Version>>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT v.entry, {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
-            WHERE v.state = 'draft' AND (?1 IS NULL OR v.entry = ?1)
-            ORDER BY v.entry, v.version DESC"
+        "SELECT v.entry_id, {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
+            WHERE v.state = 'draft' AND (?1 IS NULL OR v.entry_id = ?1)
+            ORDER BY v.entry_id, v.version DESC"
     ))?;
     let rows = stmt.query_map([only], |row| {
         Ok((row.get::<_, i64>(0)?, version_of(row, 1)?))
     })?;
     let mut drafts: HashMap<i64, Vec<Version>> = HashMap::new();
     for row in rows {
-        if let (entry, Some(draft)) = row? {
-            drafts.entry(entry).or_default().push(draft);
-        }
+        let (entry, draft) = row?;
+        drafts.entry(entry).or_default().push(draft);
     }
     Ok(drafts)
 }
@@ -630,21 +645,16 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
         FROM harness_entries e
         LEFT JOIN workspaces w ON w.id = e.workspace_id
         LEFT JOIN actors_named r ON r.id = e.removed_by_id
-        LEFT JOIN harness_versions v ON v.entry = e.id AND v.state = 'published' {BY_WHOM}
+        LEFT JOIN harness_versions v ON v.entry_id = e.id AND v.state = 'published' {BY_WHOM}
         WHERE (?1 IS NULL OR e.id = ?1)
             AND (?2 OR e.removed_at IS NULL OR EXISTS (SELECT 1 FROM harness_versions d
-                WHERE d.entry = e.id AND d.state = 'draft'))
+                WHERE d.entry_id = e.id AND d.state = 'draft'))
         ORDER BY e.kind, w.identifier, e.name"
     ))?;
     let rows = stmt.query_map(params![only, removed], |row| {
-        let published = match row.get::<_, Option<u32>>(10)? {
-            Some(_) => version_of(row, 10)?.map(Some),
-            None => Some(None),
-        };
-        let (Some((kind, scope)), Some(published)) = (place_of(row, 1)?, published) else {
-            return Ok(None);
-        };
-        Ok(Some(Entry {
+        let published = row.get::<_, Option<u32>>(10)?.is_some();
+        let (kind, scope) = place_of(row, 1)?;
+        Ok(Entry {
             id: row.get(0)?,
             kind,
             scope,
@@ -652,17 +662,16 @@ fn entries(conn: &Connection, only: Option<i64>, removed: bool) -> Result<Vec<En
             created_at: row.get(4)?,
             updated_at: row.get(5)?,
             removed_at: row.get(6)?,
-            removed_by: who_of(row, 7)?,
-            published,
+            removed_by: who_if_any(row, 7)?,
+            published: published.then(|| version_of(row, 10)).transpose()?,
             drafts: Vec::new(),
-        }))
+        })
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        if let Some(mut entry) = row? {
-            entry.drafts = drafts.remove(&entry.id).unwrap_or_default();
-            entries.push(entry);
-        }
+        let mut entry = row?;
+        entry.drafts = drafts.remove(&entry.id).unwrap_or_default();
+        entries.push(entry);
     }
     Ok(entries)
 }
@@ -679,23 +688,21 @@ fn seen_entry(conn: &Connection, id: i64, sight: &Sight) -> Result<Result<Entry,
 fn versions(conn: &Connection, id: i64) -> Result<Vec<Version>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
-            WHERE v.entry = ?1 ORDER BY v.version DESC"
+            WHERE v.entry_id = ?1 ORDER BY v.version DESC"
     ))?;
     let rows = stmt.query_map([id], |row| version_of(row, 0))?;
-    let read = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(read.into_iter().flatten().collect())
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// One version of the entry `id`.
 fn version(conn: &Connection, id: i64, version: u32) -> Result<Option<Version>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {VERSION_COLUMNS} FROM harness_versions v {BY_WHOM}
-            WHERE v.entry = ?1 AND v.version = ?2"
+            WHERE v.entry_id = ?1 AND v.version = ?2"
     ))?;
-    let read = stmt
+    Ok(stmt
         .query_row(params![id, version], |row| version_of(row, 0))
-        .optional()?;
-    Ok(read.flatten())
+        .optional()?)
 }
 
 /// The draft `number` of the entry `id`, to be decided as `deed` names
@@ -716,12 +723,32 @@ fn a_draft(
     Ok(Ok(found))
 }
 
+/// The row that keeps `content`, made where there is none yet.
+fn content_of(conn: &Connection, content: &[u8], now: i64) -> Result<Id<ContentRecord>> {
+    let digest = digest(content);
+    let kept = conn
+        .prepare_cached("SELECT id FROM harness_contents WHERE digest = ?1")?
+        .query_row([&digest], |row| row.get(0))
+        .optional()?;
+    if let Some(id) = kept {
+        return Ok(id);
+    }
+    let new = ContentRecord {
+        id: Id::NEW,
+        at: now,
+        digest,
+        content: content.to_vec(),
+    };
+    Ok(insert(conn, &new)?)
+}
+
 /// The files of one version, by path.
 fn files_of(conn: &Connection, id: i64, version: u32) -> Result<Vec<Kept>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.path, f.digest, c.content, f.executable
-            FROM harness_files f JOIN harness_contents c ON c.digest = f.digest
-            WHERE f.entry = ?1 AND f.version = ?2 ORDER BY f.path",
+        "SELECT f.path, c.digest, c.content, f.executable
+            FROM harness_versions v JOIN harness_files f ON f.version_id = v.id
+            JOIN harness_contents c ON c.id = f.content_id
+            WHERE v.entry_id = ?1 AND v.version = ?2 ORDER BY f.path",
     )?;
     let rows = stmt.query_map(params![id, version], |row| {
         Ok(Kept {
@@ -738,7 +765,7 @@ fn files_of(conn: &Connection, id: i64, version: u32) -> Result<Vec<Kept>> {
 fn published(conn: &Connection, id: i64) -> Result<Option<u32>> {
     Ok(conn
         .query_row(
-            "SELECT version FROM harness_versions WHERE entry = ?1 AND state = 'published'",
+            "SELECT version FROM harness_versions WHERE entry_id = ?1 AND state = 'published'",
             [id],
             |row| row.get(0),
         )
@@ -747,22 +774,19 @@ fn published(conn: &Connection, id: i64) -> Result<Option<u32>> {
 
 /// Writes one line to the log of the entry `id`.
 fn log(conn: &Connection, id: i64, event: &Event) -> Result<()> {
-    conn.prepare_cached(
-        "INSERT INTO harness_log (entry, at, what, version, from_version, replaced,
-            was_over, brought_back, by_id)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-    )?
-    .execute(params![
-        id,
-        event.at,
-        event.what.name(),
-        event.version,
-        event.from,
-        event.replaced,
-        event.over,
-        event.back,
-        Actor::from(&event.by).id(conn, event.at)?
-    ])?;
+    let line = LogRecord {
+        id: Id::NEW,
+        at: event.at,
+        entry_id: Id::new(id),
+        what: event.what,
+        version: event.version,
+        from_version: event.from,
+        replaced: event.replaced,
+        was_over: event.over,
+        brought_back: event.back,
+        by_id: Actor::from(&event.by).id(conn, event.at)?,
+    };
+    insert(conn, &line)?;
     Ok(())
 }
 
@@ -772,29 +796,24 @@ fn log_of(conn: &Connection, id: i64) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare_cached(
         "SELECT l.at, l.what, l.version, l.from_version, l.replaced, l.was_over, l.brought_back,
             a.kind, a.name, a.token_id, (SELECT v.found FROM harness_versions v
-                WHERE v.entry = l.entry AND v.version = l.version AND l.what IN ('made', 'draft'))
+                WHERE v.entry_id = l.entry_id AND v.version = l.version AND l.what IN ('made', 'draft'))
             FROM harness_log l JOIN actors_named a ON a.id = l.by_id
-            WHERE l.entry = ?1 ORDER BY l.id DESC LIMIT ?2",
+            WHERE l.entry_id = ?1 ORDER BY l.id DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![id, i64::try_from(MAX_LOG)?], |row| {
-        let what = known("log line", &row.get::<_, String>(1)?, What::parse);
-        let (Some(what), Some(by)) = (what, who_of(row, 7)?) else {
-            return Ok(None);
-        };
-        Ok(Some(Event {
+        Ok(Event {
             at: row.get(0)?,
-            what,
+            what: row.get(1)?,
             version: row.get(2)?,
             from: row.get(3)?,
             replaced: row.get(4)?,
             over: row.get(5)?,
             back: row.get(6)?,
             found: found::kept_from(row.get(10)?),
-            by,
-        }))
+            by: who_of(row, 7)?,
+        })
     })?;
-    let read = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(read.into_iter().flatten().collect())
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A size as a person reads it.
@@ -839,11 +858,10 @@ fn add(
     let note = accept!(check_note(adding.note).map_err(Refused::Invalid));
     let bytes: usize = files.iter().map(|file| file.content.len()).sum();
     let (drafts, waiting): (i64, i64) = conn.query_row(
-        "SELECT (SELECT count(*) FROM harness_versions WHERE entry = ?1 AND state = 'draft'),
-            (SELECT coalesce(sum(bytes), 0) FROM (SELECT DISTINCT f.digest,
-                length(c.content) AS bytes FROM harness_versions v
-                JOIN harness_files f ON f.entry = v.entry AND f.version = v.version
-                JOIN harness_contents c ON c.digest = f.digest WHERE v.state = 'draft'))",
+        "SELECT (SELECT count(*) FROM harness_versions WHERE entry_id = ?1 AND state = 'draft'),
+            (SELECT coalesce(sum(length(content)), 0) FROM harness_contents WHERE id IN (
+                SELECT f.content_id FROM harness_versions v JOIN harness_files f ON f.version_id = v.id
+                    WHERE v.state = 'draft'))",
         [id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -863,7 +881,7 @@ fn add(
         ))));
     }
     let number: u32 = conn.query_row(
-        "SELECT coalesce(max(version), 0) + 1 FROM harness_versions WHERE entry = ?1",
+        "SELECT coalesce(max(version), 0) + 1 FROM harness_versions WHERE entry_id = ?1",
         [id],
         |row| row.get(0),
     )?;
@@ -874,34 +892,36 @@ fn add(
         .map_or(0, |file| {
             String::from_utf8_lossy(&file.content).lines().count()
         });
-    let applies = serde_json::to_string(&Applies::of(kind, name, files))?;
-    conn.execute(
-        "INSERT INTO harness_versions (entry, version, state, base, note, bytes, lines, created_at,
-            created_by_id, applies)
-            VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            id,
-            number,
-            adding.base,
-            note,
-            i64::try_from(bytes)?,
-            i64::try_from(lines)?,
-            now,
-            Actor::from(adding.origin).id(conn, now)?,
-            applies
-        ],
-    )?;
-    let mut keep = conn.prepare_cached(
-        "INSERT OR IGNORE INTO harness_contents (digest, content) VALUES (?1, ?2)",
-    )?;
-    let mut insert = conn.prepare_cached(
-        "INSERT INTO harness_files (entry, version, path, digest, executable)
-            VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?;
+    let made = VersionRecord {
+        id: Id::NEW,
+        entry_id: Id::new(id),
+        version: number,
+        state: State::Draft,
+        base: adding.base,
+        note,
+        bytes: i64::try_from(bytes)?,
+        lines: u32::try_from(lines)?,
+        applies: Some(Json(Applies::of(kind, name, files))),
+        found: None,
+        merged: None,
+        created_at: now,
+        created_by_id: Actor::from(adding.origin).id(conn, now)?,
+        updated_at: now,
+        decided_at: None,
+        decided_by_id: None,
+        metadata: Metadata::default(),
+    };
+    let version_id = insert(conn, &made)?;
     for file in files {
-        let digest = digest(&file.content);
-        keep.execute(params![digest, file.content])?;
-        insert.execute(params![id, number, file.path, digest, file.executable])?;
+        let file = FileRecord {
+            id: Id::NEW,
+            at: now,
+            version_id,
+            path: file.path.clone(),
+            content_id: content_of(conn, &file.content, now)?,
+            executable: file.executable,
+        };
+        insert(conn, &file)?;
     }
     conn.execute(
         "UPDATE harness_entries SET updated_at = ?2 WHERE id = ?1",
@@ -912,33 +932,30 @@ fn add(
 
 /// Gives every version without an `applies` its own, read from the main
 /// file it has ([`Applies::of`]): the versions written before the column
-/// was there, and those an older hub wrote since. One of a kind this
-/// version of the code does not know stays without. How many it filled.
+/// was there, and those an older hub wrote since. How many it filled.
 ///
 /// # Errors
 ///
 /// The database's own.
-pub fn fill_applies(conn: &Connection) -> Result<usize> {
+pub fn fill_applies(conn: &Connection, now: i64) -> Result<usize> {
     let mut stmt = conn.prepare(
-        "SELECT v.entry, v.version, e.kind, e.name FROM harness_versions v
-            JOIN harness_entries e ON e.id = v.entry WHERE v.applies IS NULL",
+        "SELECT v.entry_id, v.version, e.kind, e.name FROM harness_versions v
+            JOIN harness_entries e ON e.id = v.entry_id WHERE v.applies IS NULL",
     )?;
-    let without: Vec<(i64, u32, String, String)> = stmt
+    let without: Vec<(i64, u32, Kind, String)> = stmt
         .query_map([], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let mut update =
-        conn.prepare("UPDATE harness_versions SET applies = ?3 WHERE entry = ?1 AND version = ?2")?;
+    let mut update = conn.prepare(
+        "UPDATE harness_versions SET applies = ?3, updated_at = ?4 WHERE entry_id = ?1 AND version = ?2",
+    )?;
     let mut filled = 0;
     for (id, version, kind, name) in without {
-        let Some(kind) = Kind::parse(&kind) else {
-            continue;
-        };
         let files = files_of(conn, id, version)?;
         let files: Vec<File> = files.into_iter().map(Kept::file).collect();
         let applies = serde_json::to_string(&Applies::of(kind, &name, &files))?;
-        filled += update.execute(params![id, version, applies])?;
+        filled += update.execute(params![id, version, applies, now])?;
     }
     Ok(filled)
 }
@@ -1004,7 +1021,7 @@ pub fn create(
         None => {
             let unpublished: i64 = tx.query_row(
                 "SELECT count(*) FROM harness_entries e WHERE e.removed_at IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM harness_versions v WHERE v.entry = e.id
+                    AND NOT EXISTS (SELECT 1 FROM harness_versions v WHERE v.entry_id = e.id
                         AND v.state IN ('published', 'replaced'))",
                 [],
                 |row| row.get(0),
@@ -1028,6 +1045,7 @@ pub fn create(
                 updated_at: now,
                 removed_at: None,
                 removed_by_id: None,
+                metadata: Metadata::default(),
             };
             (insert(&tx, &entry)?.get(), What::Made)
         }
@@ -1070,7 +1088,7 @@ pub fn draft(
     let entry = accept!(seen_entry(&tx, id, sight)?);
     if let Some(base) = draft.base {
         let was_published: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM harness_versions WHERE entry = ?1 AND version = ?2
+            "SELECT EXISTS (SELECT 1 FROM harness_versions WHERE entry_id = ?1 AND version = ?2
                 AND state IN ('published', 'replaced'))",
             params![id, base],
             |row| row.get(0),
@@ -1209,7 +1227,6 @@ pub fn publish(
             ),
         }));
     }
-    // NOTE: read by its state alone, not through a row this version may not know
     let current = published(&tx, id)?;
     if how.over.or(draft.base) != current {
         let meant = match (how.over, draft.base) {
@@ -1236,8 +1253,9 @@ pub fn publish(
     let warnings = accept!(check_files(entry.kind, &entry.name, &files).map_err(Refused::Invalid));
     // NOTE: one published version an entry: the index refuses a second
     tx.execute(
-        "UPDATE harness_versions SET state = 'replaced' WHERE entry = ?1 AND state = 'published'",
-        [id],
+        "UPDATE harness_versions SET state = 'replaced', updated_at = ?2
+            WHERE entry_id = ?1 AND state = 'published'",
+        [id, now],
     )?;
     decide(&tx, id, number, State::Published, by, now)?;
     tx.execute(
@@ -1269,12 +1287,12 @@ fn decide(
     now: i64,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE harness_versions SET state = ?3, decided_at = ?4, decided_by_id = ?5
-            WHERE entry = ?1 AND version = ?2",
+        "UPDATE harness_versions SET state = ?3, decided_at = ?4, decided_by_id = ?5, updated_at = ?4
+            WHERE entry_id = ?1 AND version = ?2",
         params![
             id,
             number,
-            state.name(),
+            state,
             now,
             Actor::from(by).id(conn, now)?
         ],
@@ -1483,12 +1501,11 @@ pub fn for_machine(conn: &Connection, workspaces: &[String]) -> Result<Vec<Insta
 
 /// [`for_machine`] in the transaction the caller has open.
 fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
-    // NOTE: by the state alone: who made or published a version is not read here
     let mut stmt = tx.prepare_cached(
         "SELECT e.id, e.kind, w.identifier, e.name, v.version
             FROM harness_entries e
             LEFT JOIN workspaces w ON w.id = e.workspace_id
-            JOIN harness_versions v ON v.entry = e.id AND v.state = 'published'
+            JOIN harness_versions v ON v.entry_id = e.id AND v.state = 'published'
             WHERE e.removed_at IS NULL
             ORDER BY e.kind, w.identifier, e.name",
     )?;
@@ -1502,9 +1519,7 @@ fn installed(tx: &Connection, workspaces: &[String]) -> Result<Vec<Installed>> {
     })?;
     let mut installed = Vec::new();
     for row in rows {
-        let (id, Some((kind, scope)), name, version) = row? else {
-            continue;
-        };
+        let (id, (kind, scope), name, version) = row?;
         if !scope.reaches(workspaces) {
             continue;
         }

@@ -168,8 +168,8 @@ fn pass(
 /// (subagents' files sit deeper).
 fn transcripts(store: &Connection) -> Result<Vec<Synced>> {
     let mut stmt = store.prepare(
-        "SELECT path, size, base, host FROM sync_files
-            WHERE path LIKE 'projects/%.jsonl' AND session IS NOT NULL",
+        "SELECT f.path, f.size, f.base, m.name FROM sync_files f JOIN machines m ON m.id = f.machine_id
+            WHERE f.path LIKE 'projects/%.jsonl' AND f.session_uuid IS NOT NULL",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(Synced {

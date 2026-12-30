@@ -147,46 +147,22 @@ impl Scope {
     }
 }
 
-/// Where a version stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[ts(export_to = "types.ts", rename = "HarnessState")]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    /// Waits for the owner to publish or reject it.
-    Draft,
-    /// What the machines are to have.
-    Published,
-    /// Was published; a later version took its place.
-    Replaced,
-    /// A draft the owner turned down.
-    Rejected,
-    /// A draft that whoever made it took back.
-    Withdrawn,
-}
-
-impl State {
-    pub const ALL: [Self; 5] = [
-        Self::Draft,
-        Self::Published,
-        Self::Replaced,
-        Self::Rejected,
-        Self::Withdrawn,
-    ];
-
-    /// The name the store and the API use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Published => "published",
-            Self::Replaced => "replaced",
-            Self::Rejected => "rejected",
-            Self::Withdrawn => "withdrawn",
-        }
-    }
-
-    /// The state `name` names.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
+text_enum! {
+    /// Where a version stands.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+    #[ts(export_to = "types.ts", rename = "HarnessState")]
+    #[serde(rename_all = "snake_case")]
+    pub enum State {
+        /// Waits for the owner to publish or reject it.
+        Draft = "draft",
+        /// What the machines are to have.
+        Published = "published",
+        /// Was published; a later version took its place.
+        Replaced = "replaced",
+        /// A draft the owner turned down.
+        Rejected = "rejected",
+        /// A draft that whoever made it took back.
+        Withdrawn = "withdrawn",
     }
 }
 

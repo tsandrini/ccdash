@@ -64,7 +64,8 @@ use crate::{
     workspace::{
         Cost, NewDir, Place, Removal, UnitStatus, WorkspaceConfig, WorkspaceHost, WorkspaceSetup,
         Workspaces,
-        hub::{Reported, Repos, TrafficDelta},
+        hub::{Reported, Repos},
+        traffic::TrafficDelta,
     },
     worktrees::{Worktree, WorktreeReply},
 };
