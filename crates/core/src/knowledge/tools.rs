@@ -64,12 +64,13 @@ pub fn definitions() -> Vec<Value> {
             "name": "recall",
             "description": "Search this workspace's knowledge in ccdash (memories, issues, progress, docs), \
                 or read one note in full by slug (with its links and backlinks). Use it before asking \
-                the user about past decisions, quirks or ongoing work. Reads count as recalls, which \
-                keep a memory alive.",
+                the user about past decisions, quirks or ongoing work. A hit says which of the words it \
+                lacks: one that lacks most of them is likely about something else. Reads count as \
+                recalls, which keep a memory alive.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": string("Free text to search for (title, summary and body; prefix matching)."),
+                    "query": string("Free text to search for: notes with any of its words, or a word that begins so, in the title, slug, summary or body; best first."),
                     "slug": slug("Read this note in full instead of searching."),
                     "kinds": {
                         "type": "array",
@@ -589,8 +590,13 @@ pub fn hits_text(hits: &[Hit], source: &str) -> String {
             .project
             .as_deref()
             .map_or(String::new(), |p| format!(" ({p})"));
+        let lacks = if h.missing.is_empty() {
+            String::new()
+        } else {
+            format!("; lacks {}", h.missing.join(", "))
+        };
         out.push_str(&format!(
-            "- **{}** `{}` {}{status}{project}, {}: {}\n",
+            "- **{}** `{}` {}{status}{project}, {}{lacks}: {}\n",
             c.title,
             c.slug,
             c.kind,

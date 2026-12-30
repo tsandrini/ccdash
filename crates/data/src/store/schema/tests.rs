@@ -1317,6 +1317,32 @@ fn from_15(version: usize) -> Connection {
 }
 
 #[test]
+fn a_note_of_before_is_found_by_its_slug_from_18_on() {
+    let conn = Connection::open_in_memory().unwrap();
+    db::migrations::run(&conn, &MIGRATIONS[..10]).unwrap();
+    conn.execute_batch(
+        "INSERT INTO workspaces (id, identifier, name, usual, created_at, updated_at, origin)
+            VALUES (1, 'acme', 'Acme', '~/acme', 1, 1, 'created');
+        INSERT INTO notes (id, workspace_id, slug, kind, title, status, version, created_at, updated_at, body, metadata)
+            VALUES (3, 1, 'shop--panel-dev', 'memory', 'The front end', 'active', 1, 1, 1, 'npm', '{}');",
+    )
+    .unwrap();
+    let found = |text: &str| -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM notes_fts WHERE notes_fts MATCH ?1",
+            [text],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!((found("\"shop--panel-dev\""), found("npm")), (0, 1));
+    db::migrations::run(&conn, &MIGRATIONS[..11]).unwrap();
+    assert_eq!((found("\"shop--panel-dev\""), found("npm")), (1, 1));
+    conn.execute_batch("INSERT INTO notes_fts (notes_fts, rank) VALUES ('integrity-check', 1)")
+        .unwrap();
+}
+
+#[test]
 fn the_syncs_tell_a_machine_by_its_row_from_16_on() {
     let conn = from_15(16);
     let told = |sql: &str| told(&conn, sql);

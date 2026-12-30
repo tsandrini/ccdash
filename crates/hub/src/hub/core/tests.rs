@@ -1040,6 +1040,7 @@ async fn a_setting_changed_in_the_panel_is_acted_on_without_a_restart() {
     assert!(!told(&hub, &mut rx, 1).await, "off by default");
 
     // what the API does on a write: the row, then the word to the core
+    written(&hub).await;
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     let (key, everywhere) = ("knowledge.worktrees", Scope::everywhere());
     settings::set(&conn, key, &everywhere, json!(true), &Actor::Panel(None), 1)

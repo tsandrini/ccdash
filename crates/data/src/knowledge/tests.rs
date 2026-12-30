@@ -734,8 +734,8 @@ fn reflect_retires_what_an_active_note_supersedes_and_mends_the_search() {
     assert_eq!(search(&conn, "ws", &asked).unwrap().len(), 1);
     // an index in order that lacks a note
     conn.execute(
-        "INSERT INTO notes_fts (notes_fts, rowid, title, summary, body)
-            SELECT 'delete', id, title, summary, body FROM notes WHERE slug = 'second'",
+        "INSERT INTO notes_fts (notes_fts, rowid, title, summary, body, slug)
+            SELECT 'delete', id, title, summary, body, slug FROM notes WHERE slug = 'second'",
         [],
     )
     .unwrap();
@@ -1081,6 +1081,83 @@ fn an_empty_project_makes_a_note_workspace_wide() {
 }
 
 #[test]
+fn a_note_is_found_by_its_slug() {
+    let conn = db();
+    let write = |slug: &str, title: &str, body: &str| {
+        let write = NoteOp::Remember {
+            title: title.into(),
+            body: body.into(),
+            slug: Some(slug.into()),
+            summary: None,
+            project: None,
+            status: None,
+            supersedes: None,
+        };
+        apply(&conn, "ws", None, None, &write, 1).unwrap();
+    };
+    write("shop--panel-dev", "How the front end is run", "npm");
+    // it names the other one, as notes do
+    write("links", "The panel", "see shop--panel-dev, shop--panel-dev");
+    let slugs = |text: &str| -> Vec<String> {
+        let query = Query {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        let hits = search(&conn, "ws", &query).unwrap();
+        hits.into_iter().map(|h| h.card.slug).collect()
+    };
+    assert_eq!(slugs("shop--panel-dev"), ["shop--panel-dev", "links"]);
+    // one that begins the same and says it more often is not taken for it
+    write("shop", "Prices", "x");
+    write("shop--shop", "Shop shop shop", "shop shop shop");
+    assert_eq!(slugs(" shop ")[0], "shop");
+    conn.execute(
+        "UPDATE notes SET slug = 'shop--front-end' WHERE slug = 'shop--panel-dev'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(slugs("shop--panel-dev"), ["links"]);
+    assert_eq!(slugs("shop--front-end"), ["shop--front-end"]);
+}
+
+#[test]
+fn a_hit_says_which_words_it_lacks() {
+    let conn = db();
+    for (title, body) in [
+        ("Remote writes", "The switch refuses a write from afar."),
+        ("Auto mode", "Its classifier blocked a rémote WRITE."),
+    ] {
+        apply(&conn, "ws", None, None, &remember(title, body), 1).unwrap();
+    }
+    let lacks = |text: &str| -> Vec<(String, String)> {
+        let query = Query {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        let hits = search(&conn, "ws", &query).unwrap();
+        let mut out: Vec<_> = hits
+            .into_iter()
+            .map(|h| (h.card.slug, h.missing.join(" ")))
+            .collect();
+        out.sort();
+        out
+    };
+    let is = |auto: &str, remote: &str| {
+        [
+            ("auto-mode".to_owned(), auto.to_owned()),
+            ("remote-writes".to_owned(), remote.to_owned()),
+        ]
+    };
+    assert_eq!(
+        lacks("Auto classifier remote writ, remote?"),
+        is("", "Auto classifier"),
+        "as they were written, each once; a word's start and an accent count"
+    );
+    assert_eq!(lacks("write lighthouse -"), is("lighthouse", "lighthouse"));
+    assert_eq!(lacks("remote"), is("", ""));
+}
+
+#[test]
 fn a_search_ranks_across_workspaces_and_keeps_retired_notes_last() {
     let conn = db();
     let note = |ws: &str, slug: &str, title: &str, body: &str, status: Status| {
@@ -1300,6 +1377,19 @@ fn cached_search_scores_titles_first() {
             .map(|h| h.card.slug.as_str())
             .collect::<Vec<_>>(),
         ["a", "b"]
+    );
+    let query = Query {
+        text: Some("Proxy nginx for a".into()),
+        ..Default::default()
+    };
+    let hits = search_cached(&notes, &query);
+    let lacks: Vec<_> = hits
+        .iter()
+        .map(|h| (h.card.slug.as_str(), h.missing.join(" ")))
+        .collect();
+    assert_eq!(
+        lacks,
+        [("a", "for".to_owned()), ("b", "Proxy for".to_owned())]
     );
     assert_eq!(search_cached(&notes, &Query::default()).len(), 3);
     let cards: Vec<Card> = notes.iter().map(Note::card).collect();

@@ -53,6 +53,10 @@ The tools need a **workspace** (System › Workspaces): a session
 outside every one, or in an archived one, is refused. Bring in
 what you had before with `ccdash import` ([below](#6-import-and-export)).
 
+- `recall` finds the notes with **any** of the words of a search, as a word
+  or the start of one, in the title, the slug, the summary or the body; the
+  best come first. Each hit says which of the words the note lacks (`lacks
+remote, classifier`): the more, the likelier it is about something else.
 - Every call is scoped to the calling session's workspace; a session never
   sees another workspace's notes, nor a private project's unless it works
   in it ([private projects](private.md)).

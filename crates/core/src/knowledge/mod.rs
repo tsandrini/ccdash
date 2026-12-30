@@ -212,6 +212,11 @@ pub struct Hit {
     pub card: Card,
     /// Matching passage with `[`…`]` around the terms (FTS) or the excerpt.
     pub snippet: String,
+    /// Which of the words searched for the note does not have, as they were
+    /// written: the more of them, the likelier it is about something else.
+    /// Empty without a search, and from a hub before protocol 41.
+    #[serde(default)]
+    pub missing: Vec<String>,
 }
 
 /// What a write did.
@@ -479,13 +484,25 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// The words of a search as they were written, each once.
+pub fn words(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')) {
+        let again = |w: &&str| w.to_lowercase() == word.to_lowercase();
+        if word.contains(char::is_alphanumeric) && !out.iter().any(again) {
+            out.push(word);
+        }
+    }
+    out
+}
+
 /// Scores a note against free text for the offline cache: words found in
 /// the title weigh most, then the summary, then the body.
 pub fn score(card: &Card, body: &str, text: &str) -> u32 {
-    let words: Vec<String> = text
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+    let words: Vec<String> = words(text)
+        .into_iter()
         .filter(|w| w.len() > 1)
-        .map(|w| w.to_lowercase())
+        .map(str::to_lowercase)
         .collect();
     if words.is_empty() {
         return 0;
@@ -537,9 +554,12 @@ pub fn search_cached(notes: &[Note], query: &Query) -> Vec<Hit> {
         .take(limit)
         .map(|(_, n)| {
             let card = n.card();
+            let mut missing = words(query.text.as_deref().unwrap_or_default());
+            missing.retain(|word| word.len() > 1 && score(&card, &n.body, word) == 0);
             Hit {
                 snippet: card.excerpt.clone(),
                 card,
+                missing: missing.into_iter().map(str::to_owned).collect(),
             }
         })
         .collect()

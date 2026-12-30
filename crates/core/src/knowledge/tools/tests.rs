@@ -139,6 +139,23 @@ fn replies_read_well() {
         "updated: issue `a` (version 3, closed)"
     );
     assert!(text_of(&Reply::Hits(vec![]), "").starts_with("no matching"));
+    let hit = |missing: &[&str]| {
+        let hit = json!({
+            "workspace": "w", "slug": "auto-mode", "kind": "memory", "project": "shop", "title": "Auto mode",
+            "status": "active", "version": 1, "updated_at": 0, "recalls": 0, "priority": "normal",
+            "excerpt": "", "snippet": "it [blocked] a write", "missing": missing,
+        });
+        text_of(&Reply::Hits(vec![serde_json::from_value(hit).unwrap()]), "")
+    };
+    let line = |text: String| text.lines().nth(1).unwrap().to_owned();
+    assert_eq!(
+        line(hit(&["remote", "classifier"])),
+        "- **Auto mode** `auto-mode` memory (shop), 1970-01-01; lacks remote, classifier: it [blocked] a write"
+    );
+    assert_eq!(
+        line(hit(&[])),
+        "- **Auto mode** `auto-mode` memory (shop), 1970-01-01: it [blocked] a write"
+    );
     assert_eq!(text_of(&Reply::Context(None), ""), "nothing to add");
     let claim = crate::model::Claim {
         what: "docs".into(),

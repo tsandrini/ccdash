@@ -37,6 +37,7 @@ use crate::{
         Place, Proposal, Scope, Wanted, WantedFile, digest,
     },
     hub::core::{UNAWAITED, unsupported_answer},
+    knowledge::Hit,
     model::{HostFeatures, HostModel},
 };
 
@@ -318,6 +319,11 @@ fn fresh_to_collector() -> Vec<ToCollector> {
                 "storefront is a project in ccdash now: the owner added it.".into(),
             )),
         },
+        // a hit that lacks some of the words (41)
+        ToCollector::Result {
+            id: 42,
+            result: Ok(Reply::Hits(vec![hit()])),
+        },
         ToCollector::PathAsk {
             id: "path-3".into(),
             dir: "/home/demo/code/acme/storefront".into(),
@@ -381,6 +387,17 @@ fn fresh_to_collector() -> Vec<ToCollector> {
         },
         session_asked_to_make(),
     ]
+}
+
+/// A note found by one of three words.
+fn hit() -> Hit {
+    let hit = json!({
+        "workspace": "acme", "slug": "storefront--retries", "kind": "memory", "project": "storefront",
+        "title": "Retries of the checkout", "status": "active", "version": 2, "updated_at": 1_797_428_016_260_i64,
+        "recalls": 3, "priority": "normal", "excerpt": "Three, then it says so.",
+        "snippet": "Three [retries], then it says so.", "missing": ["timeout", "queue"],
+    });
+    serde_json::from_value(hit).unwrap()
 }
 
 /// A session being moved to another machine, with what is new on one (37).

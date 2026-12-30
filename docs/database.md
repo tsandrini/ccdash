@@ -311,8 +311,9 @@ DELETE FROM note_versions WHERE note_id = (SELECT id FROM notes WHERE slug = 'th
   not a row: the note may not be written yet.
 - `reports` is what the hub knows of a report's file, under the id of its
   note. The file is on the disk, in its latest version alone.
-- `notes_fts` is the search index. Triggers keep it, and every night it is
-  held against the notes and made anew where it differs.
+- `notes_fts` is the search index, over title, summary, body and slug.
+  Triggers keep it, and every night it is held against the notes and made
+  anew where it differs.
 
 ## 10. Who did it
 

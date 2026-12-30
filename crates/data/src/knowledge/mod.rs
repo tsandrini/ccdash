@@ -12,7 +12,10 @@ pub mod records;
 pub use ccdash_core::knowledge::*;
 pub(crate) use records::{WIDTH, columns, row_note};
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
 
 use anyhow::{Context, Result, bail};
 use records::{NoteRecord, ReportFile, ReportRecord, Said};
@@ -854,16 +857,17 @@ pub fn active(conn: &Connection, workspace: &str) -> Result<Vec<Note>> {
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-/// An FTS5 query for free text: every word a quoted prefix term, ORed, so
-/// a natural phrase finds notes with some of its words and bm25 ranks the
-/// ones with more of them first.
+/// A word in FTS5's terms: it, or what begins with it.
+fn fts_word(word: &str) -> String {
+    format!("\"{word}\"*")
+}
+
+/// An FTS5 query for free text: any of its words, so a natural phrase
+/// finds notes with some of them and bm25 ranks the ones with more of them
+/// first.
 fn fts_query(text: &str) -> Option<String> {
-    let terms: Vec<String> = text
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{}\"*", t.replace('"', "")))
-        .collect();
-    (!terms.is_empty()).then(|| terms.join(" OR "))
+    let words: Vec<String> = words(text).into_iter().map(fts_word).collect();
+    (!words.is_empty()).then(|| words.join(" OR "))
 }
 
 /// Full-text search in a workspace, best first; stale notes rank as they
@@ -892,6 +896,7 @@ pub fn search(
             .map(|card| Hit {
                 snippet: card.excerpt.clone(),
                 card,
+                missing: Vec::new(),
             })
             .collect());
     }
@@ -909,7 +914,9 @@ pub fn search(
 }
 
 /// Full-text hits over several workspaces and statuses in one ranking, the
-/// live notes ahead of the retired ones. No searchable word, no hits.
+/// live notes ahead of the retired ones, each with the words it lacks. The
+/// note whose slug was searched for is the first. No searchable word, no
+/// hits.
 pub fn search_all(
     conn: &Connection,
     workspaces: &[String],
@@ -917,14 +924,15 @@ pub fn search_all(
     query: &Query,
     sight: &Sight,
 ) -> Result<Vec<Hit>> {
-    let Some(match_expr) = query.text.as_deref().and_then(fts_query) else {
+    let text = query.text.as_deref().unwrap_or_default();
+    let Some(match_expr) = fts_query(text) else {
         return Ok(Vec::new());
     };
     let limit = query.limit.unwrap_or(10) as i64;
     let kinds = serde_json::to_string(&query.kinds.iter().map(|k| k.name()).collect::<Vec<_>>())?;
     let statuses = serde_json::to_string(&statuses.iter().map(|s| s.name()).collect::<Vec<_>>())?;
     let sql = format!(
-        "SELECT {cols}, snippet(notes_fts, 2, '[', ']', '…', 20)
+        "SELECT {cols}, snippet(notes_fts, 2, '[', ']', '…', 20), n.id
             FROM notes_fts JOIN notes_named n ON n.id = notes_fts.rowid
             WHERE notes_fts MATCH :q
             AND n.workspace IN (SELECT value FROM json_each(:workspaces))
@@ -932,7 +940,7 @@ pub fn search_all(
             AND (:kinds = '[]' OR n.kind IN (SELECT value FROM json_each(:kinds)))
             AND (:project IS NULL OR n.project IS :project)
             AND {seen}
-            ORDER BY n.status IN ('archived', 'superseded'), bm25(notes_fts, 5.0, 3.0, 1.0)
+            ORDER BY n.slug = :text DESC, n.status IN ('archived', 'superseded'), bm25(notes_fts, 5.0, 3.0, 1.0, 5.0)
             LIMIT :limit",
         cols = columns("n"),
         seen = SQL_NOTE_SEEN,
@@ -941,6 +949,7 @@ pub fn search_all(
     let rows = stmt.query_map(
         rusqlite::named_params! {
             ":q": match_expr,
+            ":text": text.trim(),
             ":workspaces": serde_json::to_string(workspaces)?,
             ":statuses": statuses,
             ":kinds": kinds,
@@ -948,20 +957,56 @@ pub fn search_all(
             ":sight": sight.sql(),
             ":limit": limit,
         },
-        |r| Ok((row_note(r)?, r.get::<_, String>(WIDTH)?)),
+        |r| {
+            Ok((
+                row_note(r)?,
+                r.get::<_, String>(WIDTH)?,
+                r.get::<_, i64>(WIDTH + 1)?,
+            ))
+        },
     )?;
     let mut hits = Vec::new();
+    let mut ids = Vec::new();
     for row in rows {
-        let (note, snippet) = row?;
+        let (note, snippet, id) = row?;
         let card = note.card();
         let snippet = if snippet.trim().is_empty() {
             card.excerpt.clone()
         } else {
             snippet.split_whitespace().collect::<Vec<_>>().join(" ")
         };
-        hits.push(Hit { card, snippet });
+        hits.push(Hit {
+            card,
+            snippet,
+            missing: Vec::new(),
+        });
+        ids.push(id);
+    }
+    let words = words(text);
+    // NOTE: of a single word a hit has it, or it were none
+    if words.len() > 1 {
+        for word in words {
+            let having = having(conn, word, &ids)?;
+            for (hit, id) in hits.iter_mut().zip(&ids) {
+                if !having.contains(id) {
+                    hit.missing.push(word.to_owned());
+                }
+            }
+        }
     }
     Ok(hits)
+}
+
+/// Which of the notes `ids` have `word`, as the search takes it.
+fn having(conn: &Connection, word: &str, ids: &[i64]) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT rowid FROM notes_fts
+            WHERE notes_fts MATCH ?1 AND +rowid IN (SELECT value FROM json_each(?2))",
+    )?;
+    let rows = stmt.query_map(params![fts_word(word), serde_json::to_string(ids)?], |r| {
+        r.get(0)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Counts a recall of the notes `slugs` name.

@@ -21,7 +21,7 @@ pub const PROJECT_KEY: &str = "n.workspace || '/' || coalesce(n.project, '')";
 /// and a live one always above a retired one.
 const BEST: Order = Order::desc(
     "relevance",
-    "(n.status NOT IN ('archived', 'superseded')) * 1e6 - bm25(notes_fts, 5.0, 3.0, 1.0)",
+    "(n.status NOT IN ('archived', 'superseded')) * 1e6 - bm25(notes_fts, 5.0, 3.0, 1.0, 5.0)",
 );
 
 /// What `GET /notes` can be asked.
@@ -154,7 +154,12 @@ pub fn notes(
         |r| {
             let card = row_note(r)?.card();
             let snippet = one_line(r.get(WIDTH)?).unwrap_or_else(|| card.excerpt.clone());
-            Ok(Hit { card, snippet })
+            Ok(Hit {
+                card,
+                snippet,
+                // the list has what holds every word
+                missing: Vec::new(),
+            })
         },
     )
 }

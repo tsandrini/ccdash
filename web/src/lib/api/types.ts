@@ -1550,7 +1550,13 @@ export type Hit = {
 /**
  * Matching passage with `[`…`]` around the terms (FTS) or the excerpt.
  */
-snippet: string, workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
+snippet: string, 
+/**
+ * Which of the words searched for the note does not have, as they were
+ * written: the more of them, the likelier it is about something else.
+ * Empty without a search, and from a hub before protocol 41.
+ */
+missing: Array<string>, workspace: string, slug: string, kind: NoteKind, project: string | null, title: string, summary: string | null, status: Status, stale_reason: string | null, version: number, updated_at: number, verified_at: number | null, recalls: number, priority: Priority, 
 /**
  * The issue a progress entry is on.
  */
