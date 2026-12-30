@@ -151,6 +151,36 @@ fn sql_the_schema_does_not_take_is_named_with_its_line() {
 }
 
 #[test]
+fn a_search_that_runs_for_every_row_is_found() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE f USING fts5 (body); CREATE TABLE t (id INTEGER PRIMARY KEY, a);",
+    )
+    .unwrap();
+    let repeated = |sql: &str| {
+        let statement = source::Statement {
+            at: "x.rs:1".into(),
+            sql: sql.into(),
+            used: source::Used::Whole,
+        };
+        !source::repeated_searches(&conn, [&statement]).is_empty()
+    };
+    let ids = "rowid IN (SELECT value FROM json_each(?2))";
+    assert!(repeated(&format!(
+        "SELECT rowid FROM f WHERE f MATCH ?1 AND {ids}"
+    )));
+    assert!(!repeated(&format!(
+        "SELECT rowid FROM f WHERE f MATCH ?1 AND +{ids}"
+    )));
+    assert!(repeated(
+        "SELECT a FROM t CROSS JOIN f ON f.rowid = t.id WHERE f MATCH ?1"
+    ));
+    assert!(!repeated(
+        "SELECT a FROM f JOIN t ON t.id = f.rowid WHERE f MATCH ?1 ORDER BY bm25(f)"
+    ));
+}
+
+#[test]
 fn a_table_without_the_standard_columns_says_what_it_lacks() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(

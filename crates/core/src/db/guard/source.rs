@@ -206,6 +206,37 @@ pub fn refused<'a>(
     wrong
 }
 
+/// The statements in which SQLite would run a full-text search (FTS5) once
+/// for every row it is asked about, by where they stand: `… MATCH ?1 AND
+/// rowid IN (…)`, or a join that starts at the other table. A `+` before
+/// the row's id (`+rowid IN (…)`) makes it one search.
+pub fn repeated_searches<'a>(
+    conn: &Connection,
+    statements: impl IntoIterator<Item = &'a Statement>,
+) -> Vec<String> {
+    let whole = [Used::Whole, Used::Named];
+    statements
+        .into_iter()
+        .filter(|s| whole.contains(&s.used) && s.sql.contains(" MATCH "))
+        .filter(|statement| {
+            let mut plan = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", statement.sql))
+                .unwrap();
+            let mut rows = plan.raw_query();
+            let mut repeated = false;
+            while let Some(row) = rows.next().unwrap() {
+                let step: String = row.get("detail").unwrap();
+                // NOTE: what FTS5 is given, as `0:=M1`: `M` the search, `=` one row's id
+                repeated |= step
+                    .split_once(" VIRTUAL TABLE INDEX ")
+                    .is_some_and(|(_, given)| given.contains('=') && given.contains('M'));
+            }
+            repeated
+        })
+        .map(|statement| statement.at.clone())
+        .collect()
+}
+
 /// The statements that change a row and leave its `updated_at` as it was,
 /// each as the table and where it stands: an `UPDATE`, or the `DO UPDATE`
 /// of an `INSERT`, of a table of `conn` that has the column. One whose

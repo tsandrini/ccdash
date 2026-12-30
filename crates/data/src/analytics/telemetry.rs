@@ -1,7 +1,7 @@
 //! Tokens, cache use, API latency, commits, pull requests, edit decisions
 //! and active time, from Claude Code's OpenTelemetry export (see `otlp`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use rusqlite::{Connection, named_params};
@@ -135,7 +135,7 @@ fn requests(
         },
     )?;
     let named = |name: Option<String>| name.unwrap_or_else(|| "unknown".to_owned());
-    let mut models: HashMap<String, (ModelUse, Vec<i64>, Vec<i64>)> = HashMap::new();
+    let mut models: BTreeMap<String, (ModelUse, Vec<i64>, Vec<i64>)> = BTreeMap::new();
     let mut sources: BTreeMap<String, (u32, u64)> = BTreeMap::new();
     let mut statuses: BTreeMap<String, u32> = BTreeMap::new();
     for row in rows {

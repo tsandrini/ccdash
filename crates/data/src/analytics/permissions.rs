@@ -3,7 +3,7 @@
 //! asked tool right after counts as allowed, anything else as denied.
 //! Questions (`AskUserQuestion`) and plan approvals are counted apart.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
@@ -56,7 +56,7 @@ struct Tally {
     out: Permissions,
     answers: Vec<i64>,
     question_answers: Vec<i64>,
-    rules: HashMap<String, (RuleStat, Vec<i64>)>,
+    rules: BTreeMap<String, (RuleStat, Vec<i64>)>,
     blocked: HashMap<String, u32>,
 }
 

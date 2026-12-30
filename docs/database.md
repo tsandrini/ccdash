@@ -400,9 +400,10 @@ SELECT path, resolution FROM workspace_conflicts WHERE resolved_at IS NOT NULL O
 | a table is not `STRICT`, lacks `id` or its times, or a reference has another name | the columns of [4](#4-what-a-table-looks-like)               |
 | the schema does not take a statement in the source: a column that is gone, a typo | it names the file and line                                   |
 | a statement changes a row and leaves its `updated_at`                             | set it; it names the file and line                           |
+| a full-text search would run again for every row it is asked about                | `+rowid IN (…)`; it names the file and line                  |
 | no test ran a statement (`just test` without a filter, and the flake's check)     | write the test                                               |
 
-The last three read the source for strings that start as SQL does. What
+The last four read the source for strings that start as SQL does. What
 only the last one covers is a statement put together with `format!`, and
 the `WHERE …` that `select` takes. `notes` and `settings` are let off from
 `updated_at`: there it is when someone wrote the text or the value.

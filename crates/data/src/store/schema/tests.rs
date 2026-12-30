@@ -214,8 +214,16 @@ fn the_schema_takes_every_statement() {
     let store = dir.join("hub.db");
     store::open_writer(&store).unwrap();
     let conn = Catalog::open(&dir.join("catalog.db"), &store).unwrap();
-    wrong.extend(source::refused(&conn.reader().unwrap(), &catalog));
+    let conn = conn.reader().unwrap();
+    wrong.extend(source::refused(&conn, &catalog));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    let mut repeated = source::repeated_searches(&store::memory(), &hub);
+    repeated.extend(source::repeated_searches(&conn, &catalog));
+    assert!(
+        repeated.is_empty(),
+        "a search that runs again for every row, `+rowid IN (…)` makes it one: {repeated:?}"
+    );
 }
 
 /// Tables whose `updated_at` is shown as when someone wrote what the row

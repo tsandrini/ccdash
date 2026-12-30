@@ -113,6 +113,73 @@ fn claude_carrying_on_by_itself_never_waited_on_you() {
     assert_eq!(segments[4], (700, 800, YourTurn));
 }
 
+/// A tool call from `at` to `ts`.
+fn call(at: i64, ts: i64) -> Close {
+    Close::new(EventKind::Tool, ts, Some(ts - at))
+}
+
+#[test]
+fn a_call_that_runs_in_the_background_is_claude_at_work() {
+    let conn = db();
+    // Handed over at 100 while a subagent goes on: a call that ran already,
+    // then two at once. You prompt long after the last.
+    let mut segments = vec![
+        (0, 100, Working),
+        (100, 60_000, YourTurn),
+        (60_000, 60_100, Working),
+    ];
+    let closes = [
+        call(50, 20_000),
+        call(20_500, 40_000),
+        call(30_000, 45_000),
+        prompt(60_000),
+    ];
+    let waits = run(&conn, &mut segments, &closes, (0, 60_100), false, 0);
+    let outcomes: Vec<_> = waits.iter().map(|w| (w.start, w.end, w.outcome)).collect();
+    assert_eq!(
+        outcomes,
+        [
+            (20_000, 20_500, Outcome::Resumed),
+            (45_000, 60_000, Outcome::Answered)
+        ],
+        "a wait for each time nothing ran, none for a call's milliseconds"
+    );
+    assert_eq!(
+        segments,
+        [
+            (0, 100, Working),
+            (100, 45_000, Idle),
+            (45_000, 60_000, YourTurn),
+            (60_000, 60_100, Working)
+        ]
+    );
+}
+
+#[test]
+fn a_call_that_runs_over_an_edge_of_the_range_is_claude_at_work_there_too() {
+    let conn = db();
+    event(&conn, 100, "reply", json!({}));
+    event(
+        &conn,
+        9_000,
+        "tool",
+        json!({"tool": "Bash", "summary": "ls", "ok": true, "ms": 7_000}),
+    );
+    // Range 1000..5000: a call from 500 to 1500, another from 2000 to 9000.
+    let mut segments = vec![(1_000, 5_000, YourTurn)];
+    let closes = [call(500, 1_500)];
+    let waits = run(&conn, &mut segments, &closes, (1_000, 5_000), false, 0);
+    assert_eq!(
+        waits,
+        [Wait {
+            start: 1_500,
+            end: 2_000,
+            outcome: Outcome::Resumed
+        }]
+    );
+    assert_eq!(segments, [(1_000, 5_000, Idle)]);
+}
+
 #[test]
 fn a_task_notification_resumes_rather_than_answers() {
     let conn = db();

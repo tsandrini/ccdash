@@ -121,13 +121,18 @@ pub struct Edges<'a> {
 /// Finds the waits in one session's `segments` and redraws them by outcome:
 /// your turn, parked, or idle when Claude carried on by itself. Working
 /// stretches inside a wait (an idle compaction, a stale poll) count as
-/// the wait. `closes` are the session's events in the range, in order.
+/// the wait. A tool call that already ran at the hand-over (a subagent's,
+/// in the background) is Claude at work: idle, and the wait begins at its
+/// end. `closes` are the session's events in the range, in order.
+///
+/// The waits come in order and do not overlap.
 ///
 /// # Errors
 ///
 /// Fails when a lookup past the range edges fails.
 pub fn settle(segments: &mut Vec<Segment>, closes: &[Close], edges: &Edges) -> Result<Vec<Wait>> {
     let mut waits = Vec::new();
+    let mut drawn: Vec<Stretch> = Vec::new();
     let mut scanned = i64::MIN;
     let mut next = 0;
     let last = segments.last().map_or(edges.until, |s| s.1);
@@ -139,17 +144,22 @@ pub fn settle(segments: &mut Vec<Segment>, closes: &[Close], edges: &Edges) -> R
             continue;
         }
         let from = from.max(scanned);
-        let start = if from == edges.since {
-            handed_over_before(edges)?.unwrap_or(from)
-        } else {
-            from
-        };
         while closes.get(next).is_some_and(|c| c.ts <= from) {
             next += 1;
         }
         let close = match closes.get(next) {
             Some(c) => Some(*c),
             None => close_after(edges)?,
+        };
+        if let Some(c) = close.filter(|c| c.at <= from && c.ts > from) {
+            drawn.push((from, c.ts, Outcome::Resumed));
+            scanned = c.ts;
+            continue;
+        }
+        let start = if from == edges.since {
+            handed_over_before(edges)?.unwrap_or(from)
+        } else {
+            from
         };
         let long = |end: i64| end - start >= PARKED_AFTER_MS;
         let (end, outcome) = match close {
@@ -167,6 +177,7 @@ pub fn settle(segments: &mut Vec<Segment>, closes: &[Close], edges: &Edges) -> R
             None if edges.live => (edges.now, Outcome::Waiting),
             None => (last.max(from), Outcome::Finished),
         };
+        drawn.push((start, end, outcome));
         waits.push(Wait {
             start,
             end,
@@ -174,33 +185,42 @@ pub fn settle(segments: &mut Vec<Segment>, closes: &[Close], edges: &Edges) -> R
         });
         scanned = end.max(from + 1);
     }
-    for wait in &waits {
-        paint(segments, wait);
+    if !drawn.is_empty() {
+        paint(segments, &drawn);
     }
     Ok(waits)
 }
 
-/// Redraws the part of `segments` inside `wait`.
-fn paint(segments: &mut Vec<Segment>, wait: &Wait) {
-    let shown = wait.outcome.shown();
-    let repaint = |a: Activity| match a {
-        Activity::YourTurn | Activity::Parked => true,
-        Activity::Working => wait.outcome != Outcome::Resumed,
-        _ => false,
-    };
-    let mut out: Vec<Segment> = Vec::with_capacity(segments.len() + 2);
-    for &(a, b, activity) in segments.iter() {
-        let (lo, hi) = (a.max(wait.start), b.min(wait.end));
-        if lo >= hi || !repaint(activity) {
+/// `[from, to, outcome]`: what is drawn as a wait of that outcome.
+type Stretch = (i64, i64, Outcome);
+
+/// Redraws the parts of `segments` inside `drawn`; both are in order and
+/// neither overlaps itself.
+fn paint(segments: &mut Vec<Segment>, drawn: &[Stretch]) {
+    let mut out: Vec<Segment> = Vec::with_capacity(segments.len() + 2 * drawn.len());
+    let mut first = 0;
+    for &(mut a, b, activity) in segments.iter() {
+        while drawn.get(first).is_some_and(|d| d.1 <= a) {
+            first += 1;
+        }
+        for &(from, to, outcome) in drawn[first..].iter().take_while(|d| d.0 < b) {
+            let (lo, hi) = (a.max(from), b.min(to));
+            let redrawn = match activity {
+                Activity::YourTurn | Activity::Parked => true,
+                Activity::Working => outcome != Outcome::Resumed,
+                _ => false,
+            };
+            if lo >= hi || !redrawn {
+                continue;
+            }
+            if a < lo {
+                out.push((a, lo, activity));
+            }
+            out.push((lo, hi, outcome.shown()));
+            a = hi;
+        }
+        if a < b {
             out.push((a, b, activity));
-            continue;
-        }
-        if a < lo {
-            out.push((a, lo, activity));
-        }
-        out.push((lo, hi, shown));
-        if hi < b {
-            out.push((hi, b, activity));
         }
     }
     out.dedup_by(|next, prev| {

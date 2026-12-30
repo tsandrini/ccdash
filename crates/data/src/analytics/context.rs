@@ -1,7 +1,7 @@
 //! How full sessions got: compactions, and the highest context use each
 //! session reached.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use anyhow::Result;
 use rusqlite::{Connection, named_params};
@@ -55,7 +55,7 @@ pub fn context(
         peak_bounds: PEAK_BOUNDS,
         ..ContextHealth::default()
     };
-    let mut rows: HashMap<&str, ContextSession> = HashMap::new();
+    let mut rows: BTreeMap<&str, ContextSession> = BTreeMap::new();
     for session in sessions {
         let compactions: Vec<_> = session
             .events

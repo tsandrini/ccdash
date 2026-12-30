@@ -126,6 +126,28 @@ fn workspace_scope_and_day_buckets() {
 }
 
 #[test]
+fn sessions_that_tie_are_the_same_ones_at_every_request() {
+    let conn = db();
+    let t0 = 20 * DAY_MS;
+    let ids: Vec<String> = (10..30).map(|n| format!("s{n}")).collect();
+    for id in &ids {
+        crate::sessions::put(&conn, id, "h", "/w", t0, "");
+        event(&conn, id, t0 + 1000, "compact", json!({"trigger": "auto"}));
+    }
+    let scope = Scope {
+        since: t0,
+        until: t0 + DAY_MS,
+        now: t0 + DAY_MS,
+        workspaces: None,
+        host: None,
+    };
+    let shown = analytics(&conn, &scope, 0, &[], None).unwrap().context;
+    let shown: Vec<&str> = shown.sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(shown, ids[..shown.len()], "of twenty alike, the first ones");
+    assert!(shown.len() > 2);
+}
+
+#[test]
 fn histogram_bins_and_median() {
     let h = histogram(vec![10_000, 60_000, 60_000, 4_000_000]);
     assert_eq!(h.counts, [1, 2, 0, 0, 0, 1]);

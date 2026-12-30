@@ -668,7 +668,7 @@ fn card_snippets(
     }
     let mut stmt = conn.prepare_cached(
         "SELECT rowid, highlight(catalog_titles, 0, char(2), char(3)) FROM catalog_titles
-        WHERE catalog_titles MATCH ?1 AND rowid IN (SELECT value FROM json_each(?2))",
+        WHERE catalog_titles MATCH ?1 AND +rowid IN (SELECT value FROM json_each(?2))",
     )?;
     for row in stmt.query_map(params![expr, serde_json::to_string(&ids)?], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -688,11 +688,13 @@ fn card_snippets(
 }
 
 /// The snippets of texts `ids` for `expr`.
+// NOTE: the `+` keeps the ids from being looked up in the index, which
+// would run the search again for each of them
 fn snippets_of(conn: &Connection, expr: &str, ids: &[i64]) -> Result<HashMap<i64, Snippet>> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.id, t.at, t.role, snippet(catalog_fts, 0, char(2), char(3), '…', ?3)
         FROM catalog_fts JOIN catalog_texts t ON t.id = catalog_fts.rowid
-        WHERE catalog_fts MATCH ?1 AND catalog_fts.rowid IN (SELECT value FROM json_each(?2))",
+        WHERE catalog_fts MATCH ?1 AND +catalog_fts.rowid IN (SELECT value FROM json_each(?2))",
     )?;
     let rows = stmt.query_map(
         params![expr, serde_json::to_string(ids)?, SNIPPET_TOKENS],
