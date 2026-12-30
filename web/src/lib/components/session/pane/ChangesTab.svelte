@@ -109,12 +109,15 @@
 			</div>
 		{/if}
 		<header class="flex min-w-0 flex-col gap-0.5">
-			<span class="flex min-w-0 items-center gap-2">
-				<FolderGitIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-				<a class="truncate font-medium hover:underline" href={worktreeHref(w)} title={w.path}
-					>{w.name}</a
-				>
-				{#if stand}<Badge variant={stand.tone} class="ml-auto shrink-0">{stand.text}</Badge>{/if}
+			<span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<!-- NOTE: the name keeps some room; what does not fit beside it goes below -->
+				<span class="flex min-w-32 flex-1 items-center gap-2">
+					<FolderGitIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+					<a class="truncate font-medium hover:underline" href={worktreeHref(w)} title={w.path}
+						>{w.name}</a
+					>
+				</span>
+				{#if stand}<Badge variant={stand.tone} class="shrink-0">{stand.text}</Badge>{/if}
 				<TryButton
 					{w}
 					size="xs"

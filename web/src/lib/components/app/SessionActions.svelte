@@ -6,11 +6,13 @@
 	// the shell (`SessionDialogs`, `Told`).
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import SlidersIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import { ACTIONS, type ActionId } from '#lib/actions.js';
 	import type { Session } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { filled } from '#lib/menu.js';
+	import { layout } from '#lib/layout.svelte.js';
+	import { filled, type MenuItem } from '#lib/menu.js';
 	import { acts } from '#lib/session-acts.svelte.js';
 	import { sessionItems, sessionMenu } from '#lib/session-menu.js';
 	import MenuItems from './MenuItems.svelte';
@@ -20,20 +22,31 @@
 		session: s,
 		pin = [],
 		omit = [],
-		labelled = false
+		labelled = false,
+		page = false
 	}: {
 		session: Session;
 		pin?: ActionId[];
 		omit?: ActionId[];
 		/** The menu's trigger reads "Actions" rather than "…". */
 		labelled?: boolean;
+		/** On the session's own page: how that is laid out is in the menu too. */
+		page?: boolean;
 	} = $props();
+	const LAYOUT: MenuItem = {
+		id: 'layout',
+		label: 'Layout…',
+		icon: SlidersIcon,
+		run: () => (layout.open = true)
+	};
 
 	const pinned = $derived(
 		pin.flatMap((id) => ACTIONS.filter((a) => a.id === id && a.offered(s) && !a.blocked?.(s)))
 	);
 	const alone = $derived(!labelled && !pin.length && !omit.length);
-	const groups = $derived(filled(sessionItems(s, [...omit, ...pinned.map((a) => a.id)])));
+	const groups = $derived(
+		filled([...sessionItems(s, [...omit, ...pinned.map((a) => a.id)]), page ? [LAYOUT] : []])
+	);
 </script>
 
 {#if alone}

@@ -154,7 +154,8 @@
 
 	/** A click beside the file and its controls closes. */
 	function beside(event: MouseEvent) {
-		if (event.target === event.currentTarget) close();
+		// NOTE: the second of a double click that opened it is none of its own
+		if (event.target === event.currentTarget && event.detail < 2) close();
 	}
 </script>
 

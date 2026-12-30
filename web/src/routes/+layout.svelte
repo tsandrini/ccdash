@@ -7,7 +7,7 @@
 	import './layout.css';
 	import { onMount, untrack } from 'svelte';
 	import { browser, dev } from '$app/env';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate, goto, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
@@ -25,6 +25,7 @@
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
+	import { topbar } from '#lib/topbar.svelte.js';
 	import RenameDialog from '#lib/components/app/RenameDialog.svelte';
 	import SessionDialogs from '#lib/components/app/SessionDialogs.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
@@ -32,7 +33,10 @@
 	import EndShell from '#lib/components/terminal/EndShell.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
+	import PaneButton from '#lib/components/shell/PaneButton.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
+	import ScopeSelects from '#lib/components/shell/ScopeSelects.svelte';
+	import Strip from '#lib/components/shell/Strip.svelte';
 	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
 	import TabBar from '#lib/components/shell/TabBar.svelte';
 	import { attention } from '#lib/attention.svelte.js';
@@ -42,8 +46,10 @@
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { menus } from '#lib/context-menu.svelte.js';
+	import { motion, turnPage } from '#lib/motion.svelte.js';
 	import { background, setToken, token } from '#lib/api/client.js';
 	import { access } from '#lib/access.svelte.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { shared } from '#lib/settings.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
@@ -55,6 +61,21 @@
 
 	let { children }: LayoutProps = $props();
 	let mainEl = $state<HTMLElement | null>(null);
+
+	$effect.pre(() => {
+		document.documentElement.dataset.motion = motion.level;
+	});
+	// One page fades into the next, once that one has its content.
+	onNavigate(({ from, to, complete }) => {
+		if (!from || from.url.pathname === to?.url?.pathname) return;
+		return new Promise<void>((show) => {
+			const turned = turnPage(() => {
+				show();
+				return complete;
+			});
+			if (!turned) show();
+		});
+	});
 
 	// NOTE: SvelteKit resets the window's scroll; the page scrolls inside `main`
 	afterNavigate(({ type, from, to }) => {
@@ -84,6 +105,8 @@
 		if (page.state.more && !shell.phone) history.back();
 	});
 
+	/** Where ccdash's own things are: on a phone the bar has them. */
+	const own = $derived(shell.phone ? 'classic' : layout.now.scope);
 	const view = $derived(viewOf(page.url.pathname));
 	const item = $derived(itemOf(view, page.url.pathname));
 	const paneOpen = $derived(shell.docked || shell.peek);
@@ -188,102 +211,117 @@
 </svelte:head>
 
 <TooltipProvider delayDuration={300}>
-	<div class="flex h-full">
-		{#if !shell.phone}<Rail />{/if}
-		<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek}>
-			<header
-				class="z-10 flex items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
-			>
-				{#if shell.phone && inSession}
-					<Button variant="ghost" size="icon" href={back.href} aria-label="Back to {back.label}">
-						<ArrowLeftIcon />
-					</Button>
-				{:else if !shell.phone}
-					<Button
-						variant="ghost"
-						size="icon"
-						aria-label={paneOpen ? 'Hide the pane' : 'Show the pane'}
-						aria-pressed={paneOpen}
-						title={view ? `${view.label}: its pages` : 'Sessions'}
-						data-testid="pane-button"
-						onclick={() => shell.togglePane()}
-					>
-						<PanelLeftIcon />
-					</Button>
-				{/if}
-				{#if view && !shell.docked && !shell.phone}
-					<!-- NOTE: with the pane away, the title is the way to the view's other pages; on a phone the last tab is -->
-					<h1 class="min-w-0 text-sm font-semibold">
-						<button
-							type="button"
-							class="flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1.5 pr-2 pl-2.5 shadow-xs hover:bg-muted"
-							aria-haspopup="dialog"
-							data-testid="view-title"
+	<div class="flex h-full flex-col">
+		{#if own === 'strip'}<Strip />{/if}
+		<div class="relative flex min-h-0 flex-1">
+			{#if !shell.phone}<Rail />{/if}
+			<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek}>
+				<header
+					class="z-10 flex min-h-10 shrink-0 items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
+				>
+					{#if shell.phone && inSession}
+						<Button variant="ghost" size="icon" href={back.href} aria-label="Back to {back.label}">
+							<ArrowLeftIcon />
+						</Button>
+					{:else if own === 'side'}
+						<!-- NOTE: with the pane away, what narrows every list still shows -->
+						{#if !shell.docked}<PaneButton /><ScopeSelects only />{/if}
+					{:else if own === 'classic' && !shell.phone}
+						<Button
+							variant="ghost"
+							size="icon"
+							aria-label={paneOpen ? 'Hide the pane' : 'Show the pane'}
+							aria-pressed={paneOpen}
+							title={view ? `${view.label}: its pages` : 'Sessions'}
+							data-testid="pane-button"
 							onclick={() => shell.togglePane()}
 						>
-							<span class="font-normal text-muted-foreground">{view.label}</span>
-							<span class="truncate">{item?.label ?? title}</span>
-							<ChevronsUpDownIcon class="size-3.5 shrink-0 opacity-80" />
-						</button>
-					</h1>
-				{:else}
-					<h1 class="truncate px-1 text-sm font-semibold {shell.docked ? 'hidden' : ''}">
-						{item?.label ?? title}
-					</h1>
+							<PanelLeftIcon />
+						</Button>
+					{/if}
+					{#if topbar.content}
+						<div class="@container/head flex min-w-0 flex-1 items-center">
+							{@render topbar.content()}
+						</div>
+					{:else if view && !shell.docked && !shell.phone}
+						<!-- NOTE: with the pane away, the title is the way to the view's other pages; on a phone the last tab is -->
+						<h1 class="min-w-0 text-sm font-semibold">
+							<button
+								type="button"
+								class="flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1.5 pr-2 pl-2.5 shadow-xs hover:bg-muted"
+								aria-haspopup="dialog"
+								data-testid="view-title"
+								onclick={() => shell.togglePane()}
+							>
+								<span class="font-normal text-muted-foreground">{view.label}</span>
+								<span class="truncate">{item?.label ?? title}</span>
+								<ChevronsUpDownIcon class="size-3.5 shrink-0 opacity-80" />
+							</button>
+						</h1>
+					{:else}
+						<h1
+							class="truncate px-1 text-sm font-semibold {shell.docked && own === 'classic'
+								? 'hidden'
+								: ''}"
+						>
+							{item?.label ?? title}
+						</h1>
+					{/if}
+					{#if !shell.phone && !topbar.content}
+						<div class="flex items-center gap-1.5">
+							{#if own === 'classic'}<ScopeChips />{/if}
+							<RangePicker />
+						</div>
+					{/if}
+					{#if own === 'classic'}
+						<div class="ml-auto flex shrink-0 items-center gap-1">
+							<PrivateChip />
+							{#if !shell.phone || live.conn.kind !== 'live'}<ConnState />{/if}
+							{#if shell.phone && !inSession}<ScopeSheet />{/if}
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label="Search (Ctrl k)"
+								title="Search (Ctrl k)"
+								onclick={() => palette.show()}
+							>
+								<SearchIcon />
+							</Button>
+							{#if !shell.phone}<ThemeToggle />{/if}
+						</div>
+					{/if}
+				</header>
+				{#if shell.phone && rangeState.applies}
+					<div class="flex items-center border-b px-2 py-1.5"><RangePicker /></div>
 				{/if}
-				{#if !shell.phone}
-					<div class="flex items-center gap-1.5">
-						<ScopeChips />
-						<RangePicker />
-					</div>
-				{/if}
-				<div class="ml-auto flex items-center gap-1">
-					<PrivateChip />
-					{#if !shell.phone || live.conn.kind !== 'live'}<ConnState />{/if}
-					{#if shell.phone && !inSession}<ScopeSheet />{/if}
-					<Button
-						variant="ghost"
-						size="icon"
-						aria-label="Search (Ctrl k)"
-						title="Search (Ctrl k)"
-						onclick={() => palette.show()}
-					>
-						<SearchIcon />
-					</Button>
-					{#if !shell.phone}<ThemeToggle />{/if}
-				</div>
-			</header>
-			{#if shell.phone && rangeState.applies}
-				<div class="flex items-center border-b px-2 py-1.5"><RangePicker /></div>
-			{/if}
-			<!-- NOTE: the page scrolls here, not the window: the rail and the bar stay put -->
-			<main class="min-h-0 flex-1 overflow-y-auto" bind:this={mainEl}>
-				{#if Object.keys(shared.differing).length && !page.url.pathname.startsWith('/settings')}
-					<p
-						class="border-b bg-warning/10 px-3 py-1.5 text-sm"
-						role="status"
-						data-testid="settings-differing-hint"
-					>
-						Some settings are shared between your devices now, and this device had its own.
-						<a class="underline" href="/settings">Pick which to keep</a>
-					</p>
-				{/if}
-				{#if older}
-					<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-newer">
-						{title} is newer than this hub (protocol {live.hub?.protocol}, it takes {area?.since}).
-						No permission changes that: update the hub, or look at the page on a copy of its data (<code
-							>just live up copy</code
-						>).
-					</p>
-				{:else if unread}
-					<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-denied">
-						{access.who} may not read {title}: missing <code>{unread}</code>.
-					</p>
-				{:else if !access.pending}
-					{@render children()}
-				{/if}
-			</main>
-			{#if shell.phone && !inSession}<TabBar />{/if}
+				<!-- NOTE: the page scrolls here, not the window: the rail and the bar stay put -->
+				<main class="min-h-0 flex-1 overflow-y-auto" bind:this={mainEl}>
+					{#if Object.keys(shared.differing).length && !page.url.pathname.startsWith('/settings')}
+						<p
+							class="border-b bg-warning/10 px-3 py-1.5 text-sm"
+							role="status"
+							data-testid="settings-differing-hint"
+						>
+							Some settings are shared between your devices now, and this device had its own.
+							<a class="underline" href="/settings">Pick which to keep</a>
+						</p>
+					{/if}
+					{#if older}
+						<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-newer">
+							{title} is newer than this hub (protocol {live.hub?.protocol}, it takes {area?.since}).
+							No permission changes that: update the hub, or look at the page on a copy of its data
+							(<code>just live up copy</code>).
+						</p>
+					{:else if unread}
+						<p class="p-4 text-sm text-muted-foreground" role="status" data-testid="area-denied">
+							{access.who} may not read {title}: missing <code>{unread}</code>.
+						</p>
+					{:else if !access.pending}
+						{@render children()}
+					{/if}
+				</main>
+				{#if shell.phone && !inSession}<TabBar />{/if}
+			</div>
 		</div>
 	</div>
 </TooltipProvider>

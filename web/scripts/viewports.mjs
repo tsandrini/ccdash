@@ -471,7 +471,7 @@ async function mintRow(row, job) {
 		// NOTE: the hub makes no key that has ended: its end is moved back in the rig's own database
 		const { DatabaseSync } = await import('node:sqlite');
 		const db = new DatabaseSync(join(args.rig, 'hub/ccdash.db'), { timeout: 2000 });
-		db.prepare('UPDATE ui_tokens SET expires_at = ? WHERE id = ?').run(
+		db.prepare('UPDATE tokens SET expires_at = ? WHERE id = ?').run(
 			Date.now() - row.ended * 86_400_000,
 			token.id
 		);

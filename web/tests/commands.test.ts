@@ -3,7 +3,7 @@
 // helpers under test import nothing).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandsOf, readsAsCommands, runnable } from '../src/lib/commands.ts';
+import { commandsOf, readsAsCommands, runnable, whatRan } from '../src/lib/commands.ts';
 
 test('a block is cut into its commands', () => {
 	assert.deepEqual(commandsOf('git add -A\n# then\ngit commit \\\n  -m "x"'), [
@@ -72,4 +72,34 @@ test('a block without a language is commands when every line reads as one', () =
 		'x'.repeat(9000)
 	];
 	for (const block of no) assert.ok(!readsAsCommands(block), block.slice(0, 60));
+});
+
+const gone = (text: string, more: object = {}) => ({
+	text,
+	ran: null,
+	state: 'done',
+	code: 0 as number | null,
+	...more
+});
+
+test('only an exit code of 0 is a success', () => {
+	assert.equal(whatRan([gone('a'), gone('b')]), 'I ran all of your commands and they went well.');
+	const unseen = whatRan([gone('a', { code: null })]);
+	assert.ok(!unseen.includes('went well'));
+	assert.match(unseen, /does not tell how they ended/);
+	assert.match(whatRan([gone('a'), gone('b', { code: null })]), /not known:\n- `b`$/);
+});
+
+test('what did not go as it was left is told by command', () => {
+	const said = whatRan([
+		gone('a'),
+		gone('b', { state: 'skipped', code: null }),
+		gone('c', { state: 'failed', code: 2 }),
+		gone('d', { ran: 'd --fast' }),
+		gone('e', { state: 'waiting', code: null })
+	]);
+	assert.equal(
+		said,
+		'I ran your commands, except:\n- skipped: `b`\n- failed (exit 2): `c`\n- changed: `d --fast`\n- not run: `e`'
+	);
 });

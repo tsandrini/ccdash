@@ -8,6 +8,9 @@
 	import { onMount } from 'svelte';
 	import { privacy } from '#lib/private.svelte.js';
 
+	/** `small`: in the rail, over its foot. */
+	let { small = false }: { small?: boolean } = $props();
+
 	onMount(() => void privacy.load());
 
 	function onkeydown(event: KeyboardEvent) {
@@ -39,7 +42,7 @@
 		{...needs('private:view')}
 	>
 		<LockOpenIcon class="size-3.5" aria-hidden="true" />
-		<span>Private · {privacy.minutesLeft} min</span>
+		<span>{small ? `${privacy.minutesLeft}m` : `Private · ${privacy.minutesLeft} min`}</span>
 		<span class="sr-only">: hide them now</span>
 	</button>
 {/if}

@@ -464,6 +464,7 @@ pub(crate) fn routes() -> Routes {
         .post("/worktrees/remove", P::WorktreesManage, worktree_remove)
         .post("/worktrees/try", P::WorktreesManage, worktree_try)
         .post("/worktrees/back", P::WorktreesManage, worktree_back)
+        .post("/worktrees/show", P::WorktreesManage, worktree_show)
         .merge(crate::terminal::hub::api())
         .merge(super::manage::api())
         .merge(super::workspaces::api())

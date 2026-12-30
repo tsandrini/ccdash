@@ -205,6 +205,11 @@ export const tryWorktree = (host: string, path: string) =>
 export const putBackWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/back', { host, path });
 
+/** Opens a worktree's directory in the file manager of its machine. Refused
+ * (409) where that has no desktop. */
+export const showWorktree = (host: string, path: string) =>
+	postJson<{ message: string }>('worktrees/show', { host, path });
+
 /** A workspace, or a project of one, whose own settings are meant; neither is everywhere. */
 export interface SettingsOf {
 	workspace?: string;

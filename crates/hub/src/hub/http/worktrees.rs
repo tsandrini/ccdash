@@ -162,3 +162,13 @@ pub(super) async fn worktree_back(
 ) -> Result<Json<Value>, ApiError> {
     worktree_done(&app, &seen, &at, WorktreeAsk::Back).await
 }
+
+/// Opens a worktree's directory in the file manager of its machine. 409
+/// with the machine's words when it has no desktop or could not.
+pub(super) async fn worktree_show(
+    State(app): State<App>,
+    seen: Seen,
+    Json(at): Json<WorktreeAt>,
+) -> Result<Json<Value>, ApiError> {
+    worktree_done(&app, &seen, &at, WorktreeAsk::Show).await
+}

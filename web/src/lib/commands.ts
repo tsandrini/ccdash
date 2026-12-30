@@ -255,3 +255,38 @@ export function commandsOf(code: string): string[] {
 	flush();
 	return out;
 }
+
+/** What is known of a command you went through. */
+type Gone = { text: string; ran: string | null; state: string; code: number | null };
+
+/**
+ * What to tell Claude of the commands it left you, once you are through them.
+ *
+ * @param steps - The commands, each with what came of it.
+ * @returns A sentence, then a line for each that did not go as it was left; one
+ *   whose exit code nobody saw is no success.
+ */
+export function whatRan(steps: Gone[]): string {
+	const line = (s: Gone) => `\`${(s.ran ?? s.text).replace(/\n/g, ' ')}\``;
+	const said = (s: Gone) =>
+		s.state === 'skipped'
+			? 'skipped'
+			: s.state === 'waiting' || s.state === 'placed'
+				? 'not run'
+				: s.code
+					? `failed (exit ${s.code})`
+					: s.ran
+						? 'changed'
+						: null;
+	const other = steps.filter(said).map((s) => `- ${said(s)}: ${line(s)}`);
+	const unseen = steps.filter((s) => s.state === 'done' && s.code === null);
+	const all = other.length
+		? `I ran your commands, except:\n${other.join('\n')}`
+		: unseen.length
+			? 'I ran all of your commands.'
+			: 'I ran all of your commands and they went well.';
+	if (!unseen.length) return all;
+	return unseen.length === steps.length
+		? `${all}\n\nMy terminal does not tell how they ended.`
+		: `${all}\n\nHow these ended is not known:\n${unseen.map((s) => `- ${line(s)}`).join('\n')}`;
+}

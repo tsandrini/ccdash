@@ -42,7 +42,7 @@ scene blank /sessions/past?q=x
 	shot sessions
 	click role=navigation[name="Areas"] >> role=link[name="Now"]
 	see data-testid=blank "being made anew"
-	click role=button[name="Search (Ctrl k)"]
+	click data-testid=rail-search
 	fill role=combobox "pg_trgm"
 	click role=option[name="Find “pg_trgm” in what was said"]
 	see data-testid=side-said "pg_trgm"

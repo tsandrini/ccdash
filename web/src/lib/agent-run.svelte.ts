@@ -1,6 +1,6 @@
 // Looking into a subagent of a session: its run read from the hub, and
 // again as it works; and the ways to it. It is shown beside its session's
-// chat, in the side pane's Agents tab, or has the whole page. The address
+// chat, in the dock's Agents module, or has the whole page. The address
 // `/sessions/<id>?agent=<agent>` opens it beside, with `&whole` large.
 
 import { untrack } from 'svelte';
@@ -9,6 +9,8 @@ import { page } from '$app/state';
 import { stamp, unsettled } from './agent-run';
 import { ApiError, background, Unauthorized } from './api/client.js';
 import { fetchAgentRun, type AgentRun, type Session, type Subagent } from './api/index.js';
+import { dock } from './dock.svelte.js';
+import { layout } from './layout.svelte.js';
 import { live } from './live/store.svelte.js';
 import { pane } from './pane.svelte.js';
 import { shell } from './shell.svelte.js';
@@ -181,10 +183,16 @@ export const named = (): { agent: string | null; whole: boolean } => ({
 	whole: page.url.searchParams.has('whole')
 });
 
+const docked = () => layout.now.dock !== 'classic';
+
 /** The subagent of a session that is looked into, wherever it is shown. */
 export function lookedInto(session: string): string | null {
 	const { agent, whole } = named();
 	if (agent && whole) return agent;
+	if (docked())
+		return dock.session === session && dock.shown.includes('agents')
+			? pane.target(session, 'agents')
+			: null;
 	const side = pane.of(session);
 	return side.open && side.tab === 'agents' ? side.target : null;
 }
@@ -201,11 +209,15 @@ export function look(session: string, agent: string | null) {
 	const side = pane.of(session);
 	if (agent) {
 		// NOTE: back at the chat, the one looked into last is beside it
-		if (side.open && side.tab === 'agents') pane.show(session, 'agents', agent);
+		if (docked()) pane.aim(session, 'agents', agent);
+		else if (side.open && side.tab === 'agents') pane.show(session, 'agents', agent);
 		return goto(large(agent), { replace: true, reset: false, state: page.state });
 	}
 	// NOTE: a sheet would lie over the chat
-	if (shell.aside === 'over') pane.close(session);
+	if (shell.aside === 'over') {
+		pane.close(session);
+		dock.open = false;
+	}
 	if (page.state.enlarged) history.back();
 	else goto(large(null), { replace: true, reset: false });
 }

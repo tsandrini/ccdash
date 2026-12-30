@@ -32,7 +32,8 @@ const NO_FEATURES: HostFeatures = {
 	attachments: false,
 	transcribe: false,
 	worktrees: false,
-	terminal: false
+	terminal: false,
+	folder: false
 };
 
 export type ConnKind = 'connecting' | 'live' | 'reconnecting' | 'offline';

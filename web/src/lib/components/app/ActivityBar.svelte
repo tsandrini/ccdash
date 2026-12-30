@@ -1,13 +1,22 @@
 <script lang="ts">
 	// The thin line along the top of the page while something is being
-	// waited for: a request the user's own action made, or a navigation. A
+	// waited for: a request the user's own action made, a navigation, or the
+	// hub itself, when the connection to it was lost. A
 	// runner goes to and fro for as long as it takes: nothing knows how far
 	// along the work is, so nothing says so. One of it, in the shell.
 	import { navigating } from '$app/state';
 	import { activity, activityShown } from '#lib/activity.svelte.js';
+	import { live } from '#lib/live/store.svelte.js';
 
 	$effect(() => {
 		if (navigating.to) return activity.begin();
+	});
+	/** What is shown may be old. */
+	const cut = $derived(
+		live.ready && (live.conn.kind === 'reconnecting' || live.conn.kind === 'connecting')
+	);
+	$effect(() => {
+		if (cut) return activity.begin();
 	});
 </script>
 

@@ -23,6 +23,7 @@
 	import { binary, CLOSE, control, parse, socketUrl, typed } from '#lib/terminal/frames.js';
 	import { shellKey } from '#lib/terminal/keys.js';
 	import { terminalFont, terminalTheme } from '#lib/terminal/theme.js';
+	import { ShellTrack } from '#lib/terminal/track.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import KeyBar from './KeyBar.svelte';
 
@@ -68,11 +69,16 @@
 	/** The Ctrl of the key bar is down for the next key. */
 	let ctrl = $state(false);
 
+	/** What the shell does, as it tells it. */
+	export const track = new ShellTrack();
+
 	let term: Terminal | null = null;
 	let fit: FitAddon | null = null;
 	let socket: WebSocket | null = null;
 	let shell = $state(untrack(() => id));
 	let leaving = false;
+	/** What goes in now is not typed by you. */
+	let placing = false;
 	let connecting = false;
 	let started = false;
 	let retry: ReturnType<typeof setTimeout> | undefined;
@@ -120,16 +126,35 @@
 	 *
 	 * @param command - The command, of one line or several.
 	 * @returns False when it was not placed: no shell is on the socket, or a
-	 *   program has the whole screen (an editor, a pager), which would take
-	 *   the text as its own keys.
+	 *   program has the whole screen (an editor, a pager) or still runs,
+	 *   which would take the text as its own keys.
 	 */
 	export function place(command: string): boolean {
 		if (!term || phase !== 'ready' || term.buffer.active.type === 'alternate') return false;
+		if (track.at === 'running') return false;
 		// NOTE: to the line's end, then the line emptied: what was left there would run with it
 		send(typed('\x05\x15'));
+		placing = true;
 		term.paste(command);
+		placing = false;
 		term.focus();
 		return true;
+	}
+
+	/**
+	 * Whether a command stands at the prompt, as the screen shows it.
+	 *
+	 * @param command - The command that was placed.
+	 */
+	export function holds(command: string): boolean {
+		if (!term) return false;
+		const buffer = term.buffer.active;
+		const end = buffer.baseY + buffer.cursorY;
+		let text = '';
+		for (let y = Math.max(0, end - term.rows); y <= buffer.baseY + term.rows; y++)
+			text += buffer.getLine(y)?.translateToString(true) ?? '';
+		// NOTE: its start is enough: a long one is folded or scrolled by the shell
+		return text.replace(/\s+/g, '').includes(command.replace(/\s+/g, '').slice(0, 60));
 	}
 
 	export function focus() {
@@ -178,6 +203,7 @@
 			if (message?.t === 'ready') {
 				// NOTE: a kept shell's screen is drawn again on an empty one
 				if (!message.fresh) term?.reset();
+				track.forget();
 				retryMs = RETRY_MS;
 				lostAt = 0;
 				set('ready');
@@ -295,9 +321,16 @@
 			}
 			return true;
 		});
-		term.onData((data) => send(typed(data)));
+		track.watch(term);
+		term.onData((data) => {
+			// NOTE: not what the terminal answers by itself (where the cursor is, what it can do)
+			// eslint-disable-next-line no-control-regex
+			if (!placing && !/^\x1b(?:\[[?>\d;]*[cRnIO]|[\]P])/.test(data)) track.typed(data);
+			send(typed(data));
+		});
 		term.onBinary((data) => send(binary(data)));
 		term.onResize(({ cols, rows }) => {
+			if (track.at === 'prompt') track.stir();
 			if (socket?.readyState === WebSocket.OPEN) socket.send(control({ t: 'resize', cols, rows }));
 		});
 		term.open(box);

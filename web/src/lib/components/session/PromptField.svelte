@@ -7,7 +7,7 @@
 	/** How many skills the `/` menu shows at once. */
 	const SLASH_ROWS = 8;
 	/** The hub refuses longer prompts; the count shows from `WARN_AT`. */
-	const MAX_CHARS = 20_000;
+	export const MAX_CHARS = 20_000;
 	const WARN_AT = 15_000;
 </script>
 
@@ -114,6 +114,9 @@
 		tray = null,
 		notice = null,
 		plain = false,
+		slim = false,
+		carried,
+		carries = 0,
 		mono = false,
 		links = true,
 		problem = null,
@@ -127,6 +130,7 @@
 		onedit,
 		oncanceledit,
 		onsave,
+		onleave,
 		actions
 	}: {
 		text?: string;
@@ -166,6 +170,13 @@
 		/** A text that is no prompt: no prompt history, no templates, no
 		 * limit on its length. */
 		plain?: boolean;
+		/** A short note among other things: the text, `+`, Expand and the
+		 * caller's buttons. Expanded it has all the rest. */
+		slim?: boolean;
+		/** What goes along with the text besides files, above the buttons. */
+		carried?: Snippet;
+		/** Characters that takes of what a prompt may have. */
+		carries?: number;
 		/** The text in the monospace face (a file), not the page's. */
 		mono?: boolean;
 		/** Whether a second `[` opens the note palette. Off for a text in
@@ -193,6 +204,8 @@
 		oncanceledit?: () => void;
 		/** `:w` in vim: keep the draft now. */
 		onsave?: () => void;
+		/** Escape, or `:q`, with nothing left to end in the field. */
+		onleave?: () => void;
 		/** Buttons at the end of the toolbar. */
 		actions?: Snippet;
 	} = $props();
@@ -262,7 +275,7 @@
 
 	const vimOn = $derived(prefs.vimOn);
 	const locked = $derived(disabled || Boolean(editing));
-	const chars = $derived(text.length);
+	const chars = $derived(text.length + carries);
 	/** What follows a leading slash while nothing else was typed; else null. */
 	const slash = $derived(/^\/(\S*)$/.exec(text)?.[1] ?? null);
 	const choices = $derived.by(() => {
@@ -586,8 +599,11 @@
 				text = stash;
 				return true;
 			}
-			if (vimOn) return false;
-			(document.activeElement as HTMLElement | null)?.blur();
+			if (vimOn && (!onleave || expanded || mode !== 'normal')) return false;
+			// NOTE: the expanded field closes on a document-level Escape
+			if (onleave && !expanded) event.stopPropagation();
+			if (expanded) (document.activeElement as HTMLElement | null)?.blur();
+			else leave();
 			return true;
 		}
 		if (event.key === '[' && editor && links) {
@@ -636,7 +652,11 @@
 	/** `:x` and `:q`: done here, back to the page (or out of Expand). */
 	function quit() {
 		if (expanded) expanded = false;
-		else (document.activeElement as HTMLElement | null)?.blur();
+		else leave();
+	}
+	function leave() {
+		(document.activeElement as HTMLElement | null)?.blur();
+		onleave?.();
 	}
 
 	/** Why attaching is off, for the menu's disabled entry. */
@@ -879,21 +899,21 @@
 					</DropdownMenu.Item>
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
-			<Button
-				variant={prefs.formatBar ? 'secondary' : 'ghost'}
-				size="icon-sm"
-				type="button"
-				title={prefs.formatBar ? 'Hide the formatting bar' : 'Formatting and preview'}
-				aria-label="Formatting bar"
-				aria-pressed={prefs.formatBar}
-				onmousedown={keepFocus}
-				onclick={() => {
-					prefs.setFormatBar(!prefs.formatBar);
-					if (!prefs.formatBar) preview = false;
-				}}
-			>
-				<ALargeSmallIcon />
-			</Button>
+			{#if !slim || big}<Button
+					variant={prefs.formatBar ? 'secondary' : 'ghost'}
+					size="icon-sm"
+					type="button"
+					title={prefs.formatBar ? 'Hide the formatting bar' : 'Formatting and preview'}
+					aria-label="Formatting bar"
+					aria-pressed={prefs.formatBar}
+					onmousedown={keepFocus}
+					onclick={() => {
+						prefs.setFormatBar(!prefs.formatBar);
+						if (!prefs.formatBar) preview = false;
+					}}
+				>
+					<ALargeSmallIcon />
+				</Button>{/if}
 			{#if !plain}
 				<Button
 					variant="ghost"
@@ -906,7 +926,7 @@
 					<HistoryIcon />
 				</Button>
 			{/if}
-			{#if dictateHost}
+			{#if dictateHost && (!slim || big)}
 				<Button
 					variant="ghost"
 					size="icon-sm"
@@ -926,7 +946,7 @@
 					variant="ghost"
 					size="icon-sm"
 					type="button"
-					class={dictateHost ? 'max-sm:hidden' : ''}
+					class={dictateHost && !slim ? 'max-sm:hidden' : ''}
 					title={big ? 'Back to the page (Ctrl Shift f)' : 'Expand the field (Ctrl Shift f)'}
 					aria-label={big ? 'Shrink the field' : 'Expand the field'}
 					onclick={toggleExpand}
@@ -936,7 +956,7 @@
 			{/if}
 			{#if vimOn && mode}
 				<span
-					class="hidden rounded px-1.5 py-0.5 font-mono text-[0.65rem] tracking-wide text-muted-foreground sm:inline {mode ===
+					class="hidden min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-[0.65rem] tracking-wide text-muted-foreground sm:inline {mode ===
 					'insert'
 						? 'bg-working/15 text-working'
 						: 'bg-muted'}"
@@ -1057,7 +1077,7 @@
 		ondragleave={() => (dropping = false)}
 		ondropcapture={ondrop}
 	>
-		{#if prefs.formatBar}{@render formatbar()}{/if}
+		{#if prefs.formatBar && !slim}{@render formatbar()}{/if}
 		{#if !expanded}{@render shown(false)}{/if}
 		<!-- NOTE: the editor's element moves into the expanded dialog and back; it is created once, here -->
 		<div
@@ -1074,7 +1094,7 @@
 				disabled={locked}
 				vim={vimOn}
 				vimrc={prefs.vimrc}
-				numbers={numbers ?? prefs.numbers}
+				numbers={numbers ?? (slim && !expanded ? 'off' : prefs.numbers)}
 				hop={prefs.editor.hop}
 				hopKeys={prefs.editor.hopKeys}
 				clipboard={prefs.editor.clipboard}
@@ -1138,6 +1158,7 @@
 			</ul>
 		{/if}
 		{#if tray && tray.items.length && !expanded}{@render chips()}{/if}
+		{#if carried && !expanded}<div class="px-1.5 pb-1.5">{@render carried()}</div>{/if}
 		{#if !expanded}{@render toolbar(false)}{/if}
 	</div>
 	{#if tray}
@@ -1197,6 +1218,7 @@
 					: ''} {mono ? 'font-mono' : ''}"
 			></div>
 			{#if tray && tray.items.length}{@render chips()}{/if}
+			{#if carried}<div class="px-1.5 pb-1.5">{@render carried()}</div>{/if}
 			{#if problem}
 				<p class="px-3 pb-1 text-xs text-critical" role="alert">{problem}</p>
 			{/if}

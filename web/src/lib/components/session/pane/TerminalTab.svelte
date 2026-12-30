@@ -8,12 +8,14 @@
 	// and sent with Enter, or skipped.
 	import { untrack } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import Commands from '../dock/Commands.svelte';
 	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
+	import type { Handed } from '#lib/handed.svelte.js';
 	import type { PaneProps } from '#lib/pane.svelte.js';
 	import { useRunner } from '#lib/run.svelte.js';
 	import { ender, renameShell, shellMenu, type ShellRef } from '#lib/shell-menu.svelte.js';
@@ -22,7 +24,18 @@
 	import { sessionWorktrees } from '#lib/worktrees.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 
-	let { session: s, target, ontarget }: PaneProps = $props();
+	let {
+		session: s,
+		target,
+		ontarget,
+		list = undefined,
+		active = true
+	}: PaneProps & {
+		/** The commands Claude left, gone through above the shell. */
+		list?: Handed;
+		/** It is in view: hidden it stays connected. */
+		active?: boolean;
+	} = $props();
 
 	const store = useTerminals();
 	const runner = useRunner();
@@ -79,6 +92,10 @@
 		if (store.hosts === null && !store.failed) return;
 		untrack(() => {
 			runner.queue.pressed = false;
+			if (list) {
+				list.run(runner.queue.left);
+				runner.queue.clear();
+			}
 			if (able && !tabs.length) open();
 		});
 	});
@@ -203,7 +220,25 @@
 			{/if}
 		</div>
 
-		{#if runner}
+		{#if list}
+			{#if list.steps.length}
+				{@const shell = kept.find((sh) => sh.id === current?.id)}
+				<div
+					class="flex max-h-[55%] shrink-0 flex-col overflow-hidden rounded-md border bg-card/50 p-1.5"
+				>
+					<Commands
+						{list}
+						{able}
+						view={current ? views[current.key] : undefined}
+						ready={Boolean(current && states[current.key] === 'ready')}
+						program={shell?.command ?? null}
+						cwd={(current && views[current.key]?.track.cwd) ?? shell?.cwd ?? current?.cwd ?? null}
+						places={[{ name: "The session's directory", path: s.cwd }, ...places]}
+						onopen={() => open()}
+					/>
+				</div>
+			{/if}
+		{:else if runner}
 			<RunStrip
 				queue={runner.queue}
 				view={current ? views[current.key] : undefined}
@@ -228,7 +263,7 @@
 					id={t.id}
 					cwd={t.cwd ?? s.cwd}
 					session={s.id}
-					active={t.key === current?.key}
+					active={active && t.key === current?.key}
 					class={cn('absolute inset-0', t.key !== current?.key && 'hidden')}
 					onid={(id) => {
 						started = started.map((x) => (x.key === t.key ? { ...x, id } : x));

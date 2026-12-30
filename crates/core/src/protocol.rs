@@ -139,7 +139,10 @@ use crate::{
 ///
 /// 41: a hit of a search says which of the words the note does not have
 /// (`Hit::missing`).
-pub const VERSION: u32 = 41;
+///
+/// 42: a worktree's directory opened in the file manager of its machine
+/// (`WorktreeAsk::Show`, `HostFeatures::folder`).
+pub const VERSION: u32 = 42;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

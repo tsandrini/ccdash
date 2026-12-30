@@ -12,8 +12,11 @@
 	import Meter from '#lib/components/app/Meter.svelte';
 	import StateBadge from '#lib/components/app/StateBadge.svelte';
 	import Attachments from './Attachments.svelte';
+	import { takeReviews } from '#lib/review-message.js';
 	import PlainText from './PlainText.svelte';
+	import ReviewCard from './ReviewCard.svelte';
 	import { under } from '#lib/side-rows.js';
+	import { dock } from '#lib/dock.svelte.js';
 	import { shared } from '#lib/settings.svelte.js';
 	import Lanes from './Lanes.svelte';
 	import SubagentList from './SubagentList.svelte';
@@ -42,33 +45,38 @@
 	// NOTE: once all is over the exchange has their cards
 	const kids = $derived.by(() => {
 		const all = under(s, live.list);
+		if (dock.shown.includes('agents')) return [];
 		return busy || all.some((k) => k.turn !== 'rest') ? all : [];
 	});
+	const tasksHere = $derived(s.tasks.length > 0 && !dock.shown.includes('tasks'));
 	const tasksDone = $derived(s.tasks.filter((t) => t.status === 'completed').length);
 </script>
 
 {#if s.activity !== 'gone' && s.outbox?.length}
 	<!-- NOTE: by position: two sends can share a millisecond; it is a queue -->
 	{#each s.outbox as m, i (i)}
-		{@const sent = parse(m.text)}
+		{@const cut = takeReviews(m.text)}
+		{@const sent = parse(cut.text)}
 		{@const stuck =
 			!busy && live.now - m.at > (sent.ids.length ? UNDELIVERED_FILES_MS : UNDELIVERED_MS)}
 		<div class="flex flex-col items-end gap-1">
 			{#if sent.text}
 				<div
+					data-mine
 					class="max-w-[90%] rounded-lg bg-primary/80 px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
 				>
 					<PlainText text={sent.text} />
 				</div>
 			{/if}
 			{#if sent.ids.length}<Attachments ids={sent.ids} align="end" />{/if}
+			{#each cut.reviews as r, i (i)}<ReviewCard review={r} />{/each}
 			<time class="text-xs {stuck ? 'text-warning' : 'text-muted-foreground'}"
 				>{stuck ? 'Not picked up yet: check the terminal' : 'Sent · waiting for Claude'}</time
 			>
 		</div>
 	{/each}
 {/if}
-{#if s.activity !== 'gone' && s.hooked && ((busy && !(s.activity === 'permission' && s.asks.length)) || said || kids.length || s.tasks.length)}
+{#if s.activity !== 'gone' && s.hooked && ((busy && !(s.activity === 'permission' && s.asks.length)) || said || kids.length || tasksHere)}
 	<div
 		class="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm"
 		data-activity={s.activity}
@@ -90,7 +98,7 @@
 					<span class="text-xs text-muted-foreground">thinking</span>
 				{/if}
 				{#if s.turn && !s.turn.ended_at}
-					<span class="ml-auto text-xs text-muted-foreground"
+					<span class="ml-auto shrink-0 text-xs whitespace-nowrap text-muted-foreground"
 						>turn <Clock since={s.turn.started_at} /></span
 					>
 				{/if}
@@ -117,7 +125,7 @@
 			{#if shared.get<'bars' | 'list'>('agents.chat') === 'bars'}<Lanes {kids} />
 			{:else}<SubagentList {kids} />{/if}
 		{/if}
-		{#if s.tasks.length}
+		{#if tasksHere}
 			<details>
 				<summary class="flex cursor-pointer items-center gap-2 text-xs select-none">
 					<Meter pct={(100 * tasksDone) / s.tasks.length} level="neutral" label="tasks" />

@@ -22,8 +22,10 @@ const AGAIN_MS = [700, 1500, 3000, 6000, 12_000, 30_000, 60_000];
 export class ChatMedia {
 	/** By id; undefined: not known yet; null: the hub does not have it. */
 	rows = $state<Record<string, Attachment | null | undefined>>({});
-	/** Opens a file over the page; set by the page that has the lightbox. */
-	open: (id: string, click?: MouseEvent) => void = () => {};
+	/** The lightbox of the page; set by what has it. */
+	viewer: (id: string, click?: MouseEvent) => void = () => {};
+	/** Another list than the chat's for it to go through, while that is open. */
+	list = $state.raw<(() => Media[]) | null>(null);
 	#asked: Record<string, true> = {};
 	#timers: Record<string, ReturnType<typeof setTimeout>> = {};
 
@@ -69,6 +71,22 @@ export class ChatMedia {
 	among(ids: Iterable<string>): Media[] {
 		const once = [...ids].filter((id, at, all) => all.indexOf(id) === at);
 		return mediaOf(once.flatMap((id) => this.rows[id] ?? []));
+	}
+
+	/** Opens one of the chat's files over the page. */
+	open(id: string, click?: MouseEvent) {
+		this.list = null;
+		this.viewer(id, click);
+	}
+
+	/**
+	 * Opens a file over the page, with a list of its own to go through.
+	 *
+	 * @param list - What is before and after it, read anew as it changes.
+	 */
+	openIn(list: () => Media[], id: string, click?: MouseEvent) {
+		this.list = list;
+		this.viewer(id, click);
 	}
 
 	destroy() {

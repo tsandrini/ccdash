@@ -671,6 +671,9 @@ pub struct HostFeatures {
     /// Keeps shells the panel can open (`[shells] enable`, and tmux is
     /// there).
     pub terminal: bool,
+    /// Opens a worktree's directory in its file manager (`[folder]
+    /// command`, on a machine with a desktop).
+    pub folder: bool,
 }
 
 /// A prompt being written in the panel, kept on the hub so it survives a

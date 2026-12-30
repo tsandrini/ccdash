@@ -1,6 +1,7 @@
 // Formatting shared by every page.
 
 import type { ToolRun } from './api/types';
+import { hinted } from './review-message.ts';
 
 export function fmtDuration(ms: number): string {
 	if (!Number.isFinite(ms)) return '';
@@ -68,10 +69,11 @@ export const worktreeOf = (path: string) =>
 export const place = (cwd: string) => basePath(cwd).replace(/\/+$/, '').split('/').pop() || cwd;
 
 /** Rough plain text of markdown, for one-line previews; a prompt's
- * attachment lines (`attachments.svelte.ts`) shrink to a word. */
+ * attachment lines (`attachments.svelte.ts`) shrink to a word, a review
+ * (`review-message.ts`) to how many remarks it has. */
 export function plain(text: string | null | undefined): string {
 	if (!text) return '';
-	return text
+	return hinted(text)
 		.replace(/\[Attached [^\]\n]*?: [^\]\n]*\/([^\]\n/]+)\]/g, '(attached $1)')
 		.replace(/\[(Frames|Transcript|Note) (of|on) [0-9a-f]{24}: [^\]\n]*\]/g, '')
 		.replace(/\[ccdash-attachment [0-9a-f]{24}\]/g, '(attachment)')

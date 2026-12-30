@@ -100,7 +100,7 @@ What is decided once and then the same everywhere:
   slides over the page, under 768 px the rail is a tab bar and a view's
   pages are one level in the sheet of its last tab (`MoreSheet`). That
   sheet is a history entry (`page.state.more`), so the phone's Back
-  closes it. A session's side pane goes beside the chat, under it on a
+  closes it. A session's dock goes beside the chat, under it on a
   vertical monitor, or over it (`lib/shell-aside.ts`).
 - **What a page has decides its columns, not the window**: the pane takes
   288 px of it, so a grid goes by the page's own width (`@container` on
@@ -283,9 +283,21 @@ What is decided once and then the same everywhere:
   for `data-open`, `data-checked`, `data-horizontal` and the like, which
   `routes/layout.css` maps (`@custom-variant`). A new primitive styled on
   another such attribute needs its line there, or its state never shows.
-- **A session's side pane** takes a new kind of tab as an entry in
-  `PANE_TABS` (`lib/pane.svelte.ts`) and a component; the chat opens it
-  with `pane.show`. Each tab keeps a target of its own.
+- **A session's dock** (`components/session/dock/`, `lib/dock.svelte.ts`)
+  takes a new module as a `Kind` with its icon and an `add(…)` in `modules`:
+  its title, why it is shown and how much it matters now (0 to 100; from 40
+  on the dock opens for it by itself), and its component in `DockModule`. Its
+  strip of icons, the stack of cards and the choice to leave it out come with
+  that. `dock.show(kind)` opens it from anywhere. The Classic layout still has
+  the tabs of `lib/pane.svelte.ts`.
+- **How a session's page is laid out is a choice** (`lib/layout.svelte.ts`):
+  a part with its options, what each preset has for it, and the component
+  that reads `layout.now`. It is kept by the browser until it settles; then a
+  part becomes a shared setting like any other.
+- **Copying says that it did**: a button is `app/CopyButton.svelte`, a menu's
+  item goes through `copyAndSay` (`lib/copied.ts`).
+- **What moves goes by `lib/motion.svelte.ts`** (Settings › Appearance ›
+  Motion), never by `prefers-reduced-motion` alone.
 - **A shell is a `TerminalView`** (`components/terminal/`): given a
   machine and a shell's id it attaches, given none it starts one. It owns
   the socket, the reconnecting, the size and the colours; a page only
@@ -1102,16 +1114,16 @@ with the light colour scheme unless named `-dark`, at CSS pixel scale, then
 colour scheme, and wait for a page's data (Projects and a report's frame
 take a few seconds) before shooting.
 
-| File            | Page                                                              | Viewport  |
-| --------------- | ----------------------------------------------------------------- | --------- |
-| `panel.png`     | `/sessions/8b5d1f9a-…` (the late fees)                            | 1280×800  |
-| `session.png`   | `/sessions/5f1c2a90-…` (the checkout session), its 2nd group open | 1280×1000 |
-| `projects.png`  | `/projects`                                                       | 1280×800  |
-| `history.png`   | `/history?range=1h`                                               | 1280×800  |
-| `analytics.png` | `/analytics/overview?range=7d`                                    | 1280×800  |
-| `machines.png`  | `/machines`                                                       | 1280×500  |
-| `report.png`    | `/reports/acme/dependency-audit--2026-11`                         | 1280×800  |
-| `phone.png`     | `/sessions/8b5d1f9a-…`                                            | 390×844   |
+| File            | Page                                                             | Viewport  |
+| --------------- | ---------------------------------------------------------------- | --------- |
+| `panel.png`     | `/sessions/8b5d1f9a-…` (the late fees)                           | 1280×800  |
+| `session.png`   | `/sessions/5f1c2a90-…` (the checkout session), its test run open | 1280×1000 |
+| `projects.png`  | `/projects`                                                      | 1280×800  |
+| `history.png`   | `/history?range=1h`                                              | 1280×800  |
+| `analytics.png` | `/analytics/overview?range=7d`                                   | 1280×800  |
+| `machines.png`  | `/machines`                                                      | 1280×500  |
+| `report.png`    | `/reports/acme/dependency-audit--2026-11`                        | 1280×800  |
+| `phone.png`     | `/sessions/8b5d1f9a-…`                                           | 390×844   |
 
 ## 5. The rig
 

@@ -48,6 +48,7 @@
 	import { customModel, effortChoices, modelChoices } from '#lib/models.js';
 	import { issuePrompt } from '#lib/notes.js';
 	import { prefs } from '#lib/prefs.svelte.js';
+	import { wordsOf } from '#lib/review-message.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { busy as sessionBusy, isBackground, movingNote } from '#lib/session.js';
 	import { starter } from '#lib/starter.svelte.js';
@@ -334,7 +335,7 @@
 	});
 
 	async function prompts() {
-		return ws ? (await fetchPrompts({ workspace: ws, limit: 50 })).items : [];
+		return ws ? wordsOf((await fetchPrompts({ workspace: ws, limit: 50 })).items) : [];
 	}
 
 	async function start() {

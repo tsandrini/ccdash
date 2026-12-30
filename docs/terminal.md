@@ -8,7 +8,7 @@ which puts them at the shell's prompt for you to read, change and send.
 
 1. [Turning it on](#1-turning-it-on)
 2. [Next to a session](#2-next-to-a-session)
-3. [Run on the commands Claude suggests](#3-run-on-the-commands-claude-suggests)
+3. [Commands Claude leaves you](#3-commands-claude-leaves-you)
 4. [The Terminals page](#4-the-terminals-page)
 5. [What a shell is](#5-what-a-shell-is)
 6. [Keys, the clipboard and a phone](#6-keys-the-clipboard-and-a-phone)
@@ -39,8 +39,7 @@ rail and in **+**, the **Terminal** tab in a session's side pane and
 
 ## 2. Next to a session
 
-The side pane of a session's page (the button at the right of its header)
-has a **Terminal** tab beside Changes.
+The dock of a session's page has a **Terminal** module.
 
 - **New shell** starts one on the session's machine, in the session's
   directory. For a session that works in worktrees the button offers
@@ -48,12 +47,12 @@ has a **Terminal** tab beside Changes.
 - Every shell opened for the session has a tab of its own. **Rename…** names
   the one that is shown (so does a double click on its tab), **End it…**
   ends it with everything running in it; a right click on any tab has both.
-- Closing the pane, or the browser, leaves the shells running. They are
-  there again when you open the pane, from any device.
+- Closing the dock, or the browser, leaves the shells running. They are
+  there again when you open it, from any device.
 
 The dot on a tab is green while its terminal is on the shell.
 
-## 3. Run on the commands Claude suggests
+## 3. Commands Claude leaves you
 
 A reply often ends with commands for you to run:
 
@@ -65,19 +64,30 @@ git -C ~/code/app merge --ff-only fix-limits
 ```
 ````
 
-On a session's page such a block has **Run**. Pressing it opens the
-Terminal tab (starting a shell if the session has none) and puts the first
-command at the prompt, **unsent**. Then it is yours:
+On a session's page they are the dock's **Commands for you**: a list over
+the shell, a line for each command, headed by what Claude said of the block.
+**Place the first** (starting a shell if the session has none) puts it at the
+prompt, **unsent**. Then it is yours:
 
 - press Enter to run it as it is,
 - change it first (another commit message, one more flag), or
-- clear the line and skip it.
+- skip it, or place any other of them.
 
-The strip above the terminal holds the commands still waiting: **Place at
-the prompt** puts the next one there, **Skip** drops it, **Clear** drops
-them all. Nothing is ever sent for you, and nothing is placed while a
-program has the shell's whole screen (an editor, a pager): the strip says
-so.
+The list follows what you do: the line says that its command runs, for how
+long it ran and what it printed last. When one went well, the next is placed
+by itself (**…** turns that off); when one failed the rest waits until **Go
+on anyway**, and **Tell Claude** puts the command and what it printed into
+your message. Nothing is ever sent for you, and nothing is placed while a
+program has the shell's whole screen (an editor, a pager) or while you have
+something typed at the prompt.
+
+How closely it follows depends on the shell: fish tells which command ran and
+what came of it; from any other one the list knows when a command started and
+ended, not whether it went well. **Run** on a block of an earlier answer
+brings that block back.
+
+On the Terminals page, where the commands that land a worktree are run, they
+are a strip above the shell: **Place at the prompt**, **Skip**, **Clear**.
 
 What counts as one command:
 
@@ -108,12 +118,13 @@ A session started on a machine that keeps shells is told to put the
 commands it hands over in a block marked `sh`, so that nothing has to be
 guessed.
 
-A command is placed as it is written: a loop in bash's syntax will not run
-in fish.
+A command is placed as it is written. When it is written for bash and the
+shell is fish, which would refuse it, it is placed as `bash -c '…'`. One with
+a place to fill in (`ssh <host>`) says so.
 
 The commands that land a worktree go the same way without a reply to
 press Run on: **Land it…** in a worktree's menu, **Run them in a shell**
-on its page, and **Land it…** in a session's Changes tab
+on its page, and **Land it…** in the dock's Worktree
 ([worktrees](worktrees.md#3-reviewing-and-landing)). From the Worktrees
 pages the shell is started on the worktree's machine in its repository
 and shown on the Terminals page, with the same strip above it.

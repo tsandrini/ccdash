@@ -5,7 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { prefs, TEXT_SIZES, type Theme } from '#lib/prefs.svelte.js';
+	import { prefs, TEXT_SIZES, type Motion, type Theme } from '#lib/prefs.svelte.js';
 	import { paletteSwatch, SCHEMES, swatch, WALLPAPER } from '#lib/theme.js';
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
@@ -15,6 +15,11 @@
 		['auto', 'System'],
 		['light', 'Light'],
 		['dark', 'Dark']
+	];
+	const MOTIONS: [Motion, string][] = [
+		['normal', 'Normal'],
+		['reduced', 'Reduced'],
+		['none', 'None']
 	];
 	const reporting = $derived(live.hosts.filter((h) => h.palette));
 	const wallpaper = $derived(
@@ -110,6 +115,18 @@
 					size="sm"
 					aria-pressed={prefs.textSize === size.value}
 					onclick={() => prefs.setTextSize(size.value)}>{size.label}</Button
+				>
+			{/each}
+		</div>
+	</DeviceRow>
+	<DeviceRow key="device.motion">
+		<div class="flex flex-wrap gap-1.5 sm:justify-end" role="group" aria-label="Animations">
+			{#each MOTIONS as [level, name] (level)}
+				<Button
+					variant={prefs.motion === level ? 'default' : 'outline'}
+					size="sm"
+					aria-pressed={prefs.motion === level}
+					onclick={() => prefs.setMotion(level)}>{name}</Button
 				>
 			{/each}
 		</div>

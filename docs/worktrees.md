@@ -114,7 +114,7 @@ A worktree's name in the panel opens its page, the copy on one machine:
   shell** opens one on the worktree's machine, in the repository, and
   puts the first command at the prompt, unsent: you change the commit
   message and press Enter, then take the next one from the strip above
-  ([terminal](terminal.md#3-run-on-the-commands-claude-suggests)). ccdash
+  ([terminal](terminal.md#3-commands-claude-leaves-you)). ccdash
   itself commits nothing.
 - **Remove the worktree**: offered once nothing would be lost with it,
   and for one whose directory is gone. The machine removes it by the
@@ -167,6 +167,38 @@ Where the repository itself travels between your machines
 ([workspace](workspace.md)), the tried files are uncommitted changes of
 its checkout like any others: they reach the other machines, and so does
 putting them back.
+
+### 3.2 Reviewing with the session
+
+Beside the session that works in it, a worktree is reviewed as it grows: the
+dock's **Worktree** on the session's page ([the panel](panel.md#the-dock)).
+Each file it changed is a row with its lines and a box under **Seen**:
+
+- Tick what you looked at. A file that changes after that comes back with a
+  dash, and shows only what is new in it until you ask for the whole change.
+  **To see**, **Changed since** and **Remarks** narrow the list.
+- A click on a line's number says something about that line, the row's menu
+  (a right click) about the file. The field is the one you write messages in:
+  its markdown, vim keys and pictures.
+- Your **remarks go with your next message** to the session, as one block
+  with the file, the line and the version of the file each was made on. They
+  show above the message field, where they can be held back or taken out, and
+  can go without a message of their own.
+- When the lines a remark is on have changed, it says that it may be
+  settled. Once sent it is folded; **Ask again** sends it another time.
+
+The button in the dock's head gives the review the whole page, with the files
+on the left and room for two columns. There `j` and `k` go from file to file,
+`v` ticks one and goes on, `o` opens and folds it, `r` says something about
+it.
+
+**Folder** opens the worktree's directory in the file manager: on the machine
+you sit at when a copy of it is there, else on its own. That machine needs a
+desktop; what opens it is its `folder.command`
+([configuration](configuration.md#4-collector-keys)).
+
+What you ticked and what you wrote stays with the browser for now: another
+device starts the review anew.
 
 ## 4. What is listed
 
@@ -245,15 +277,11 @@ A **session's page** shows the worktrees the session works in:
   `EnterWorktree`) is a card instead of a step: the worktree's name and
   branch, and from then on what it holds now, its last change and where
   it stands between machines.
-- The header lists them. A name, or a card, opens the worktree in the
-  **side pane**: a second column next to the chat (a sheet over it on a
-  phone), closed until asked for and remembered per session on the device.
-  Its **Changes** tab is the worktree's changed files as they change, each
-  opening its diff, with what the session is doing now, **Interrupt** and
-  **Kill** beside them ([sessions](sessions.md#4-interrupt)), and **Try it
-  here** and **Land it…** for the worktree. Its **Terminal** tab is a
-  shell in the worktree, where the commands that land it are run
-  ([terminal](terminal.md)).
+- The top bar lists them. A name, or a card, opens the worktree in the
+  **dock** beside the chat (a sheet over it on a phone): its changed files as
+  they change, to review ([section 3.2](#32-reviewing-with-the-session)), with
+  **Try it here** and **Land it…** for the worktree. The commands that land
+  it are run in the dock's **Terminal** ([terminal](terminal.md)).
 
 Elsewhere:
 

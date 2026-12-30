@@ -1,20 +1,12 @@
 <script lang="ts">
 	// The directories a deletion leaves on the machines, each to be cleaned
 	// up by hand: ccdash deletes no workspace's directory.
-	import CheckIcon from '@lucide/svelte/icons/check';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import type { WorkspaceMachine } from '#lib/api/types.js';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import { copyText } from '#lib/utils.js';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { factsText } from '#lib/workspace-registry.js';
 
 	let { machines, done = false }: { machines: WorkspaceMachine[]; done?: boolean } = $props();
-
-	let copied = $state('');
-	async function copy(p: WorkspaceMachine) {
-		if (p.path && (await copyText(p.path))) copied = `${p.host} ${p.path}`;
-	}
 </script>
 
 {#if machines.length}
@@ -46,9 +38,7 @@
 						</span>
 					</span>
 					{#if done}
-						<Button variant="outline" size="xs" onclick={() => copy(p)}>
-							{#if copied === `${p.host} ${p.path}`}<CheckIcon /> Copied{:else}<CopyIcon /> Copy path{/if}
-						</Button>
+						<CopyButton text={p.path ?? ''} label="Copy path" />
 					{/if}
 				</li>
 			{/each}

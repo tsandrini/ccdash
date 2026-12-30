@@ -7,6 +7,9 @@
 	import { rangeState } from '#lib/range.svelte.js';
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
+	import { layout } from '#lib/layout.svelte.js';
+	import PaneButton from './PaneButton.svelte';
+	import ScopeSelects from './ScopeSelects.svelte';
 	import SideLink from './SideLink.svelte';
 	import SideList from './side/SideList.svelte';
 
@@ -14,8 +17,20 @@
 	const view = $derived(viewOf(path));
 </script>
 
+{#if layout.now.scope === 'side' && !shell.phone}
+	<div class="flex h-12 shrink-0 items-center gap-1 pr-1.5 pl-2" data-testid="pane-top">
+		<ScopeSelects fill />
+		<PaneButton />
+	</div>
+{/if}
 {#if view}
-	<h2 class="flex h-12 shrink-0 items-center px-4 text-base font-semibold">{view.label}</h2>
+	<h2
+		class="flex shrink-0 items-center px-4 text-base font-semibold {layout.now.scope === 'side'
+			? 'h-9'
+			: 'h-12'}"
+	>
+		{view.label}
+	</h2>
 	<nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={view.label}>
 		{#if view.id === 'settings' && shell.docked}
 			<SearchBox bind:value={settingsSearch.query} hint="Find a setting" class="mb-1 w-full" />

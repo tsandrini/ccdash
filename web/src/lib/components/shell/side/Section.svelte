@@ -10,6 +10,8 @@
 	// A project in the pane: its heading, the sessions with weight, and as
 	// many of the earlier ones as were asked for, read from the hub when the
 	// list's own reading does not have them.
+	import { flip } from 'svelte/animate';
+	import { motion } from '#lib/motion.svelte.js';
 	import { untrack } from 'svelte';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -119,8 +121,12 @@
 		{/if}
 	</h3>
 	{#if open}
-		{#each p.on as row (row.id)}<Row {row} {find} />{/each}
-		{#each shown as row (row.id)}<Row {row} {find} />{/each}
+		{#each p.on as row (row.id)}<div animate:flip={{ duration: motion.ms(180) }}>
+				<Row {row} {find} />
+			</div>{/each}
+		{#each shown as row (row.id)}<div animate:flip={{ duration: motion.ms(180) }}>
+				<Row {row} {find} />
+			</div>{/each}
 		{#if more > 0}
 			<button
 				type="button"

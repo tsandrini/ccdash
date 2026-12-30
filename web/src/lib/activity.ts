@@ -11,9 +11,14 @@ export const MIN_VISIBLE_MS = 500;
 /** After the last request ends, how long to wait for a follow-up before hiding. */
 export const LINGER_MS = 150;
 
+/** What an answer takes to be on the page, about. */
+export const SETTLE_MS = 30;
+
 export class Activity {
 	/** Waits going on. */
 	#pending = 0;
+	/** Told once nothing is waited for. */
+	#resting: (() => void)[] = [];
 	#visible = false;
 	#shownAt = 0;
 	#showing: ReturnType<typeof setTimeout> | undefined;
@@ -40,6 +45,16 @@ export class Activity {
 		};
 	}
 
+	/** Resolves once nothing is waited for: at once when nothing is, else
+	 * `SETTLE_MS` after the last of it. */
+	async rest(): Promise<void> {
+		while (this.#pending > 0) {
+			await new Promise<void>((done) => this.#resting.push(done));
+			// NOTE: the answer is read and drawn, or asks for more, in the meantime
+			await new Promise((next) => setTimeout(next, SETTLE_MS));
+		}
+	}
+
 	/** Waits for `work`, whichever way it ends. */
 	async track<T>(work: Promise<T>): Promise<T> {
 		const end = this.begin();
@@ -60,6 +75,7 @@ export class Activity {
 	}
 
 	#idle(): void {
+		for (const done of this.#resting.splice(0)) done();
 		clearTimeout(this.#showing);
 		if (!this.#visible) return;
 		const left = this.#shownAt + MIN_VISIBLE_MS - Date.now();

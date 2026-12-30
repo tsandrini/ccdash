@@ -1,9 +1,14 @@
-# A session's page: the tab picked is the one the page goes by
+# A session's page: its chat, its dock, and the Classic layout with its tabs
 viewports phone
 
+# In the Classic layout the page has its tabs back.
 # On Details the chat's "Latest" does not show, however far up the tab is
 # scrolled: the page knows which tab is open.
 scene tabs /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	click role=button[name="Session actions"]
+	click role=menuitem[name="Layout…"]
+	click data-testid=layout >> role=button[name="Classic"]
+	click data-testid=layout >> role=button[name="Close"]
 	click role=tab[name="Details"]
 	see role=tab[name="Details"][selected]
 	click role=tabpanel >> nth=0
@@ -66,7 +71,7 @@ scene agents /sessions/0d7f3b1c-5e9a-4c2d-e6fa-8b4a1d7c5f9b
 	see data-testid=agent-result "only postgres still needs it"
 	gone role=button[name="Give this agent the whole page"]
 	shot inside
-	click data-testid=side-pane >> role=button[name="Close the side pane"]
+	click role=button[name="Close the dock"]
 	gone data-testid=agent-run
 	see data-testid=agent-cards "2 agents done"
 	click data-testid=agent-cards >> css=summary >> nth=0

@@ -14,7 +14,7 @@
 	// narrow place the sound and the speed go; where there is no room for it
 	// at all: `AudioButton`.
 	import { onDestroy, untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { motion } from '#lib/motion.svelte.js';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PauseIcon from '@lucide/svelte/icons/pause';
@@ -74,7 +74,6 @@
 		'inline-flex h-5 min-w-5 items-center justify-center rounded px-0.5 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5';
 
 	const track = new Track();
-	const still = new MediaQuery('(prefers-reduced-motion: reduce)');
 	let root = $state<HTMLDivElement | null>(null);
 	let room = $state(0);
 	const narrow = $derived(room > 0 && room < NARROW);
@@ -120,7 +119,7 @@
 
 {#snippet wave(values: number[], share: number)}
 	{@const head = share * values.length}
-	{@const lively = track.playing && !track.waiting && !still.current}
+	{@const lively = track.playing && !track.waiting && !motion.still}
 	{#each values as value, i (i)}
 		{@const grown = lively ? 1 + SWELL * swell(i - head) : 1}
 		{@const h = Math.max(2, (value * HEIGHT * grown) / (1 + SWELL))}

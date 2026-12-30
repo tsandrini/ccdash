@@ -45,6 +45,12 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		help: 'Text, buttons and spacing change together.'
 	},
 	{
+		key: 'device.motion',
+		section: 'appearance',
+		label: 'Animations',
+		help: 'Reduced lets things fade but not move. A device that asks its apps for less motion gets Reduced also when this says Normal.'
+	},
+	{
 		key: 'device.code_wrap',
 		section: 'appearance',
 		label: 'Wrap long lines in code blocks and diffs',

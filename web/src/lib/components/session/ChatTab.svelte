@@ -3,7 +3,6 @@
 	// grouped steps, Claude's text, subagents, compactions), a card where a
 	// call made or removed a worktree, messages between sessions at their
 	// time, and the live block for what is happening now.
-	import { onDestroy } from 'svelte';
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import type { Item, Session } from '#lib/api/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -12,7 +11,7 @@
 	import { parts } from '#lib/chat-parts.js';
 	import { fmtStamp } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { provideMedia } from '#lib/media.svelte.js';
+	import { useMedia } from '#lib/media.svelte.js';
 	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { pane } from '#lib/pane.svelte.js';
 	import { seenIn } from '#lib/seen.js';
@@ -26,9 +25,16 @@
 	import ConvItem from './ConvItem.svelte';
 	import LiveBlock from './LiveBlock.svelte';
 	import MessageItem from './MessageItem.svelte';
+	import { openReview } from '#lib/open-review.js';
+	import { takeReviews } from '#lib/review-message.js';
 	import PlainText from './PlainText.svelte';
+	import ReviewCard from './ReviewCard.svelte';
 	import SeenPictures from './SeenPictures.svelte';
 	import Steps from './Steps.svelte';
+	import StepLines from './StepLines.svelte';
+	import { contextMenu } from '#lib/context-menu.svelte.js';
+	import { layout } from '#lib/layout.svelte.js';
+	import { textMenu } from '#lib/step-menu.js';
 	import TaskNote from './TaskNote.svelte';
 	import type { Convo } from './convo.svelte.js';
 
@@ -38,11 +44,10 @@
 
 	const store = useWorktrees();
 
-	const media = provideMedia();
+	const media = useMedia();
 	const prompt = usePromptFiles();
 	let viewer = $state<Lightbox>();
-	media.open = (id, click) => viewer?.open(id, click);
-	onDestroy(() => media.destroy());
+	media.viewer = (id, click) => viewer?.open(id, click);
 	const files = $derived(Boolean(live.hub?.features.attachments) && access.can('attachments:read'));
 	/** The chat's pictures and videos from Claude, in its order. */
 	const shown = $derived(
@@ -97,10 +102,18 @@
 			)
 		)
 	);
+	/** What comes from now on comes softly; what was there is just there. */
+	let settled = $state(false);
+	$effect(() => {
+		settled = false;
+		if (!convo.loaded) return;
+		const timer = setTimeout(() => (settled = true), 600);
+		return () => clearTimeout(timer);
+	});
 	const lastExchange = $derived(convo.exchanges[convo.exchanges.length - 1]?.id);
 </script>
 
-<div class="flex flex-col gap-3">
+<div class="flex flex-col gap-3" data-chat data-settled={settled || undefined}>
 	{#if s.private_chat}
 		<p
 			class="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-sm"
@@ -150,12 +163,15 @@
 			{@const ex = row.ex}
 			{@const shownParts = parts(ex.items, ex.omitted, eventOf)}
 			{@const newest = shownParts.findLastIndex((p) => p.kind !== 'agents')}
-			<section class="flex flex-col gap-2">
+			<section class="flex flex-col gap-2" id="ex-{ex.id}" data-ex={ex.at}>
 				{#if ex.prompt !== null}
-					{@const said = parse(ex.prompt)}
+					{@const cut = takeReviews(ex.prompt)}
+					{@const said = parse(cut.text)}
 					<div class="flex flex-col items-end gap-1">
 						{#if said.text}
 							<div
+								{@attach contextMenu(() => textMenu(() => said.text, String(ex.at), true))}
+								data-mine
 								class="max-w-[90%] rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
 							>
 								<PlainText text={said.text} />
@@ -164,6 +180,14 @@
 						{#if said.ids.length}
 							<Attachments ids={said.ids} failed={said.failed} made={said.made} align="end" />
 						{/if}
+						{#each cut.reviews as r, i (i)}
+							<ReviewCard
+								review={r}
+								onopen={r.path
+									? (at) => openReview(s.id, { host: s.host, path: r.path }, at)
+									: undefined}
+							/>
+						{/each}
 						<time class="text-xs text-muted-foreground"
 							>{fmtStamp(ex.at)}{ex.via === 'ccdash' ? ' · sent from ccdash' : ''}</time
 						>
@@ -173,7 +197,15 @@
 					{#if n}<TaskNote notice={n} at={ex.at} />{/if}
 				{/if}
 				{#each shownParts as part, i (part.key)}
-					{#if part.kind === 'steps'}
+					{#if part.kind === 'steps' && layout.now.steps !== 'classic'}
+						<StepLines
+							items={part.items}
+							omitted={part.omitted}
+							open={ex.id === lastExchange && busy(s) && i === newest}
+							workspace={s.workspace}
+						/>
+						{#if files}<SeenPictures items={part.items} />{/if}
+					{:else if part.kind === 'steps'}
 						<Steps
 							items={part.items}
 							omitted={part.omitted}
@@ -197,7 +229,21 @@
 							onopen={(w) => pane.show(s.id, 'changes', w.path)}
 						/>
 					{:else}
-						<ConvItem item={part.item} isLastReply={part.item.id === lastReply} own={label(s)} />
+						{@const it = part.item}
+						<div
+							id="it-{it.id}"
+							{@attach contextMenu(() =>
+								it.kind === 'reply' || it.kind === 'message'
+									? textMenu(
+											() => document.getElementById(`it-${it.id}`)?.innerText ?? '',
+											String(it.at),
+											false
+										)
+									: null
+							)}
+						>
+							<ConvItem item={it} isLastReply={it.id === lastReply} own={label(s)} />
+						</div>
 					{/if}
 				{/each}
 			</section>
@@ -213,7 +259,7 @@
 
 <Lightbox
 	bind:this={viewer}
-	items={shown}
-	anchor={(id) => document.getElementById(`media-${id}`)}
+	items={media.list?.() ?? shown}
+	anchor={(id) => document.getElementById(`${media.list ? 'file' : 'media'}-${id}`)}
 	onstill={prompt?.take}
 />

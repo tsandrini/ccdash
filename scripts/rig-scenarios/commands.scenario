@@ -1,0 +1,8 @@
+# a finished session that leaves commands for you: one takes a while, one is written for bash, one fails, one has a blank
+new
+cwd /tmp
+agent {"sessionId":"{session}","pid":{pid},"cwd":"{cwd}","kind":"interactive","status":"idle","startedAt":{now}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"SessionStart","source":"startup","model":"claude-fable-5-2"}
+statusline {"session_id":"{session}","cwd":"{cwd}","session_name":"Land the payment retry","model":{"id":"claude-fable-5-2","display_name":"Fable 5.2"},"cost":{"total_cost_usd":0.31,"total_lines_added":42,"total_lines_removed":7},"context_window":{"used_percentage":18}}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"UserPromptSubmit","prompt":"Thanks, that looks right. Give me the commands to land it.","permission_mode":"default"}
+hook {"session_id":"{session}","cwd":"{cwd}","hook_event_name":"Stop","last_assistant_message":"Everything is ready and the tests pass.\n\nCheck it once more and land it:\n\n```sh\necho \"checking the retry\"\nsleep 4 && echo \"128 passed\"\nfor f in client retry; do echo \"== $f\"; done\nls /tmp/no-such-branch\necho \"landed\"\n```\n\nThen tell the others. This block keeps the date for its second line:\n\n```bash\nSTAMP=$(date +%F)\necho \"released on $STAMP\"\n```\n\nAnd on the server:\n\n```sh\nssh <host> systemctl status payments\n```\n\nThe config it reads looks like this:\n\n```toml\nretries = 3\n```\n"}

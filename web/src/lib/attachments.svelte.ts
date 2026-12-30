@@ -251,15 +251,18 @@ export class Tray {
 	 * @param session - The session the field writes to, noted on the uploads.
 	 * @param storeKey - The draft's key: uploaded files of an unsent prompt
 	 *   survive a reload on this device under it.
+	 * @param held - Files a text that is written again carries already.
 	 */
 	constructor(
 		readonly session?: string,
-		readonly storeKey?: string
+		readonly storeKey?: string,
+		held: string[] = []
 	) {
-		if (!browser || !storeKey) return;
-		let ids: string[] = [];
+		if (!browser) return;
+		let ids = held;
 		try {
-			ids = JSON.parse(localStorage.getItem(TRAY_KEY + storeKey) ?? '[]');
+			if (storeKey)
+				ids = [...held, ...JSON.parse(localStorage.getItem(TRAY_KEY + storeKey) ?? '[]')];
 		} catch {
 			// a damaged entry is an empty tray
 		}

@@ -29,6 +29,9 @@ use crate::{
 /// How long `claude --bg` and `claude stop` may take.
 const RUN_TIMEOUT: Duration = Duration::from_secs(60);
 const POWER_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a file manager gets to say that it could not open a directory;
+/// one that stays open past it did.
+const SHOW_SETTLE: Duration = Duration::from_secs(2);
 /// Settings files of launches older than this are pruned at the next
 /// launch, unless their job is still listed: its saved options name the
 /// file, and Claude Code cannot restart the job without it.
@@ -96,6 +99,49 @@ async fn edit_in(
         None => return Err("cancelled: the editor was ended by a signal".into()),
     }
     content.map_err(|e| format!("reading {} back: {e}", file.display()))
+}
+
+/// Whether a window can be opened here: always on Windows and macOS, on
+/// Linux when the collector knows of a display.
+pub fn has_desktop() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+        || ["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Opens the directory `dir` in the machine's file manager (`[folder]
+/// command`, `{dir}` the directory).
+///
+/// # Errors
+///
+/// In words for the panel: nothing is configured, the program could not
+/// start, or it said at once that it failed.
+pub async fn show_dir(command: &[String], dir: &Path) -> Result<String, String> {
+    let (program, args) = command
+        .split_first()
+        .ok_or("this machine opens no directory from the panel (`[folder] command` is empty)")?;
+    let path = dir.to_string_lossy();
+    let mut run = Command::new(program);
+    run.args(args.iter().map(|a| a.replace("{dir}", &path)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    run.process_group(0);
+    let mut child = run.spawn().map_err(|e| format!("running {program}: {e}"))?;
+    match tokio::time::timeout(SHOW_SETTLE, child.wait()).await {
+        // NOTE: explorer exits with 1 also when it opened the window
+        Ok(Ok(status)) if !status.success() && !cfg!(windows) => {
+            Err(format!("{program} could not open {path} ({status})"))
+        }
+        Ok(Err(e)) => Err(format!("waiting for {program}: {e}")),
+        Ok(Ok(_)) => Ok(format!("opened {path}")),
+        Err(_) => {
+            tokio::spawn(async move { child.wait().await });
+            Ok(format!("opened {path}"))
+        }
+    }
 }
 
 /// Sends SIGTERM to the process group of `pid` (a process started with its
@@ -973,6 +1019,35 @@ mod tests {
             ..restart
         };
         assert!(afresh.check().unwrap_err().contains("prompt is empty"));
+    }
+
+    /// Unix: `touch`, `false` and `sleep` as the file manager.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_directory_is_opened_or_the_panel_hears_why_not() {
+        let dir = std::env::temp_dir().join(format!("ccdash show {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manager = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+
+        let done = show_dir(&manager(&["touch", "{dir}/opened"]), &dir).await;
+        assert_eq!(done, Ok(format!("opened {}", dir.display())));
+        assert!(
+            dir.join("opened").exists(),
+            "a path with spaces is one word"
+        );
+        assert!(
+            show_dir(&manager(&["sleep", "3"]), &dir).await.is_ok(),
+            "one that stays open has opened"
+        );
+
+        let off = show_dir(&[], &dir).await.unwrap_err();
+        assert!(off.contains("[folder] command"), "{off}");
+        let refused = show_dir(&manager(&["false"]), &dir).await.unwrap_err();
+        assert!(refused.contains("false could not open"), "{refused}");
+        let missing = show_dir(&manager(&["ccdash-no-such-program"]), &dir).await;
+        assert!(missing.unwrap_err().contains("ccdash-no-such-program"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Unix: `touch` and `false` as Claude Code's `rm`.

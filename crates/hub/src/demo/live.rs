@@ -334,6 +334,7 @@ async fn run(hub: Hub, mut limits: Limits) -> anyhow::Result<()> {
                 transcribe: false,
                 worktrees: false,
                 terminal: false,
+                folder: false,
             },
             place: Place {
                 home: Some(HOME.into()),

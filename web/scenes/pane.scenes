@@ -51,7 +51,7 @@ scene counter /
 scene earlier /
 	wait [data-testid=side-row][data-running=false] >> nth=0
 	click [data-testid=side-row]:has-text("Alert on slow checkouts")
-	see main "Alert on slow checkouts"
+	see data-testid=head-line "Alert on slow checkouts"
 	see [data-testid=side-row][aria-current=page] "Alert on slow checkouts"
 	shot open
 

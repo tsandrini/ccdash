@@ -38,7 +38,21 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { usePromptFiles } from '#lib/prompt-files.svelte.js';
 	import { busy as working, movingNote } from '#lib/session.js';
-	import PromptField from './PromptField.svelte';
+	import ChevronUpIcon from '@lucide/svelte/icons/chevron-up';
+	import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
+	import SendIcon from '@lucide/svelte/icons/send';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { compose } from '#lib/find.svelte.js';
+	import { layout } from '#lib/layout.svelte.js';
+	import ReviewChip from '#lib/components/worktrees/review/ReviewChip.svelte';
+	import { openReview } from '#lib/open-review.js';
+	import { wordsOf } from '#lib/review-message.js';
+	import { reviewOf } from '#lib/review.svelte.js';
+	import { told } from '#lib/told.svelte.js';
+	import { sessionWorktrees } from '#lib/worktrees.js';
+	import { useWorktrees } from '#lib/worktrees.svelte.js';
+	import { untrack } from 'svelte';
+	import PromptField, { MAX_CHARS } from './PromptField.svelte';
 
 	let { session: s, onsent }: { session: Session; onsent?: (kind: 'reply' | 'message') => void } =
 		$props();
@@ -54,7 +68,19 @@
 			live.features(s.host).attachments &&
 			access.can('attachments:write')
 	);
-	const empty = $derived(!text.trim() && !(canAttach && tray.ids.length));
+	// Your remarks on the worktrees it works in, which go along.
+	const store = useWorktrees();
+	const reviews = $derived(
+		sessionWorktrees(s, store.copies)
+			.map((copy) => ({ copy, review: reviewOf(copy.host, copy.path) }))
+			.filter(({ review }) => review.session === s.id && review.open.length > 0)
+	);
+	const going = $derived(reviews.filter(({ review }) => review.goes));
+	/** What they take of the message at least: with no code quoted. */
+	const carries = $derived(
+		going.reduce((n, { copy, review }) => n + review.message(copy.name, 0).length + 2, 0)
+	);
+	const empty = $derived(!text.trim() && !(canAttach && tray.ids.length) && !going.length);
 	let field = $state<PromptField | null>(null);
 	let busy = $state(false);
 	let error = $state('');
@@ -89,6 +115,46 @@
 		if (adopted !== null) text = adopted;
 	});
 
+	$effect(() => compose.field(s.id));
+	// what the chat's context menus put here
+	$effect(() => {
+		if (!compose.text) return;
+		const add = compose.text;
+		compose.text = '';
+		text = text.trim() ? `${text.trimEnd()}\n\n${add}` : add;
+		requestAnimationFrame(() => field?.focus());
+	});
+
+	$effect(() => {
+		if (!compose.wanted) return;
+		compose.wanted = false;
+		requestAnimationFrame(() => field?.focus());
+	});
+	// the review sends itself: the text in the field stays
+	$effect(() => {
+		const name = compose.review;
+		if (!name) return;
+		compose.review = null;
+		untrack(() => void submit(canReply ? 'reply' : 'message', 'review', name));
+	});
+
+	/** Reviews as they go, measured against their files as they are now. */
+	async function reviewed(
+		those: typeof reviews,
+		room: number
+	): Promise<{ text: string; ids: string[][] }> {
+		await Promise.all(those.map(({ review }) => review.read()));
+		const ids = those.map(({ review }) => review.open.map((r) => r.id));
+		for (const quoted of [8, 2, 0]) {
+			const parts = those.map(({ copy, review }) => review.message(copy.name, quoted));
+			const whole = parts.join('\n\n');
+			if (whole.length <= room) return { text: whole, ids };
+		}
+		throw new Error(
+			`Together that is more than one message holds (${MAX_CHARS.toLocaleString('en')} characters). Hold the remarks back, or send them by themselves.`
+		);
+	}
+
 	async function stop() {
 		if (stopping || s.interrupting || !access.can('sessions:stop')) return;
 		stopping = true;
@@ -107,7 +173,7 @@
 		const q = prefs.quick[index];
 		if (!q || busy || !mayReply) return;
 		text = q;
-		submit(canReply ? 'reply' : 'message');
+		submit(canReply ? 'reply' : 'message', 'text');
 	}
 
 	function onwindowkey(event: KeyboardEvent) {
@@ -125,28 +191,54 @@
 			fetchPrompts({ session: s.id, limit }),
 			...(s.workspace ? [fetchPrompts({ workspace: s.workspace, limit })] : [])
 		]);
-		return pages.flatMap((page) => page.items);
+		return wordsOf(pages.flatMap((page) => page.items));
 	}
 
-	async function submit(kind: 'reply' | 'message') {
-		const body = canAttach ? tray.compose(text) : text.trim();
-		if (!body || busy || tray.busy || draft?.editing || !mayReply) return;
+	/**
+	 * @param what - The text and all that goes with it; the text alone (a
+	 *   quick reply, tapped without a look at the rest); or a review alone.
+	 * @param only - The worktree whose review goes alone (`host:path`).
+	 */
+	async function submit(
+		kind: 'reply' | 'message',
+		what: 'all' | 'text' | 'review' = 'all',
+		only = ''
+	) {
+		const words = what === 'review' ? '' : canAttach ? tray.compose(text) : text.trim();
+		const those =
+			what === 'review'
+				? reviews.filter(({ review }) => review.name === only)
+				: what === 'all'
+					? going
+					: [];
+		if ((!words && !those.length) || busy || !mayReply) return;
+		if (what !== 'review' && (tray.busy || draft?.editing)) return;
 		// NOTE: the field goes read-only while busy and loses focus; it gets it back
 		// where it had it (not on a phone that tapped the button)
 		const refocus = field?.hasFocus() ?? false;
 		busy = true;
 		error = '';
 		try {
+			const review = those.length ? await reviewed(those, MAX_CHARS - words.length - 2) : null;
+			const body = [words, review?.text].filter(Boolean).join('\n\n');
 			if (kind === 'reply') live.put((await replyTo(s.id, body)).session);
 			else await messageTo(s.id, body);
-			text = '';
-			tray.clear();
-			clearDraft(key);
-			field?.remember(body);
+			if (review) those.forEach(({ review: r }, i) => r.sent(review.ids[i]));
+			if (what === 'review')
+				told.done(
+					kind === 'reply' ? 'Your remarks went to Claude' : 'Your remarks go with its next prompt'
+				);
+			else {
+				text = '';
+				tray.clear();
+				clearDraft(key);
+				if (words) field?.remember(words);
+			}
 			onsent?.(kind);
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;
 			else error = (e as Error).message;
+			if (what === 'review' && error) told.say(error, true);
 		} finally {
 			busy = false;
 			if (refocus) requestAnimationFrame(() => field?.focus());
@@ -179,6 +271,19 @@
 </script>
 
 <svelte:window onkeydown={onwindowkey} />
+
+{#snippet carried()}
+	<div class="flex flex-wrap gap-1.5">
+		{#each reviews as { copy, review } (review.name)}
+			<ReviewChip
+				{review}
+				name={copy.name}
+				stamp="{copy.changed}:{copy.untracked}:{copy.ahead}:{copy.changed_at}"
+				onopen={(at) => openReview(s.id, copy, at)}
+			/>
+		{/each}
+	</div>
+{/snippet}
 
 <div class="flex flex-col gap-1.5">
 	{#if prefs.quick.length}
@@ -225,6 +330,8 @@
 		onedit={edit}
 		oncanceledit={cancel}
 		onsave={() => flushDraft(key)}
+		carried={reviews.length ? carried : undefined}
+		{carries}
 	>
 		{#snippet actions()}
 			{#if canStop}
@@ -242,24 +349,91 @@
 					onclick={stop}><OctagonXIcon /> <span class="max-sm:hidden">Stop</span></Button
 				>
 			{/if}
-			{#if canReply}
+			{#if layout.now.send === 'split'}
+				{@const off = busy || tray.busy || empty || Boolean(draft?.editing)}
+				<span class="inline-flex">
+					<Button
+						type="button"
+						size="sm"
+						class={canReply ? 'rounded-r-none' : ''}
+						disabled={off}
+						needs="sessions:reply"
+						title={canReply
+							? 'Send (Ctrl Enter)'
+							: 'Claude reads it with your next prompt in the terminal'}
+						onclick={() => submit(canReply ? 'reply' : 'message')}
+						>{canReply ? 'Send' : 'Leave a note'}</Button
+					>
+					{#if canReply}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button
+										{...props}
+										type="button"
+										size="sm"
+										class="rounded-l-none border-l border-l-background/25 px-1"
+										aria-label="Other ways to send"><ChevronUpIcon /></Button
+									>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" side="top" class="w-96">
+								<DropdownMenu.Item
+									disabled={off}
+									class="data-disabled:opacity-75"
+									onSelect={() => submit('reply')}
+								>
+									<SendIcon />
+									<span class="flex flex-col"
+										><span>Send</span><span class="text-xs text-muted-foreground"
+											>Claude starts on it now, or right after what it is doing</span
+										></span
+									>
+									<span
+										class="ml-auto self-start pt-0.5 text-xs whitespace-nowrap text-muted-foreground"
+										>Ctrl Enter</span
+									>
+								</DropdownMenu.Item>
+								<DropdownMenu.Item
+									disabled={off}
+									class="data-disabled:opacity-75"
+									onSelect={() => submit('message')}
+								>
+									<NotebookPenIcon />
+									<span class="flex flex-col"
+										><span>Leave as a note</span><span class="text-xs text-muted-foreground"
+											>Starts nothing: Claude reads it together with your next prompt</span
+										></span
+									>
+									<span
+										class="ml-auto self-start pt-0.5 text-xs whitespace-nowrap text-muted-foreground"
+										>Ctrl Shift Enter</span
+									>
+								</DropdownMenu.Item>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
+					{/if}
+				</span>
+			{:else}
+				{#if canReply}
+					<Button
+						type="submit"
+						size="sm"
+						disabled={busy || tray.busy || empty || Boolean(draft?.editing)}
+						needs="sessions:reply"
+						title={tray.busy ? 'Waiting for the upload' : 'Send (Ctrl Enter)'}>Send</Button
+					>
+				{/if}
 				<Button
-					type="submit"
+					type="button"
 					size="sm"
+					variant={canReply ? 'outline' : 'default'}
 					disabled={busy || tray.busy || empty || Boolean(draft?.editing)}
 					needs="sessions:reply"
-					title={tray.busy ? 'Waiting for the upload' : 'Send (Ctrl Enter)'}>Send</Button
+					title="Hand the text to Claude as context with its next prompt, without starting a turn (Ctrl Shift Enter)"
+					onclick={() => submit('message')}>Next prompt</Button
 				>
 			{/if}
-			<Button
-				type="button"
-				size="sm"
-				variant={canReply ? 'outline' : 'default'}
-				disabled={busy || tray.busy || empty || Boolean(draft?.editing)}
-				needs="sessions:reply"
-				title="Hand the text to Claude as context with its next prompt, without starting a turn (Ctrl Shift Enter)"
-				onclick={() => submit('message')}>Next prompt</Button
-			>
 		{/snippet}
 	</PromptField>
 	{#if error}<p class="text-xs text-critical" role="alert">{error}</p>{/if}

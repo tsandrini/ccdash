@@ -26,6 +26,17 @@ export const KEY_GROUPS: KeyGroup[] = [
 		]
 	},
 	{
+		title: 'Reviewing a worktree',
+		note: 'With the review on the whole page, or under the pointer.',
+		keys: [
+			['j k', 'The next file and the one before'],
+			['v', 'Seen, and on to the next'],
+			['o', 'Open or fold it'],
+			['r', 'Say something about the file; a click on a line’s number, about the line'],
+			['Esc', 'Back beside the chat']
+		]
+	},
+	{
 		title: 'A terminal',
 		keys: [
 			['Ctrl ⌫', 'Cut the word before the cursor (the browser keeps Ctrl w)'],
@@ -38,6 +49,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 		title: 'A session',
 		keys: [
 			['i', 'Into the message field'],
+			['Ctrl f', 'Find in this session; Enter goes to the next place'],
 			['Ctrl j', 'To the open question or permission prompt'],
 			['Ctrl .', 'Stop the turn'],
 			['Ctrl Shift 1–9', 'Send that quick reply']

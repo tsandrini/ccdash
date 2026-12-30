@@ -35,7 +35,8 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import { label, shown } from '#lib/session.js';
-	import { cn, copyText } from '#lib/utils.js';
+	import { copyAndSay } from '#lib/copied.js';
+	import { cn } from '#lib/utils.js';
 	import { useSyncView, useWorktrees } from '#lib/worktrees.svelte.js';
 	import {
 		holdsWork,
@@ -322,15 +323,8 @@
 		store.load();
 	}
 
-	async function copyLanding(r: Row) {
-		const ok = await copyText(landing(r.w).join('\n'));
-		told.say(
-			ok
-				? `The commands that land ${r.t.name} are on the clipboard.`
-				: 'The browser refused the clipboard.',
-			!ok
-		);
-	}
+	const copyLanding = (r: Row) =>
+		void copyAndSay(landing(r.w).join('\n'), `Commands to land ${r.t.name}`);
 
 	/** What can be done with a worktree: behind its "…" and on a right click. */
 	function menuOf(r: Row): Menu {

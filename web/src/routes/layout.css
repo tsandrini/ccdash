@@ -492,9 +492,101 @@ pointer goes through to the line beneath. */
 	mask-image: linear-gradient(#000 80%, transparent);
 }
 
-/* Who asked the system for less motion gets what opens and closes at once. */
-@media (prefers-reduced-motion: reduce) {
-	[data-slot][data-state] {
-		animation: none !important;
+/* How things come (`lib/motion.svelte.ts` sets `data-motion`): a short fade
+ * with a small rise. Reduced keeps the fade, None has neither. */
+:root {
+	--soft: 150ms;
+	--rise: 5px;
+}
+[data-motion='reduced'] {
+	--rise: 0px;
+}
+@keyframes soft-in {
+	from {
+		opacity: 0;
+		transform: translate(var(--soft-x, 0), var(--soft-y, var(--rise)));
 	}
+}
+@keyframes soft-pop {
+	from {
+		opacity: 0;
+		scale: 0.6;
+	}
+}
+.soft-in {
+	animation: soft-in var(--soft) ease-out;
+}
+.soft-side {
+	--soft-x: calc(var(--rise) * 3);
+	--soft-y: 0;
+	animation: soft-in var(--soft) ease-out;
+}
+.soft-pop {
+	animation: soft-pop var(--soft) ease-out;
+}
+/* What comes while you watch a chat; not what is there when it opens. */
+@supports (transition-behavior: allow-discrete) {
+	:where(
+		[data-chat][data-settled] > section,
+		[data-chat][data-settled] > section > *,
+		[data-chat][data-settled] [data-testid='step-lines'] > *
+	) {
+		transition: opacity var(--soft) ease-out;
+	}
+	@starting-style {
+		:where(
+			[data-chat][data-settled] > section,
+			[data-chat][data-settled] > section > *,
+			[data-chat][data-settled] [data-testid='step-lines'] > *
+		) {
+			opacity: 0;
+		}
+	}
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+	animation-duration: var(--soft);
+}
+::view-transition {
+	pointer-events: none;
+}
+[data-motion='reduced'] * {
+	--tw-enter-translate-x: 0 !important;
+	--tw-enter-translate-y: 0 !important;
+	--tw-enter-scale: 1 !important;
+	--tw-exit-translate-x: 0 !important;
+	--tw-exit-translate-y: 0 !important;
+	--tw-exit-scale: 1 !important;
+}
+[data-motion='reduced'] :is(.soft-pop, svg.transition-transform) {
+	animation: none;
+	transition: none;
+}
+[data-motion='none'] :is(*, ::before, ::after) {
+	animation-duration: 0s !important;
+	animation-delay: 0s !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0s !important;
+}
+
+::highlight(chat-find) {
+	background-color: color-mix(in oklab, var(--warning) 45%, transparent);
+}
+
+::highlight(chat-found) {
+	background-color: var(--warning);
+	color: #1b1b1b;
+}
+
+/* The chat with less air (`layout.svelte.ts`, Spacing). */
+[data-density='compact'] [data-chat] {
+	gap: 0.375rem;
+	line-height: 1.4;
+}
+[data-density='compact'] [data-chat] > section {
+	gap: 0.25rem;
+}
+[data-density='compact'] [data-chat] :is(p, ul, ol, pre, figure) {
+	margin-block: 0.3em;
 }

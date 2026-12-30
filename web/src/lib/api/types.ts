@@ -1618,7 +1618,12 @@ worktrees: boolean,
  * Keeps shells the panel can open (`[shells] enable`, and tmux is
  * there).
  */
-terminal: boolean, };
+terminal: boolean, 
+/**
+ * Opens a worktree's directory in its file manager (`[folder]
+ * command`, on a machine with a desktop).
+ */
+folder: boolean, };
 
 /**
  * A model a session on a host can run on, as that host's Claude Code

@@ -268,6 +268,7 @@ fn features(cfg: &CollectorConfig, terminal: bool) -> HostFeatures {
             && cfg.hub.token_file.is_some()
             && !cfg.transcribe.command.is_empty(),
         worktrees: cfg.worktrees.enable,
+        folder: cfg.worktrees.enable && !cfg.folder.command.is_empty() && actions::has_desktop(),
     }
 }
 
@@ -1390,7 +1391,8 @@ impl Actor {
         });
     }
 
-    /// Answers the hub about a worktree: what it holds, or its removal.
+    /// Answers the hub about a worktree: what it holds, its removal, its
+    /// directory opened here.
     /// Only a worktree of the last report is looked at or touched, so the
     /// hub cannot point this machine at a path of its choosing.
     fn worktree_ask(&mut self, id: String, path: &str, what: WorktreeAsk) {
@@ -1406,6 +1408,7 @@ impl Actor {
             self.workspaces.entries(),
         );
         let sync = self.workspace.clone();
+        let folder = self.cfg.folder.command.clone();
         let path = PathBuf::from(path);
         tokio::spawn(async move {
             let answer = |changes, done, error| ToHub::WorktreeAnswer {
@@ -1448,6 +1451,10 @@ impl Actor {
                         Err(why) => answer(None, None, Some(why)),
                     }
                 }
+                WorktreeAsk::Show => match actions::show_dir(&folder, &path).await {
+                    Ok(done) => answer(None, Some(done), None),
+                    Err(why) => answer(None, None, Some(why)),
+                },
                 WorktreeAsk::Remove => {
                     match worktrees::door::remove_at(&repo, &path, How::default()).await {
                         Ok(done) => {

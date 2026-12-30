@@ -2,10 +2,13 @@
 	// The sessions in the pane, open and earlier ones as one list: what is
 	// in which state on top, a search over all of them, the list in the
 	// layout this device picked, and at the foot the picker.
+	import { flip } from 'svelte/animate';
+	import { motion } from '#lib/motion.svelte.js';
 	import { onDestroy } from 'svelte';
 	import { fetchPast, type PastQuery } from '#lib/api/index.js';
 	import type { PastSession } from '#lib/api/types.js';
 	import SearchBox from '#lib/components/data-table/SearchBox.svelte';
+	import { layout as pageLayout } from '#lib/layout.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import { Paged } from '#lib/paged.svelte.js';
@@ -187,7 +190,12 @@
 	const error = $derived(earlier.error || found.error);
 </script>
 
-<div class={cn('flex shrink-0 items-center gap-1 pr-2 pl-4', !page && 'h-12')}>
+<div
+	class={cn(
+		'flex shrink-0 items-center gap-1 pr-2 pl-4',
+		!page && (pageLayout.now.scope === 'side' ? 'h-9' : 'h-12')
+	)}
+>
 	<h2 class={cn('min-w-0 flex-1 truncate text-base font-semibold', page && 'sr-only')}>Sessions</h2>
 	{#each counts as { turn, does, n } (turn)}
 		{#if n}
@@ -230,7 +238,9 @@
 		<h3 class="sticky top-0 z-10 bg-sidebar px-2.5 pt-2 pb-1 text-xs text-muted-foreground">
 			{part.name}
 		</h3>
-		{#each part.rows as row (row.id)}<Row {row} where {find} />{/each}
+		{#each part.rows as row (row.id)}<div animate:flip={{ duration: motion.ms(180) }}>
+				<Row {row} where {find} />
+			</div>{/each}
 	{/each}
 	{#if words.length ? hits.length && found.left : layout !== 'projects' && !only && earlier.left}
 		{@const paged = words.length ? found : earlier}

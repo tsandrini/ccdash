@@ -32,5 +32,8 @@
 	aria-valuemax={100}
 	aria-label={label}
 >
-	<span class="block h-full rounded-full {fill}" style:width="{width}%"></span>
+	<span
+		class="block h-full rounded-full transition-[width] duration-500 {fill}"
+		style:width="{width}%"
+	></span>
 </span>

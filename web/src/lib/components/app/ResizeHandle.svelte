@@ -13,7 +13,7 @@
 	// With `cell` the column is a table's: `DataTable` sizes the cells.
 	import { flushSync, untrack } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
-	import { prefersReducedMotion } from 'svelte/motion';
+	import { motion } from '#lib/motion.svelte.js';
 	import { sizes } from '#lib/sizes.svelte.js';
 	import { cssOf, dragged, limitsOf, stepped, within, type Edge } from '#lib/sizes.js';
 	import { cn } from '#lib/utils.js';
@@ -127,7 +127,7 @@
 			sizes.keep(name);
 			done?.();
 		};
-		if (prefersReducedMotion.current || Math.abs(to - from) < 1) return arrive();
+		if (motion.still || Math.abs(to - from) < 1) return arrive();
 		const start = performance.now();
 		const tick = (at: number) => {
 			const part = Math.min(1, Math.max(0, (at - start) / GLIDE_MS));

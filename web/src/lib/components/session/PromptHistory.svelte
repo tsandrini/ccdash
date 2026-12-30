@@ -7,16 +7,17 @@
 	// the list, on a phone a tap on the chevron opens it in place.
 	import { untrack } from 'svelte';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { fetchPrompts, type Prompt } from '#lib/api/index.js';
 	import ShowMore from '#lib/components/data-table/ShowMore.svelte';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { fmtDate, fmtTime, plural } from '#lib/format.js';
 	import { MAX_Q } from '#lib/list.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { Paged } from '#lib/paged.svelte.js';
+	import { inWords } from '#lib/review-message.js';
 	import { label } from '#lib/session.js';
 
 	const SEARCH_DELAY_MS = 250;
@@ -54,7 +55,6 @@
 	/** Enter came before the answer to what was typed: what to do with its first prompt. */
 	let taking = $state<'use' | 'insert' | null>(null);
 	let opened = $state<string | null>(null);
-	let copied = $state(false);
 	let list = $state<HTMLElement | null>(null);
 
 	const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
@@ -65,7 +65,10 @@
 			const scope = workspace && !own ? { workspace } : { session };
 			return { ...scope, q: query.trim() || undefined, limit: PAGE };
 		},
-		fetch: fetchPrompts,
+		fetch: async (asked: Parameters<typeof fetchPrompts>[0]) => {
+			const page = await fetchPrompts(asked);
+			return { ...page, items: page.items.map(inWords) };
+		},
 		key,
 		wait: SEARCH_DELAY_MS
 	});
@@ -101,7 +104,6 @@
 		if (open) return;
 		query = '';
 		opened = null;
-		copied = false;
 	});
 
 	/** The text cut into plain and matched pieces. */
@@ -168,12 +170,6 @@
 			else take(how);
 		} else return;
 		event.preventDefault();
-	}
-
-	async function copy(p: Prompt) {
-		await navigator.clipboard.writeText(p.text);
-		copied = true;
-		setTimeout(() => (copied = false), 1500);
 	}
 </script>
 
@@ -331,10 +327,7 @@
 						<span class="mr-auto text-xs text-muted-foreground">
 							↑ ↓ to move · Enter to use · Shift Enter to insert
 						</span>
-						<Button variant="ghost" size="sm" onclick={() => copy(current)}>
-							<CopyIcon />
-							{copied ? 'Copied' : 'Copy'}
-						</Button>
+						<CopyButton text={current.text} label="Copy" variant="ghost" size="sm" />
 						<Button variant="outline" size="sm" onclick={() => oninsert(current)}
 							>Insert at the cursor</Button
 						>

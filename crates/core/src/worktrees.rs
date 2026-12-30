@@ -47,6 +47,9 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(20);
 const SIZE_TTL: Duration = Duration::from_secs(600);
 /// Files a size walk looks at before it gives up on a tree.
 const SIZE_MAX_ENTRIES: usize = 2_000_000;
+/// Every new file by itself: a new directory would count as one, and its
+/// time does not follow the files in it.
+const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
 /// Changed files whose time is read for `changed_at`.
 const CHANGED_AT_SAMPLE: usize = 200;
 
@@ -117,6 +120,9 @@ pub enum WorktreeAsk {
     Try,
     /// Take them out of the base checkout again (`tryout::stop`).
     Back,
+    /// Open its directory in the machine's file manager (`[folder]
+    /// command`).
+    Show,
 }
 
 /// A machine's answer to a [`WorktreeAsk`].
@@ -459,7 +465,7 @@ impl Scanner {
             worktree.made_at = Some(made.at);
         }
         let mut newest = modified_ms(path).unwrap_or(0);
-        if let Some(status) = git(path, &["status", "--porcelain=v1", "-z"]).await {
+        if let Some(status) = git(path, &STATUS).await {
             let (changed, untracked, paths) = parse_status(&status);
             worktree.changed = changed;
             worktree.untracked = untracked;

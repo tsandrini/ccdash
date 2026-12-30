@@ -7,13 +7,28 @@ import { background, Unauthorized } from './api/client';
 import { fetchWorkspace, fetchWorktrees, type WorkspaceView } from './api/index';
 import type { HostWorktrees } from './api/types';
 import { live } from './live/store.svelte';
+import { workedNow, type Worked } from './worked';
 import { copiesOf, type Copy } from './worktrees';
+
+// NOTE: a machine names a session only while its turn changed a file there;
+// for good the hub is to remember it (it keeps the sessions of each worktree)
+const WORKED_KEY = 'ccdash.worked';
+const remembered = (): Worked => {
+	try {
+		return JSON.parse(localStorage.getItem(WORKED_KEY) ?? '{}');
+	} catch {
+		return {};
+	}
+};
 
 class Worktrees {
 	hosts = $state<HostWorktrees[] | null>(null);
 	failed = $state(false);
 	/** Every machine's worktrees as copies; empty until loaded. */
-	copies: Copy[] = $derived(copiesOf(this.hosts ?? []));
+	copies: Copy[] = $derived(
+		copiesOf(this.hosts ?? []).map((c) => ({ ...c, worked: this.#worked[`${c.host}:${c.path}`] }))
+	);
+	#worked = $state.raw<Worked>(remembered());
 	/** `live.worktrees.n` the list was last asked for. */
 	#asked = -1;
 
@@ -24,11 +39,23 @@ class Worktrees {
 		await this.load();
 	}
 
+	#remember(hosts: HostWorktrees[]) {
+		const now = workedNow(this.#worked, hosts);
+		if (now === this.#worked) return;
+		this.#worked = now;
+		try {
+			localStorage.setItem(WORKED_KEY, JSON.stringify(now));
+		} catch {
+			// a full store: known until the page is closed
+		}
+	}
+
 	async load() {
 		try {
 			// NOTE: a machine's report asks again: only the first list is waited for
 			const answer = this.hosts ? background(fetchWorktrees) : fetchWorktrees();
 			this.hosts = (await answer).hosts;
+			this.#remember(this.hosts);
 			this.failed = false;
 		} catch (e) {
 			if (e instanceof Unauthorized) live.needToken = true;

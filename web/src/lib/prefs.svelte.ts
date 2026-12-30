@@ -12,6 +12,11 @@ import { access } from './access.svelte';
 import { shared } from './settings.svelte';
 import { WALLPAPER, isScheme, resolveScheme } from './theme';
 
+/** Everything moves, things only fade, or nothing does either. */
+export type Motion = 'normal' | 'reduced' | 'none';
+const motionOf = (kept: string | null): Motion =>
+	kept === 'reduced' || kept === 'none' ? kept : 'normal';
+
 export type Theme = 'auto' | 'light' | 'dark';
 
 const THEME_KEY = 'ccdash.theme';
@@ -20,6 +25,7 @@ const WALL_HOST_KEY = 'ccdash.wallhost';
 const PALETTE_KEY = 'ccdash.palette';
 const SIDEBAR_KEY = 'ccdash.sidebar';
 const CODE_WRAP_KEY = 'ccdash.codewrap';
+const MOTION_KEY = 'ccdash.motion';
 const DRAFT_KEY = 'ccdash.draft.';
 const EDIT_HOST_KEY = 'ccdash.edithost';
 const START_KEY = 'ccdash.start';
@@ -205,6 +211,8 @@ class Prefs {
 	/** The shell's pane stands beside the rail from 1024 px on; below that
 	 * it opens over the page whatever this says. */
 	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
+	/** How much moves; `motion.level` says what applies. */
+	motion = $state<Motion>(browser ? motionOf(localStorage.getItem(MOTION_KEY)) : 'normal');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
 	codeWrap = $state<boolean>(browser && localStorage.getItem(CODE_WRAP_KEY) === 'on');
 	/** How loud the players play, above 0 up to 1. */
@@ -328,6 +336,11 @@ class Prefs {
 	setVolume(volume: number) {
 		this.volume = volume;
 		localStorage.setItem(VOLUME_KEY, String(volume));
+	}
+
+	setMotion(motion: Motion) {
+		this.motion = motion;
+		localStorage.setItem(MOTION_KEY, motion);
 	}
 
 	setCodeWrap(on: boolean) {

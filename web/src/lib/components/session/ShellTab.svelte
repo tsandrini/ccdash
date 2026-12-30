@@ -1,13 +1,11 @@
 <script lang="ts">
 	// The Bash calls of the loaded exchanges as a terminal transcript:
 	// `$ command`, its output, failures highlighted, a copy button each.
-	import CheckIcon from '@lucide/svelte/icons/check';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import type { Item } from '#lib/api/types.js';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { fmtDuration, fmtStamp, fmtTime, known } from '#lib/format.js';
 	import { noticeTitle } from '#lib/session.js';
-	import { copyText } from '#lib/utils.js';
 	import type { Convo } from './convo.svelte.js';
 
 	let { convo }: { convo: Convo } = $props();
@@ -26,14 +24,8 @@
 	);
 	const total = $derived(groups.reduce((n, g) => n + g.calls.length, 0));
 
-	let copied = $state<number | null>(null);
-
-	async function copy(call: Call) {
-		const text = [call.command ?? call.summary, call.output ?? ''].filter(Boolean).join('\n');
-		if (!(await copyText(text))) return;
-		copied = call.id;
-		setTimeout(() => (copied = null), 1500);
-	}
+	const whole = (call: Call) =>
+		[call.command ?? call.summary, call.output ?? ''].filter(Boolean).join('\n');
 </script>
 
 <div class="flex flex-col gap-4">
@@ -73,15 +65,11 @@
 								? ` · ${fmtDuration(call.ms)}`
 								: ''}</span
 						>
-						<Button
-							variant="ghost"
-							size="icon-xs"
+						<CopyButton
+							text={() => whole(call)}
+							what="Copy it with its output"
 							class="text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-							aria-label="Copy"
-							onclick={() => copy(call)}
-						>
-							{#if copied === call.id}<CheckIcon />{:else}<CopyIcon />{/if}
-						</Button>
+						/>
 					</div>
 					{#if call.output}
 						<pre

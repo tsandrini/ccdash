@@ -18,16 +18,22 @@ Start with [finding your way](#finding-your-way); then the areas:
 
 ## Finding your way
 
-The **rail** on the left holds the areas and never changes: the daily ones
-on top, then **Insights** (History and Analytics), **System** (Machines,
-Workspaces, Workspace sync, Claude state, Harness) and **Settings**, and
-at the end the round **?** with every key. An orange number is what waits
-for you there.
+The **rail** on the left holds the areas and never changes: **+** and the
+search over everything, the daily areas, then **Insights** (History and
+Analytics), **System** (Machines, Workspaces, Workspace sync, Claude state,
+Harness) and **Settings**, and at the end the round **?** with every key. An
+orange number is what waits for you there.
 
 The **pane** beside it lists the sessions, open and earlier ones as one list
 ([below](#the-session-list)). In Insights, System and Settings it lists that
-view's pages instead. The button at the top left puts it away and brings it
-back.
+view's pages instead. At its top are the two selects that narrow every list
+in ccdash, the **workspaces** and the **host**, and the button that puts the
+pane away; while it is away, the button and what narrows stand in the bar
+above the page. That bar is the page's own: on a session's page it is about
+that session.
+
+When the hub cannot be reached, the thin line at the very top runs until it
+answers again: what you see meanwhile may be old.
 
 **+** makes something new, from anywhere: a session, a terminal, an issue,
 a document, a project, an instruction or a skill. On a project's or a
@@ -36,12 +42,12 @@ a row picks it.
 
 | Screen                | What changes                                                                  |
 | --------------------- | ----------------------------------------------------------------------------- |
-| a desktop             | nothing: rail, pane, page; a session's side pane is beside the chat           |
-| a vertical monitor    | the session's side pane is under the chat                                     |
+| a desktop             | nothing: rail, pane, page; a session's dock is beside the chat                |
+| a vertical monitor    | the session's dock is under the chat                                          |
 | a tablet held upright | the pane slides over the page when you open it                                |
 | a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
 
-Where two columns stand side by side (the pane, a session's side pane, the
+Where two columns stand side by side (the pane, a session's dock, the
 graph's side panel) and between the columns of a table,
 drag the edge to resize them. A double click on the edge brings the usual
 size back; for a whole table that is **Usual widths** under **Columns**.
@@ -145,13 +151,63 @@ with `Shift` everywhere: over a picture in Files that is the way to copy it.
 
 ## 2. A session's page
 
-![A finished session's chat: two prompts, Claude's steps grouped with one opened (an edit, a permission request, the test run), the replies and the session's start and end](images/session.png)
+![A finished session's chat: two prompts, Claude's steps as lines with the test run opened, the replies, and the dock closed to its strip of icons](images/session.png)
 
-| Tab     | Shows                                                                                                                    |
-| ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Chat    | the exchanges with Claude's text, its steps, subagents, task notifications, subagent messages, messages between sessions |
-| Shell   | its Bash calls as a terminal transcript with their output                                                                |
-| Details | the project (pick one), the turn, files, tasks, processes, the claim, totals                                             |
+The page is the chat, the message field under it and the **dock** beside it.
+The session itself is one line in the top bar: whose turn it is and since
+when, its title (a click renames it), its project and host, its worktrees,
+how full its context is, the search in it and the **…** with everything that
+can be done with it.
+
+### The dock
+
+What stands beside the chat goes by what the session is about right now. The
+strip of icons at its edge has a **module** for each thing there is to see,
+with a number for what waits in it:
+
+| Module            | Shows                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| Commands for you  | the commands Claude left for you, over a shell ([terminal](terminal.md#3-commands-claude-leaves-you)) |
+| Agents            | its subagents and the sessions it started ([below](#looking-into-a-subagent))                         |
+| Running           | the output of a command that takes a while                                                            |
+| Worktree          | what it changed, to review ([worktrees](worktrees.md#32-reviewing-with-the-session))                  |
+| Files             | what you sent and what Claude showed or looked at: pictures, videos, sounds, texts                    |
+| Notes             | the notes it read or wrote since your last prompts                                                    |
+| Tasks             | its task list                                                                                         |
+| Terminal          | a shell where the session works ([terminal](terminal.md))                                             |
+| Everything it ran | every command with its output                                                                         |
+| About             | the project (pick one), the turn, files, processes, the claim, totals                                 |
+| Found             | the places of a search in the chat                                                                    |
+
+Left alone, the dock shows the module that matters most and opens by itself
+when one matters enough: agents at work, files that change, commands that
+wait for you. A click on an icon holds that module; **Follow** lets go of
+it. A second click on the icon closes the dock, and the button in its head
+gives it the whole page (Escape brings the chat back).
+
+In **Files**, a click on the big picture, or a double click on any of them,
+opens it over the page; the arrow keys go through the others. The icon under
+it leads to its place in the chat.
+
+### Layout
+
+The button at the end of the dock's strip, or **Layout…** in the session's
+**…**, opens **Layout**: every part of the page as a choice, seen
+at once behind it. A preset makes all of them:
+
+- **Calm**, the one it starts with: quiet lines, and a dock that follows the
+  work.
+- **Workbench**: the dock as a stack of cards, a step opens in it.
+- **Terminal**: a wide, tight chat with the end of every output.
+- **Classic**: the page as it was, with tabs above the chat and a side pane.
+
+What you change becomes your own mix, and **Save my mix…** keeps it under a
+name. A module you never use can be left out. **Minimap** is off at first:
+**Your prompts** puts a mark for each at the chat's edge, **The chat, small**
+a little map of what is around you, to click and to drag. The choices stay
+with the browser.
+
+### The chat
 
 **Steps** are the tool calls between Claude's messages, written to be read
 at a glance: a run of them has one line ("Ran 9 commands, edited 2 files ·
@@ -163,9 +219,20 @@ files "Edited `src/state.rs`", for searches the pattern, for a plugin tool
 its server and action with the argument that tells most ("playwright:
 click `Units tab`"). Consecutive reads, edits or searches of one kind fold
 into one row ("Read 4 files", their names below). A failed step is red
-with the error's first line. Tap a step for the command, its output and
-when it ran; the Shell tab has every command in full. The run of the
-exchange Claude is working on stays open, older ones are folded.
+with the error's first line, and the others end with what came of them ("378
+passed", "+12 −3", "25 lines"). Tap a step for the command and its output,
+coloured by what it is (a diff, JSON, a file, a test run) and with its middle
+folded when it is long; the module **Everything it ran** has every command in
+full. The run of the exchange Claude is working on stays open, older ones are
+folded.
+
+**Find** (`Ctrl f`, or the icon in the top bar) searches this session: every
+place is marked in the chat and listed in the dock, and You, Claude, Steps
+and Output narrow it. Enter and Shift Enter go from one to the next.
+
+A **right click** on a prompt, an answer or a step has what can be done with
+it: use a prompt again, quote an answer in your message, ask about a step,
+run its command yourself, copy a link to the place.
 
 **Agents** that finish between two of Claude's messages are one line ("6
 agents done", their names, how long they took together), with a card each
@@ -183,14 +250,9 @@ ran side by side and what takes long shows without reading. A click
 what it does. Of more than eight, the ones that are done are folded.
 Settings › Composer makes a plain list of the bars.
 
-**Worktrees** the session works in are listed in the header, and a call
+**Worktrees** the session works in are listed in the top bar, and a call
 that made or removed one is a card in the chat that stays live. Both open
-the **side pane**, a second column next to the chat (a sheet over it on a
-phone) with the worktree's changed files as they change and the session's
-Interrupt and Kill beside them ([worktrees](worktrees.md#5-where-it-shows)).
-The button at the right of the header opens and closes it. Its
-**Terminal** tab is a shell on the session's machine, in the session's
-directory, on machines that keep shells ([terminal](terminal.md)).
+the dock's **Worktree** ([worktrees](worktrees.md#32-reviewing-with-the-session)).
 
 **Code blocks** in replies, notes, diffs and the steps of a command have
 syntax colours in the theme's palette, line numbers (kept out of a
@@ -201,7 +263,7 @@ keeps its number beside its first row. A language the panel does not know,
 or a chunk it could not fetch, leaves the block plain. A block of shell
 commands in a session has **Run**, which puts its commands at the prompt of
 a shell on the session's machine, one at a time and unsent
-([terminal](terminal.md#3-run-on-the-commands-claude-suggests)).
+([terminal](terminal.md#3-commands-claude-leaves-you)).
 
 **Links**: a web address is a link that opens in a new tab wherever a text
 is shown whole: Claude's text and replies, your prompts, messages between
@@ -221,8 +283,13 @@ prompt, prompt counts or waits. A notification Claude Code appends to
 Claude's text, when one arrives while Claude writes, is cut from it; Claude
 Code delivers it again on its own.
 
-Open prompts are pinned above a composer that sends a turn through the
-channel or leaves a note for the next prompt; while Claude works, **Stop**
+### The message field
+
+Open prompts are pinned above a composer. **Send** starts a turn through the
+channel; the arrow beside it leaves the text as a note instead, which starts
+nothing and is read with your next prompt. Remarks you made in a review go
+along with the message, shown above the field as what they are
+([worktrees](worktrees.md#32-reviewing-with-the-session)). While Claude works, **Stop**
 interrupts the turn, so what you type next is what Claude reads
 ([sessions](sessions.md#4-interrupt)). The composer is an editor made for
 long prompts: Enter is always a new line and only `Ctrl Enter` sends, on
@@ -300,7 +367,7 @@ every screen, so the chat keeps the height:
   it in place. `Enter` or a tap uses it instead of the text (undo brings
   the draft back), `Shift Enter` inserts it at the cursor.
 - **Expand** (`Ctrl Shift f`), then the session's own buttons: Stop while
-  Claude works, Send, Next prompt.
+  Claude works, and Send.
 
 `?` anywhere outside a field, or the round **?** at the end of the rail
 (on a phone in **More**), lists every key:
@@ -308,7 +375,7 @@ every screen, so the chat keeps the height:
 | Keys               | Does                                          |
 | ------------------ | --------------------------------------------- |
 | `Ctrl Enter`       | Send (`Enter` is a new line)                  |
-| `Ctrl Shift Enter` | Next prompt instead of a turn                 |
+| `Ctrl Shift Enter` | Leave it as a note: read with the next prompt |
 | `Ctrl Shift 1–9`   | That quick reply                              |
 | `Ctrl .`           | Stop the turn                                 |
 | `Ctrl g`           | Edit in the editor on a machine (below)       |
@@ -317,6 +384,7 @@ every screen, so the chat keeps the height:
 | `Ctrl j`           | Go to the open question                       |
 | `Ctrl ↑` `Ctrl ↓`  | Walk the prompt history                       |
 | `Ctrl r`           | Search the prompt history                     |
+| `Ctrl f`           | Find in this session                          |
 | `Ctrl b` `Ctrl i`  | Bold, italic (with vim keys: in insert mode)  |
 | `Ctrl e`           | Code block around the selection               |
 | `Ctrl p`           | Preview                                       |
@@ -362,19 +430,16 @@ collector has the command. A machine without the command cannot be
 picked; one that disconnects while the editor is open frees the draft,
 and the text saved later still lands when its collector comes back.
 
-The title
-renames in
-place; **Open on** and **Wrap up** sit beside it, the other actions in its
-**Actions** menu (**Move or switch…** takes it to another machine or
-another model), **Resume** at the foot once it ended
-([sessions](sessions.md)).
+The **…** in the top bar has the session's actions: **Open on**, **Wrap
+up**, **Move or switch…** (another machine, another model) and the rest;
+**Resume** is at the foot once it ended ([sessions](sessions.md)).
 
 ### Looking into a subagent
 
 A subagent's bar, its card or its name in the list of sessions opens it in
-the side pane's **Agents** tab; the chat and what you are writing stay as
-they are. A subagent is no chat: Claude talks to it, you talk to the
-session. So it has no bubbles and no message field, but three parts:
+the dock's **Agents**; the chat and what you are writing stay as they are. A
+subagent is no chat: Claude talks to it, you talk to the session. So it has
+no bubbles and no message field, but three parts:
 
 - **Task**: what Claude told it, folded to its first line.
 - **Work**: its steps like those of the chat, open while it works and folded
@@ -386,8 +451,8 @@ When Claude writes to it again, that is a further round under the first
 it, the line above its name out through the ones it is under. **Give this
 agent the whole page** makes it large; Escape or **Back to the chat** goes
 back to where you left the chat, and when the session asks you something
-meanwhile, the foot of the page says so. Without a subagent picked the tab
-has the bars of all of them.
+meanwhile, the foot of the page says so. Without a subagent picked the
+module has the bars of all of them.
 
 One that ran before the hub kept what subagents do, or longer ago than
 [texts are kept](data.md), has only its card.
@@ -981,8 +1046,8 @@ The sections:
   are made smaller before upload, and how agents are drawn in the list of
   sessions and in the chat. This device's own: which machine
   puts dictation into words and which opens the external editor.
-- **Appearance**: this device's theme, colours, size and whether code
-  wraps. Shared: the grid behind the project pages and how the knowledge
+- **Appearance**: this device's theme, colours, size, whether code wraps
+  and how much moves. Shared: the grid behind the project pages and how the knowledge
   graph is drawn (the same choices as under Display on the graph itself).
 - **Notifications**: what notifies at all and after how long, shared
   (permission prompts, questions, plans, finished turns; the wait before

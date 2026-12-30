@@ -277,6 +277,9 @@ impl Core {
                 Some(format!("{host} is not connected"))
             }
             Some(_) if !reported => Some(format!("{host} reports no worktree at {path}")),
+            Some(s) if what == WorktreeAsk::Show && !s.features.folder => Some(format!(
+                "{host} opens no directory from the panel (no desktop, or `[folder] command` is off)"
+            )),
             Some(_) => None,
         };
         if let Some(why) = refusal {
@@ -289,6 +292,7 @@ impl Core {
             WorktreeAsk::Remove => info!("{id}: removing {path} on {host}, for the panel"),
             WorktreeAsk::Try => info!("{id}: trying {path} in its repository on {host}"),
             WorktreeAsk::Back => info!("{id}: putting {path} back on {host}"),
+            WorktreeAsk::Show => info!("{id}: opening {path} on {host}"),
             WorktreeAsk::Changes | WorktreeAsk::Summary => {}
         }
         self.worktree_waits

@@ -9,17 +9,15 @@
 	// A block of a text (`guess`) that names no language is one of commands
 	// when it reads as one, and is then shown as `sh`; what a tool printed
 	// is never guessed at.
-	import CheckIcon from '@lucide/svelte/icons/check';
-	import CopyIcon from '@lucide/svelte/icons/copy';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import TextWrapIcon from '@lucide/svelte/icons/text-wrap';
-	import XIcon from '@lucide/svelte/icons/x';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { highlight, splitLines } from '#lib/highlight.js';
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { commandsOf, readsAsCommands, runnable } from '#lib/commands.js';
 	import { useRunner } from '#lib/run.svelte.js';
 	import { needs } from '#lib/access.svelte.js';
-	import { cn, copyText } from '#lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	let {
 		code,
@@ -36,8 +34,6 @@
 		bodyClass?: string;
 	} = $props();
 
-	const COPIED_MS = 1500;
-
 	const text = $derived(code.replace(/\n$/, ''));
 	const lines = $derived(text.split('\n').length);
 	const gutter = $derived(Array.from({ length: lines }, (_, i) => i + 1).join('\n'));
@@ -49,8 +45,6 @@
 	const commands = $derived(runner?.able() && runnable(shown) ? commandsOf(text) : []);
 
 	let coloured = $state<string | null>(null);
-	let copied = $state<boolean | null>(null);
-	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	$effect(() => {
 		let stale = false;
@@ -73,12 +67,6 @@
 		const html = marked?.length === plain.length ? marked : null;
 		return plain.map((line, i) => ({ html: html ? html[i] : null, text: line }));
 	});
-
-	async function copy() {
-		copied = await copyText(text);
-		clearTimeout(timer);
-		timer = setTimeout(() => (copied = null), COPIED_MS);
-	}
 </script>
 
 <figure
@@ -127,17 +115,7 @@
 		>
 			<TextWrapIcon class="size-3.5" />
 		</button>
-		<button
-			type="button"
-			class="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-			aria-label={copied === false ? 'Copying failed' : copied ? 'Copied' : 'Copy'}
-			title={copied === false ? 'The browser refused the clipboard' : 'Copy'}
-			onclick={copy}
-		>
-			{#if copied === false}<XIcon class="size-3.5 text-critical" />
-			{:else if copied}<CheckIcon class="size-3.5 text-your-turn" />
-			{:else}<CopyIcon class="size-3.5" />{/if}
-		</button>
+		<CopyButton {text} class="size-5 rounded text-muted-foreground" />
 	</div>
 	{#if wrap}
 		<div

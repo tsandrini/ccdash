@@ -83,6 +83,9 @@ async fn a_scan_finds_the_worktrees_of_a_workspace_with_their_state() {
     let fix = app.join(".claude/worktrees/fix");
     std::fs::write(fix.join("src/a.rs"), "two\n").unwrap();
     std::fs::write(fix.join("new.txt"), "new\n").unwrap();
+    std::fs::create_dir_all(fix.join("docs")).unwrap();
+    std::fs::write(fix.join("docs/a.md"), "a\n").unwrap();
+    std::fs::write(fix.join("docs/b.md"), "b\n").unwrap();
     let found = scanner.scan(&workspaces).await;
     assert_eq!(found.len(), 1);
     let w = &found[0];
@@ -94,7 +97,11 @@ async fn a_scan_finds_the_worktrees_of_a_workspace_with_their_state() {
         (w.branch.as_deref(), w.base.as_deref()),
         (Some("fix"), Some("main"))
     );
-    assert_eq!((w.changed, w.untracked), (1, 1));
+    assert_eq!(
+        (w.changed, w.untracked),
+        (1, 3),
+        "each file of a new directory"
+    );
     assert_eq!((w.ahead, w.behind), (Some(0), Some(0)));
     assert!(!w.missing && !w.locked && w.head.len() == 8);
     assert!(w.size.is_some_and(|bytes| bytes > 0) && w.changed_at > 0);
@@ -135,7 +142,7 @@ async fn a_scan_finds_the_worktrees_of_a_workspace_with_their_state() {
     };
     scanner.rescan(&mut all, &app_at).await;
     assert_eq!(names(&all), ["also", "fix", "z"]);
-    assert_eq!((all[1].untracked, all[2].untracked), (2, 0));
+    assert_eq!((all[1].untracked, all[2].untracked), (4, 0));
     assert_eq!(all, {
         let mut whole = scanner.scan(&workspaces).await;
         whole[2].untracked = 0;

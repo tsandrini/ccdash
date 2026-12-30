@@ -187,8 +187,9 @@
 	{onpointerup}
 	{onpointercancel}
 	{onwheel}
-	onclick={() => {
-		if (start.beside && !moved && !zoomed()) onbeside();
+	onclick={(event) => {
+		// NOTE: the second of a double click that opened it is none of its own
+		if (event.detail < 2 && start.beside && !moved && !zoomed()) onbeside();
 	}}
 >
 	<img

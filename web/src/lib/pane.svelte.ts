@@ -68,6 +68,8 @@ function load(): Record<string, Stored> {
 }
 
 class Pane {
+	/** The dock takes over what the pane is asked to show. */
+	instead: ((tab: string) => void) | null = null;
 	#all = $state<Record<string, Stored>>(load());
 
 	#stored(session: string): Stored {
@@ -87,6 +89,16 @@ class Pane {
 		return { open, tab, target: targets[tab] ?? null };
 	}
 
+	/** What a tab of a session shows, in view or not. */
+	target(session: string, tab: string): string | null {
+		return this.#stored(session).targets[tab] ?? null;
+	}
+
+	/** Changes what a tab shows, and no more: it need not be in view. */
+	aim(session: string, tab: string, target: string | null) {
+		this.#put(session, { targets: { ...this.#stored(session).targets, [tab]: target } });
+	}
+
 	/**
 	 * Opens a session's pane on a tab.
 	 *
@@ -98,10 +110,11 @@ class Pane {
 		const now = this.#stored(session);
 		const shown = tab ?? now.tab;
 		this.#put(session, {
-			open: true,
+			open: this.instead ? now.open : true,
 			tab: shown,
 			targets: target === undefined ? now.targets : { ...now.targets, [shown]: target }
 		});
+		this.instead?.(shown);
 	}
 
 	close(session: string) {

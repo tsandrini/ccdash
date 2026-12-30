@@ -1,0 +1,57 @@
+# The dock beside a session's chat, the search in the chat, and Layout
+viewports laptop
+
+# A module by its icon: the whole page, back beside the chat, closed
+scene modules /sessions/5f1c2a90-
+	click data-testid=dock-bar >> role=button[name="Everything it ran"]
+	see data-testid=dock "npm run test -- checkout"
+	shot beside
+	click data-testid=dock-wide
+	gone css=[data-chat]
+	press Escape
+	see css=[data-chat]
+	click role=button[name="Close the dock"]
+	gone data-testid=dock
+	see data-testid=dock-bar
+
+# A step opens under its line, and beside the chat
+scene step /sessions/5f1c2a90-
+	click data-testid=step-lines >> css=button >> nth=3
+	click css=[data-step]:has-text("npm run test") >> nth=0
+	see data-testid=output "6 passed"
+	click text="Open beside the chat"
+	see data-testid=dock >> data-testid=output "6 passed"
+	shot output
+
+# What is typed for one session stays with it
+scene drafts /sessions/8b5d1f9a-3c7e-4a0b-c4d8-6f2e9b5a3d7f
+	fill css=footer .cm-content "only for the migration"
+	click [data-testid=side-row]:has-text("Calibrate the moisture sensor")
+	see data-testid=head-line "Calibrate the moisture sensor"
+	gone css=footer .cm-content:has-text("only for the migration")
+	click [data-testid=side-row]:has-text("Late fees: run the migration")
+	see css=footer .cm-content "only for the migration"
+	fill css=footer .cm-content ""
+
+# A word is found in steps that are folded; what is found stands in the dock
+scene find /sessions/5f1c2a90-
+	press Control+f
+	fill data-testid=find >> role=textbox "formatMoney"
+	see data-testid=find "1 of"
+	see data-testid=dock "formatMoney"
+	shot found
+	press Escape
+	gone data-testid=find
+
+# A switch makes it your own mix, a preset takes it back; the minimap is off
+# until you want it
+scene layout /sessions/5f1c2a90-
+	gone data-testid=minimap
+	click data-testid=layout-button
+	see data-testid=layout "Calm"
+	shot open
+	click data-testid=layout >> text="The chat, small"
+	see data-testid=layout "your mix"
+	click data-testid=layout >> role=button[name=/^Calm/]
+	click data-testid=layout >> role=button[name="Close"]
+	gone data-testid=layout

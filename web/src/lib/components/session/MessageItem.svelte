@@ -6,7 +6,9 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
 	import Attachments from './Attachments.svelte';
+	import { takeReviews } from '#lib/review-message.js';
 	import PlainText from './PlainText.svelte';
+	import ReviewCard from './ReviewCard.svelte';
 
 	let {
 		message: m,
@@ -41,7 +43,8 @@
 					: 'delivered with the prompt'
 	);
 	const link = $derived(sent ? m.to_session : m.from_session);
-	const said = $derived(parse(m.text));
+	const cut = $derived(takeReviews(m.text));
+	const said = $derived(parse(cut.text));
 </script>
 
 <div class="flex flex-col gap-1 {sent ? 'items-end' : 'items-start'} {pending ? 'opacity-80' : ''}">
@@ -65,4 +68,5 @@
 			align={sent ? 'end' : 'start'}
 		/>
 	{/if}
+	{#each cut.reviews as r, i (i)}<ReviewCard review={r} />{/each}
 </div>

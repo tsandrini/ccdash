@@ -18,6 +18,7 @@
 	import SheetDialog from '#lib/components/app/SheetDialog.svelte';
 	import GrantField from '#lib/components/permissions/GrantField.svelte';
 	import WorkspacesField from '#lib/components/permissions/WorkspacesField.svelte';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
@@ -62,7 +63,6 @@
 	let error = $state('');
 	let key = $state<MintedKey | null>(null);
 	let link = $state<Pairing | null>(null);
-	let copied = $state(false);
 
 	const made = $derived(key ?? link);
 	const problem = $derived(grantProblem(grant) ?? limitProblem(limit));
@@ -87,7 +87,6 @@
 	function forget() {
 		key = null;
 		link = null;
-		copied = false;
 	}
 
 	$effect(() => {
@@ -110,11 +109,6 @@
 		} finally {
 			busy = false;
 		}
-	}
-
-	async function copy(text: string) {
-		await navigator.clipboard?.writeText(text);
-		copied = true;
 	}
 
 	const ends = (at: number | null) => (at ? `in ${fmtDuration(at - live.now)}` : 'never');
@@ -154,9 +148,7 @@
 				>{key.secret}</code
 			>
 			<div class="flex flex-wrap items-center gap-2">
-				<Button variant="outline" size="sm" onclick={() => copy(key!.secret)}
-					>{copied ? 'Copied' : 'Copy key'}</Button
-				>
+				<CopyButton text={key.secret} label="Copy key" size="sm" />
 				<span class="text-xs text-muted-foreground">
 					For "{key.token.label}" ({terms}); it ends {ends(key.token.expires_at)}. Copy it now: it
 					is not shown again.
@@ -174,9 +166,7 @@
 				>{link.url}</code
 			>
 			<div class="flex flex-wrap items-center gap-2">
-				<Button variant="outline" size="sm" onclick={() => copy(link!.url)}
-					>{copied ? 'Copied' : 'Copy link'}</Button
-				>
+				<CopyButton text={link.url} label="Copy link" size="sm" />
 				<span class="text-xs text-muted-foreground">
 					For "{link.token.label}" ({terms}); unopened, it stops working {ends(
 						link.token.expires_at

@@ -122,7 +122,12 @@ export function diffFiles(diff: string): DiffFile[] {
 }
 
 /** A worktree on one machine: one copy of its task. */
-export type Copy = WorktreeView & { host: string; at: number };
+export type Copy = WorktreeView & {
+	host: string;
+	at: number;
+	/** Sessions seen at work in it before: a new turn has changed no file yet. */
+	worked?: string[];
+};
 
 /** Every machine's worktrees as copies, in one list. */
 export const copiesOf = (hosts: HostWorktrees[]): Copy[] =>
@@ -336,7 +341,8 @@ export function machineChips(
 
 /**
  * The worktrees a session works in on its machine: those it runs in or
- * changed a file in, the one its directory lies in, those made for it.
+ * changed a file in, in this turn or one before, the one its directory
+ * lies in, those made for it.
  *
  * @param s - The session.
  * @param copies - Every machine's worktrees.
@@ -346,7 +352,13 @@ export function sessionWorktrees(s: Session, copies: Copy[]): Copy[] {
 	const inside = (c: Copy) => s.cwd === c.path || s.cwd.startsWith(`${c.path}/`);
 	return copies
 		.filter((c) => c.host === s.host)
-		.filter((c) => inside(c) || c.sessions.includes(s.id) || c.made_by === s.id)
+		.filter(
+			(c) =>
+				inside(c) ||
+				c.sessions.includes(s.id) ||
+				c.made_by === s.id ||
+				Boolean(c.worked?.includes(s.id))
+		)
 		.sort((a, b) => Number(inside(b)) - Number(inside(a)) || b.changed_at - a.changed_at);
 }
 

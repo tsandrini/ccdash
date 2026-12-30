@@ -1550,6 +1550,11 @@ async fn launches_link_their_session_and_stops_answer() {
         .await
         .unwrap();
     assert!(offline.is_err());
+    let no_desktop = hub
+        .worktree_ask("navi", "/w/p/.claude/worktrees/fix", WorktreeAsk::Show)
+        .await
+        .unwrap();
+    assert!(no_desktop.unwrap_err().contains("opens no directory"));
     let asking = {
         let hub = hub.clone();
         tokio::spawn(async move {

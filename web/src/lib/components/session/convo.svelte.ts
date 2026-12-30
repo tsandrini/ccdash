@@ -46,10 +46,27 @@ export class Convo {
 		}, 1000);
 	}
 
-	async load(mode: Mode) {
+	/** Loads earlier exchanges until the one at `at` is here; one page without it. */
+	async reach(at: number | null) {
+		for (let had = -1; this.more && this.exchanges.length > had;) {
+			had = this.exchanges.length;
+			await this.load('older', 50);
+			if (at === null || (this.exchanges[0]?.at ?? 0) <= at) return;
+		}
+	}
+
+	#older: Promise<void> | null = null;
+	/** Loads a part of the chat; earlier parts one at a time, whoever asks. */
+	async load(mode: Mode, size = PAGE): Promise<void> {
+		if (mode !== 'older') return this.#load(mode, size);
+		this.#older ??= this.#load(mode, size).finally(() => (this.#older = null));
+		return this.#older;
+	}
+
+	async #load(mode: Mode, size: number): Promise<void> {
 		const params =
 			mode === 'older'
-				? { before: this.exchanges[0]?.at, limit: PAGE }
+				? { before: this.exchanges[0]?.at, limit: size }
 				: { limit: mode === 'refresh' ? 4 : PAGE };
 		let page;
 		this.loading = true;
@@ -70,7 +87,10 @@ export class Convo {
 		}
 		const conv = page.conversation;
 		if (mode === 'older') {
-			this.exchanges = [...conv.exchanges, ...this.exchanges];
+			// NOTE: the chat may have been loaded anew meanwhile
+			const had = this.exchanges;
+			const older = conv.exchanges.filter((e) => !had.some((x) => x.id === e.id));
+			this.exchanges = [...older, ...had];
 			this.more = conv.more;
 			this.textsGone = conv.texts_gone;
 		} else if (mode === 'initial' || !conv.more || !this.exchanges.length) {
@@ -101,3 +121,30 @@ export class Convo {
 }
 
 export type Mode = 'initial' | 'refresh' | 'older';
+
+/** The last conversations looked at, so going back to one shows it at once. */
+const KEEP = 8;
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const kept = new Map<string, Convo>();
+
+/**
+ * The conversation of a session: the one kept from the last visit, read
+ * again behind what it shows, or a new one.
+ *
+ * @param id - The session, as the address has it.
+ * @returns It, and its content: done when there is something to show.
+ */
+export function openConvo(id: string): { convo: Convo; here: Promise<unknown> } {
+	const had = kept.get(id);
+	if (had?.loaded && !had.session?.private_chat) {
+		kept.delete(id);
+		kept.set(id, had);
+		had.changed = { mode: 'initial', n: had.changed.n + 1 };
+		void had.load('refresh');
+		return { convo: had, here: Promise.resolve() };
+	}
+	const convo = new Convo(id);
+	kept.set(id, convo);
+	for (const old of [...kept.keys()].slice(0, -KEEP)) kept.delete(old);
+	return { convo, here: convo.load('initial') };
+}

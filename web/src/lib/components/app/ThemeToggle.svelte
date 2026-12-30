@@ -9,12 +9,15 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { prefs, type Theme } from '#lib/prefs.svelte.js';
 	import { SCHEMES, WALLPAPER } from '#lib/theme.js';
+
+	let { size = 'icon', side = 'bottom' }: { size?: 'icon' | 'icon-sm'; side?: 'bottom' | 'right' } =
+		$props();
 </script>
 
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button variant="ghost" size="icon" aria-label="Theme" title="Theme" {...props}>
+			<Button variant="ghost" {size} aria-label="Theme" title="Theme" {...props}>
 				{#if prefs.scheme !== 'neutral'}
 					<PaletteIcon />
 				{:else if prefs.theme === 'light'}
@@ -27,7 +30,7 @@
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" class="max-h-[80vh] w-48 overflow-y-auto">
+	<DropdownMenu.Content align="end" {side} class="max-h-[80vh] w-48 overflow-y-auto">
 		<DropdownMenu.RadioGroup value={prefs.theme} onValueChange={(v) => prefs.setTheme(v as Theme)}>
 			<DropdownMenu.GroupHeading>Mode</DropdownMenu.GroupHeading>
 			<DropdownMenu.RadioItem value="auto" closeOnSelect={false}>System</DropdownMenu.RadioItem>

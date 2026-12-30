@@ -1,6 +1,7 @@
 // The Projects data, loaded per workspace scope and reloaded when notes
 // change or a live session's claim moves (the board derives from both).
 
+import { untrack } from 'svelte';
 import { access } from './access.svelte';
 import { background, Unauthorized } from './api/client';
 import { fetchProjects } from './api/index';
@@ -27,9 +28,15 @@ class ProjectsStore {
 		return this.data?.workspaces.find((w) => w.name === name);
 	}
 
-	/** Loads (again) after a short pause; `workspace` as for the API. */
+	/** Loads at once what is not here yet, again after a short pause;
+	 * `workspace` as for the API. */
 	schedule(workspace?: string) {
 		if (this.#timer) clearTimeout(this.#timer);
+		// NOTE: `untrack`: an effect that schedules does not follow the store
+		const first = untrack(
+			() => (workspace ?? '') !== this.#key || (!this.data && !this.loading && !this.error)
+		);
+		if (first) return void untrack(() => this.load(workspace));
 		this.#timer = setTimeout(() => this.load(workspace), 300);
 	}
 

@@ -9,6 +9,7 @@
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import SquareCheckIcon from '@lucide/svelte/icons/square-check';
 	import type { Item } from '#lib/api/types.js';
+	import { find } from '#lib/find.svelte.js';
 	import { fmtDuration, fmtTime, known, plural, toolName } from '#lib/format.js';
 	import { ICONS, rows as toRows, summarize } from '#lib/steps.js';
 	import CodeBlock from './CodeBlock.svelte';
@@ -24,7 +25,9 @@
 	let showAll = $state(false);
 
 	const all = $derived(toRows(items));
-	const hidden = $derived(showAll ? 0 : Math.max(0, all.length - VISIBLE));
+	/** What the search is at is in here: it opens down to that. */
+	const found = $derived(items.some((i) => i.id === find.item));
+	const hidden = $derived(showAll || found ? 0 : Math.max(0, all.length - VISIBLE));
 	const shown = $derived(all.slice(hidden));
 	const summary = $derived(summarize(items, omitted));
 	const range = $derived.by(() => {
@@ -46,7 +49,7 @@
 		] ?? status;
 </script>
 
-<details class="group rounded-md border bg-muted/40 text-xs" {open}>
+<details class="group rounded-md border bg-muted/40 text-xs" open={open || found}>
 	<summary
 		class="flex cursor-pointer flex-wrap items-baseline gap-x-2 px-2.5 py-1.5 select-none [&::-webkit-details-marker]:hidden"
 	>
@@ -97,7 +100,13 @@
 					{@const Icon = ICONS[row.family]}
 					{@const told = row.told}
 					{@const failed = Boolean(told.error)}
-					<details class="rounded">
+					<details
+						class="rounded"
+						id={row.kind === 'fold' ? undefined : `it-${row.item.id}`}
+						open={row.kind === 'fold'
+							? row.items.some((t) => t.id === find.item)
+							: row.item.id === find.item}
+					>
 						<summary
 							class="flex cursor-pointer items-start gap-2 rounded px-1 py-1 select-none hover:bg-accent/40 [&::-webkit-details-marker]:hidden"
 						>
@@ -128,7 +137,7 @@
 							{#if row.kind === 'fold'}
 								<ul class="flex flex-col gap-0.5">
 									{#each row.items as item (item.id)}
-										<li class="flex items-baseline gap-2">
+										<li id="it-{item.id}" class="flex items-baseline gap-2">
 											<time class="shrink-0 tabular-nums">{fmtTime(item.at)}</time>
 											<span class="min-w-0 font-mono break-all text-foreground">{item.summary}</span
 											>

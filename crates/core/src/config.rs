@@ -62,6 +62,7 @@ pub struct CollectorConfig {
     pub transcribe: Transcribe,
     pub video: Video,
     pub edit: Edit,
+    pub folder: Folder,
     pub launch: Launch,
     pub telemetry: Telemetry,
     pub usage: Usage,
@@ -541,6 +542,33 @@ pub struct Edit {
     /// cancels. Empty (the default) turns editing from the panel off on
     /// this machine.
     pub command: Vec<String>,
+}
+
+/// A worktree's directory opened in this machine's file manager from the
+/// panel.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    /// Opens a directory; `{dir}` is replaced with its path. The default is
+    /// what the desktop itself opens directories with (`xdg-open`, `open`,
+    /// `explorer`). Empty turns it off on this machine; without a desktop
+    /// it is off by itself.
+    pub command: Vec<String>,
+}
+
+impl Default for Folder {
+    fn default() -> Self {
+        let program = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        Self {
+            command: vec![program.to_owned(), "{dir}".to_owned()],
+        }
+    }
 }
 
 /// Sessions the panel starts, continues and stops on this machine.
