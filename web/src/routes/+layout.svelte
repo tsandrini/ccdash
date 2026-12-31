@@ -26,6 +26,7 @@
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
 	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
 	import { topbar } from '#lib/topbar.svelte.js';
+	import ProjectDialog from '#lib/components/app/ProjectDialog.svelte';
 	import RenameDialog from '#lib/components/app/RenameDialog.svelte';
 	import SessionDialogs from '#lib/components/app/SessionDialogs.svelte';
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
@@ -56,6 +57,9 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { areas } from '#lib/nav.js';
+	import { showOnTab } from '#lib/favicon.js';
+	import { scope } from '#lib/scope.svelte.js';
+	import { wantsOwner } from '#lib/session.js';
 	import { keepMarked } from '#lib/live-mark.js';
 	import type { LayoutProps } from './$types';
 
@@ -127,6 +131,10 @@
 		void live.harness;
 		if (live.ready && access.me) untrack(() => void proposals.load());
 	});
+
+	// The tab's icon has the number the Sessions entry has.
+	const waiting = $derived(live.list.filter((s) => scope.covers(s) && wantsOwner(s)).length);
+	$effect(() => void showOnTab(waiting));
 
 	const area = $derived(areas.find((a) => a.match(page.url.pathname)));
 	const title = $derived(area?.label ?? 'ccdash');
@@ -335,6 +343,7 @@
 <WorkspaceDialogs />
 <SessionDialogs />
 <RenameDialog />
+<ProjectDialog />
 <EndShell />
 <ContextMenu />
 <Told />

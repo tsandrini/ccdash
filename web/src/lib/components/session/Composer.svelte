@@ -57,11 +57,12 @@
 	let { session: s, onsent }: { session: Session; onsent?: (kind: 'reply' | 'message') => void } =
 		$props();
 
-	const key = $derived(sessionDraft(s.id));
+	// NOTE: fixed: the field of one session never writes under another's key
 	// svelte-ignore state_referenced_locally
-	let text = $state(initialDraft(sessionDraft(s.id)));
+	const key = sessionDraft(s.id);
+	let text = $state(initialDraft(key));
 	// svelte-ignore state_referenced_locally
-	const tray = new Tray(s.id, sessionDraft(s.id));
+	const tray = new Tray(s.id, key);
 	/** The hub keeps attachments and the session's machine fetches them. */
 	const canAttach = $derived(
 		Boolean(live.hub?.features.attachments) &&
@@ -111,7 +112,7 @@
 
 	// what the hub says (another device, an editor) lands unless typed over
 	$effect(() => {
-		const adopted = remoteDraft(key, draft);
+		const adopted = remoteDraft(key);
 		if (adopted !== null) text = adopted;
 	});
 
@@ -249,6 +250,8 @@
 		if (!editHost || busy || !mayReply) return;
 		error = '';
 		try {
+			// NOTE: a write still on its way would be refused once the editor has it
+			await flushDraft(key);
 			const sent = text;
 			const { draft } = await editDraft(key, editHost, sent);
 			markSynced(key, sent);

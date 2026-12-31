@@ -40,7 +40,9 @@
 						: 'waiting for its next prompt'
 				: m.read_at
 					? 'read with the prompt'
-					: 'delivered with the prompt'
+					: m.delivered_at
+						? 'delivered with the prompt'
+						: 'not delivered: no prompt came after it'
 	);
 	const link = $derived(sent ? m.to_session : m.from_session);
 	const cut = $derived(takeReviews(m.text));

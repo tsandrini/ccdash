@@ -1,13 +1,21 @@
 <script lang="ts">
-	// Facts, the current turn and its files, tasks, agents, processes
-	// (with the last hour's CPU and memory), the claim, the messages sent
-	// and received, and the session's totals.
+	// Facts (where it runs leads there), the current turn and its files,
+	// tasks, agents, processes (with the last hour's CPU and memory), the
+	// claim, and the session's totals.
+	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
+	import { access } from '#lib/access.svelte.js';
+	import { Unauthorized } from '#lib/api/client.js';
+	import { showWorktree } from '#lib/api/index.js';
 	import type { Session } from '#lib/api/types.js';
-	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, known } from '#lib/format.js';
-	import ProjectPick from './ProjectPick.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import CopyButton from '#lib/components/app/CopyButton.svelte';
+	import { fmtBytes, fmtDuration, fmtStamp, fmtUsd, known, place } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { claimPaths, shown } from '#lib/session.js';
-	import MessageItem from './MessageItem.svelte';
+	import { projectHref } from '#lib/notes.js';
+	import { claimPaths } from '#lib/session.js';
+	import { told } from '#lib/told.svelte.js';
+	import { useWorktrees } from '#lib/worktrees.svelte.js';
+	import { worktreeHref } from '#lib/worktrees.js';
 	import ResourceChart from './ResourceChart.svelte';
 	import { under } from '#lib/side-rows.js';
 	import SubagentList from './SubagentList.svelte';
@@ -19,7 +27,40 @@
 	const kids = $derived(under(s, live.list));
 	const tasksDone = $derived(s.tasks.filter((t) => t.status === 'completed').length);
 	const stats = $derived(convo.stats);
-	const messages = $derived([...convo.messages].sort((a, b) => b.sent_at - a.sent_at));
+
+	const store = useWorktrees();
+	/** The worktree it runs in, when it runs in one. */
+	const worktree = $derived(
+		store.copies.find(
+			(c) => c.host === s.host && (s.cwd === c.path || s.cwd.startsWith(`${c.path}/`))
+		)
+	);
+	const notes = $derived(access.can('notes:read'));
+	const workspaceHref = $derived(s.workspace && notes ? projectHref(s.workspace) : undefined);
+	const ofProject = $derived(
+		s.workspace && s.project && notes ? projectHref(s.workspace, s.project) : undefined
+	);
+	/** What is known of its directory: the worktree, else the project or workspace it is of. */
+	const directoryHref = $derived(
+		worktree
+			? worktreeHref(worktree)
+			: s.project && place(s.cwd) === s.project
+				? ofProject
+				: workspaceHref
+	);
+	const showable = $derived(
+		worktree && live.features(s.host).folder && access.can('worktrees:manage')
+	);
+
+	async function openFolder() {
+		if (!worktree) return;
+		try {
+			told.say((await showWorktree(worktree.host, worktree.path)).message);
+		} catch (e) {
+			if (e instanceof Unauthorized) live.needToken = true;
+			else told.say((e as Error).message, true);
+		}
+	}
 
 	type Row = [string, string | number | null | undefined];
 	const rows = (list: Row[]) => list.filter(([, v]) => known(v) && v !== '');
@@ -34,13 +75,6 @@
 			['Kind', s.kind === 'background' ? `background (${s.short_id})` : 'interactive'],
 			['Window', s.window ? `niri #${s.window.id}` : null],
 			['Started', `${fmtStamp(s.started_at)} (${fmtDuration(live.now - s.started_at)} ago)`],
-			['Directory', s.cwd],
-			['Workspace', s.workspace && live.wsName(s.workspace)],
-			[
-				'Project',
-				s.workspace && (shown(s) === 'gone' || !live.connected(s.host)) ? (s.project ?? '—') : null
-			],
-			['Host', s.host],
 			['Session id', s.id]
 		])
 	);
@@ -55,13 +89,45 @@
 	</dl>
 {/snippet}
 
+{#snippet link(text: string, href?: string)}
+	{#if href}
+		<a
+			class="min-w-0 break-words underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+			{href}>{text}</a
+		>
+	{:else}<span class="min-w-0 break-words">{text}</span>{/if}
+{/snippet}
+
+{#snippet at(name: string, text: string, href?: string)}
+	<dt class="text-muted-foreground">{name}</dt>
+	<dd class="min-w-0">{@render link(text, href)}</dd>
+{/snippet}
+
 <div class="flex flex-col gap-5">
-	{#if s.workspace && shown(s) !== 'gone' && live.connected(s.host)}
-		<section>
-			<h3 class="mb-1 text-sm font-semibold">Project</h3>
-			<ProjectPick session={s} />
-		</section>
-	{/if}
+	<section>
+		<h3 class="mb-1 text-sm font-semibold">Where it runs</h3>
+		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="where-it-runs">
+			{#if s.workspace}{@render at('Workspace', live.wsName(s.workspace), workspaceHref)}{/if}
+			{#if s.project}{@render at('Project', s.project, ofProject)}{/if}
+			{@render at('Host', s.host, `/machines/${encodeURIComponent(s.host)}`)}
+			<dt class="text-muted-foreground">Directory</dt>
+			<dd class="flex min-w-0 items-start gap-1">
+				{@render link(s.cwd, directoryHref)}
+				<span class="-my-0.5 flex shrink-0">
+					{#if showable}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label="Open the folder on {s.host}"
+							title="Open the folder on {s.host}"
+							onclick={openFolder}><FolderOpenIcon /></Button
+						>
+					{/if}
+					<CopyButton text={() => s.cwd} what="Copy the path" />
+				</span>
+			</dd>
+		</dl>
+	</section>
 	{#if s.waiting_for}
 		<section>
 			<h3 class="mb-1 text-sm font-semibold">Waiting for</h3>
@@ -164,14 +230,6 @@
 					/>
 				</div>
 			{/if}
-		</section>
-	{/if}
-	{#if messages.length}
-		<section class="flex flex-col gap-2">
-			<h3 class="text-sm font-semibold">Messages ({messages.length})</h3>
-			{#each messages as m (m.id)}
-				<MessageItem message={m} session={s} />
-			{/each}
 		</section>
 	{/if}
 	{#if stats}

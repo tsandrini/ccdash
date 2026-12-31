@@ -3,10 +3,10 @@
 	// `$ command`, its output, failures highlighted, a copy button each.
 	import type { Item } from '#lib/api/types.js';
 	import CopyButton from '#lib/components/app/CopyButton.svelte';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { fmtDuration, fmtStamp, fmtTime, known } from '#lib/format.js';
 	import { noticeTitle } from '#lib/session.js';
 	import type { Convo } from './convo.svelte.js';
+	import Earlier from './Earlier.svelte';
 
 	let { convo }: { convo: Convo } = $props();
 
@@ -29,16 +29,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-	{#if convo.more}
-		<div class="text-center">
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={convo.loading}
-				onclick={() => convo.load('older')}>Show earlier exchanges</Button
-			>
-		</div>
-	{/if}
+	<Earlier {convo} />
 	{#if convo.loaded && !total}
 		<p class="text-center text-sm text-muted-foreground">
 			No shell commands in the loaded exchanges. Outputs are kept for calls made since the hub

@@ -18,6 +18,7 @@
 	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
+	import SlidersIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { resolvedNote } from '#lib/actions.js';
 	import { Unauthorized } from '#lib/api/client.js';
@@ -136,15 +137,13 @@
 		});
 	});
 
-	// Keep the end in view while the user is there; keep the place when older pages load.
+	// Keep the end in view while the user is there; what loads above keeps the place itself (`Earlier`).
 	$effect(() => {
 		const change = convo.changed;
 		untrack(async () => {
 			if (!scroller || !change.n || tab === 'details') return;
-			const before = scroller.scrollHeight;
 			await tick();
-			if (change.mode === 'older') scroller.scrollTop += scroller.scrollHeight - before;
-			else if (change.mode === 'initial' || atEnd) scrollToEnd();
+			if (change.mode === 'initial' || atEnd) scrollToEnd();
 		});
 	});
 
@@ -593,10 +592,24 @@
 							<Tabs.Trigger value="shell">Shell</Tabs.Trigger>
 							<Tabs.Trigger value="details">Details</Tabs.Trigger>
 						</Tabs.List>
+						{#if !hasDock}
+							<Button
+								variant={layout.open ? 'secondary' : 'ghost'}
+								size="sm"
+								class="ml-auto"
+								aria-label="Layout"
+								aria-expanded={layout.open}
+								title="How this page is laid out"
+								data-testid="layout-button"
+								onclick={() => (layout.open = !layout.open)}
+							>
+								<SlidersIcon />
+								<span class="hidden sm:inline">Layout</span>
+							</Button>
+						{/if}
 						<Button
 							variant={side?.open ? 'secondary' : 'ghost'}
 							size="sm"
-							class="ml-auto"
 							aria-label={side?.open ? 'Close the side pane' : 'Open the side pane'}
 							aria-pressed={side?.open ?? false}
 							title="What this session changes, and a shell on its machine, next to the chat"
@@ -630,7 +643,9 @@
 							>
 								<Tabs.Content value="chat"><ChatTab {convo} session={s} /></Tabs.Content>
 								<Tabs.Content value="shell"><ShellTab {convo} /></Tabs.Content>
-								<Tabs.Content value="details"><DetailsTab session={s} {convo} /></Tabs.Content>
+								<Tabs.Content value="details"
+									>{#if tab === 'details'}<DetailsTab session={s} {convo} />{/if}</Tabs.Content
+								>
 							</div>
 						</div>
 					</div>

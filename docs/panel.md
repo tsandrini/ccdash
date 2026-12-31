@@ -22,7 +22,8 @@ The **rail** on the left holds the areas and never changes: **+** and the
 search over everything, the daily areas, then **Insights** (History and
 Analytics), **System** (Machines, Workspaces, Workspace sync, Claude state,
 Harness) and **Settings**, and at the end the round **?** with every key. An
-orange number is what waits for you there.
+orange number is what waits for you there; the one on **Sessions** is on the
+browser tab's icon as well.
 
 The **pane** beside it lists the sessions, open and earlier ones as one list
 ([below](#the-session-list)). In Insights, System and Settings it lists that
@@ -122,16 +123,16 @@ A right click shows what can be done with the thing under the pointer; so
 do the **…** on a row or a card, the menu key on what has the focus, and on
 a touch screen a finger that rests on it (on a phone it is a sheet).
 
-| On                                                     | What it offers                                                                                                                                                                                  |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| an open session: in the pane, on a card, under another | open in a new tab, **Rename**, **Wrap up**, **Interrupt**, **Open on**, **Move or switch**, copy its link, **Kill**, and **Keep open** or **Forget** where they apply ([sessions](sessions.md)) |
-| an earlier session                                     | open in a new tab, **Resume**, copy its link                                                                                                                                                    |
-| a project: its heading in the pane, its card           | a new session, a new issue, its page, copy its link                                                                                                                                             |
-| a workspace's heading                                  | open in a new tab, **Rename**, its settings, copy its link, **Archive**, **Delete**; on a machine under it, what can be said of it there, and copy its path                                     |
-| a worktree's row in the list                           | the worktree, its session, **Try it here**, **Land it**, the sync, copy its link or its path, **Remove** ([worktrees](worktrees.md))                                                            |
-| a shell: its tab, its row on Terminals                 | **Rename**, copy its path, **End**; on Terminals **Open**, too                                                                                                                                  |
-| an issue on the board                                  | open it, **Work on this**, its priority, copy its link, **Close** or **Reopen**                                                                                                                 |
-| a file                                                 | open in a new tab, **Download**, its session, **Keep**, **Delete**                                                                                                                              |
+| On                                                     | What it offers                                                                                                                                                                                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| an open session: in the pane, on a card, under another | open in a new tab, **Rename**, **Wrap up**, **Interrupt**, **Open on**, **Move or switch**, **Change project**, copy its link, **Kill**, and **Keep open** or **Forget** where they apply ([sessions](sessions.md)) |
+| an earlier session                                     | open in a new tab, **Resume**, copy its link                                                                                                                                                                        |
+| a project: its heading in the pane, its card           | a new session, a new issue, its page, copy its link                                                                                                                                                                 |
+| a workspace's heading                                  | open in a new tab, **Rename**, its settings, copy its link, **Archive**, **Delete**; on a machine under it, what can be said of it there, and copy its path                                                         |
+| a worktree's row in the list                           | the worktree, its session, **Try it here**, **Land it**, the sync, copy its link or its path, **Remove** ([worktrees](worktrees.md))                                                                                |
+| a shell: its tab, its row on Terminals                 | **Rename**, copy its path, **End**; on Terminals **Open**, too                                                                                                                                                      |
+| an issue on the board                                  | open it, **Work on this**, its priority, copy its link, **Close** or **Reopen**                                                                                                                                     |
+| a file                                                 | open in a new tab, **Download**, its session, **Keep**, **Delete**                                                                                                                                                  |
 
 What cannot be done now is switched off, with why. In a text field, in a
 terminal, on selected text, on a link inside a thing that leads elsewhere
@@ -176,7 +177,7 @@ with a number for what waits in it:
 | Tasks             | its task list                                                                                         |
 | Terminal          | a shell where the session works ([terminal](terminal.md))                                             |
 | Everything it ran | every command with its output                                                                         |
-| About             | the project (pick one), the turn, files, processes, the claim, totals                                 |
+| About             | where it runs, the turn, files, processes, the claim, totals                                          |
 | Found             | the places of a search in the chat                                                                    |
 
 Left alone, the dock shows the module that matters most and opens by itself
@@ -189,11 +190,20 @@ In **Files**, a click on the big picture, or a double click on any of them,
 opens it over the page; the arrow keys go through the others. The icon under
 it leads to its place in the chat.
 
+**About** begins with where the session runs: its workspace, project and
+host lead to their pages, and its directory to the worktree or the project
+it is. A worktree's folder opens in the file manager of the machine you sit
+at, where that machine's collector does it.
+
+**Change project…** is in the session's **…** and in its context menu: the
+projects of its workspace, the one its directory belongs to named, and what
+moves with it. Nothing changes until you confirm.
+
 ### Layout
 
-The button at the end of the dock's strip, or **Layout…** in the session's
-**…**, opens **Layout**: every part of the page as a choice, seen
-at once behind it. A preset makes all of them:
+The button at the end of the dock's strip (in Classic, at the end of its
+tabs), or **Layout…** in the session's **…**, opens **Layout**: every part
+of the page as a choice, seen at once behind it. A preset makes all of them:
 
 - **Calm**, the one it starts with: quiet lines, and a dock that follows the
   work.
@@ -205,9 +215,15 @@ What you change becomes your own mix, and **Save my mix…** keeps it under a
 name. A module you never use can be left out. **Minimap** is off at first:
 **Your prompts** puts a mark for each at the chat's edge, **The chat, small**
 a little map of what is around you, to click and to drag. The choices stay
-with the browser.
+with the browser; Settings › Appearance has the presets and your mixes too.
 
 ### The chat
+
+**Earlier messages** load by themselves as you scroll up, and what you are
+reading stays where it is. A line at the top says so while they are on their
+way, or offers **Try again** when they could not be loaded. **Everything it
+ran** loads the same way, and asks before it goes far back through messages
+without a command.
 
 **Steps** are the tool calls between Claude's messages, written to be read
 at a glance: a run of them has one line ("Ran 9 commands, edited 2 files ·
@@ -238,6 +254,11 @@ run its command yourself, copy a link to the place.
 agents done", their names, how long they took together), with a card each
 inside: its type, its tool calls, how long it ran, what it came back with,
 and the way to its task and work.
+
+**Commands in the background** end as one quiet line where Claude was told
+of it: what it was, how it ended, how long it ran. A click has the command
+and the way to where it was started. Layout › Background commands makes
+cards or a divider of the lines, or shows only those that failed.
 
 The block under the newest exchange shows what is happening now: the
 state, the running tool (what it does, the call below), the text Claude
@@ -411,8 +432,9 @@ the page it runs on.
 **Drafts live on the hub.** What you type is kept there after a short
 pause (and on the device meanwhile), so a prompt begun on the phone is on
 the desktop, a reload or a closed tab loses nothing, and the start sheet
-opens with what you left in it. A draft is dropped when its prompt is
-sent, or after 90 days untouched.
+opens with what you left in it. A draft belongs to one session. It is
+dropped when its prompt is sent, or after 90 days untouched, and then it
+goes from the field on your other devices too, unless you typed on there.
 
 **Edit in the editor** (`Ctrl g`, the terminal button) opens the draft in
 an editor on a machine, as Claude Code's own `Ctrl g` opens the prompt in

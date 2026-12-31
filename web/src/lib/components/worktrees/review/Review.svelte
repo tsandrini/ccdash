@@ -548,9 +548,11 @@
 										}
 									}
 									bind:indeterminate={() => e.is === 'changed', () => {}}
-									class={e.is === 'changed'
-										? 'border-working text-working'
-										: 'border-foreground/30'}
+									class={cn(
+										// NOTE: its own click area is wider than the column, and would scroll the list
+										'after:-inset-x-2.5',
+										e.is === 'changed' ? 'border-working text-working' : 'border-foreground/30'
+									)}
 									aria-label="{e.base}: seen"
 									data-testid="review-seen"
 									data-is={e.is}

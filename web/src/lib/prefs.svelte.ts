@@ -9,6 +9,7 @@
 import { browser } from '$app/env';
 import type { HostStatus, Palette } from './api/types';
 import { access } from './access.svelte';
+import type { Kept } from './draft-sync';
 import { shared } from './settings.svelte';
 import { WALLPAPER, isScheme, resolveScheme } from './theme';
 
@@ -27,6 +28,8 @@ const SIDEBAR_KEY = 'ccdash.sidebar';
 const CODE_WRAP_KEY = 'ccdash.codewrap';
 const MOTION_KEY = 'ccdash.motion';
 const DRAFT_KEY = 'ccdash.draft.';
+/** What the hub had when it and the device's copy last agreed. */
+const DRAFT_HUB_KEY = 'ccdash.draft-hub.';
 const EDIT_HOST_KEY = 'ccdash.edithost';
 const START_KEY = 'ccdash.start';
 const REPORT_SIZE_KEY = 'ccdash.reportsize';
@@ -502,13 +505,21 @@ class Prefs {
 		localStorage.setItem(START_KEY, JSON.stringify(choice));
 	}
 
-	draft(session: string): string {
-		return browser ? (localStorage.getItem(DRAFT_KEY + session) ?? '') : '';
+	/** This device's copy of the draft `key`. */
+	draft(key: string): Kept {
+		if (!browser) return { text: '', hub: null };
+		return {
+			text: localStorage.getItem(DRAFT_KEY + key) ?? '',
+			hub: localStorage.getItem(DRAFT_HUB_KEY + key)
+		};
 	}
 
-	setDraft(session: string, text: string) {
-		if (text) localStorage.setItem(DRAFT_KEY + session, text);
-		else localStorage.removeItem(DRAFT_KEY + session);
+	setDraft(key: string, { text, hub }: Kept) {
+		if (text) localStorage.setItem(DRAFT_KEY + key, text);
+		else localStorage.removeItem(DRAFT_KEY + key);
+		// NOTE: noted while empty too: a copy without it is an old one
+		if (hub !== null && (text || hub)) localStorage.setItem(DRAFT_HUB_KEY + key, hub);
+		else localStorage.removeItem(DRAFT_HUB_KEY + key);
 	}
 }
 

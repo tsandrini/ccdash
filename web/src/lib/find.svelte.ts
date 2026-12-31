@@ -171,6 +171,18 @@ class Find {
 		}
 	}
 
+	/**
+	 * Goes to a step, unfolded and open where it stands.
+	 *
+	 * @param id - The step's item, in a part of the chat that is loaded.
+	 */
+	async step(id: number) {
+		this.item = id;
+		await tick();
+		await new Promise((done) => setTimeout(done, 40));
+		document.getElementById(`it-${id}`)?.scrollIntoView({ block: 'center' });
+	}
+
 	/** Colours the word everywhere it shows. */
 	mark() {
 		if (!('highlights' in CSS)) return;

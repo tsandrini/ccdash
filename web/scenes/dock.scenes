@@ -55,3 +55,24 @@ scene layout /sessions/5f1c2a90-
 	click data-testid=layout >> role=button[name=/^Calm/]
 	click data-testid=layout >> role=button[name="Close"]
 	gone data-testid=layout
+
+# Classic has no strip of icons: the way back to Layout is at the end of its
+# tabs, and Settings has the presets as well
+scene classic /sessions/5f1c2a90-
+	click data-testid=layout-button
+	click data-testid=layout >> role=button[name="Classic"]
+	click data-testid=layout >> role=button[name="Close"]
+	gone data-testid=dock-bar
+	see data-testid=layout-button
+	shot tabs
+	click data-testid=layout-button
+	see data-testid=layout "Classic"
+	click data-testid=layout >> role=button[name=/^Calm/]
+	see data-testid=dock-bar
+
+# About: where the session runs, each a link to its page
+scene about /sessions/5f1c2a90-
+	click data-testid=dock-bar >> role=button[name="About"]
+	see data-testid=where-it-runs "Workspace"
+	see data-testid=where-it-runs >> role=link >> nth=0
+	shot open

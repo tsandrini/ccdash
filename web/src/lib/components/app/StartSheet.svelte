@@ -299,7 +299,7 @@
 	// what the hub says (another device, an editor) lands unless typed over
 	$effect(() => {
 		if (!starter.open) return;
-		const adopted = remoteDraft(draftKey, draft);
+		const adopted = remoteDraft(draftKey);
 		if (adopted !== null) text = adopted;
 	});
 
@@ -374,6 +374,8 @@
 		if (!editHost || !draftOnHub) return;
 		error = '';
 		try {
+			// NOTE: a write still on its way would be refused once the editor has it
+			await flushDraft(draftKey);
 			const sent = text;
 			const { draft } = await editDraft(draftKey, editHost, sent);
 			markSynced(draftKey, sent);

@@ -5,7 +5,6 @@
 	// time, and the live block for what is happening now.
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import type { Item, Session } from '#lib/api/types.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { parse } from '#lib/attachments.svelte.js';
 	import { access } from '#lib/access.svelte.js';
 	import { parts } from '#lib/chat-parts.js';
@@ -16,6 +15,7 @@
 	import { pane } from '#lib/pane.svelte.js';
 	import { seenIn } from '#lib/seen.js';
 	import { busy, label, notice } from '#lib/session.js';
+	import { begun, endings } from '#lib/ended.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { eventName, eventWorktree, worktreeEvent } from '#lib/worktrees.js';
 	import Lightbox from '#lib/components/app/Lightbox.svelte';
@@ -23,6 +23,7 @@
 	import AgentCards from './AgentCards.svelte';
 	import Attachments from './Attachments.svelte';
 	import ConvItem from './ConvItem.svelte';
+	import Earlier from './Earlier.svelte';
 	import LiveBlock from './LiveBlock.svelte';
 	import MessageItem from './MessageItem.svelte';
 	import { openReview } from '#lib/open-review.js';
@@ -71,6 +72,11 @@
 			.sort((a, b) => a.at - b.at)
 	);
 
+	/** What was left for a session that ended before it could be told. */
+	const lost = $derived(
+		convo.messages.filter((m) => m.from_session !== s.id && m.delivered_at === null)
+	);
+
 	type Row =
 		| { kind: 'message'; key: string; at: number; m: (typeof queue)[number]['m'] }
 		| { kind: 'exchange'; key: string; at: number; ex: Convo['exchanges'][number] };
@@ -78,7 +84,10 @@
 	// NOTE: a message delivered at a prompt lands a moment after it
 	const rows = $derived.by(() => {
 		const out: Row[] = [];
-		let next = 0;
+		// NOTE: one from before what is loaded has its place there, and comes with it
+		const from = convo.more ? (convo.exchanges[0]?.at ?? 0) - MESSAGE_SLACK_MS : -Infinity;
+		let next = queue.findIndex((q) => q.at >= from);
+		if (next < 0) next = queue.length;
 		const flushBefore = (t: number) => {
 			while (next < queue.length && queue[next].at <= t + MESSAGE_SLACK_MS) {
 				const q = queue[next++];
@@ -94,6 +103,8 @@
 	});
 
 	const lastReply = $derived(convo.lastReplyId);
+	const started = $derived(begun(convo.exchanges));
+	const ended = $derived(endings(convo.exchanges, started));
 	const messageShown = $derived(
 		Boolean(
 			s.message &&
@@ -132,16 +143,7 @@
 			{/if}
 		</p>
 	{/if}
-	{#if convo.more}
-		<div class="text-center">
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={convo.loading}
-				onclick={() => convo.load('older')}>Show earlier messages</Button
-			>
-		</div>
-	{/if}
+	<Earlier {convo} />
 	{#if convo.loaded && convo.textsGone}
 		<p class="text-center text-sm text-muted-foreground" data-testid="texts-gone">
 			{convo.exchanges.length ? 'What was said before this' : 'What was said in this session'} is no longer
@@ -194,7 +196,7 @@
 					</div>
 				{:else}
 					{@const n = notice(ex)}
-					{#if n}<TaskNote notice={n} at={ex.at} />{/if}
+					{#if n}<TaskNote notice={n} at={ex.at} began={started.get(ex.id)} />{/if}
 				{/if}
 				{#each shownParts as part, i (part.key)}
 					{#if part.kind === 'steps' && layout.now.steps !== 'classic'}
@@ -203,6 +205,7 @@
 							omitted={part.omitted}
 							open={ex.id === lastExchange && busy(s) && i === newest}
 							workspace={s.workspace}
+							{ended}
 						/>
 						{#if files}<SeenPictures items={part.items} />{/if}
 					{:else if part.kind === 'steps'}
@@ -252,6 +255,10 @@
 	{#if s.activity !== 'gone' && s.inbox?.length}
 		{#each s.inbox as m (m.id)}
 			<MessageItem message={m} session={s} pending />
+		{/each}
+	{:else if s.activity === 'gone'}
+		{#each lost as m (m.id)}
+			<MessageItem message={m} session={s} />
 		{/each}
 	{/if}
 	<LiveBlock session={s} {messageShown} />

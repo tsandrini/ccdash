@@ -8,6 +8,7 @@ import type { Component } from 'svelte';
 import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 import CircleOffIcon from '@lucide/svelte/icons/circle-off';
 import EraserIcon from '@lucide/svelte/icons/eraser';
+import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 import MonitorUpIcon from '@lucide/svelte/icons/monitor-up';
 import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -27,12 +28,22 @@ import {
 import { access } from './access.svelte';
 import type { Permission } from './api/types';
 import { live } from './live/store.svelte';
+import { projectMover } from './project-mover.svelte';
 import { renamer } from './renamer.svelte';
 import { busy, isBackground, label, movingNote } from './session';
 import { resumableSession, starter } from './starter.svelte';
 
 export type ActionId =
-	'rename' | 'open' | 'interrupt' | 'resolve' | 'keep' | 'continue' | 'switch' | 'kill' | 'forget';
+	| 'rename'
+	| 'open'
+	| 'interrupt'
+	| 'resolve'
+	| 'keep'
+	| 'continue'
+	| 'switch'
+	| 'project'
+	| 'kill'
+	| 'forget';
 
 export type Confirm = { title: string; body: string; button: string };
 
@@ -172,6 +183,16 @@ export const ACTIONS: SessionAction[] = [
 		blocked: movingNote,
 		opens: true,
 		run: async (s) => starter.show({ resume: resumableSession(s), switching: true })
+	},
+	{
+		id: 'project',
+		needs: 'sessions:manage',
+		label: () => 'Change project…',
+		icon: FolderKanbanIcon,
+		offered: (s) => running(s) && Boolean(s.workspace),
+		blocked: (s) => (online(s) ? null : `${s.host} is offline.`),
+		opens: true,
+		run: async (s) => void projectMover.show(s)
 	},
 	{
 		id: 'kill',

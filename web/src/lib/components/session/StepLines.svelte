@@ -17,6 +17,7 @@
 	import { dock } from '#lib/dock.svelte.js';
 	import { stepMenu } from '#lib/step-menu.js';
 	import { ICONS, rows as toRows, summarize, tell } from '#lib/steps.js';
+	import type { Ended } from '#lib/ended.js';
 	import CopyButton from '#lib/components/app/CopyButton.svelte';
 	import { cn } from '#lib/utils.js';
 	import Command from './dock/Command.svelte';
@@ -26,8 +27,16 @@
 		items,
 		omitted = 0,
 		open = false,
-		workspace = null
-	}: { items: Item[]; omitted?: number; open?: boolean; workspace?: string | null } = $props();
+		workspace = null,
+		ended
+	}: {
+		items: Item[];
+		omitted?: number;
+		open?: boolean;
+		workspace?: string | null;
+		/** How what a step started in the background ended, by the step's id. */
+		ended?: Map<number, Ended>;
+	} = $props();
 
 	const VISIBLE = 12;
 	const PEEK = 3;
@@ -86,6 +95,7 @@
 				? (toRows([t])[0] as { family: keyof typeof ICONS }).family
 				: 'other'
 		]}
+	{@const later = ended?.get(t.id)}
 	{@const came = outcome(t)}
 	{@const on = how === 'aside' ? dock.step?.id === t.id : isOpen(t)}
 	<div
@@ -122,6 +132,14 @@
 				{#if known(t.ms) && t.ms >= 1000}<span
 						class="min-w-10 text-right whitespace-nowrap text-muted-foreground/70"
 						>{fmtDuration(t.ms)}</span
+					>{:else if later}<span
+						class="whitespace-nowrap {later.tone === 'bad'
+							? 'text-critical'
+							: 'text-muted-foreground/70'}"
+						title="In the background: it {later.text} after {fmtDuration(later.took)}"
+						>{later.tone === 'bad' ? 'failed · ' : ''}in the background · {fmtDuration(
+							later.took
+						)}</span
 					>{/if}
 			</span>
 		</button>
@@ -165,7 +183,11 @@
 					</div>
 				{:else}
 					<p class="px-3 text-xs text-muted-foreground">
-						{t.name === 'Bash' ? 'It printed nothing.' : 'What it returned was not kept.'}
+						{later
+							? `It ran in the background and ${later.text} after ${fmtDuration(later.took)}.`
+							: t.name === 'Bash'
+								? 'It printed nothing.'
+								: 'What it returned was not kept.'}
 					</p>
 				{/if}
 			</div>

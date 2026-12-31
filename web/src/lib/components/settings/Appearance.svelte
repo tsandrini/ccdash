@@ -4,6 +4,7 @@
 	// device (the grid behind the project pages, how the graph is drawn).
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { layout, PRESETS } from '#lib/layout.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs, TEXT_SIZES, type Motion, type Theme } from '#lib/prefs.svelte.js';
 	import { paletteSwatch, SCHEMES, swatch, WALLPAPER } from '#lib/theme.js';
@@ -117,6 +118,22 @@
 					onclick={() => prefs.setTextSize(size.value)}>{size.label}</Button
 				>
 			{/each}
+		</div>
+	</DeviceRow>
+	<DeviceRow key="device.layout" wide>
+		<div class="flex flex-wrap gap-1.5" role="group" aria-label="Layout of a session">
+			{#each [...PRESETS, ...layout.mine] as p (p.name)}
+				<Button
+					variant={layout.preset?.name === p.name ? 'default' : 'outline'}
+					size="sm"
+					aria-pressed={layout.preset?.name === p.name}
+					title={p.about || undefined}
+					onclick={() => layout.set(p.layout)}>{p.name}</Button
+				>
+			{/each}
+			{#if !layout.preset}
+				<span class="self-center text-xs text-muted-foreground">Now a mix of your own</span>
+			{/if}
 		</div>
 	</DeviceRow>
 	<DeviceRow key="device.motion">

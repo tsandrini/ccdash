@@ -45,6 +45,12 @@ export const DEVICE_SETTINGS: DeviceSetting[] = [
 		help: 'Text, buttons and spacing change together.'
 	},
 	{
+		key: 'device.layout',
+		section: 'appearance',
+		label: 'Layout of a session',
+		help: "How a session's page is laid out. Part by part, and to keep a mix of your own, it is Layout on that page."
+	},
+	{
 		key: 'device.motion',
 		section: 'appearance',
 		label: 'Animations',

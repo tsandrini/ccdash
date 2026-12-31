@@ -9,6 +9,8 @@ export interface Choices {
 	/** Where ccdash's own things are: workspace and machine, search, theme. */
 	scope: 'classic' | 'side' | 'strip';
 	steps: 'classic' | 'lines' | 'peek' | 'aside';
+	/** What a background task tells Claude when it ends. */
+	told: 'classic' | 'line' | 'seam' | 'failed';
 	width: 'normal' | 'wide' | 'full';
 	density: 'normal' | 'compact';
 	/** The minimap at the chat's edge. */
@@ -78,6 +80,17 @@ export const GROUPS: { name: string; parts: Def[] }[] = [
 				key: 'steps',
 				name: 'Steps',
 				options: { classic: 'Rows', lines: 'Lines', peek: 'With a peek', aside: 'Open in the dock' }
+			},
+			{
+				key: 'told',
+				name: 'Background commands',
+				help: 'When one ends, as do monitors and other tasks. A report or an event always shows.',
+				options: {
+					classic: 'Cards',
+					line: 'A line',
+					seam: 'A divider',
+					failed: 'Only when it failed'
+				}
 			},
 			{
 				key: 'width',
@@ -198,6 +211,7 @@ const CALM: Choices = {
 	bare: ['model', 'cost'],
 	scope: 'side',
 	steps: 'lines',
+	told: 'line',
 	width: 'normal',
 	density: 'normal',
 	minimap: 'off',
@@ -236,6 +250,7 @@ export const PRESETS: Preset[] = [
 			bare: [],
 			scope: 'classic',
 			steps: 'classic',
+			told: 'classic',
 			width: 'normal',
 			density: 'normal',
 			minimap: 'off',
@@ -260,7 +275,9 @@ const MINE = 'ccdash.layout.mine';
 
 /** Kept values that still mean something, over the preset's. */
 function checked(kept: Record<string, unknown>): Choices {
-	const out = { ...CALM } as Record<Part, unknown>;
+	// NOTE: a part newer than what is kept is as in the preset it is nearest to
+	const base = kept.dock === 'classic' ? PRESETS.find((p) => p.name === 'Classic')! : PRESETS[0];
+	const out = { ...base.layout } as Record<Part, unknown>;
 	for (const { key, options, many } of DEFS) {
 		const value = kept[key];
 		if (many && Array.isArray(value)) out[key] = value.filter((v) => v in options);

@@ -2,7 +2,8 @@
 // prompt begun on the phone is on the desktop, and in localStorage as the
 // copy for a reload before the hub answers. A field writes through
 // `noteDraft` on every change (the hub after a short pause), and adopts
-// what the hub says through `remoteDraft` when it did not type meanwhile.
+// what the hub says through `remoteDraft` when it did not type meanwhile;
+// a draft sent or emptied elsewhere goes from here too (`draft-sync.ts`).
 // A token that may not reply (`sessions:reply`) keeps its text on the
 // device alone: nothing of it is sent. So does a token held to some
 // workspaces with the start sheet's drafts, which stand in no workspace
@@ -10,7 +11,8 @@
 
 import { access } from './access.svelte';
 import { background, Unauthorized } from './api/client';
-import { putDraft, type Draft } from './api/index';
+import { putDraft } from './api/index';
+import { Drafts } from './draft-sync';
 import { live } from './live/store.svelte';
 import { prefs } from './prefs.svelte';
 
@@ -42,83 +44,46 @@ export function editHostFor(preferred?: string | null): string | null {
 	return live.hosts.find((h) => h.connected && h.features.edit)?.name ?? null;
 }
 
-/** What the hub has of each key, as far as this panel knows: what it sent
- * and what it heard. A stream update with another text came from elsewhere. */
-const synced: Record<string, string> = {};
-const timers: Record<string, ReturnType<typeof setTimeout>> = {};
-const pending: Record<string, string> = {};
+const drafts = new Drafts(
+	{
+		ready: () => live.ready && live.conn.kind === 'live',
+		onHub,
+		told: (key) => live.drafts.get(key),
+		read: (key) => prefs.draft(key),
+		keep: (key, kept) => prefs.setDraft(key, kept),
+		async put(key, text) {
+			try {
+				const { draft } = await background(() => putDraft(key, text));
+				live.putDraft(draft);
+				return draft.text;
+			} catch (e) {
+				if (e instanceof Unauthorized) live.needToken = true;
+				throw e;
+			}
+		}
+	},
+	DRAFT_DEBOUNCE_MS
+);
 
-/** The text a field starts with: the hub's, else this device's copy. */
-export function initialDraft(key: string): string {
-	const hub = live.drafts.get(key);
-	if (hub) {
-		synced[key] = hub.text;
-		return hub.text;
-	}
-	return prefs.draft(key);
-}
+/** The text a field starts with: the hub's, unless more was typed here
+ * since; this device's copy until the hub is heard. */
+export const initialDraft = (key: string): string => drafts.open(key);
 
 /** The field's text changed: kept here at once, sent to the hub after a
  * pause (an empty text drops the draft). */
-export function noteDraft(key: string, text: string) {
-	prefs.setDraft(key, text);
-	if (!onHub(key)) return;
-	if (text === synced[key] || (text === '' && synced[key] === undefined)) {
-		clearTimeout(timers[key]);
-		delete pending[key];
-		return;
-	}
-	pending[key] = text;
-	clearTimeout(timers[key]);
-	timers[key] = setTimeout(() => flushDraft(key), DRAFT_DEBOUNCE_MS);
-}
+export const noteDraft = (key: string, text: string) => drafts.note(key, text);
 
 /** Sends what waits for the hub now (before a send, an edit, leaving). */
-export async function flushDraft(key: string): Promise<void> {
-	clearTimeout(timers[key]);
-	const text = pending[key];
-	if (text === undefined) return;
-	delete pending[key];
-	if (live.drafts.get(key)?.editing || !onHub(key)) return;
-	try {
-		const { draft } = await background(() => putDraft(key, text));
-		synced[key] = draft.text;
-		live.putDraft(draft);
-	} catch (e) {
-		if (e instanceof Unauthorized) live.needToken = true;
-		// NOTE: offline: the local copy stands; the next change tries again
-		pending[key] = pending[key] ?? text;
-	}
-}
+export const flushDraft = (key: string): Promise<void> => drafts.flush(key);
 
 /** A draft was sent as a prompt: nothing is left of it anywhere. */
-export function clearDraft(key: string) {
-	clearTimeout(timers[key]);
-	delete pending[key];
-	prefs.setDraft(key, '');
-	if (synced[key] && onHub(key)) {
-		synced[key] = '';
-		putDraft(key, '')
-			.then(({ draft }) => live.putDraft(draft))
-			.catch(() => {});
-	}
-}
+export const clearDraft = (key: string) => drafts.clear(key);
 
-/** The hub's draft changed: the text to take, or null when it is this
- * panel's own write coming back, or the field typed since (its text wins
- * and goes up next). An editor's result lands: the field waited on it. */
-export function remoteDraft(key: string, draft: Draft | undefined): string | null {
-	if (!draft || draft.editing) return null;
-	if (draft.text === synced[key]) return null;
-	if (pending[key] !== undefined) return null;
-	synced[key] = draft.text;
-	return draft.text;
-}
+/** What the hub says of the draft now (read in an effect: it follows): the
+ * text to take, empty when the draft was sent or emptied on another
+ * device; null when the field keeps its own. */
+export const remoteDraft = (key: string): string | null => drafts.heard(key);
 
-/** What `remoteDraft` compares against, after a send through another path
- * (the edit request carries the text itself). */
-export function markSynced(key: string, text: string) {
-	synced[key] = text;
-	clearTimeout(timers[key]);
-	delete pending[key];
-}
+/** The field and the hub have the same text, after a send through another
+ * path (the edit request carries the text itself). */
+export const markSynced = (key: string, text: string) => drafts.agreed(key, text);

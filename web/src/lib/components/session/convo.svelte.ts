@@ -2,6 +2,7 @@
 // the totals, process samples and messages; refreshed when the live
 // session changes.
 
+import { tick } from 'svelte';
 import { Unauthorized } from '#lib/api/client.js';
 import {
 	fetchSession,
@@ -25,6 +26,8 @@ export class Convo {
 	messages = $state<Message[]>([]);
 	loaded = $state(false);
 	loading = $state(false);
+	/** Earlier exchanges could not be loaded: they wait to be asked for again. */
+	stuck = $state(false);
 	/** True when the session is unknown to the hub. */
 	missing = $state(false);
 	/** The session as the page fetched it: an ended one comes from history. */
@@ -55,6 +58,20 @@ export class Convo {
 		}
 	}
 
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#holds = new Set<Hold>();
+	/**
+	 * Keeps a view's place as earlier exchanges come in above it.
+	 *
+	 * @param keep - Called before they do: takes the place, and returns what
+	 *   goes back to it once they are on the page.
+	 * @returns Stops it.
+	 */
+	hold(keep: Hold): () => void {
+		this.#holds.add(keep);
+		return () => void this.#holds.delete(keep);
+	}
+
 	#older: Promise<void> | null = null;
 	/** Loads a part of the chat; earlier parts one at a time, whoever asks. */
 	async load(mode: Mode, size = PAGE): Promise<void> {
@@ -70,9 +87,11 @@ export class Convo {
 				: { limit: mode === 'refresh' ? 4 : PAGE };
 		let page;
 		this.loading = true;
+		if (mode === 'older') this.stuck = false;
 		try {
 			page = await fetchSession(this.id, params);
 		} catch (e) {
+			if (mode === 'older') this.stuck = true;
 			if (e instanceof Unauthorized) live.needToken = true;
 			else if ((e as Error).message === 'no such session') this.missing = true;
 			return;
@@ -87,6 +106,8 @@ export class Convo {
 		}
 		const conv = page.conversation;
 		if (mode === 'older') {
+			const back = [...this.#holds].map((keep) => keep());
+			void tick().then(() => back.forEach((go) => go()));
 			// NOTE: the chat may have been loaded anew meanwhile
 			const had = this.exchanges;
 			const older = conv.exchanges.filter((e) => !had.some((x) => x.id === e.id));
@@ -121,6 +142,8 @@ export class Convo {
 }
 
 export type Mode = 'initial' | 'refresh' | 'older';
+/** Takes a place, and returns what goes back to it. */
+export type Hold = () => () => void;
 
 /** The last conversations looked at, so going back to one shows it at once. */
 const KEEP = 8;

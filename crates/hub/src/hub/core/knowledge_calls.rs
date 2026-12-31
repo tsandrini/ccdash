@@ -305,7 +305,7 @@ impl Core {
                     if let Some(own) = c.project.as_ref().filter(|own| **own != p) {
                         return answer(Err(format!(
                             "this session is in the project {own:?} and stays there: only the \
-                            user moves a session, on its page in ccdash (Details, Project). \
+                            user moves a session (Change project, in its menu in ccdash). \
                             Claim without `project`, or ask them to move it"
                         )));
                     }
@@ -520,7 +520,7 @@ impl Core {
         let placed = match own {
             Some(own) => Err(format!(
                 "this conversation is in the project {own:?} and stays there; the user moves it \
-                on its page in ccdash"
+                with Change project, in its menu in ccdash"
             )),
             None => self.set_project(&session, Some(project)).map(|_| ()),
         };

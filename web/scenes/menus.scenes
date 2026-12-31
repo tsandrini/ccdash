@@ -87,3 +87,13 @@ scene file /files
 	see [data-testid=file]:has-text("cart-badge.png") "Delete it for good?"
 	menu [data-testid=file]:has-text("cart-badge.png") >> css=a[href^="/sessions/"]
 	gone data-testid=context-menu
+
+# Change project: what the directory says, where it can go, and nothing done
+# before it is confirmed
+scene change-project /
+	menu [data-testid=side-row]:has-text("Calibrate the moisture sensor")
+	click data-testid=menu-project
+	see data-testid=project-dialog
+	shot dialog
+	press Escape
+	gone data-testid=project-dialog
