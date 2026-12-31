@@ -4,7 +4,6 @@
 	// project's directory) and its name first, then its text in the editor.
 	// Saving makes the entry with a first draft. A page that knows the place
 	// already hands it over in the address (`newHref`).
-	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { access } from '#lib/access.svelte.js';
@@ -31,6 +30,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { projects } from '#lib/projects.svelte.js';
 	import { cn } from '#lib/utils.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	/** What the page that sent here knows already. */
 	const known = page.url.searchParams;
@@ -192,13 +192,11 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-3xl min-w-0 flex-col gap-4 p-3 sm:p-4">
-	<a
-		href="/harness"
-		class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-	>
-		<ArrowLeftIcon class="size-3.5" aria-hidden="true" /> Harness
-	</a>
-	<h1 class="text-lg font-semibold">New instruction or skill</h1>
+	<PageHead
+		title="New instruction or skill"
+		crumbs={[{ label: 'Harness', href: '/harness' }]}
+		scoped={false}
+	/>
 
 	<form
 		class="flex flex-col gap-3"

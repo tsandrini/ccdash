@@ -30,7 +30,7 @@ fn stats(conn: &Connection, since: i64, until: i64, host: Option<&str>) -> Workt
         until,
         now: until,
         workspaces: None,
-        host: host.map(str::to_owned),
+        hosts: host.map(|h| vec![h.to_owned()]),
     };
     let clock = Clock::spanning(since, until, 0);
     worktrees(conn, &scope, &clock).unwrap()

@@ -13,10 +13,10 @@ scene pane /
 	click data-testid=shell-pane >> role=link >> nth=0
 	gone data-testid=shell-pane
 
-# In a view the title opens its pages
+# In a view the button opens its pages
 scene pages /settings/composer
-	click data-testid=view-title
+	click data-testid=pane-button
 	click data-testid=shell-pane >> role=link[name="Devices"]
 	gone data-testid=shell-pane
-	see data-testid=view-title "Devices"
+	see data-testid=page-bar "Devices"
 	shot picked

@@ -38,15 +38,15 @@
 
 	let {
 		ws = null,
-		host = null,
+		hosts = [],
 		search = $bindable(''),
 		repos = $bindable([]),
 		states = $bindable([])
 	}: {
 		/** Only these workspaces'; null or empty for all. */
 		ws?: string[] | null;
-		/** Only this machine. */
-		host?: string | null;
+		/** Only these machines; none is any. */
+		hosts?: string[];
 		search?: string;
 		/** The chosen repositories (`<workspace>/<project>`); none is any. */
 		repos?: string[];
@@ -76,7 +76,7 @@
 	const facts = $derived(
 		tasksOf(store.copies)
 			.filter((t) => inWs(t.workspace))
-			.filter((t) => !host || t.copies.some((c) => c.host === host))
+			.filter((t) => !hosts.length || t.copies.some((c) => hosts.includes(c.host)))
 			.map((t): TaskFacts & { chips: MachineChip[] } => ({
 				t,
 				repo: repoKey(t),
@@ -133,7 +133,7 @@
 
 	const machines = $derived.by((): Machine[] =>
 		(store.hosts ?? [])
-			.filter((h) => !host || h.host === host)
+			.filter((h) => !hosts.length || hosts.includes(h.host))
 			.map((h) => {
 				const mine = h.worktrees
 					.filter((w) => inWs(w.workspace))
@@ -306,7 +306,7 @@
 		{#if sync.view && units.length}
 			<UnitTable
 				{units}
-				hosts={sync.view.hosts.filter((h) => h.status && (!host || h.host === host))}
+				hosts={sync.view.hosts.filter((h) => h.status && (!hosts.length || hosts.includes(h.host)))}
 			/>
 		{/if}
 	{/if}

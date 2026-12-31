@@ -12,12 +12,13 @@
 	import { PAGE_SIZES } from '#lib/components/data-table/Pager.svelte';
 	import WorktreeMachines from '#lib/components/worktrees/WorktreeMachines.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
-	import { plural } from '#lib/format.js';
 	import { scope } from '#lib/scope.svelte.js';
-	import { cn } from '#lib/utils.js';
 	import { ViewState } from '#lib/view.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { holdsWork, tasksOf } from '#lib/worktrees.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import Views from '#lib/components/shell/Views.svelte';
 
 	const VIEWS = [
 		{ id: 'tasks', label: 'By task', icon: RowsIcon },
@@ -46,7 +47,7 @@
 	const tasks = $derived(
 		tasksOf(store.copies)
 			.filter((t) => !current.ws.length || current.ws.includes(t.workspace))
-			.filter((t) => !current.host || t.copies.some((c) => c.host === current.host))
+			.filter((t) => !current.hosts.length || t.copies.some((c) => current.hosts.includes(c.host)))
 	);
 	const withWork = $derived(tasks.filter(holdsWork).length);
 </script>
@@ -56,43 +57,28 @@
 </svelte:head>
 
 <div class="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4">
-	<header class="flex flex-wrap items-center gap-x-3 gap-y-2">
-		<div class="flex flex-col">
-			<h1 class="text-lg font-semibold">Worktrees</h1>
-			<p class="text-sm text-muted-foreground">
-				{#if store.hosts === null}
-					Where sessions change a repository without touching its base checkout.
-				{:else}
-					{plural(tasks.length, 'worktree')}{withWork ? `, ${withWork} with work to land` : ''}
-					{current.host ? `on ${current.host}` : ''}
-				{/if}
-			</p>
-		</div>
-		<div class="ml-auto flex rounded-md border p-0.5" role="tablist" aria-label="View">
-			{#each VIEWS as v (v.id)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={view.value.view === v.id}
-					class={cn(
-						'inline-flex items-center gap-1.5 rounded px-2 py-1 text-sm',
-						view.value.view === v.id
-							? 'bg-sidebar-accent font-medium'
-							: 'text-muted-foreground hover:text-foreground'
-					)}
-					onclick={() => (view.value.view = v.id)}
-				>
-					<v.icon class="size-4" aria-hidden="true" />
-					{v.label}
-				</button>
-			{/each}
-		</div>
-	</header>
+	<PageHead
+		title="Worktrees"
+		figure={store.hosts === null
+			? undefined
+			: [String(tasks.length), withWork ? `${withWork} with work to land` : '']
+					.filter(Boolean)
+					.join(' · ')}
+		about="Where sessions change a repository without touching its base checkout."
+	/>
+	<InBar place="views">
+		<Views
+			label="View"
+			views={VIEWS}
+			now={view.value.view}
+			onpick={(id) => (view.value.view = id as typeof view.value.view)}
+		/>
+	</InBar>
 
 	{#if view.value.view === 'machines'}
 		<WorktreeMachines
 			ws={current.ws}
-			host={current.host || null}
+			hosts={current.hosts}
 			bind:search={view.value.q}
 			bind:repos={view.value.repo}
 			bind:states={view.value.state}
@@ -100,7 +86,7 @@
 	{:else}
 		<WorktreeTable
 			ws={current.ws}
-			host={current.host || null}
+			hosts={current.hosts}
 			bind:search={view.value.q}
 			bind:repos={view.value.repo}
 			bind:states={view.value.state}

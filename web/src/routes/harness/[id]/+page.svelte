@@ -4,7 +4,6 @@
 	// what is published and the buttons that decide them, and its history.
 	// A change made here is a draft; publishing is a step of its own, with
 	// what it replaces said first. `?tab=` and `?version=` are the address's.
-	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -35,7 +34,6 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect, type Choice } from '#lib/components/ui/smart-select/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { fmtDuration, fmtStamp, plural } from '#lib/format.js';
 	import {
 		KIND_HINT,
@@ -59,6 +57,12 @@
 	import { publishReach } from '#lib/harness-machines.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import Views from '#lib/components/shell/Views.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import { shell } from '#lib/shell.svelte.js';
 
 	const id = $derived(Number(page.params.id));
 	const tab = $derived(page.url.searchParams.get('tab') ?? 'text');
@@ -366,6 +370,23 @@
 		if (await run(() => removeHarness(entry.id))) notice = '';
 		removing = false;
 	}
+
+	const actions = (): MenuItem[][] =>
+		stands === 'removed'
+			? []
+			: [
+					[
+						{
+							id: 'remove',
+							label: 'Remove…',
+							about: 'From every machine; its history stays',
+							icon: Trash2Icon,
+							destructive: true,
+							why: access.why('harness:publish'),
+							run: () => (removing = true)
+						}
+					]
+				];
 </script>
 
 <svelte:head>
@@ -373,83 +394,72 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-5xl min-w-0 flex-col gap-3 p-3 sm:p-4">
-	<a
-		href="/harness"
-		class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-	>
-		<ArrowLeftIcon class="size-3.5" aria-hidden="true" /> Harness
-	</a>
-
 	{#if missing}
+		<PageHead title="Not here" crumbs={[{ label: 'Harness', href: '/harness' }]} scoped={false} />
 		<p class="text-sm text-muted-foreground">
 			There is no such instruction or skill, or this key does not see it.
 		</p>
 	{:else if !view || !entry}
+		<PageHead title="An entry" crumbs={[{ label: 'Harness', href: '/harness' }]} scoped={false} />
 		<p class="text-sm text-muted-foreground">{error || 'Loading…'}</p>
 	{:else}
-		<header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-			<div class="flex min-w-0 flex-1 flex-col gap-1">
-				<h1 class="flex flex-wrap items-center gap-2">
-					<span class="font-mono text-lg font-semibold">{entry.name}</span>
-					<span class="rounded-full border px-2 py-0.5 text-xs" title={KIND_HINT[entry.kind]}
-						>{KIND_LABEL[entry.kind]}</span
-					>
-					{#if entry.scope.at === 'everywhere'}
-						<span class="rounded-full border px-2 py-0.5 text-xs">Everywhere</span>
-					{:else}
-						<a
-							href="{projectHref(entry.scope.workspace, project)}?tab=harness"
-							class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
-							title="The instructions and skills of {project ?? live.wsName(entry.scope.workspace)}"
-							data-testid="harness-for"
-							>{project
-								? `${live.wsName(entry.scope.workspace)} › ${project}`
-								: `Workspace ${live.wsName(entry.scope.workspace)}`}</a
-						>
-					{/if}
-					{#if stands !== 'published'}
-						<StateBadge state={stands ?? 'unpublished'} />
-					{/if}
-				</h1>
-				<p class="text-xs text-muted-foreground">
-					<span class="font-mono">{placeOf(entry)}</span>
-					·
-					{#if appliesOf(entry).when === 'unread'}
-						<span title={UNREAD_WHY}>when Claude has it is not known</span>
-					{:else}
-						Claude has it {whenText(appliesOf(entry))}
-					{/if}
-					{#if entry.published && stands === 'published'}
-						· version {entry.published.version} published
-						{entry.published.decided_at ? ago(entry.published.decided_at) : ''} by
-						<Who origin={entry.published.decided_by} />
-					{/if}
-				</p>
-			</div>
-			<div class="flex items-center gap-2">
-				{#if !editing}
-					<Button
-						size="sm"
-						variant="outline"
-						needs="harness:write"
-						disabled={shown !== null && !loaded[shown]}
-						data-testid="harness-edit"
-						onclick={() => startEdit(shown)}
-					>
-						<PencilIcon class="size-3.5" aria-hidden="true" /> Edit
-					</Button>
-				{/if}
-				{#if stands !== 'removed'}
-					<Button
-						size="sm"
-						variant="ghost"
-						needs="harness:publish"
-						data-testid="harness-remove"
-						onclick={() => (removing = true)}>Remove</Button
-					>
-				{/if}
-			</div>
-		</header>
+		{#snippet mark()}
+			<span class="rounded-full border px-2 py-0.5 text-xs" title={KIND_HINT[entry.kind]}
+				>{KIND_LABEL[entry.kind]}</span
+			>
+			{#if entry.scope.at === 'everywhere'}
+				<span class="rounded-full border px-2 py-0.5 text-xs">Everywhere</span>
+			{:else}
+				<a
+					href="{projectHref(entry.scope.workspace, project)}?tab=harness"
+					class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
+					title="The instructions and skills of {project ?? live.wsName(entry.scope.workspace)}"
+					data-testid="harness-for"
+					>{project
+						? `${live.wsName(entry.scope.workspace)} › ${project}`
+						: `Workspace ${live.wsName(entry.scope.workspace)}`}</a
+				>
+			{/if}
+			{#if stands !== 'published'}
+				<StateBadge state={stands ?? 'unpublished'} />
+			{/if}
+		{/snippet}
+		<PageHead
+			title={entry.name}
+			crumbs={[{ label: 'Harness', href: '/harness' }]}
+			{mark}
+			{actions}
+			scoped={false}
+		/>
+		{#if !editing}
+			<InBar place="main">
+				<Button
+					size="sm"
+					variant="outline"
+					class={shell.phone ? 'self-end' : 'h-8'}
+					needs="harness:write"
+					disabled={shown !== null && !loaded[shown]}
+					data-testid="harness-edit"
+					onclick={() => startEdit(shown)}
+				>
+					<PencilIcon class="size-3.5" aria-hidden="true" /> Edit
+				</Button>
+			</InBar>
+		{/if}
+		<p class="text-xs text-muted-foreground">
+			<span class="font-mono">{placeOf(entry)}</span>
+			·
+			{#if appliesOf(entry).when === 'unread'}
+				<span title={UNREAD_WHY}>when Claude has it is not known</span>
+			{:else}
+				Claude has it {whenText(appliesOf(entry))}
+			{/if}
+			{#if entry.published && stands === 'published'}
+				· version {entry.published.version} published
+				{entry.published.decided_at ? ago(entry.published.decided_at) : ''} by
+				<Who origin={entry.published.decided_by} />
+			{/if}
+		</p>
 
 		<Machines {entry} {machines} />
 
@@ -490,15 +500,18 @@
 			</p>
 		{/if}
 
-		<Tabs.Root value={tab} onValueChange={(value) => setTab(value)}>
-			<Tabs.List class="w-fit">
-				<Tabs.Trigger value="text">{editing ? 'Editing' : 'Text'}</Tabs.Trigger>
-				<Tabs.Trigger value="drafts">
-					Drafts{entry.drafts.length ? ` (${entry.drafts.length})` : ''}
-				</Tabs.Trigger>
-				<Tabs.Trigger value="history">History</Tabs.Trigger>
-			</Tabs.List>
-		</Tabs.Root>
+		<InBar place="views">
+			<Views
+				label="Its text, drafts and history"
+				views={[
+					{ id: 'text', label: editing ? 'Editing' : 'Text' },
+					{ id: 'drafts', label: 'Drafts', wants: entry.drafts.length },
+					{ id: 'history', label: 'History' }
+				]}
+				now={tab}
+				onpick={setTab}
+			/>
+		</InBar>
 
 		{#if tab === 'drafts'}
 			<section class="flex flex-col gap-3">

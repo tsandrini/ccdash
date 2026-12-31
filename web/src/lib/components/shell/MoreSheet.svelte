@@ -10,16 +10,15 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
-	import ConnState from '#lib/components/app/ConnState.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { help } from '#lib/help.svelte.js';
 	import { plainClick } from '#lib/lightbox.js';
-	import { live } from '#lib/live/store.svelte.js';
 	import { isOffered, viewOf, views, wantsOf, type NavItem, type NavView } from '#lib/nav-views.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { cn } from '#lib/utils.js';
+	import Brand from './Brand.svelte';
 	import HelpButton from './HelpButton.svelte';
 
 	let {
@@ -197,8 +196,7 @@
 		<div
 			class="flex shrink-0 items-center gap-2 border-t px-4 py-2.5 text-sm text-muted-foreground"
 		>
-			<ConnState />
-			<span class="min-w-0 flex-1 truncate">{live.host}</span>
+			<div class="min-w-0 flex-1"><Brand /></div>
 			<ThemeToggle />
 			<HelpButton
 				onclick={() => {

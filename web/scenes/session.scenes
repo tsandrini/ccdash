@@ -5,8 +5,8 @@ viewports phone
 # On Details the chat's "Latest" does not show, however far up the tab is
 # scrolled: the page knows which tab is open.
 scene tabs /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
-	click role=button[name="Session actions"]
-	click role=menuitem[name="Layout…"]
+	click data-testid=actions
+	click data-testid=menu-layout
 	click data-testid=layout >> role=button[name="Classic"]
 	click data-testid=layout >> role=button[name="Close"]
 	click role=tab[name="Details"]
@@ -51,8 +51,8 @@ scene shown /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
 # session only moves: its own machine cannot be picked, and the note says
 # that Claude in the terminal is closed.
 scene move /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
-	click [aria-label="Session actions"]
-	click role=menuitem[name=/^Move or switch/]
+	click data-testid=actions
+	click data-testid=menu-switch
 	see role=dialog >> role=button[name=/^laptop/][disabled] "runs here"
 	see role=dialog >> role=button[name="desk"][pressed]
 	see [data-slot=switch-warning] "goes on in the background on desk"

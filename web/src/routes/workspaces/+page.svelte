@@ -13,6 +13,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { workspaces } from '#lib/workspaces.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import { shell } from '#lib/shell.svelte.js';
 
 	let creating = $state(false);
 	let looking = $state(false);
@@ -32,31 +36,47 @@
 			looking = false;
 		}
 	}
+
+	const actions = (): MenuItem[][] => [
+		[
+			{
+				id: 'look',
+				label: 'Look again',
+				about: 'Ask every machine what it has now',
+				icon: RefreshCwIcon,
+				why:
+					workspaces.why ??
+					(looking ? 'Asking them' : workspaces.active.length ? null : 'There is no workspace yet'),
+				run: look
+			}
+		]
+	];
 </script>
 
 <NewWorkspaceDialog bind:open={creating} />
 
 <div class="@container mx-auto flex max-w-5xl flex-col gap-4 p-3 sm:p-4">
-	<div class="flex flex-wrap items-start gap-x-4 gap-y-2">
-		<p class="min-w-0 flex-1 basis-80 text-sm text-muted-foreground">
-			A workspace is a directory that holds projects. On each machine you say which directory it is;
-			ccdash moves and deletes none.
-		</p>
-		<div class="flex gap-2">
-			<Button
-				variant="ghost"
-				size="sm"
-				disabled={looking || !workspaces.active.length}
-				{...workspaces.off}
-				title="Ask every machine what it has now"
-				onclick={look}><RefreshCwIcon class={looking ? 'animate-spin' : ''} /> Look again</Button
-			>
-			<Button size="sm" {...workspaces.off} onclick={() => (creating = true)}
-				><FolderPlusIcon /> New workspace</Button
-			>
-		</div>
-	</div>
+	<PageHead
+		title="Workspaces"
+		figure={workspaces.ready ? String(workspaces.active.length) : undefined}
+		about="A workspace is a directory that holds projects. On each machine you say which directory it is; ccdash moves and deletes none."
+		{actions}
+		scoped={false}
+	/>
+	<InBar place="main">
+		<Button
+			size="sm"
+			class={shell.phone ? 'self-end' : 'h-8'}
+			{...workspaces.off}
+			onclick={() => (creating = true)}><FolderPlusIcon /> New workspace</Button
+		>
+	</InBar>
 	{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
+	{#if looking}
+		<p class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+			<RefreshCwIcon class="size-3.5 animate-spin" /> Asking every machine what it has now
+		</p>
+	{/if}
 	{#if access.limited}
 		<p class="text-sm text-muted-foreground" role="status">
 			This device sees only some workspaces, so it manages none.

@@ -31,6 +31,9 @@
 		wakeWhy
 	} from '#lib/machines.js';
 	import { label } from '#lib/session.js';
+	import type { MenuItem } from '#lib/menu.js';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import { access } from '#lib/access.svelte.js';
 
 	let { host: h, compact = false }: { host: HostStatus; compact?: boolean } = $props();
 
@@ -101,6 +104,39 @@
 		const timer = setTimeout(() => (error = ''), 8000);
 		return () => clearTimeout(timer);
 	});
+
+	/** What a machine's page offers under "Actions". */
+	export function items(): MenuItem[][] {
+		const why =
+			access.why('machines:power') ?? (busy ? 'Something else is still being done' : null);
+		const ask = (what: 'suspend' | 'forget') => () => {
+			error = '';
+			asking = what;
+		};
+		const power: MenuItem[] = [];
+		if (canLock(h) && !locked)
+			power.push({ id: 'lock', label: 'Lock', icon: LockIcon, why, run: lock });
+		if (canSuspend(h))
+			power.push({ id: 'suspend', label: 'Suspend…', icon: MoonIcon, why, run: ask('suspend') });
+		if (canWake(h, live.now))
+			power.push({
+				id: 'wake',
+				label: wakeFailed(h, live.now) ? 'Wake again' : 'Wake',
+				icon: SunIcon,
+				why,
+				run: wake
+			});
+		if (h.connected) return [power];
+		const forgets: MenuItem = {
+			id: 'forget',
+			label: 'Forget…',
+			icon: Trash2Icon,
+			destructive: true,
+			why: access.why('machines:forget'),
+			run: ask('forget')
+		};
+		return [power, [forgets]];
+	}
 </script>
 
 {#snippet cardButton(text: string, what: 'lock' | 'wake', run: () => void)}
@@ -138,56 +174,12 @@
 	{/if}
 {:else}
 	<div class="flex flex-col gap-1.5">
-		<div class="flex flex-wrap items-center gap-2">
-			{#if canLock(h) && !locked}
-				<Button variant="outline" size="sm" disabled={busy} needs="machines:power" onclick={lock}>
-					{#if doing === 'lock'}<LoaderCircleIcon class="size-4 animate-spin" />{:else}<LockIcon
-							class="size-4"
-						/>{/if}
-					Lock
-				</Button>
-			{/if}
-			{#if canSuspend(h)}
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={busy}
-					needs="machines:power"
-					onclick={() => {
-						error = '';
-						asking = 'suspend';
-					}}
-				>
-					<MoonIcon class="size-4" /> Suspend…
-				</Button>
-			{/if}
-			{#if isWaking(h, live.now) && h.power?.state === 'waking'}
-				<span class="flex items-center gap-1.5 text-sm text-muted-foreground">
-					<LoaderCircleIcon class="size-4 animate-spin" />
-					Waking… {fmtDuration(live.now - h.power.since)}
-				</span>
-			{:else if canWake(h, live.now)}
-				<Button variant="outline" size="sm" disabled={busy} needs="machines:power" onclick={wake}>
-					{#if doing === 'wake'}<LoaderCircleIcon class="size-4 animate-spin" />{:else}<SunIcon
-							class="size-4"
-						/>{/if}
-					{wakeFailed(h, live.now) ? 'Wake again' : 'Wake'}
-				</Button>
-			{/if}
-			{#if !h.connected}
-				<Button
-					variant="ghost"
-					size="sm"
-					class="ml-auto text-muted-foreground"
-					disabled={busy}
-					needs="machines:forget"
-					onclick={() => {
-						error = '';
-						asking = 'forget';
-					}}>Forget…</Button
-				>
-			{/if}
-		</div>
+		{#if isWaking(h, live.now) && h.power?.state === 'waking'}
+			<span class="flex items-center gap-1.5 text-sm text-muted-foreground">
+				<LoaderCircleIcon class="size-4 animate-spin" />
+				Waking… {fmtDuration(live.now - h.power.since)}
+			</span>
+		{/if}
 		{#if error && !asking}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 		<p class="text-xs text-muted-foreground">
 			{#if h.connected && !isAsleep(h) && h.machine?.locked !== null && h.machine?.locked !== undefined}

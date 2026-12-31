@@ -70,7 +70,11 @@ scene list /sessions
 # The scope is a sheet; narrowed, its button says so
 scene scope /
 	click role=button[name="Scope: everything"]
-	click data-testid=scope-sheet >> role=button[name="acme"]
+	click data-testid=scope-sheet >> role=checkbox[name="acme"]
+	click data-testid=scope-sheet >> role=checkbox[name="desk"]
+	click data-testid=scope-sheet >> role=checkbox[name="laptop"]
+	see data-testid=scope-sheet >> role=checkbox[name="acme"][checked]
+	see data-testid=scope-sheet >> role=checkbox[name="desk"][checked]
 	shot narrowed
 	press Escape
 	see role=button[name="Scope: narrowed"]

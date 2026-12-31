@@ -123,8 +123,8 @@ shell is fish, which would refuse it, it is placed as `bash -c '…'`. One with
 a place to fill in (`ssh <host>`) says so.
 
 The commands that land a worktree go the same way without a reply to
-press Run on: **Land it…** in a worktree's menu, **Run them in a shell**
-on its page, and **Land it…** in the dock's Worktree
+press Run on: **Land it…** in a worktree's menu, on its page and in the
+dock's Worktree
 ([worktrees](worktrees.md#3-reviewing-and-landing)). From the Worktrees
 pages the shell is started on the worktree's machine in its repository
 and shown on the Terminals page, with the same strip above it.

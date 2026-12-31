@@ -1018,7 +1018,7 @@ pub fn prompts(
     let mut bound: Vec<(&str, &dyn ToSql)> = vec![
         (":words", &words),
         (":workspaces", &workspaces),
-        (":host", &None::<String>),
+        (":hosts", &None::<String>),
         (":sight", &sight),
     ];
     if let Some(sessions) = &sessions {

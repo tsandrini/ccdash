@@ -186,7 +186,7 @@ fn prompts_by_host(conn: &Connection, scope: &Scope) -> Result<Vec<(String, i64)
             GROUP BY 1"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -276,7 +276,7 @@ fn tools(conn: &Connection, scope: &Scope) -> Result<Vec<ToolCount>> {
             GROUP BY e.tool ORDER BY 2 DESC, e.tool LIMIT 12"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| {
             Ok(ToolCount {
                 name: r.get(0)?,
@@ -449,7 +449,7 @@ fn cost_by_host(conn: &Connection, scope: &Scope) -> Result<BTreeMap<String, f64
             GROUP BY s.session_id"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| {
             Ok((
                 r.get::<_, f64>(0)?,

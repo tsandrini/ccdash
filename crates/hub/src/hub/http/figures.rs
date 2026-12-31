@@ -13,6 +13,7 @@ use super::{ApiError, App, DAY_MS, Seen, unknown_workspace};
 use crate::{
     analytics::{self, Analytics, LimitTracks},
     history::{self, History},
+    list::values,
     permissions::Permission,
     util::now_ms,
     workspace::{Scope, Workspaces},
@@ -31,7 +32,7 @@ pub(super) struct RangeQuery {
     until: Option<i64>,
     /// Comma-separated workspace names from the snapshot's list.
     workspace: Option<String>,
-    /// One host name from the snapshot's list.
+    /// Comma-separated host names from the snapshot's list.
     host: Option<String>,
     /// Viewer's offset from UTC in minutes (east positive), for day buckets.
     tz: Option<i64>,
@@ -59,7 +60,7 @@ impl RangeQuery {
             until,
             now,
             workspaces: covered,
-            host: self.host.clone().filter(|h| !h.is_empty()),
+            hosts: Some(values(self.host.as_deref())).filter(|h| !h.is_empty()),
         })
     }
 }

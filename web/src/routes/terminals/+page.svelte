@@ -28,6 +28,9 @@
 	import { shellMenu } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import * as Popover from '#lib/components/ui/popover/index.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
 
 	const store = useTerminals();
 	const view = new ViewState('terminals', {
@@ -50,12 +53,13 @@
 	let terminal = $state<TerminalView>();
 	let phase = $state<TerminalState>('connecting');
 	let newHost = $state('');
+	let making = $state(false);
 	let newCwd = $state('');
 	let error = $state('');
 
 	const able = $derived(live.hosts.filter((h) => h.connected && h.features.terminal));
 	const rows = $derived(
-		store.shells.filter((s) => !scope.current.host || s.host === scope.current.host)
+		store.shells.filter((s) => !scope.current.hosts.length || scope.current.hosts.includes(s.host))
 	);
 	const words = $derived(searchWords(view.value.q));
 	const opened = $derived.by(() => {
@@ -77,7 +81,9 @@
 
 	// NOTE: a link from elsewhere (`?host=…`) preselects the machine for a new shell
 	$effect(() => {
-		const asked = page.url.searchParams.get('host') ?? scope.current.host;
+		const asked =
+			page.url.searchParams.get('host') ??
+			scope.current.hosts.find((n) => able.some((h) => h.name === n));
 		if (!newHost)
 			newHost = asked && able.some((h) => h.name === asked) ? asked : (able[0]?.name ?? '');
 	});
@@ -268,41 +274,52 @@
 
 {#snippet actions()}
 	{#if able.length}
-		<form
-			class="flex flex-wrap items-center gap-2"
-			onsubmit={(e) => {
-				e.preventDefault();
-				start();
-			}}
-		>
-			{#if able.length > 1}
-				<SmartSelect
-					bind:value={newHost}
-					options={able.map((h) => ({ value: h.name, label: h.name }))}
-					label="Machine"
-					class="h-8 w-36 text-sm"
-				/>
-			{/if}
-			<Input
-				bind:value={newCwd}
-				class="h-8 w-64 text-sm"
-				placeholder="Directory (home when empty)"
-				aria-label="Directory of the new shell"
-			/>
-			<Button type="submit" size="sm" class="h-8" needs="shells:use" data-testid="terminal-start">
-				<PlusIcon /> New shell
-			</Button>
-		</form>
+		<Popover.Root bind:open={making}>
+			<Popover.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} size="sm" class="h-8" needs="shells:use" data-testid="terminal-new">
+						<PlusIcon /> New shell
+					</Button>
+				{/snippet}
+			</Popover.Trigger>
+			<Popover.Content align="end" class="w-80">
+				<form
+					class="flex flex-col gap-2"
+					onsubmit={(e) => {
+						e.preventDefault();
+						making = false;
+						start();
+					}}
+				>
+					{#if able.length > 1}
+						<SmartSelect
+							bind:value={newHost}
+							options={able.map((h) => ({ value: h.name, label: h.name }))}
+							label="Machine"
+							class="h-8 w-full text-sm"
+						/>
+					{/if}
+					<Input
+						bind:value={newCwd}
+						class="h-8 text-sm"
+						placeholder="Directory (home when empty)"
+						aria-label="Directory of the new shell"
+					/>
+					<Button type="submit" size="sm" class="h-8" data-testid="terminal-start">Start</Button>
+				</form>
+			</Popover.Content>
+		</Popover.Root>
 	{/if}
 {/snippet}
 
 <div class="mx-auto flex h-full w-full max-w-7xl flex-col gap-4 p-4">
-	<header class="flex flex-col">
-		<h1 class="text-lg font-semibold">Terminals</h1>
-		<p class="text-sm text-muted-foreground">
-			Shells on your machines, kept there: they run on when this page is closed.
-		</p>
-	</header>
+	<PageHead
+		title="Terminals"
+		figure={store.hosts === null ? undefined : `${rows.length} running`}
+		about="Shells on your machines, kept there: they run on when this page is closed."
+	/>
+
+	{#if able.length}<InBar place="main">{@render actions()}</InBar>{/if}
 	{#if live.ready && !live.anyHost('terminal')}
 		<p class="text-sm text-muted-foreground">
 			No machine keeps shells. Turn them on in a collector (<code class="font-mono"
@@ -332,7 +349,6 @@
 			menu={menuOf}
 			{card}
 			cardBelow={900}
-			{actions}
 		/>
 		{#if opened}
 			{#key opened.key}

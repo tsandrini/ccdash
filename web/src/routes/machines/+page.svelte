@@ -12,6 +12,7 @@
 	import { isRefused, protocolLine, unknownKeysLine } from '#lib/link.js';
 	import { shown } from '#lib/session.js';
 	import { fmtRtt, hostSummary } from '#lib/workspace.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const POLL_MS = 5000;
 
@@ -71,11 +72,17 @@
 </script>
 
 <div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
-	<p class="text-sm text-muted-foreground">
+	{#snippet about()}
 		The hub, and every node: a machine whose collector reports to it, with how it is doing, its
 		link, the sessions on it, its copy of Claude's state and its share of the workspace sync. A
 		node's card opens its page, with its numbers over the range in the bar and its power.
-	</p>
+	{/snippet}
+	<PageHead
+		title="Machines"
+		figure="{live.hosts.filter((h) => h.connected).length} of {names.length} connected"
+		{about}
+		scoped={false}
+	/>
 
 	<section class="flex flex-col gap-2">
 		<h2 class="text-base font-semibold">Hub</h2>

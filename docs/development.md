@@ -119,6 +119,16 @@ What is decided once and then the same everywhere:
   kept in the browser under the column's name (`lib/sizes.svelte.ts`),
   not on the hub, since what fits depends on the screen. The column is
   `relative` and no scroller itself: what scrolls goes into a box in it.
+- **A page's head is in the bar** (`lib/topbar.svelte.ts`), with the same
+  places on every page: `shell/PageHead.svelte` for the name (the way down
+  to it, a figure, what the page is behind an "i") and what "Actions"
+  offers (`actions`, the thing's own menu; `lib/page-menu.ts` adds the
+  address), `shell/InBar.svelte` for the one main button and the views
+  (`shell/Views.svelte`). The shell draws "Actions" itself, so it is at the
+  same place everywhere, also where a page has nothing for it but its
+  address: every state of a page has a `PageHead`, "not found" too. A second
+  button beside the main one is a row of "Actions" instead. A table keeps
+  its toolbar: it is not put into the bar.
 - **What can be done with a thing is its context menu**, one list of rows
   (`lib/menu.ts`: plain data, made by one function per kind of thing:
   `lib/session-menu.ts`, `workspace-menu.ts`, `issue-menu.ts`,
@@ -170,9 +180,9 @@ What is decided once and then the same everywhere:
 - **A page's view survives**: `new ViewState('<page>', defaults)`
   (`lib/view.svelte.ts`) keeps the search, the filters, the sorting and
   the page in the address and, per browser tab, in sessionStorage; bind to
-  `view.value.<key>`. What narrows every page (workspaces, machine) is the
-  bar's scope; what is a taste of the device (theme, text size, code
-  wrapping) is in `prefs`.
+  `view.value.<key>`. What narrows every page (workspaces, machines) is
+  `scope` (`lib/scope.svelte.ts`); what is a taste of the device (theme,
+  text size, code wrapping) is in `prefs`.
 - **Code is a `CodeBlock`**: colours, line numbers, copy, wrap.
 - **A control that writes names its permission**: `needs="sessions:stop"`
   on a `Button` (or a `SmartSelect`), `{...needs('sessions:stop')}` spread

@@ -31,6 +31,12 @@
 	import { projects } from '#lib/projects.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { workspaces as managed } from '#lib/workspaces.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import { shell } from '#lib/shell.svelte.js';
+	import type { MenuItem } from '#lib/menu.js';
+	import FoldersIcon from '@lucide/svelte/icons/folders';
+	import { goto } from '$app/navigation';
 
 	let query = $state('');
 	const search = new NoteSearch(
@@ -133,6 +139,8 @@
 	}
 
 	/** The New project dialog, with the workspace it was opened for. */
+	/** The search was gone into: its kinds are there, also without a word. */
+	let finding = $state(false);
 	let creating = $state(false);
 	let createIn = $state('');
 	function newProject(ws = '') {
@@ -141,6 +149,29 @@
 	}
 
 	let creatingWorkspace = $state(false);
+
+	const actions = (): MenuItem[][] => [
+		[
+			{
+				id: 'new-workspace',
+				label: 'New workspace…',
+				icon: FolderPlusIcon,
+				why: managed.why,
+				run: () => (creatingWorkspace = true)
+			},
+			...(managed.may
+				? [
+						{
+							id: 'workspaces',
+							label: 'Manage workspaces',
+							about: managed.questions.length ? 'A directory waits for your word' : undefined,
+							icon: FoldersIcon,
+							run: () => goto('/workspaces')
+						}
+					]
+				: [])
+		]
+	];
 </script>
 
 <NewProjectDialog bind:open={creating} workspace={createIn} />
@@ -148,39 +179,29 @@
 <NewWorkspaceDialog bind:open={creatingWorkspace} />
 
 <div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
-	<div class="flex flex-col gap-2">
-		<div class="flex flex-wrap items-center gap-2">
-			<Input
-				type="search"
-				bind:value={query}
-				placeholder="Search notes…"
-				aria-label="Search notes"
-				maxlength={MAX_Q}
-				class="w-full sm:w-auto sm:max-w-md sm:flex-1"
-			/>
-			<Button
-				variant="ghost"
-				size="sm"
-				class="sm:ml-auto"
-				{...managed.off}
-				onclick={() => (creatingWorkspace = true)}
-			>
-				<FolderPlusIcon /> New workspace
-			</Button>
-			{#if managed.may}
-				<Button variant="ghost" size="sm" href="/workspaces"
-					>Manage{#if managed.questions.length}<span
-							class="size-2 rounded-full bg-warning"
-							title="A directory waits for your word"
-						></span>{/if}</Button
-				>
-			{/if}
-			<Button variant="outline" size="sm" needs="projects:manage" onclick={() => newProject()}>
-				<PlusIcon /> New project
-			</Button>
-		</div>
-		<SearchFilters {search} />
-	</div>
+	<PageHead title="Projects" {actions} scoped="ws" />
+	<InBar place="find">
+		<Input
+			type="search"
+			bind:value={query}
+			placeholder="Search notes…"
+			aria-label="Search notes"
+			onfocus={() => (finding = true)}
+			maxlength={MAX_Q}
+			class={shell.phone ? 'w-full' : 'h-8 w-80'}
+		/>
+	</InBar>
+	<InBar place="main">
+		<Button
+			size="sm"
+			class={shell.phone ? 'self-end' : 'h-8'}
+			needs="projects:manage"
+			onclick={() => newProject()}
+		>
+			<PlusIcon /> New project
+		</Button>
+	</InBar>
+	{#if finding || search.shown || query}<SearchFilters {search} />{/if}
 	{#if search.shown}
 		<section class="flex flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">

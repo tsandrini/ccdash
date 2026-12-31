@@ -7,10 +7,7 @@
 	// nothing would be lost.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
-	import FolderGitIcon from '@lucide/svelte/icons/folder-git-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
-	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import type { Session } from '#lib/api/types.js';
 	import { ApiError, Unauthorized } from '#lib/api/client.js';
@@ -28,6 +25,15 @@
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { runOn } from '#lib/run.svelte.js';
 	import { landing, removable, repoOf, standing, tryable } from '#lib/worktrees.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import GitMergeIcon from '@lucide/svelte/icons/git-merge';
+	import ClipboardIcon from '@lucide/svelte/icons/clipboard';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import { copyAndSay } from '#lib/copied.js';
+	import { access } from '#lib/access.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 
 	const host = $derived(page.url.searchParams.get('host') ?? '');
 	const path = $derived(page.url.searchParams.get('path') ?? '');
@@ -76,6 +82,57 @@
 			.map((id) => live.sessions.get(id))
 			.filter((s): s is Session => !!s && s.activity !== 'gone')
 	);
+
+	const shellThere = $derived(
+		commands.length > 0 && live.connected(host) && live.features(host).terminal
+	);
+	const land = () =>
+		worktree &&
+		runOn({
+			host,
+			cwd: repoOf(worktree) ?? worktree.path,
+			commands,
+			title: `land ${worktree.name}`
+		});
+	const actions = (): MenuItem[][] => {
+		const w = worktree;
+		if (!w) return [];
+		const kept = removable(w) ? null : 'It has work its base checkout lacks';
+		return [
+			sessions.slice(0, 3).map((s) => ({
+				id: `session-${s.id}`,
+				label: 'Open its session',
+				about: label(s),
+				icon: MessageSquareIcon,
+				run: () => goto(`/sessions/${s.id}`)
+			})),
+			commands.length
+				? [
+						{
+							id: 'copy-landing',
+							label: 'Copy the commands that land it',
+							icon: ClipboardIcon,
+							run: () => void copyAndSay(commands.join('\n'), 'Commands')
+						}
+					]
+				: [],
+			[
+				{
+					id: 'remove',
+					label: w.missing ? 'Clear it' : 'Remove the worktree',
+					about: w.missing
+						? 'Its directory is gone; git still lists it'
+						: 'Nothing is lost with it',
+					icon: Trash2Icon,
+					destructive: true,
+					why:
+						access.why('worktrees:manage') ??
+						(offline ? `${host} is offline` : removing ? 'Being removed' : kept),
+					run: remove
+				}
+			]
+		];
+	};
 </script>
 
 <svelte:head>
@@ -83,12 +140,28 @@
 </svelte:head>
 
 <div class="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4">
-	<a
-		class="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-		href="/worktrees"
-	>
-		<ArrowLeftIcon class="size-3.5" aria-hidden="true" /> Worktrees
-	</a>
+	{#snippet mark()}
+		{#if stand}<Badge variant={stand.tone} class="shrink-0">{stand.text}</Badge>{/if}
+	{/snippet}
+	<PageHead
+		title={worktree?.name ?? 'Worktree'}
+		crumbs={[{ label: 'Worktrees', href: '/worktrees' }]}
+		{mark}
+		{actions}
+		scoped={false}
+	/>
+	{#if worktree && shellThere}
+		<InBar place="main">
+			<Button
+				size="sm"
+				class={shell.phone ? 'self-end' : 'h-8'}
+				data-testid="worktree-land"
+				needs="shells:use"
+				title="A shell on {host} in its repository; each command that lands it is put at the prompt for you to change and send"
+				onclick={land}><GitMergeIcon /> Land it…</Button
+			>
+		</InBar>
+	{/if}
 	{#if store.hosts === null}
 		<p class="text-sm text-muted-foreground">
 			{store.failed ? 'The worktrees could not be loaded.' : 'Loading…'}
@@ -100,11 +173,6 @@
 	{:else}
 		{@const w = worktree}
 		<header class="flex flex-col gap-1">
-			<span class="flex min-w-0 items-center gap-2">
-				<FolderGitIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-				<h1 class="truncate text-lg font-semibold">{w.name}</h1>
-				{#if stand}<Badge variant={stand.tone} class="shrink-0">{stand.text}</Badge>{/if}
-			</span>
 			<span class="truncate text-sm text-muted-foreground">
 				{[w.workspace, w.project ?? 'workspace root', host].join(' · ')}
 			</span>
@@ -197,51 +265,11 @@
 					For your terminal: ccdash commits nothing. Each line runs on its own.
 				</p>
 				<CodeBlock code={commands.join('\n')} lang="sh" />
-				{#if live.connected(host) && live.features(host).terminal}
-					<span>
-						<Button
-							variant="outline"
-							size="sm"
-							data-testid="worktree-land"
-							needs="shells:use"
-							title="A shell on {host} in its repository; each line is put at the prompt for you to change and send"
-							onclick={() =>
-								runOn({
-									host,
-									cwd: repoOf(w) ?? w.path,
-									commands,
-									title: `land ${w.name}`
-								})}
-						>
-							<SquareTerminalIcon /> Run them in a shell on {host}
-						</Button>
-					</span>
-				{/if}
 			</section>
 		{/if}
 
 		{#if live.hub?.features.worktree_sync && !w.missing}
 			<WorktreeSync unit={w.unit} {host} />
-		{/if}
-
-		{#if removable(w)}
-			<section class="flex flex-wrap items-center gap-3">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={removing || offline}
-					needs="worktrees:manage"
-					onclick={remove}
-				>
-					<Trash2Icon class="size-4" aria-hidden="true" />
-					{w.missing ? 'Clear it' : 'Remove the worktree'}
-				</Button>
-				<span class="text-sm text-muted-foreground">
-					{w.missing
-						? 'Its directory is gone; git still lists it.'
-						: 'Nothing is lost with it: no uncommitted file, no commit its base checkout lacks.'}
-				</span>
-			</section>
 		{/if}
 
 		{#if !w.missing}

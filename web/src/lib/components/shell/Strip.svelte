@@ -9,7 +9,7 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { palette } from '#lib/palette.svelte.js';
 	import PaneButton from './PaneButton.svelte';
-	import ScopeSelects from './ScopeSelects.svelte';
+	import ScopeChip from './ScopeChip.svelte';
 </script>
 
 <div
@@ -24,7 +24,7 @@
 			><img src="/icon.svg" alt="ccdash" width="20" height="20" /></a
 		>
 		<PaneButton />
-		<ScopeSelects />
+		<ScopeChip always />
 	</div>
 	<button
 		type="button"

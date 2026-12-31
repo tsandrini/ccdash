@@ -1,7 +1,7 @@
 # The panel
 
 The web panel (`web/`, SvelteKit) is served by the hub at `/` and is built
-phone first. Every view can be narrowed to workspaces and hosts: the scope
+phone first. Every view can be narrowed to workspaces and machines: the scope
 is kept per device (browser storage), across pages and reloads, until you
 change it. The time range and the analytics section live in the URL, so
 links can be shared and the back button works.
@@ -18,20 +18,35 @@ Start with [finding your way](#finding-your-way); then the areas:
 
 ## Finding your way
 
-The **rail** on the left holds the areas and never changes: **+** and the
-search over everything, the daily areas, then **Insights** (History and
-Analytics), **System** (Machines, Workspaces, Workspace sync, Claude state,
-Harness) and **Settings**, and at the end the round **?** with every key. An
-orange number is what waits for you there; the one on **Sessions** is on the
-browser tab's icon as well.
+The **rail** on the left holds the areas and never changes: your workspaces,
+**+**, the daily areas, then **Insights** (History and Analytics),
+**System** (Machines, Workspaces, Workspace sync, Claude state, Harness) and
+**Settings**. An orange number is what waits for you there; the one on
+**Sessions** is on the browser tab's icon as well. At its foot is **ccdash**
+itself: whether it is connected, every key (`?`), light or dark and the
+colours.
+
+The **tiles** at the top of the rail are your workspaces, and what you pick
+behind them holds for every page: any number of workspaces, on any number
+of machines. A click on a line ticks it or takes the tick away, **only**
+(under the pointer) leaves that one alone. A picked workspace is one large
+tile, a badge says that machines are picked too, and the name of each page
+has a blue chip beside it for as long as something is hidden; its **×**
+shows everything again.
 
 The **pane** beside it lists the sessions, open and earlier ones as one list
 ([below](#the-session-list)). In Insights, System and Settings it lists that
-view's pages instead. At its top are the two selects that narrow every list
-in ccdash, the **workspaces** and the **host**, and the button that puts the
-pane away; while it is away, the button and what narrows stand in the bar
-above the page. That bar is the page's own: on a session's page it is about
-that session.
+view's pages instead. `Ctrl k`, or the end of its search box, searches
+everything. The button at its top puts the pane away; while it is away, both
+stand in the bar above the page.
+
+The **bar** above a page says where you are and what you can do there, at
+the same places on every page: the name, the page's views, the button used
+most (**New project**, **Start**, **Edit**) and, last, **Actions** (`a`)
+with everything else that can be done with what the page shows. It is the
+list a right click on the thing opens elsewhere. A table's search, filters
+and columns are not in the bar: they stay with the table, which looks the
+same on its own page and in a project's tab.
 
 When the hub cannot be reached, the thin line at the very top runs until it
 answers again: what you see meanwhile may be old.
@@ -61,8 +76,8 @@ sheet of **More**, as the list of their pages. While you are on one of
 them the last tab carries its name instead of More: tap it for the other
 pages, and the arrow in the sheet leads to the other areas. The phone's
 own back closes the sheet. The filter button at the top picks the
-workspaces and the machine, and a session's page has an arrow back in
-place of the tab bar.
+workspaces and the machines, and a session's page has an arrow back in
+place of the tab bar. **Actions** is the **…** at the top right there.
 
 ### The session list
 
@@ -157,8 +172,8 @@ with `Shift` everywhere: over a picture in Files that is the way to copy it.
 The page is the chat, the message field under it and the **dock** beside it.
 The session itself is one line in the top bar: whose turn it is and since
 when, its title (a click renames it), its project and host, its worktrees,
-how full its context is, the search in it and the **…** with everything that
-can be done with it.
+how full its context is, the search in it and **Actions** with everything
+that can be done with it.
 
 ### The dock
 
@@ -452,9 +467,9 @@ collector has the command. A machine without the command cannot be
 picked; one that disconnects while the editor is open frees the draft,
 and the text saved later still lands when its collector comes back.
 
-The **…** in the top bar has the session's actions: **Open on**, **Wrap
-up**, **Move or switch…** (another machine, another model) and the rest;
-**Resume** is at the foot once it ended ([sessions](sessions.md)).
+**Actions** in the top bar has what can be done with the session: **Open
+on**, **Wrap up**, **Move or switch…** (another machine, another model) and
+the rest; **Resume** is at the foot once it ended ([sessions](sessions.md)).
 
 ### Looking into a subagent
 
@@ -779,7 +794,7 @@ workspace's with `paths:` under the project's directory
 files, and nothing is written into the project's repository. The list
 names the project beside the workspace and says when Claude has each
 text (not known, where the hub does not read all of a frontmatter); with
-workspaces picked in the top bar it shows theirs and the ones for
+workspaces picked it shows theirs and the ones for
 everywhere. A workspace's page and a project's page under Projects have
 the same list as their **Instructions & skills** tab: the project's own
 ("Only storefront"), the workspace's ("All of acme", or "Parts of acme"
@@ -1011,10 +1026,10 @@ size under a web page's, and at Normal the panel's bars take the room the
 chat needs. A zoom set in the browser, or in an installed app's site
 settings, applies on top; set it back to 100 % before judging the sizes.
 
-The theme menu in the top bar and Settings › Appearance pick the mode
-(system, light, dark) and the colour scheme, per device: Neutral, ccdash, Catppuccin,
-Gruvbox, Nord, Tokyo Night, Rosé Pine, Everforest, Kanagawa, Solarized,
-Dracula (dark only), or **Wallpaper**.
+The menu of **ccdash** at the rail's foot and Settings › Appearance pick the
+mode (system, light, dark) and the colour scheme, per device: Neutral,
+ccdash, Catppuccin, Gruvbox, Nord, Tokyo Night, Rosé Pine, Everforest,
+Kanagawa, Solarized, Dracula (dark only), or **Wallpaper**.
 
 **Wallpaper** follows a machine's desktop colours, as they change. The
 collector reads them from the files the desktop already generates, on every

@@ -5,6 +5,7 @@
 	import { reportsView } from '#lib/reports.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const view = new ViewState('reports', reportsView());
 </script>
@@ -14,13 +15,11 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-6xl flex-col gap-4 p-3 sm:p-4">
-	<header class="min-w-0">
-		<h1 class="text-lg font-semibold">Reports</h1>
-		<p class="max-w-prose text-sm text-muted-foreground">
-			The HTML reports sessions published with the <code>ccdash:report</code> skill. Each opens in its
-			viewer with its abstract.
-		</p>
-	</header>
+	{#snippet about()}
+		The HTML reports sessions published with the <code>ccdash:report</code> skill. Each opens in its viewer
+		with its abstract.
+	{/snippet}
+	<PageHead title="Reports" {about} scoped="ws" />
 
 	<ReportsTable bind:view={view.value} workspace={scope.params().workspace} />
 </div>

@@ -125,7 +125,7 @@ fn requests(
         of = columns::<ApiRequestRecord>("s")
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -236,7 +236,7 @@ fn metrics(
         of = columns::<MetricRecord>("s")
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| MetricRecord::read_at(r, 0),
     )?;
     let named = |name: Option<String>| name.unwrap_or_else(|| "unknown".to_owned());

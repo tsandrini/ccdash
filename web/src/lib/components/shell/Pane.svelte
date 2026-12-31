@@ -9,28 +9,32 @@
 	import { shell } from '#lib/shell.svelte.js';
 	import { layout } from '#lib/layout.svelte.js';
 	import PaneButton from './PaneButton.svelte';
-	import ScopeSelects from './ScopeSelects.svelte';
 	import SideLink from './SideLink.svelte';
 	import SideList from './side/SideList.svelte';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { palette } from '#lib/palette.svelte.js';
 
 	const path = $derived(page.url.pathname);
 	const view = $derived(viewOf(path));
+	const own = $derived(layout.now.scope === 'side' && !shell.phone);
 </script>
 
-{#if layout.now.scope === 'side' && !shell.phone}
-	<div class="flex h-12 shrink-0 items-center gap-1 pr-1.5 pl-2" data-testid="pane-top">
-		<ScopeSelects fill />
-		<PaneButton />
-	</div>
-{/if}
 {#if view}
-	<h2
-		class="flex shrink-0 items-center px-4 text-base font-semibold {layout.now.scope === 'side'
-			? 'h-9'
-			: 'h-12'}"
-	>
-		{view.label}
-	</h2>
+	<div class="flex h-11 shrink-0 items-center gap-1 pr-1.5 pl-4">
+		<h2 class="min-w-0 truncate text-base font-semibold">{view.label}</h2>
+		<span class="flex-1"></span>
+		{#if own}
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				aria-label="Search everything (Ctrl k)"
+				title="Search everything (Ctrl k)"
+				onclick={() => palette.show()}><SearchIcon /></Button
+			>
+		{/if}
+		{#if own}<PaneButton />{/if}
+	</div>
 	<nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={view.label}>
 		{#if view.id === 'settings' && shell.docked}
 			<SearchBox bind:value={settingsSearch.query} hint="Find a setting" class="mb-1 w-full" />

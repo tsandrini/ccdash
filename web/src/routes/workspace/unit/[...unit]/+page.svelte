@@ -23,6 +23,12 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { Paged } from '#lib/paged.svelte.js';
 	import { short } from '#lib/workspace.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import PlayIcon from '@lucide/svelte/icons/play';
+	import PauseIcon from '@lucide/svelte/icons/pause';
+	import CircleOffIcon from '@lucide/svelte/icons/circle-off';
+	import { access } from '#lib/access.svelte.js';
 
 	const POLL_MS = 3000;
 	const HISTORY_POLL_MS = 30_000;
@@ -148,21 +154,49 @@
 	});
 	const carried = (path: string) => over.sync_ignored.find((i) => i.pattern === path);
 	const quiescentDefault = (path: string) => path.startsWith('.devenv/state');
+
+	const actions = (): MenuItem[][] => {
+		if (!row) return [];
+		const why = access.why('workspace:manage') ?? (busy ? 'Something else is being done' : null);
+		return [
+			[
+				{
+					id: 'pause',
+					label: over.paused ? 'Resume its sync' : 'Pause its sync',
+					icon: over.paused ? PlayIcon : PauseIcon,
+					why,
+					run: () => send(over.paused ? 'resume' : 'pause')
+				},
+				{
+					id: 'exclude',
+					label: 'Exclude this unit',
+					about: 'It stays where it is and travels no more',
+					icon: CircleOffIcon,
+					why,
+					run: () => send('exclude')
+				}
+			]
+		];
+	};
 </script>
 
 <div class="mx-auto flex max-w-5xl flex-col gap-5 p-3 sm:p-4">
-	<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-		<a href="/workspace/units" class="text-sm text-muted-foreground hover:underline"
-			>Workspace sync › Units</a
-		>
-		<h1 class="font-mono text-lg font-semibold">{unit}</h1>
-		{#if row}
-			<span class="text-xs text-muted-foreground">
-				{row.kind} · {fmtBytes(row.size)} · {row.version} pushes · last {fmtStamp(row.at)}
-			</span>
-			{#if row.paused}<span class="rounded bg-muted px-1.5 text-xs">paused</span>{/if}
-		{/if}
-	</div>
+	{#snippet mark()}
+		{#if row?.paused}<span
+				class="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs whitespace-nowrap"
+				>paused</span
+			>{/if}
+	{/snippet}
+	<PageHead
+		title={unit}
+		crumbs={[{ label: 'Workspace sync', href: '/workspace/units' }]}
+		figure={row
+			? `${row.kind} · ${fmtBytes(row.size)} · ${row.version} pushes · last ${fmtStamp(row.at)}`
+			: undefined}
+		{mark}
+		{actions}
+		scoped={false}
+	/>
 	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 	{#if notice}<p class="text-sm text-muted-foreground" role="status">{notice}</p>{/if}
 	{#if view && !row}
@@ -307,23 +341,6 @@
 					</select>
 				</label>
 				<Button type="submit" size="sm" needs="workspace:manage" disabled={busy}>Save</Button>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
-					disabled={busy}
-					needs="workspace:manage"
-					onclick={() => send(over.paused ? 'resume' : 'pause')}
-					>{over.paused ? 'Resume' : 'Pause'}</Button
-				>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					disabled={busy}
-					needs="workspace:manage"
-					onclick={() => send('exclude')}>Exclude this unit</Button
-				>
 			</form>
 		</section>
 

@@ -10,6 +10,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 		keys: [
 			['Ctrl k', 'Search everything: sessions, notes, pages'],
 			['c', 'Make something: a session, a project, a note; then the letter beside it'],
+			['a', 'Actions: what can be done with what the page shows'],
 			['Right click', 'What can be done with a session, a project; with Shift the browser’s menu'],
 			['/', "Into the page's search, or the one of the sessions beside it"],
 			['?', 'This help'],

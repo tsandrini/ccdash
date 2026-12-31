@@ -23,6 +23,7 @@
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { access } from '#lib/access.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const views = {
 		composer: Composer,
@@ -52,12 +53,13 @@
 		<SearchBox bind:value={settingsSearch.query} hint="Find a setting" class="w-full" />
 	{/if}
 
-	{#if !words.length}
-		<header class="flex flex-col gap-0.5">
-			{#if shell.docked}<h1 class="text-xl font-semibold">{sectionLabel(section)}</h1>{/if}
-			{#if about}<p class="text-sm text-muted-foreground">{about}</p>{/if}
-		</header>
-	{/if}
+	<PageHead
+		title={words.length ? 'Settings' : sectionLabel(section)}
+		crumbs={words.length || shell.phone ? [] : [{ label: 'Settings', href: '/settings' }]}
+		figure={words.length ? `${found.length} found` : about}
+		about={words.length ? undefined : about}
+		scoped={false}
+	/>
 
 	{#if access.me && !access.can('settings:read')}
 		<p class="text-sm text-muted-foreground" role="status" data-testid="settings-unread">

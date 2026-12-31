@@ -23,6 +23,7 @@
 	import { rangeState } from '#lib/range.svelte.js';
 	import { analyticsData } from '#lib/ranged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const views = {
 		overview: OverviewSection,
@@ -62,11 +63,10 @@
 </script>
 
 <div class="mx-auto flex max-w-6xl flex-col gap-3 p-3 sm:p-4">
-	{#if shell.docked}
-		<h1 class="text-xl font-semibold">
-			{SECTIONS.find(([id]) => id === section)?.[1]}
-		</h1>
-	{/if}
+	<PageHead
+		title={SECTIONS.find(([id]) => id === section)?.[1] ?? 'Analytics'}
+		crumbs={shell.phone ? [] : [{ label: 'Analytics', href: '/analytics/overview' }]}
+	/>
 	{#if analyticsData.error}
 		<p class="text-sm text-critical" role="alert">{analyticsData.error}</p>
 	{:else if !analyticsData.data}

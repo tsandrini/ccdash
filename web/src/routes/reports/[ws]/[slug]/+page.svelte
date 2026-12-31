@@ -6,7 +6,6 @@
 	import { page } from '$app/state';
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
-	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
@@ -27,6 +26,13 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { noteHref, projectHref } from '#lib/notes.js';
 	import { notePanel } from '#lib/notepanel.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import { shell } from '#lib/shell.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
+	import { access } from '#lib/access.svelte.js';
+	import { goto } from '$app/navigation';
 
 	const ws = $derived(page.params.ws!);
 	const slug = $derived(page.params.slug!);
@@ -126,6 +132,38 @@
 	const path = $derived(typeof note?.extra.path === 'string' ? note.extra.path : null);
 	const made = $derived(typeof note?.extra.date === 'string' ? note.extra.date : null);
 	const archived = $derived(note?.status === 'archived');
+
+	const actions = (): MenuItem[][] => [
+		[
+			{
+				id: 'alone',
+				label: 'Open the report by itself',
+				icon: ExternalLinkIcon,
+				why: note ? null : 'Not loaded yet',
+				run: openTab
+			},
+			{ id: 'again', label: 'Load again', icon: RefreshCwIcon, run: () => reload++ },
+			{
+				id: 'project',
+				label: note?.project ? `Go to ${note.project}` : 'Go to its workspace',
+				icon: FolderKanbanIcon,
+				why: note ? null : 'Not loaded yet',
+				run: () => note && goto(projectHref(note.workspace, note.project))
+			}
+		],
+		[
+			{
+				id: 'archive',
+				label: archived ? 'Restore' : 'Archive',
+				about: archived ? 'Back into the lists' : 'Out of the lists; the file stays',
+				icon: archived ? ArchiveRestoreIcon : ArchiveIcon,
+				why:
+					access.why('notes:write') ??
+					(!note ? 'Not loaded yet' : busy ? 'The last change is being saved' : null),
+				run: () => setArchived(!archived)
+			}
+		]
+	];
 </script>
 
 <svelte:head>
@@ -133,81 +171,58 @@
 </svelte:head>
 
 <div class="flex h-full min-h-0 flex-col">
-	<header class="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-		<Button variant="ghost" size="icon-sm" href="/reports" aria-label="All reports" title="Reports">
-			<ArrowLeftIcon />
-		</Button>
-		<div class="flex min-w-0 flex-1 flex-col">
-			<div class="flex min-w-0 items-center gap-2">
-				<h2 class="truncate text-sm font-semibold">{note?.title ?? slug}</h2>
-				{#if note && note.status !== 'active'}<StatusBadge {note} />{/if}
-			</div>
-			{#if note}
-				<p class="truncate text-xs text-muted-foreground">
-					<a class="hover:underline" href={projectHref(note.workspace, note.project)}
-						>{live.wsName(note.workspace)}{note.project ? ` / ${note.project}` : ''}</a
-					>
-					· {fmtStamp(note.updated_at)}
-					{#if made}· made {made}{/if}
-					{#if bytes !== null}· {fmtBytes(bytes)}{/if}
-					{#if host}· from {host}{/if}
-					{#if note.version > 1}· v{note.version}{/if}
-				</p>
-			{/if}
-		</div>
-		{#if actionError}<span class="text-xs text-critical" role="alert">{actionError}</span>{/if}
-		<Button
-			variant="outline"
-			size="sm"
-			onclick={download}
-			disabled={!note || busy === 'download'}
-			title="Keep the HTML file, to send on"
-		>
-			<DownloadIcon /> <span class="hidden sm:inline">Download</span>
-		</Button>
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			onclick={openTab}
-			disabled={!note || busy === 'open'}
-			aria-label="Open in a new tab"
-			title="Open in a new tab"
-		>
-			<ExternalLinkIcon />
-		</Button>
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			onclick={() => reload++}
-			aria-label="Load again"
-			title="Load again"
-		>
-			<RefreshCwIcon />
-		</Button>
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			onclick={() => setArchived(!archived)}
-			disabled={!note || busy === 'archive'}
-			needs="notes:write"
-			aria-label={archived ? 'Restore' : 'Archive'}
-			title={archived
-				? 'Restore: back into the lists'
-				: 'Archive: out of the lists, the file stays'}
-		>
-			{#if archived}<ArchiveRestoreIcon />{:else}<ArchiveIcon />{/if}
-		</Button>
-		<Button
-			variant={aside ? 'secondary' : 'ghost'}
-			size="icon-sm"
-			aria-pressed={aside}
-			onclick={() => (aside = !aside)}
-			aria-label="The abstract"
-			title="The abstract"
-		>
-			<PanelRightIcon />
-		</Button>
-	</header>
+	{#snippet mark()}
+		{#if note && note.status !== 'active'}<StatusBadge {note} />{/if}
+	{/snippet}
+	{#snippet figure()}
+		{#if note}
+			<a class="hover:underline" href={projectHref(note.workspace, note.project)}
+				>{live.wsName(note.workspace)}{note.project ? ` / ${note.project}` : ''}</a
+			>
+			· {fmtStamp(note.updated_at)}
+			{#if made}· made {made}{/if}
+			{#if bytes !== null}· {fmtBytes(bytes)}{/if}
+			{#if host}· from {host}{/if}
+			{#if note.version > 1}· v{note.version}{/if}
+		{/if}
+	{/snippet}
+	<div class={shell.phone ? 'flex flex-col gap-1 border-b px-3 py-2' : 'contents'}>
+		<PageHead
+			title={note?.title ?? slug}
+			crumbs={[{ label: 'Reports', href: '/reports' }]}
+			{mark}
+			{figure}
+			{actions}
+			scoped={false}
+		/>
+		<InBar place="main">
+			<span class="flex items-center gap-2">
+				{#if actionError}<span class="text-xs text-critical" role="alert">{actionError}</span>{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					class="h-8"
+					onclick={download}
+					disabled={!note || busy === 'download'}
+					title="Keep the HTML file, to send on"
+				>
+					<DownloadIcon /> Download
+				</Button>
+			</span>
+		</InBar>
+		<InBar place="end">
+			<Button
+				variant={aside ? 'secondary' : 'ghost'}
+				size={shell.phone ? 'icon' : 'icon-sm'}
+				aria-pressed={aside}
+				onclick={() => (aside = !aside)}
+				aria-label="The abstract"
+				title="The abstract"
+			>
+				<PanelRightIcon />
+			</Button>
+		</InBar>
+	</div>
 	{#if error}
 		<p class="p-4 text-sm text-critical" role="alert">{error}</p>
 	{:else}

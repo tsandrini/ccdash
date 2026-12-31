@@ -31,7 +31,6 @@
 	import Lightbox from '#lib/components/app/Lightbox.svelte';
 	import Meter from '#lib/components/app/Meter.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import type { Menu, MenuItem } from '#lib/menu.js';
 	import { newTab } from '#lib/menu-links.js';
@@ -42,6 +41,10 @@
 	import { live } from '#lib/live/store.svelte.js';
 	import { label } from '#lib/session.js';
 	import { ViewState } from '#lib/view.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import Views from '#lib/components/shell/Views.svelte';
+	import SearchBox from '#lib/components/data-table/SearchBox.svelte';
 
 	const MIB = 1024 * 1024;
 	const DAY_MS = 86_400_000;
@@ -159,61 +162,43 @@
 </script>
 
 <div class="mx-auto flex max-w-6xl flex-col gap-4 p-3 sm:p-4">
-	<header class="flex flex-col gap-2">
-		<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-			<h2 class="text-lg font-semibold">Files</h2>
-			{#if data}
-				<span class="text-sm text-muted-foreground">
-					{plural(data.attachments.length, 'file')} · {fmtBytes(data.total_bytes)}{quota
-						? ` of ${fmtBytes(quota)}`
-						: ''}
-				</span>
-				{#if quota}<Meter pct={used} label="of the quota" />{/if}
-			{/if}
-		</div>
-		<p class="max-w-3xl text-xs text-muted-foreground">
-			What you attached to prompts, and what Claude showed you: a session's machine fetches an
-			attached file from here when the prompt reaches it.
-			{#if data?.others}
-				{plural(data.others, 'picture')} Claude looked at {data.others === 1 ? 'is' : 'are'} in the chats
-				and not in this list.
-			{/if}
-			{#if data}
-				{data.limits.retention_days
-					? `The hub drops a file ${plural(data.limits.retention_days, 'day')} after its upload unless you keep it`
-					: 'The hub keeps files until you delete them'}{quota
-					? '; when the store is full the oldest unkept ones go first.'
-					: '.'}
-				Up to {data.limits.max_image_mb} MB a picture, {data.limits.max_audio_mb} MB a recording,
-				{data.limits.max_video_mb} MB a video, {data.limits.max_file_mb} MB anything else.
-			{/if}
-		</p>
-		<div class="flex flex-wrap items-center gap-2">
-			<div class="inline-flex w-fit gap-0.5 rounded-lg bg-muted p-[3px] text-sm" role="group">
-				{#each KINDS as [value, name] (value)}
-					<button
-						type="button"
-						class="rounded-md px-2.5 py-1 {kind === value
-							? 'bg-background font-medium shadow-sm'
-							: 'text-muted-foreground hover:text-foreground'}"
-						aria-pressed={kind === value}
-						data-testid="files-kind"
-						data-kind={value || 'all'}
-						onclick={() => (view.value.kind = value)}>{name}</button
-					>
-				{/each}
-			</div>
-			<Input
-				bind:value={view.value.q}
-				type="search"
-				placeholder="Find by name…"
-				aria-label="Find a file by name"
-				class="h-8 max-w-56"
-				data-testid="files-search"
-			/>
-		</div>
-		{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
-	</header>
+	{#snippet figure()}
+		{#if data}
+			<span class="inline-flex items-center gap-2"
+				>{data.attachments.length} · {fmtBytes(data.total_bytes)}{quota
+					? ` of ${fmtBytes(quota)}`
+					: ''}{#if quota}<Meter pct={used} label="of the quota" />{/if}</span
+			>
+		{/if}
+	{/snippet}
+	{#snippet about()}
+		What you attached to prompts, and what Claude showed you: a session's machine fetches an
+		attached file from here when the prompt reaches it.
+		{#if data?.others}
+			{plural(data.others, 'picture')} Claude looked at {data.others === 1 ? 'is' : 'are'} in the chats
+			and not in this list.
+		{/if}
+		{#if data}
+			{data.limits.retention_days
+				? `The hub drops a file ${plural(data.limits.retention_days, 'day')} after its upload unless you keep it`
+				: 'The hub keeps files until you delete them'}{quota
+				? '; when the store is full the oldest unkept ones go first.'
+				: '.'}
+			Up to {data.limits.max_image_mb} MB a picture, {data.limits.max_audio_mb} MB a recording,
+			{data.limits.max_video_mb} MB a video, {data.limits.max_file_mb} MB anything else.
+		{/if}
+	{/snippet}
+	<PageHead title="Files" {figure} {about} scoped={false} />
+	<InBar place="views">
+		<Views
+			label="Kinds"
+			views={KINDS.map(([id, label]) => ({ id, label }))}
+			now={kind}
+			onpick={(id) => (view.value.kind = id as typeof view.value.kind)}
+		/>
+	</InBar>
+	<SearchBox bind:value={view.value.q} hint="Find by name" />
+	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 
 	{#if !data && !error}
 		<p class="text-sm text-muted-foreground">Loading…</p>

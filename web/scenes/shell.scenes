@@ -19,11 +19,15 @@ scene new-key /settings/composer
 	press Escape
 	gone data-testid=new-menu
 
-# The rail leads into a view, whose pages the pane lists; the round
-# question mark opens the keys
+# The rail leads into a view, whose pages the pane lists; behind ccdash's
+# name at its foot are the connection, the keys and the theme
 scene views /
 	click role=navigation[name="Areas"] >> role=link[name="Settings"]
-	click role=button[name="Keys and help"]
+	click data-testid=app-menu
+	see data-testid=brand "live"
+	see role=menuitem[name="Colours"]
+	shot app
+	click data-testid=app-help
 	see role=dialog "Keys"
 	shot help
 
@@ -42,7 +46,7 @@ scene blank /sessions/past?q=x
 	shot sessions
 	click role=navigation[name="Areas"] >> role=link[name="Now"]
 	see data-testid=blank "being made anew"
-	click data-testid=rail-search
+	press Control+k
 	fill role=combobox "pg_trgm"
 	click role=option[name="Find “pg_trgm” in what was said"]
 	see data-testid=side-said "pg_trgm"

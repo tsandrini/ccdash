@@ -544,7 +544,7 @@ pub fn analytics(
             ORDER BY e.at, e.id"
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -661,7 +661,7 @@ fn session_events(
         events::bare()
     ))?;
     let rows = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -733,7 +733,7 @@ fn sample_deltas(
             WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE}
             ORDER BY s.session_id, s.at"
     ))?;
-    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
+    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()};
     let rows = stmt.query_map(params, |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -829,7 +829,7 @@ fn resources(
             FROM proc_samples s JOIN sessions x ON x.id = s.session_id
             WHERE s.at >= :since AND s.at < :until AND {IN_SCOPE} ORDER BY s.at"
     ))?;
-    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host};
+    let params = named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()};
     let rows = stmt.query_map(params, |r| {
         Ok((
             r.get::<_, i64>(0)?,

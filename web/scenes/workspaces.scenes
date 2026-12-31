@@ -124,12 +124,13 @@ scene delete-archived /workspaces
 # A workspace is no project: a frame of its own on Projects, a header of its
 # own, and settings that say whose they are, beside a project's
 scene projects /projects
-	see role=link[name=/^Manage/]
+	click data-testid=actions
+	see data-testid=menu-workspaces "Manage workspaces"
+	press Escape
 	see data-testid=workspace-own-acme "For the whole workspace"
 	shot projects
 
 scene settings /projects/personal?tab=settings
-	see data-testid=workspace-header "Workspace"
 	see data-testid=settings-part-sessions "Sessions in all of its projects"
 	shot workspace
 	hover role=button[name="Delete…"]

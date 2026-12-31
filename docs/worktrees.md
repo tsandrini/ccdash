@@ -110,8 +110,8 @@ A worktree's name in the panel opens its page, the copy on one machine:
 - **Try it**: its changes in the repository's own checkout, for what
   already runs there ([section 3.1](#31-trying-it-under-the-dev-server)).
 - **Land it**: the commands that commit what is uncommitted, merge the
-  branch into the base checkout and remove the worktree. **Run them in a
-  shell** opens one on the worktree's machine, in the repository, and
+  branch into the base checkout and remove the worktree. The button in the
+  bar opens a shell on the worktree's machine, in the repository, and
   puts the first command at the prompt, unsent: you change the commit
   message and press Enter, then take the next one from the strip above
   ([terminal](terminal.md#3-commands-claude-leaves-you)). ccdash

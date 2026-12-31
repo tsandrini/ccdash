@@ -3,20 +3,13 @@
 	// Progress, Docs, Memories, Instructions & skills, Graph. The tab lives
 	// in the URL query. A workspace is no project: its header is a frame of
 	// its own, as on the Projects page, and its tabs are about all of them.
-	import MoreButton from '#lib/components/app/MoreButton.svelte';
-	import { contextMenu } from '#lib/context-menu.svelte.js';
 	import { workspaceMenu } from '#lib/workspace-menu.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import FoldersIcon from '@lucide/svelte/icons/folders';
 	import Grid3x3Icon from '@lucide/svelte/icons/grid-3x3';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlayIcon from '@lucide/svelte/icons/play';
-	import PlusIcon from '@lucide/svelte/icons/plus';
 	import type { Card, Doc, Issue } from '#lib/api/types.js';
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -38,6 +31,15 @@
 	import SettingsTab from './SettingsTab.svelte';
 	import WorktreeTable from '#lib/components/worktrees/WorktreeTable.svelte';
 	import { privacy } from '#lib/private.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import Views from '#lib/components/shell/Views.svelte';
+	import type { MenuItem } from '#lib/menu.js';
+	import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
+	import BrainIcon from '@lucide/svelte/icons/brain';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import { access } from '#lib/access.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 
 	const TABS = [
 		'board',
@@ -60,7 +62,7 @@
 		const url = new URL(page.url.href);
 		if (value === 'board') url.searchParams.delete('tab');
 		else url.searchParams.set('tab', value);
-		goto(`${url.pathname}${url.search}`, { replace: true });
+		goto(`${url.pathname}${url.search}`, { replace: true, reset: false });
 	}
 
 	$effect(() => {
@@ -130,6 +132,48 @@
 			reports.length ? plural(reports.length, 'report') : null
 		].filter(Boolean)
 	);
+
+	const VIEWS = [
+		{ id: 'board', label: 'Board' },
+		{ id: 'now', label: 'Now' },
+		{ id: 'worktrees', label: 'Worktrees' },
+		{ id: 'progress', label: 'Progress' },
+		{ id: 'docs', label: 'Docs' },
+		{ id: 'reports', label: 'Reports' },
+		{ id: 'memories', label: 'Memories' },
+		{ id: 'harness', label: 'Instructions & skills' },
+		{ id: 'graph', label: 'Graph' },
+		{ id: 'settings', label: 'Settings' }
+	];
+
+	const menu = (): MenuItem[][] => {
+		if (gone) return [];
+		const why = access.why('notes:write');
+		const note = (kind: 'issue' | 'memory' | 'doc', name: string, icon: MenuItem['icon']) => ({
+			id: `new-${kind}`,
+			label: `New ${name}…`,
+			icon,
+			why,
+			run: () => goto(newNoteHref(ws, kind, project))
+		});
+		return [
+			[
+				note('issue', 'issue', CircleDotIcon),
+				note('memory', 'memory', BrainIcon),
+				note('doc', 'document', FileTextIcon)
+			],
+			...(project ? [] : workspaceMenu(ws).groups),
+			[
+				{
+					id: 'grid',
+					label: prefs.grid ? 'Hide the grid behind it' : 'Show a grid behind it',
+					icon: Grid3x3Icon,
+					why: access.why('settings:write'),
+					run: () => prefs.setGrid(!prefs.grid)
+				}
+			]
+		];
+	};
 </script>
 
 <svelte:head>
@@ -142,66 +186,44 @@
 			? 'max-w-[120rem]'
 			: 'max-w-6xl'} flex-col gap-3 p-3 sm:p-4"
 	>
-		{#if project}
-			<header class="flex flex-wrap items-center gap-2">
-				<nav class="flex min-w-0 items-baseline gap-1.5 text-sm" aria-label="Breadcrumb">
-					<a class="text-muted-foreground hover:underline" href="/projects">Projects</a>
-					<span class="text-muted-foreground">/</span>
-					<a class="text-muted-foreground hover:underline" href={projectHref(ws)}
-						>{live.wsName(ws)}</a
-					>
-					<span class="text-muted-foreground">/</span>
-					<h2 class="truncate text-base font-semibold">{project}</h2>
-					{#if privacy.isPrivate(ws, project)}
-						<LockIcon
-							class="size-3.5 shrink-0 self-center text-muted-foreground"
-							aria-label="Private"
-						/>
-					{/if}
-				</nav>
-				{#if !missing && !gone}<span class="text-xs text-muted-foreground">{facts.join(' · ')}</span
-					>{/if}
-				{@render actions()}
-			</header>
-		{:else}
-			<header
-				class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-muted/50 px-3 py-2.5"
-				data-testid="workspace-header"
-				{@attach contextMenu(() => (gone ? null : workspaceMenu(ws)))}
-			>
-				<span
-					class="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card text-muted-foreground"
-					aria-hidden="true"><FoldersIcon class="size-5" /></span
+		{#snippet lock()}
+			{#if project && privacy.isPrivate(ws, project)}
+				<LockIcon class="size-3.5 shrink-0 text-muted-foreground" aria-label="Private" />
+			{/if}
+		{/snippet}
+		<PageHead
+			title={project ?? live.wsName(ws)}
+			crumbs={[
+				{ label: 'Projects', href: '/projects' },
+				...(project ? [{ label: live.wsName(ws), href: projectHref(ws) }] : [])
+			]}
+			figure={missing || gone
+				? undefined
+				: [...(project ? [] : [plural(listed.length, 'project')]), ...facts].join(' · ')}
+			mark={lock}
+			actions={menu}
+			scoped={false}
+		/>
+		{#if !missing && !gone}
+			<InBar place="views">
+				<Views label="About it" views={VIEWS} now={tab} onpick={setTab} many />
+			</InBar>
+		{/if}
+		{#if !gone}
+			<InBar place="main">
+				<Button
+					size="sm"
+					class={shell.phone ? 'self-end' : 'h-8'}
+					disabled={!live.hosts.some((h) => h.connected) || missing}
+					needs="sessions:launch"
+					title={live.hosts.some((h) => h.connected)
+						? 'Start a Claude Code session here'
+						: 'No host is connected'}
+					onclick={() => starter.show({ ws, project })}
 				>
-				<div class="flex min-w-0 flex-1 basis-64 flex-col">
-					<nav
-						class="flex items-baseline gap-1.5 text-xs text-muted-foreground"
-						aria-label="Breadcrumb"
-					>
-						<a class="hover:underline" href="/projects">Projects</a>
-						<span>/</span>
-						<span>Workspace</span>
-					</nav>
-					<div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
-						<h2 class="truncate text-lg leading-tight font-semibold">{live.wsName(ws)}</h2>
-						{#if live.wsName(ws) !== ws}
-							<span class="font-mono text-xs text-muted-foreground">{ws}</span>
-						{/if}
-					</div>
-					{#if !gone}
-						<span class="text-xs text-muted-foreground"
-							>{[plural(listed.length, 'project'), ...facts].join(' · ')}</span
-						>
-					{/if}
-				</div>
-				<div class="flex w-full items-center gap-2 sm:w-auto">
-					{@render actions()}
-					{#if !gone}<MoreButton
-							label="More for {live.wsName(ws)}"
-							menu={() => workspaceMenu(ws)}
-						/>{/if}
-				</div>
-			</header>
+					<PlayIcon /> Start
+				</Button>
+			</InBar>
 		{/if}
 		{#if gone}
 			<NotAWorkspace {ws} />
@@ -211,121 +233,35 @@
 		{#if missing && project}
 			<NotAProject {ws} name={project} {stone} />
 		{/if}
-		<Tabs.Root value={tab} onValueChange={setTab} class={missing || gone ? 'hidden' : 'gap-3'}>
-			<div>
-				<Tabs.List
-					class="w-fit flex-wrap justify-start group-data-[orientation=horizontal]/tabs:h-auto"
-				>
-					<Tabs.Trigger value="board">Board</Tabs.Trigger>
-					<Tabs.Trigger value="now">Now</Tabs.Trigger>
-					<Tabs.Trigger value="worktrees">Worktrees</Tabs.Trigger>
-					<Tabs.Trigger value="progress">Progress</Tabs.Trigger>
-					<Tabs.Trigger value="docs">Docs</Tabs.Trigger>
-					<Tabs.Trigger value="reports">Reports</Tabs.Trigger>
-					<Tabs.Trigger value="memories">Memories</Tabs.Trigger>
-					<Tabs.Trigger value="harness">Instructions &amp; skills</Tabs.Trigger>
-					<Tabs.Trigger value="graph">Graph</Tabs.Trigger>
-					<Tabs.Trigger value="settings">Settings</Tabs.Trigger>
-				</Tabs.List>
-			</div>
+		<div
+			class={missing || gone ? 'hidden' : 'flex flex-col gap-3 text-sm'}
+			role="tabpanel"
+			aria-label={VIEWS.find((v) => v.id === tab)?.label}
+		>
 			{#if !data && !projects.error}
 				<p class="text-sm text-muted-foreground">Loading…</p>
 			{:else if data}
 				<!-- only the shown tab does its work (fetches, the force layout) -->
-				<Tabs.Content value="board">
-					{#if tab === 'board'}<BoardTab
-							{ws}
-							{issues}
-							{closed}
-							showProject={project === null}
-						/>{/if}
-				</Tabs.Content>
-				<Tabs.Content value="now"
-					>{#if tab === 'now'}<NowTab {ws} {project} />{/if}</Tabs.Content
-				>
-				<Tabs.Content value="worktrees">
-					{#if tab === 'worktrees'}<WorktreeTable ws={[ws]} project={project ?? undefined} />{/if}
-				</Tabs.Content>
-				<Tabs.Content value="progress">
-					{#if tab === 'progress'}<ProgressTab {ws} {project} />{/if}
-				</Tabs.Content>
-				<Tabs.Content value="docs">
-					{#if tab === 'docs'}<DocsTab {ws} {docs} showProject={project === null} />{/if}
-				</Tabs.Content>
-				<Tabs.Content value="reports">
-					{#if tab === 'reports'}<ReportsTab {ws} {project} />{/if}
-				</Tabs.Content>
-				<Tabs.Content value="memories">
-					{#if tab === 'memories'}<MemoriesTab
-							{ws}
-							{memories}
-							showProject={project === null}
-						/>{/if}
-				</Tabs.Content>
-				<Tabs.Content value="harness">
-					{#if tab === 'harness'}<HarnessTab {ws} {project} />{/if}
-				</Tabs.Content>
-				<Tabs.Content value="graph"
-					>{#if tab === 'graph'}<GraphTab {ws} {project} />{/if}</Tabs.Content
-				>
-				<Tabs.Content value="settings"
-					>{#if tab === 'settings'}<SettingsTab {ws} {project} />{/if}</Tabs.Content
-				>
+
+				{#if tab === 'board'}<BoardTab {ws} {issues} {closed} showProject={project === null} />{/if}
+
+				{#if tab === 'now'}<NowTab {ws} {project} />{/if}
+
+				{#if tab === 'worktrees'}<WorktreeTable ws={[ws]} project={project ?? undefined} />{/if}
+
+				{#if tab === 'progress'}<ProgressTab {ws} {project} />{/if}
+
+				{#if tab === 'docs'}<DocsTab {ws} {docs} showProject={project === null} />{/if}
+
+				{#if tab === 'reports'}<ReportsTab {ws} {project} />{/if}
+
+				{#if tab === 'memories'}<MemoriesTab {ws} {memories} showProject={project === null} />{/if}
+
+				{#if tab === 'harness'}<HarnessTab {ws} {project} />{/if}
+
+				{#if tab === 'graph'}<GraphTab {ws} {project} />{/if}
+				{#if tab === 'settings'}<SettingsTab {ws} {project} />{/if}
 			{/if}
-		</Tabs.Root>
+		</div>
 	</div>
 </div>
-
-{#snippet actions()}
-	{#if !gone}
-		<Button
-			size="sm"
-			class="ml-auto"
-			disabled={!live.hosts.some((h) => h.connected) || missing}
-			needs="sessions:launch"
-			title={live.hosts.some((h) => h.connected)
-				? 'Start a Claude Code session here'
-				: 'No host is connected'}
-			onclick={() => starter.show({ ws, project })}
-		>
-			<PlayIcon /> Start
-		</Button>
-		<DropdownMenu.Root>
-			<DropdownMenu.Trigger>
-				{#snippet child({ props })}
-					<Button variant="outline" size="sm" needs="notes:write" {...props}>
-						<PlusIcon /> New <ChevronDownIcon class="size-3 opacity-60" />
-					</Button>
-				{/snippet}
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content align="end">
-				<DropdownMenu.Item>
-					{#snippet child({ props })}
-						<a href={newNoteHref(ws, 'issue', project)} {...props}>Issue</a>
-					{/snippet}
-				</DropdownMenu.Item>
-				<DropdownMenu.Item>
-					{#snippet child({ props })}
-						<a href={newNoteHref(ws, 'memory', project)} {...props}>Memory</a>
-					{/snippet}
-				</DropdownMenu.Item>
-				<DropdownMenu.Item>
-					{#snippet child({ props })}
-						<a href={newNoteHref(ws, 'doc', project)} {...props}>Document</a>
-					{/snippet}
-				</DropdownMenu.Item>
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
-		<Button
-			variant={prefs.grid ? 'secondary' : 'ghost'}
-			size="icon"
-			aria-label="Grid behind the board"
-			aria-pressed={prefs.grid}
-			title="Grid"
-			needs="settings:write"
-			onclick={() => prefs.setGrid(!prefs.grid)}
-		>
-			<Grid3x3Icon />
-		</Button>
-	{/if}
-{/snippet}

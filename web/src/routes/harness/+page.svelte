@@ -16,12 +16,14 @@
 	import ImportDialog from '#lib/components/harness/ImportDialog.svelte';
 	import Waiting from '#lib/components/harness/Waiting.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { plural } from '#lib/format.js';
 	import { foundState } from '#lib/harness-found.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import Views from '#lib/components/shell/Views.svelte';
 
 	const view = new ViewState('harness', {
 		q: '',
@@ -101,23 +103,41 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-7xl flex-col gap-4 p-3 sm:p-4">
-	<header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-		<div class="min-w-0 flex-1">
-			<h1 class="text-lg font-semibold">Harness</h1>
-			<p class="max-w-prose text-sm text-muted-foreground">
-				What Claude Code is told on your machines: instructions (rules) and skills, kept here with
-				every version. A change is a draft until it is published; what is published is written to
-				every machine that has its workspace.
-			</p>
-			<p class="max-w-prose text-xs text-muted-foreground" data-testid="harness-writes">
-				A file ccdash did not write is never touched: where one has the name already, the machine
-				says so here and keeps it.
-			</p>
-		</div>
-		<Button href="/harness/new" size="sm" needs="harness:write" data-testid="harness-new">
+	{#snippet about()}
+		What Claude Code is told on your machines: instructions (rules) and skills, kept here with every
+		version. A change is a draft until it is published; what is published is written to every
+		machine that has its workspace. A file ccdash did not write is never touched: where one has the
+		name already, the machine says so here and keeps it.
+	{/snippet}
+	<PageHead title="Harness" {about} scoped="ws" />
+	<InBar place="views">
+		<Views
+			label="Where they are"
+			views={[
+				{ id: 'kept', label: 'Kept by the hub', n: shown?.length },
+				{
+					id: 'disk',
+					label: 'On disk',
+					n: shownFound?.length,
+					wants: open,
+					wantsTitle: `${plural(open, 'file')} the hub does not hold as ${open === 1 ? 'it is' : 'they are'} on disk`
+				}
+			]}
+			now={view.value.tab}
+			onpick={(id) => (view.value.tab = id as typeof view.value.tab)}
+		/>
+	</InBar>
+	<InBar place="main">
+		<Button
+			href="/harness/new"
+			size="sm"
+			class="h-8 self-end"
+			needs="harness:write"
+			data-testid="harness-new"
+		>
 			<PlusIcon class="size-4" aria-hidden="true" /> New
 		</Button>
-	</header>
+	</InBar>
 
 	{#if error}
 		<p class="rounded-md border border-critical/50 p-2 text-sm text-critical" role="alert">
@@ -126,26 +146,6 @@
 	{/if}
 
 	<Waiting entries={shown ?? []} />
-
-	<Tabs.Root value={view.value.tab} onValueChange={(value) => (view.value.tab = value)}>
-		<Tabs.List class="w-fit">
-			<Tabs.Trigger value="kept" data-testid="harness-tab-kept">
-				Kept by the hub{shown ? ` · ${shown.length}` : ''}
-			</Tabs.Trigger>
-			<Tabs.Trigger value="disk" data-testid="harness-tab-disk">
-				On disk{shownFound ? ` · ${shownFound.length}` : ''}
-				{#if open}
-					<span
-						class="rounded-full border border-warning/60 bg-warning/10 px-1.5 text-[11px] tabular-nums"
-						title="{plural(open, 'file')} the hub does not hold as {open === 1
-							? 'it is'
-							: 'they are'} on disk"
-						data-testid="harness-disk-open">{open}</span
-					>
-				{/if}
-			</Tabs.Trigger>
-		</Tabs.List>
-	</Tabs.Root>
 
 	{#if view.value.tab === 'disk'}
 		<p class="max-w-prose text-sm text-muted-foreground" data-testid="harness-disk-about">

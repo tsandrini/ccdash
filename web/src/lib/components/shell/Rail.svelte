@@ -16,13 +16,12 @@
 	import { scope } from '#lib/scope.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { cn } from '#lib/utils.js';
-	import SearchIcon from '@lucide/svelte/icons/search';
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
-	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
-	import { palette } from '#lib/palette.svelte.js';
+	import AppMenu from './AppMenu.svelte';
 	import HelpButton from './HelpButton.svelte';
 	import NewMenu from './NewMenu.svelte';
 	import Pane from './Pane.svelte';
+	import ScopeButton from './ScopeButton.svelte';
 
 	const path = $derived(page.url.pathname);
 	const view = $derived(viewOf(path));
@@ -69,34 +68,17 @@
 	class="z-30 flex h-full w-[4.5rem] shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-sidebar-border bg-sidebar px-1.5 pb-3 text-sidebar-foreground"
 >
 	{#if layout.now.scope === 'strip'}<span class="h-2 shrink-0"></span>
+	{:else if own}<ScopeButton />
 	{:else}
 		<a
 			href="/"
 			class="flex h-12 shrink-0 items-center"
-			title={own
-				? `ccdash${live.host ? ` on ${live.host}` : ''}: ${live.conn.text}`
-				: live.host
-					? `ccdash on ${live.host}`
-					: 'ccdash'}
+			title={live.host ? `ccdash on ${live.host}` : 'ccdash'}
 		>
 			<img src="/icon.svg" alt="ccdash" width="22" height="22" />
 		</a>
 	{/if}
 	<NewMenu class="mb-2 shrink-0" />
-	{#if own}
-		<button
-			type="button"
-			class="group/spot flex w-full shrink-0 flex-col items-center gap-1 rounded-md py-1.5 text-[10px] leading-none text-sidebar-foreground/70 hover:text-sidebar-foreground"
-			title="Search everything (Ctrl k)"
-			aria-label="Search everything (Ctrl k)"
-			data-testid="rail-search"
-			onclick={() => palette.show()}
-			><span
-				class="flex h-7 w-11 items-center justify-center rounded-full transition-colors group-hover/spot:bg-sidebar-foreground/5"
-				><SearchIcon class="size-[18px]" /></span
-			><span class="[@media(max-height:760px)]:sr-only">Search</span></button
-		>
-	{/if}
 	<nav class="flex w-full flex-1 flex-col items-center gap-0.5" aria-label="Areas">
 		{#each daily.filter(isOffered) as item (item.href)}
 			{@render spot(
@@ -112,11 +94,8 @@
 			{@render spot(v.entry, v.label, v.icon, view?.id === v.id, wantsOf(v.groups))}
 		{/each}
 	</nav>
-	{#if own}
-		<PrivateChip small />
-		<ThemeToggle size="icon-sm" side="right" />
-	{/if}
-	<HelpButton class="mt-2" />
+	{#if own}<PrivateChip small />{/if}
+	{#if own}<AppMenu />{:else}<HelpButton class="mt-2" />{/if}
 </div>
 
 {#if shell.docked}

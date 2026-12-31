@@ -10,7 +10,6 @@
 	import { afterNavigate, goto, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
-	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -24,7 +23,7 @@
 	import NotePanel from '#lib/components/notes/NotePanel.svelte';
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import RangePicker from '#lib/components/app/RangePicker.svelte';
-	import ScopeChips from '#lib/components/app/ScopeChips.svelte';
+	import ScopeChip from '#lib/components/shell/ScopeChip.svelte';
 	import { topbar } from '#lib/topbar.svelte.js';
 	import ProjectDialog from '#lib/components/app/ProjectDialog.svelte';
 	import RenameDialog from '#lib/components/app/RenameDialog.svelte';
@@ -34,9 +33,10 @@
 	import EndShell from '#lib/components/terminal/EndShell.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
+	import Actions from '#lib/components/shell/Actions.svelte';
+	import PageBar from '#lib/components/shell/PageBar.svelte';
 	import PaneButton from '#lib/components/shell/PaneButton.svelte';
 	import Rail from '#lib/components/shell/Rail.svelte';
-	import ScopeSelects from '#lib/components/shell/ScopeSelects.svelte';
 	import Strip from '#lib/components/shell/Strip.svelte';
 	import ScopeSheet from '#lib/components/shell/ScopeSheet.svelte';
 	import TabBar from '#lib/components/shell/TabBar.svelte';
@@ -218,6 +218,21 @@
 	<title>{title} · ccdash</title>
 </svelte:head>
 
+{#snippet ends()}
+	{#each topbar.in('end') as part (part)}{@render part()}{/each}
+{/snippet}
+
+{#snippet everything()}
+	<Button
+		variant="ghost"
+		size="icon-sm"
+		class="shrink-0"
+		aria-label="Search everything (Ctrl k)"
+		title="Search everything (Ctrl k)"
+		onclick={() => palette.show()}><SearchIcon /></Button
+	>
+{/snippet}
+
 <TooltipProvider delayDuration={300}>
 	<div class="flex h-full flex-col">
 		{#if own === 'strip'}<Strip />{/if}
@@ -225,7 +240,7 @@
 			{#if !shell.phone}<Rail />{/if}
 			<div class="flex h-full min-w-0 flex-1 flex-col" inert={shell.peek}>
 				<header
-					class="z-10 flex min-h-10 shrink-0 items-center gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur sm:px-3"
+					class="z-10 flex min-h-11 shrink-0 items-start gap-2 border-b bg-background/90 px-2 py-1.5 backdrop-blur max-sm:items-center sm:px-3"
 				>
 					{#if shell.phone && inSession}
 						<Button variant="ghost" size="icon" href={back.href} aria-label="Back to {back.label}">
@@ -233,7 +248,7 @@
 						</Button>
 					{:else if own === 'side'}
 						<!-- NOTE: with the pane away, what narrows every list still shows -->
-						{#if !shell.docked}<PaneButton /><ScopeSelects only />{/if}
+						{#if !shell.docked}<PaneButton />{@render everything()}{/if}
 					{:else if own === 'classic' && !shell.phone}
 						<Button
 							variant="ghost"
@@ -251,40 +266,22 @@
 						<div class="@container/head flex min-w-0 flex-1 items-center">
 							{@render topbar.content()}
 						</div>
-					{:else if view && !shell.docked && !shell.phone}
-						<!-- NOTE: with the pane away, the title is the way to the view's other pages; on a phone the last tab is -->
-						<h1 class="min-w-0 text-sm font-semibold">
-							<button
-								type="button"
-								class="flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1.5 pr-2 pl-2.5 shadow-xs hover:bg-muted"
-								aria-haspopup="dialog"
-								data-testid="view-title"
-								onclick={() => shell.togglePane()}
-							>
-								<span class="font-normal text-muted-foreground">{view.label}</span>
-								<span class="truncate">{item?.label ?? title}</span>
-								<ChevronsUpDownIcon class="size-3.5 shrink-0 opacity-80" />
-							</button>
-						</h1>
-					{:else}
-						<h1
-							class="truncate px-1 text-sm font-semibold {shell.docked && own === 'classic'
-								? 'hidden'
-								: ''}"
-						>
-							{item?.label ?? title}
-						</h1>
-					{/if}
-					{#if !shell.phone && !topbar.content}
-						<div class="flex items-center gap-1.5">
-							{#if own === 'classic'}<ScopeChips />{/if}
-							<RangePicker />
+					{:else if !shell.phone}
+						<div class="@container/bar flex min-w-0 flex-1 items-center">
+							<PageBar title={item?.label ?? title} />
 						</div>
+					{:else}
+						<h1 class="truncate px-1 text-sm font-semibold">{item?.label ?? title}</h1>
 					{/if}
+					<!-- NOTE: the same place on every page: the last but for the button of the panel beside it -->
+					{#if topbar.menu && !shell.phone}<Actions menu={topbar.menu} />{/if}
+					{#if !shell.phone}{@render ends()}{/if}
 					{#if own === 'classic'}
 						<div class="ml-auto flex shrink-0 items-center gap-1">
+							{#if !shell.phone}<ScopeChip always />{/if}
 							<PrivateChip />
 							{#if !shell.phone || live.conn.kind !== 'live'}<ConnState />{/if}
+							{#if shell.phone}{@render ends()}{/if}
 							{#if shell.phone && !inSession}<ScopeSheet />{/if}
 							<Button
 								variant="ghost"
@@ -296,6 +293,7 @@
 								<SearchIcon />
 							</Button>
 							{#if !shell.phone}<ThemeToggle />{/if}
+							{#if topbar.menu && shell.phone}<Actions menu={topbar.menu} />{/if}
 						</div>
 					{/if}
 				</header>

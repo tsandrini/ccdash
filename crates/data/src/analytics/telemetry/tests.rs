@@ -18,7 +18,7 @@ fn what_claude_code_sent_is_summed_for_the_workspaces_in_scope() {
         until: 200,
         now: 200,
         workspaces: Some(vec!["w".into()]),
-        host: None,
+        hosts: None,
     };
     let sums = |buckets: &mut [Bucket], uses: &mut Uses| {
         telemetry(&conn, &scope, &clock, buckets, uses).unwrap()

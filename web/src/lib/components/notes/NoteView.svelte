@@ -4,11 +4,20 @@
 	// takes its place inline. Reloads when the note changes on the hub.
 	import { untrack } from 'svelte';
 	import FileChartColumnIcon from '@lucide/svelte/icons/file-chart-column';
+	import ArchiveIcon from '@lucide/svelte/icons/archive';
+	import CheckIcon from '@lucide/svelte/icons/check';
+	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
+	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
+	import { goto } from '$app/navigation';
+	import { access } from '#lib/access.svelte.js';
+	import type { MenuItem } from '#lib/menu.js';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import type { LinkRef } from '#lib/api/types.js';
 	import { Unauthorized } from '#lib/api/client.js';
 	import { fetchNote, noteOp, putNote, type NotePage } from '#lib/api/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
 	import Prose from '#lib/components/session/Prose.svelte';
 	import { fmtBytes, fmtDate, fmtStamp, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
@@ -24,6 +33,7 @@
 		slug,
 		onnavigate,
 		edit = false,
+		bare = false,
 		ontitle
 	}: {
 		ws: string;
@@ -32,6 +42,8 @@
 		onnavigate: (ws: string, slug: string) => void;
 		/** Start in the editor. */
 		edit?: boolean;
+		/** What can be done with it is under the page's "Actions" (`items`). */
+		bare?: boolean;
 		/** The title once loaded (the slug when the note is missing). */
 		ontitle?: (title: string) => void;
 	} = $props();
@@ -134,6 +146,46 @@
 			v.created_by ? `by ${v.created_by.slice(0, 8)}` : null
 		].filter((x): x is string => Boolean(x));
 	});
+
+	/** What the page of a note offers under "Actions". */
+	export function items(): MenuItem[][] {
+		const v = view;
+		if (!v || editing) return [];
+		const why = access.why('notes:write') ?? (busy ? 'Something else is being done' : null);
+		const state: MenuItem[] = [];
+		if (v.kind === 'memory')
+			state.push({
+				id: 'verify',
+				label: 'Verify',
+				about: 'It is still true: no longer flagged, and the clock starts again',
+				icon: CheckIcon,
+				why,
+				run: verify
+			});
+		if (v.kind === 'issue')
+			state.push({
+				id: 'close',
+				label: v.status === 'archived' ? 'Reopen' : 'Close',
+				icon: v.status === 'archived' ? RotateCcwIcon : CircleCheckIcon,
+				why,
+				run: toggleClosed
+			});
+		else if (v.status !== 'archived')
+			state.push({ id: 'archive', label: 'Archive', icon: ArchiveIcon, why, run: archive });
+		return [
+			[
+				{ id: 'edit', label: 'Edit', icon: PencilIcon, why, run: () => (editing = true) },
+				{
+					id: 'graph',
+					label: 'Show it in the graph',
+					icon: WaypointsIcon,
+					run: () =>
+						goto(`${projectHref(ws, v.project)}?tab=graph&note=${encodeURIComponent(slug)}`)
+				}
+			],
+			state
+		];
+	}
 </script>
 
 {#snippet refs(heading: string, list: LinkRef[])}
@@ -215,56 +267,70 @@
 			<Prose html={v.html} onnote={(target) => onnavigate(ws, target)} />
 			{@render refs('Links', v.links)}
 			{@render refs('Backlinks', v.backlinks)}
-			<footer class="flex flex-wrap items-center gap-2 border-t pt-3">
-				{#if v.kind === 'report'}
-					<Button size="sm" href={reportHref(ws, slug)} onclick={() => notePanel.close()}>
-						<FileChartColumnIcon /> Open the report
-					</Button>
+			{#if bare}
+				{#if v.kind === 'issue' && v.status !== 'archived'}
+					<InBar place="main"><WorkOnIssue {ws} issue={v} size="sm" /></InBar>
+				{:else if v.kind === 'report'}
+					<InBar place="main">
+						<Button size="sm" class="h-8" href={reportHref(ws, slug)}
+							><FileChartColumnIcon /> Open the report</Button
+						>
+					</InBar>
 				{/if}
-				<Button
-					size="sm"
-					variant="outline"
-					needs="notes:write"
-					onclick={() => (editing = true)}
-					disabled={busy}
-				>
-					<PencilIcon /> Edit
-				</Button>
-				{#if v.kind === 'memory'}
-					<Button
-						size="sm"
-						variant="outline"
-						needs="notes:write"
-						onclick={verify}
-						disabled={busy}
-						title="It is still true: resets the stale flag and the verification clock"
-						>Verify</Button
-					>
-				{/if}
-				<Button
-					size="sm"
-					variant="ghost"
-					href="{projectHref(ws, v.project)}?tab=graph&note={encodeURIComponent(slug)}"
-					onclick={() => notePanel.close()}>In the graph</Button
-				>
-				{#if v.kind === 'issue'}
-					{#if v.status !== 'archived'}
-						<WorkOnIssue {ws} issue={v} size="sm" onstart={() => notePanel.close()} />
+				{#if actionError}<p class="text-sm text-critical" role="alert">{actionError}</p>{/if}
+			{:else}
+				<footer class="flex flex-wrap items-center gap-2 border-t pt-3">
+					{#if v.kind === 'report'}
+						<Button size="sm" href={reportHref(ws, slug)} onclick={() => notePanel.close()}>
+							<FileChartColumnIcon /> Open the report
+						</Button>
 					{/if}
 					<Button
 						size="sm"
 						variant="outline"
 						needs="notes:write"
-						onclick={toggleClosed}
-						disabled={busy}>{v.status === 'archived' ? 'Reopen' : 'Close'}</Button
+						onclick={() => (editing = true)}
+						disabled={busy}
 					>
-				{:else if v.status !== 'archived'}
-					<Button size="sm" variant="ghost" needs="notes:write" onclick={archive} disabled={busy}
-						>Archive</Button
+						<PencilIcon /> Edit
+					</Button>
+					{#if v.kind === 'memory'}
+						<Button
+							size="sm"
+							variant="outline"
+							needs="notes:write"
+							onclick={verify}
+							disabled={busy}
+							title="It is still true: resets the stale flag and the verification clock"
+							>Verify</Button
+						>
+					{/if}
+					<Button
+						size="sm"
+						variant="ghost"
+						href="{projectHref(ws, v.project)}?tab=graph&note={encodeURIComponent(slug)}"
+						onclick={() => notePanel.close()}>In the graph</Button
 					>
-				{/if}
-				{#if actionError}<span class="text-xs text-critical" role="alert">{actionError}</span>{/if}
-			</footer>
+					{#if v.kind === 'issue'}
+						{#if v.status !== 'archived'}
+							<WorkOnIssue {ws} issue={v} size="sm" onstart={() => notePanel.close()} />
+						{/if}
+						<Button
+							size="sm"
+							variant="outline"
+							needs="notes:write"
+							onclick={toggleClosed}
+							disabled={busy}>{v.status === 'archived' ? 'Reopen' : 'Close'}</Button
+						>
+					{:else if v.status !== 'archived'}
+						<Button size="sm" variant="ghost" needs="notes:write" onclick={archive} disabled={busy}
+							>Archive</Button
+						>
+					{/if}
+					{#if actionError}<span class="text-xs text-critical" role="alert">{actionError}</span
+						>{/if}
+				</footer>
+			{/if}
 		{/if}
 	{/if}
 </div>

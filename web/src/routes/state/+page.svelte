@@ -8,6 +8,7 @@
 	import Machines from '#lib/components/state/Machines.svelte';
 	import Sizes from '#lib/components/state/Sizes.svelte';
 	import { live } from '#lib/live/store.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const POLL_MS = 4000;
 	const STATS_EVERY_MS = 60_000;
@@ -51,12 +52,13 @@
 </script>
 
 <div class="mx-auto flex max-w-5xl flex-col gap-5 p-3 sm:p-4">
-	<p class="text-sm text-muted-foreground">
+	{#snippet about()}
 		Sessions, rewind checkpoints, plans, tasks, pasted content and the prompt history of every
 		machine, kept on the hub. A session ended on one machine resumes on another with
 		<code class="font-mono">claude --resume</code>; one still open elsewhere takes no prompts until
 		it is stopped there.
-	</p>
+	{/snippet}
+	<PageHead title="Claude state" {about} scoped={false} />
 	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 	{#if view}
 		<Machines {view} onchange={load} />

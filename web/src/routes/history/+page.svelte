@@ -10,6 +10,7 @@
 	import { rangeState } from '#lib/range.svelte.js';
 	import { historyData } from '#lib/ranged.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	function load(range: Range, workspace?: string, host?: string, force = false) {
 		const key = `${encodeRange(range)}|${workspace ?? ''}|${host ?? ''}`;
@@ -35,6 +36,7 @@
 	class="mx-auto flex max-w-6xl flex-col gap-3 p-3 transition-opacity sm:p-4"
 	class:opacity-60={historyData.loading && historyData.data}
 >
+	<PageHead title="History" />
 	{#if historyData.error}
 		<p class="text-sm text-critical" role="alert">{historyData.error}</p>
 	{:else if !historyData.data}

@@ -4,8 +4,9 @@
 	import { page } from '$app/state';
 	import type { NoteKind } from '#lib/api/types.js';
 	import NoteEditor from '#lib/components/notes/NoteEditor.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 	import { live } from '#lib/live/store.svelte.js';
-	import { KIND_LABEL, KINDS, noteHref } from '#lib/notes.js';
+	import { KIND_LABEL, KINDS, noteHref, projectHref } from '#lib/notes.js';
 	import { scope } from '#lib/scope.svelte.js';
 
 	const q = $derived(page.url.searchParams);
@@ -23,7 +24,14 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-3xl flex-col gap-3 p-3 sm:p-4">
-	<h2 class="text-lg font-semibold">New {KIND_LABEL[kind].toLowerCase()}</h2>
+	<PageHead
+		title="New {KIND_LABEL[kind].toLowerCase()}"
+		crumbs={[
+			{ label: 'Projects', href: '/projects' },
+			...(ws ? [{ label: live.wsName(ws), href: projectHref(ws) }] : [])
+		]}
+		scoped={false}
+	/>
 	{#if ws}
 		{#key `${ws}/${kind}/${project}`}
 			<NoteEditor

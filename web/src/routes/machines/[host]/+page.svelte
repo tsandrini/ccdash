@@ -46,6 +46,7 @@
 		trafficByHost,
 		unitHref
 	} from '#lib/workspace.js';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
 
 	const POLL_MS = 5000;
 	const host = $derived(decodeURIComponent(page.params.host!));
@@ -151,20 +152,29 @@
 		rangeState.set({ kind: 'absolute', from, to: Math.min(to, rangeState.now()) });
 	/** A bucket's milliseconds in a session state. */
 	const ms = (b: Bucket, st: Activity) => (b as unknown as Record<string, number>)[`${st}_ms`] ?? 0;
+
+	let power = $state<Power>();
 </script>
 
 <div class="@container mx-auto flex max-w-6xl flex-col gap-5 p-3 sm:p-4">
-	<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-		<a href="/machines" class="text-sm text-muted-foreground hover:underline">Machines</a>
-		<h1 class="flex items-center gap-2 text-lg font-semibold">
-			<i
-				class="inline-block size-2.5 rounded-full {link ? stateDot(link, live.now) : 'bg-critical'}"
-				aria-hidden="true"
-			></i>
-			{host}
-		</h1>
-		<span class="text-xs text-muted-foreground">{linkLine}</span>
-	</div>
+	{#snippet mark()}
+		<i
+			class="inline-block size-2 shrink-0 rounded-full {link
+				? stateDot(link, live.now)
+				: 'bg-critical'}"
+			role="img"
+			aria-label={linkLine}
+			title={linkLine}
+		></i>
+	{/snippet}
+	<PageHead
+		title={host}
+		crumbs={[{ label: 'Machines', href: '/machines' }]}
+		figure={linkLine}
+		{mark}
+		actions={() => power?.items() ?? []}
+		scoped={false}
+	/>
 	{#if error}<p class="text-sm text-critical" role="alert">{error}</p>{/if}
 	{#if link && isRefused(link)}
 		<p class="rounded-md border border-critical/40 p-2 text-sm" role="status">
@@ -215,7 +225,7 @@
 					>{/if}
 			</p>
 		{/if}
-		{#if link}<Power host={link} />{/if}
+		{#if link}<Power host={link} bind:this={power} />{/if}
 	</section>
 
 	<section class="flex flex-col gap-2">
@@ -238,7 +248,7 @@
 				>every machine's</a
 			>
 		</span>
-		<WorktreeTable {host} />
+		<WorktreeTable hosts={[host]} />
 	</section>
 
 	<section class="flex flex-col gap-2">

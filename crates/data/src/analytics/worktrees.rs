@@ -284,8 +284,9 @@ fn median(mut values: Vec<i64>) -> Option<i64> {
 /// The section for `scope`, its series in the buckets of `clock`.
 pub(super) fn worktrees(conn: &Connection, scope: &Scope, clock: &Clock) -> Result<WorktreeStats> {
     let since: Option<i64> = conn.query_row(
-        "SELECT min(worktrees_since) FROM machines WHERE ?1 IS NULL OR name = ?1",
-        [&scope.host],
+        "SELECT min(worktrees_since) FROM machines
+            WHERE ?1 IS NULL OR name IN (SELECT value FROM json_each(?1))",
+        [scope.hosts_param()],
         |r| r.get(0),
     )?;
     let mut out = WorktreeStats {

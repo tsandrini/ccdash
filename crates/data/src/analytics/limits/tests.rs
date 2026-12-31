@@ -56,7 +56,7 @@ fn a_workspace_filter_folds_the_rest_into_one_share() {
         until: now,
         now,
         workspaces,
-        host: None,
+        hosts: None,
     };
     let rows = |workspaces| {
         shares(&conn, &scope(workspaces), now - 2 * HOUR_MS)
@@ -103,7 +103,7 @@ fn scoped_limits_get_a_forecast_and_a_week() {
         until: now,
         now,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let fable = &l.scoped[0];
@@ -212,7 +212,7 @@ fn the_range_gets_every_limits_windows_and_the_turns_a_limit_stopped() {
         until: now,
         now,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let keys: Vec<&str> = l.history.iter().map(|h| h.key.as_str()).collect();
@@ -269,7 +269,7 @@ fn a_range_that_ends_inside_a_week_sees_that_week_to_its_end() {
         until: opened + 3 * 24 * HOUR_MS,
         now,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let l = limits(&conn, &scope, 0, Some(&live)).unwrap();
     let seven = &l.history[0];

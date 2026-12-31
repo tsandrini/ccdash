@@ -999,15 +999,17 @@ pub struct Scope {
     /// Workspaces, by identifier: the sessions recorded in one of them.
     /// None covers everything, sessions outside every workspace included.
     pub workspaces: Option<Vec<String>>,
-    /// One machine's sessions only; None covers every host.
-    pub host: Option<String>,
+    /// The sessions of these machines only, by name; None covers every host.
+    pub hosts: Option<Vec<String>>,
 }
 
 impl Scope {
     /// Whether what ran on `host` and is recorded in `workspace` is in
     /// scope.
     pub fn covers(&self, host: &str, workspace: Option<&str>) -> bool {
-        self.host.as_deref().is_none_or(|h| h == host)
+        self.hosts
+            .as_ref()
+            .is_none_or(|all| all.iter().any(|h| h == host))
             && self
                 .workspaces
                 .as_ref()
@@ -1018,6 +1020,13 @@ impl Scope {
     pub fn workspaces_param(&self) -> Option<String> {
         self.workspaces.as_deref().map(workspaces_param)
     }
+
+    /// The machines for [`IN_SCOPE`]'s `:hosts`: a JSON list.
+    pub fn hosts_param(&self) -> Option<String> {
+        self.hosts
+            .as_deref()
+            .map(|all| serde_json::json!(all).to_string())
+    }
 }
 
 /// Workspaces for [`IN_SCOPE`]'s `:workspaces`: a JSON list.
@@ -1026,10 +1035,10 @@ pub fn workspaces_param(workspaces: &[String]) -> String {
 }
 
 /// SQL condition on a `sessions` row aliased `x`, bound to `:workspaces`
-/// ([`Scope::workspaces_param`]) and `:host` ([`Scope::host`]): the
+/// ([`Scope::workspaces_param`]) and `:hosts` ([`Scope::hosts_param`]): the
 /// workspace it is recorded in, wherever that one's directory is now.
-pub const IN_SCOPE: &str = "((:host IS NULL
-        OR x.machine_id = (SELECT id FROM machines WHERE name = :host))
+pub const IN_SCOPE: &str = "((:hosts IS NULL OR x.machine_id IN (SELECT id FROM machines
+        WHERE name IN (SELECT value FROM json_each(:hosts))))
     AND (:workspaces IS NULL OR x.workspace_id IN (SELECT id FROM workspaces
         WHERE identifier IN (SELECT value FROM json_each(:workspaces)))))";
 

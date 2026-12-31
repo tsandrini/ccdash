@@ -443,13 +443,13 @@ fn sql_scope_matches_rust() {
             INSERT INTO machines VALUES (5, 'h'), (6, 'other');",
     )
     .unwrap();
-    let hit = |workspace: Option<&str>, scope: Option<&[&str]>, host: Option<&str>| -> bool {
+    let hit = |workspace: Option<&str>, scope: Option<&[&str]>, hosts: Option<&[&str]>| -> bool {
         let scope = Scope {
             since: 0,
             until: 0,
             now: 0,
             workspaces: scope.map(|all| all.iter().map(|w| (*w).to_owned()).collect()),
-            host: host.map(str::to_owned),
+            hosts: hosts.map(|all| all.iter().map(|h| (*h).to_owned()).collect()),
         };
         let sql: bool = conn
             .query_row(
@@ -460,7 +460,7 @@ fn sql_scope_matches_rust() {
                 named_params! {
                     ":ws": workspace,
                     ":workspaces": scope.workspaces_param(),
-                    ":host": scope.host
+                    ":hosts": scope.hosts_param()
                 },
                 |r| r.get(0),
             )
@@ -475,8 +475,9 @@ fn sql_scope_matches_rust() {
     // outside every workspace
     assert!(!hit(None, Some(&["a"]), None));
     assert!(hit(None, None, None));
-    assert!(hit(Some("a"), Some(&["a"]), Some("h")));
-    assert!(!hit(Some("a"), Some(&["a"]), Some("other")));
+    assert!(hit(Some("a"), Some(&["a"]), Some(&["h"])));
+    assert!(hit(Some("a"), Some(&["a"]), Some(&["other", "h"])));
+    assert!(!hit(Some("a"), Some(&["a"]), Some(&["other"])));
 }
 
 #[test]

@@ -33,6 +33,8 @@
 	import type { Find } from './Said.svelte';
 	import Section from './Section.svelte';
 	import View from './View.svelte';
+	import { shell } from '#lib/shell.svelte.js';
+	import PaneButton from '../PaneButton.svelte';
 
 	/** `page`: it is a phone's page, whose bar has the title already. */
 	let { page = false }: { page?: boolean } = $props();
@@ -44,6 +46,7 @@
 	const INDEXED_MS = 10_000;
 
 	const query = $derived(side.query);
+	const own = $derived(!page && !shell.phone && pageLayout.now.scope === 'side');
 	/** Only the sessions in this state. */
 	let only = $state<Turn | null>(null);
 
@@ -190,13 +193,9 @@
 	const error = $derived(earlier.error || found.error);
 </script>
 
-<div
-	class={cn(
-		'flex shrink-0 items-center gap-1 pr-2 pl-4',
-		!page && (pageLayout.now.scope === 'side' ? 'h-9' : 'h-12')
-	)}
->
-	<h2 class={cn('min-w-0 flex-1 truncate text-base font-semibold', page && 'sr-only')}>Sessions</h2>
+<div class={cn('flex shrink-0 items-center gap-1 pr-1.5 pl-4', !page && 'h-11')}>
+	<h2 class={cn('min-w-0 truncate text-base font-semibold', page && 'sr-only')}>Sessions</h2>
+	<span class="flex-1"></span>
 	{#each counts as { turn, does, n } (turn)}
 		{#if n}
 			<button
@@ -214,11 +213,13 @@
 			>
 		{/if}
 	{/each}
+	{#if own}<PaneButton />{/if}
 </div>
 <div class="flex shrink-0 px-2 pb-1.5">
 	<SearchBox
 		bind:value={side.query}
 		hint="Search titles and chats"
+		beyond={own}
 		class="w-full sm:max-w-none"
 		yields
 	/>

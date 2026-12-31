@@ -4,8 +4,8 @@ viewports phone,laptop
 # The second tab says how many files the hub does not hold as they are,
 # and lists them with what asks for a decision first.
 scene list /harness
-	see data-testid=harness-disk-open
-	click data-testid=harness-tab-disk
+	see data-testid=view-disk >> [title*="the hub does not hold"]
+	click data-testid=view-disk
 	see data-testid=harness-disk-about "as their collectors last reported them"
 	see data-testid=data-table "~/.claude/CLAUDE.md"
 	see data-testid=data-table "a link to"
@@ -21,7 +21,7 @@ scene list /harness
 scene differs /harness?tab=disk&dq=storefront-tests
 	see data-testid=found-state "differs from the hub"
 	click data-testid=found-row
-	see [data-testid=found-back][href*="dq=storefront-tests"]
+	see a[href*="dq=storefront-tests"] "Harness, on disk"
 	see data-testid=found-standing "It differs from version 1"
 	see data-testid=found-diff "What the disk has other than version 1"
 	shot page

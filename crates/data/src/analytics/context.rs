@@ -96,7 +96,7 @@ pub fn context(
             GROUP BY s.session_id"
     ))?;
     let peaks = stmt.query_map(
-        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":host": scope.host},
+        named_params! {":since": scope.since, ":until": scope.until, ":workspaces": scope.workspaces_param(), ":hosts": scope.hosts_param()},
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
     )?;
     let mut values = Vec::new();

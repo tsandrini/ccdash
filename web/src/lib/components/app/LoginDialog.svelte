@@ -47,7 +47,8 @@
 			</Dialog.Footer>
 		{:else}
 			<Dialog.Header>
-				<Dialog.Title>Access token</Dialog.Title>
+				<img src="/icon.svg" alt="ccdash" width="40" height="40" class="mb-1" />
+				<Dialog.Title>Sign in to ccdash</Dialog.Title>
 				<Dialog.Description>
 					Run <code class="font-mono">ccdash url --hub --qr</code> on the hub and scan the code, or paste
 					the token or the printed link here.

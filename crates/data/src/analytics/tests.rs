@@ -74,7 +74,7 @@ fn a_long_span_is_summed_by_weeks_from_monday() {
         until: sunday + 31 * WEEK_MS,
         now: sunday + 31 * WEEK_MS,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let year = analytics(&conn, &scope, tz, &[], None).unwrap();
     assert_eq!(year.bucket_ms, WEEK_MS);
@@ -114,7 +114,7 @@ fn workspace_scope_and_day_buckets() {
         until: t0 + 4 * DAY_MS,
         now: t0 + 4 * DAY_MS,
         workspaces: one.map(|ws| vec![ws.to_owned()]),
-        host: None,
+        hosts: None,
     };
     let all = analytics(&conn, &scope(None), 0, &[], None).unwrap();
     assert_eq!((all.bucket_ms, all.buckets.len()), (DAY_MS, 4));
@@ -139,7 +139,7 @@ fn sessions_that_tie_are_the_same_ones_at_every_request() {
         until: t0 + DAY_MS,
         now: t0 + DAY_MS,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let shown = analytics(&conn, &scope, 0, &[], None).unwrap().context;
     let shown: Vec<&str> = shown.sessions.iter().map(|s| s.id.as_str()).collect();
@@ -205,7 +205,7 @@ fn turns_responses_cost_and_lines() {
         until: t0 + 300_000,
         now: t0 + 300_000,
         workspaces: None,
-        host: None,
+        hosts: None,
     };
     let a = analytics(&conn, &scope, 0, &[], None).unwrap();
     assert_eq!((a.bucket_ms, a.buckets.len()), (HOUR_MS, 1));

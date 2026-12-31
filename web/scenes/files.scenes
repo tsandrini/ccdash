@@ -5,25 +5,25 @@ viewports phone,laptop
 scene kinds /files
 	see [data-testid=file][data-kind=image] "cart-badge.png"
 	see [data-testid=file][data-kind=audio] "voice-note.wav"
-	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
+	see [data-testid=view-all][aria-selected=true]
 	shot all
-	click [data-testid=files-kind][data-kind=image]
-	see [data-testid=files-kind][data-kind=image][aria-pressed=true]
+	click data-testid=view-image
+	see [data-testid=view-image][aria-selected=true]
 	see [data-testid=file][data-kind=image] "whiteboard.jpg"
 	gone [data-testid=file]:not([data-kind=image])
 	shot pictures
-	click [data-testid=files-kind][data-kind=audio]
+	click data-testid=view-audio
 	see [data-testid=file] "voice-note.wav"
 	gone [data-testid=file]:not([data-kind=audio])
-	click [data-testid=files-kind][data-kind=video]
+	click data-testid=view-video
 	see [data-testid=file] "cart-e2e.webm"
 	gone [data-testid=file]:not([data-kind=video])
-	click [data-testid=files-kind][data-kind=file]
+	click data-testid=view-file
 	see [data-testid=file] "invoices-march.csv"
 	gone [data-testid=file]:not([data-kind=file])
 	shot other
-	click [data-testid=files-kind][data-kind=all]
-	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
+	click data-testid=view-all
+	see [data-testid=view-all][aria-selected=true]
 	see [data-testid=file][data-kind=image] "cart-badge.png"
 	see [data-testid=file][data-kind=audio] "voice-note.wav"
 
@@ -60,26 +60,26 @@ scene sound /files?kind=audio
 # Typing narrows the list by name, within the kind picked; a name no file
 # has says so; the field emptied, every file is back.
 scene search /files
-	fill data-testid=files-search "cart"
+	fill main >> role=searchbox "cart"
 	see [data-testid=file] "cart-badge.png"
 	see [data-testid=file] "cart-e2e.webm"
 	gone [data-testid=file]:has-text("whiteboard.jpg")
 	shot narrowed
-	click [data-testid=files-kind][data-kind=video]
+	click data-testid=view-video
 	see [data-testid=file] "cart-e2e.webm"
 	gone [data-testid=file]:has-text("cart-badge.png")
-	fill data-testid=files-search "no such file"
+	fill main >> role=searchbox "no such file"
 	see data-testid=files-none "No file matches"
 	gone data-testid=file
 	shot none
-	fill data-testid=files-search ""
+	fill main >> role=searchbox ""
 	see [data-testid=file] "sensor-readout.webm"
 	gone [data-testid=file]:not([data-kind=video])
 
 # The kind and the search are in the address: a link or a reload opens
 # the page narrowed.
 scene address /files?kind=image&q=CHECK
-	see [data-testid=files-kind][data-kind=image][aria-pressed=true]
+	see [data-testid=view-image][aria-selected=true]
 	see [data-testid=file] "checkout-summary.png"
 	gone [data-testid=file]:has-text("cart-badge.png")
 	shot narrowed
@@ -134,7 +134,7 @@ scene lightbox /files
 	press Escape
 	gone data-testid=lightbox
 	see [data-testid=file]:has-text("cart-e2e.webm") >> [data-testid=file-open]:focus
-	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
+	see [data-testid=view-all][aria-selected=true]
 	shot closed
 
 # Previous and next go through what the page shows: with Video picked and
@@ -151,7 +151,7 @@ scene lightbox-narrowed /files?kind=video&q=e
 	shot first
 	click data-testid=lightbox-close
 	gone data-testid=lightbox
-	see [data-testid=files-kind][data-kind=video][aria-pressed=true]
+	see [data-testid=view-video][aria-selected=true]
 
 # A finger: a swipe to the left goes on, one to the right goes back, and
 # none goes past an end. The browser's Back closes it after the moves, the
@@ -171,7 +171,7 @@ scene lightbox-swipe /files
 	back
 	gone data-testid=lightbox
 	see [data-testid=file]:has-text("sensor-readout.webm") >> [data-testid=file-open]:focus
-	see [data-testid=files-kind][data-kind=all][aria-pressed=true]
+	see [data-testid=view-all][aria-selected=true]
 	shot back
 
 # Zoom: two fingers go into a picture, one then moves it and does not go

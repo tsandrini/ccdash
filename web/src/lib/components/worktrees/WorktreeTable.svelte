@@ -73,7 +73,7 @@
 	let {
 		ws = null,
 		project = undefined,
-		host = null,
+		hosts = [],
 		search = $bindable(''),
 		sort = $bindable('-changed'),
 		page = $bindable(1),
@@ -87,8 +87,9 @@
 		/** Only this project's; null is the workspace root's own repository,
 		 * undefined every project. */
 		project?: string | null;
-		/** Only those with a copy on this machine, read as that copy. */
-		host?: string | null;
+		/** Only those with a copy on one of these machines, read as that copy;
+		 * none is any. */
+		hosts?: string[];
 		search?: string;
 		/** The sorting, as the table's `encodeSort` writes it. */
 		sort?: string;
@@ -125,14 +126,15 @@
 		removed: boolean;
 	};
 
+	const picks = (c: Copy) => hosts.includes(c.host);
 	const all = $derived.by((): Row[] => {
 		const view = sync.view;
 		return tasksOf(store.copies)
 			.filter((t) => !ws?.length || ws.includes(t.workspace))
 			.filter((t) => project === undefined || (t.project ?? null) === project)
-			.filter((t) => !host || t.copies.some((c) => c.host === host))
+			.filter((t) => !hosts.length || t.copies.some(picks))
 			.map((t): Row => {
-				const w = (host && t.copies.find((c) => c.host === host)) || t.lead;
+				const w = (hosts.length && !picks(t.lead) && t.copies.find(picks)) || t.lead;
 				const unit = (t.unit && view?.units.find((u) => u.unit === t.unit)) || null;
 				const removal = (t.unit && view?.removed[t.unit]) || null;
 				const known = t.sessions.map((id) => live.sessions.get(id));
@@ -286,7 +288,7 @@
 	 * is picked or a session works in it, else the one on the machine
 	 * this device sits on, where it has one. */
 	function landCopy(r: Row): Copy {
-		if (host || r.w.sessions.length) return r.w;
+		if (hosts.length || r.w.sessions.length) return r.w;
 		return r.t.copies.find((c) => c.host === live.here && !c.missing) ?? r.w;
 	}
 

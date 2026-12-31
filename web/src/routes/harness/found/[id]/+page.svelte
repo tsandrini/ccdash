@@ -5,7 +5,6 @@
 	// item the machines differ on names its other contents and shows what
 	// this one has other than the next. Read again whenever the hub says
 	// the harness changed.
-	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import { untrack } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -43,6 +42,9 @@
 	} from '#lib/harness-found.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { projectHref } from '#lib/notes.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
+	import PageHead from '#lib/components/shell/PageHead.svelte';
+	import { shell } from '#lib/shell.svelte.js';
 
 	/** The copy's number; NaN for an address that names none. */
 	const id = $derived(/^\d+$/.test(page.params.id ?? '') ? Number(page.params.id) : NaN);
@@ -54,6 +56,13 @@
 		if (url && (url.pathname === '/harness' || url.pathname.startsWith('/projects/')))
 			back = url.pathname + url.search;
 	});
+
+	const crumbs = $derived([
+		{
+			label: back.startsWith('/harness') ? 'Harness, on disk' : 'Instructions & skills',
+			href: back
+		}
+	]);
 
 	let view = $state.raw<HarnessFoundView | null>(null);
 	/** The hub's entries, for the import's form; null where they did not come. */
@@ -148,16 +157,8 @@
 </svelte:head>
 
 <div class="mx-auto flex max-w-5xl min-w-0 flex-col gap-3 p-3 sm:p-4">
-	<a
-		href={back}
-		class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-		data-testid="found-back"
-	>
-		<ArrowLeftIcon class="size-3.5" aria-hidden="true" />
-		{back.startsWith('/harness') ? 'Harness, on disk' : 'Instructions & skills'}
-	</a>
-
 	{#if missing || Number.isNaN(id)}
+		<PageHead title="Not here" {crumbs} scoped={false} />
 		<p class="text-sm text-muted-foreground" data-testid="found-missing">
 			No machine has this any more, or this key does not see it: a file that changes on disk is
 			another copy. <a href={back} class="underline underline-offset-2"
@@ -165,54 +166,29 @@
 			>.
 		</p>
 	{:else if !view || !item || !copy || !standing}
+		<PageHead title="A file" {crumbs} scoped={false} />
 		<p class="text-sm text-muted-foreground">{error || 'Loading…'}</p>
 	{:else}
-		<header class="flex flex-wrap items-start gap-x-4 gap-y-2">
-			<div class="flex min-w-0 flex-1 flex-col gap-1">
-				<h1 class="flex flex-wrap items-center gap-2">
-					<span class="font-mono text-lg font-semibold break-all">{foundPath(item)}</span>
-					<span class="rounded-full border px-2 py-0.5 text-xs">{FOUND_KIND_LABEL[item.kind]}</span>
-					{#if item.workspace === null}
-						<span class="rounded-full border px-2 py-0.5 text-xs">Everywhere</span>
-					{:else}
-						<a
-							href="{projectHref(item.workspace, item.project)}?tab=harness"
-							class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
-							title="The instructions and skills of {item.project ??
-								live.wsName(item.workspace ?? '')}"
-							>{item.project
-								? foundPlace(item)
-								: `Workspace ${live.wsName(item.workspace ?? '')}`}</a
-						>
-					{/if}
-					<FoundBadge state={copyState(copy)} />
-				</h1>
-				<p class="text-xs text-muted-foreground">
-					On {copy.machines.join(', ')} · seen {ago(copy.seen_at)}
-					{#if copy.problem === null}
-						· {sizeText(copy)}, {fmtBytes(copy.bytes)} ·
-						{#if copy.applies.when === 'unread'}
-							<span title={UNREAD_WHY}>when Claude has it is not known</span>
-						{:else}
-							Claude has it {whenText(copy.applies)}{item.project && copy.applies.when === 'paths'
-								? `, from ${item.project}/`
-								: ''}
-						{/if}
-					{/if}
-				</p>
-				{#if copy.link}
-					<p class="text-xs text-muted-foreground" data-testid="found-link">
-						A link to <span class="font-mono break-all">{copy.link}</span>{copy.link.startsWith(
-							'/nix/store/'
-						)
-							? ': something else writes this file.'
-							: '.'}
-					</p>
-				{/if}
-			</div>
+		{#snippet mark()}
+			<span class="rounded-full border px-2 py-0.5 text-xs">{FOUND_KIND_LABEL[item.kind]}</span>
+			{#if item.workspace === null}
+				<span class="rounded-full border px-2 py-0.5 text-xs">Everywhere</span>
+			{:else}
+				<a
+					href="{projectHref(item.workspace, item.project)}?tab=harness"
+					class="rounded-full border px-2 py-0.5 text-xs hover:bg-muted"
+					title="The instructions and skills of {item.project ?? live.wsName(item.workspace ?? '')}"
+					>{item.project ? foundPlace(item) : `Workspace ${live.wsName(item.workspace ?? '')}`}</a
+				>
+			{/if}
+			<FoundBadge state={copyState(copy)} />
+		{/snippet}
+		<PageHead title={foundPath(item)} {crumbs} {mark} scoped={false} />
+		<InBar place="main">
 			{#if importable(copy) && !gone}
 				<Button
 					size="sm"
+					class={shell.phone ? 'self-end' : 'h-8'}
 					needs="harness:write"
 					disabled={!asked}
 					data-testid="found-import"
@@ -221,7 +197,29 @@
 					Import…
 				</Button>
 			{/if}
-		</header>
+		</InBar>
+		<p class="text-xs text-muted-foreground">
+			On {copy.machines.join(', ')} · seen {ago(copy.seen_at)}
+			{#if copy.problem === null}
+				· {sizeText(copy)}, {fmtBytes(copy.bytes)} ·
+				{#if copy.applies.when === 'unread'}
+					<span title={UNREAD_WHY}>when Claude has it is not known</span>
+				{:else}
+					Claude has it {whenText(copy.applies)}{item.project && copy.applies.when === 'paths'
+						? `, from ${item.project}/`
+						: ''}
+				{/if}
+			{/if}
+		</p>
+		{#if copy.link}
+			<p class="text-xs text-muted-foreground" data-testid="found-link">
+				A link to <span class="font-mono break-all">{copy.link}</span>{copy.link.startsWith(
+					'/nix/store/'
+				)
+					? ': something else writes this file.'
+					: '.'}
+			</p>
+		{/if}
 
 		{#if gone}
 			<p class="rounded-md border border-warning/60 bg-warning/10 p-2 text-sm" role="status">

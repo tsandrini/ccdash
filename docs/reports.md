@@ -126,9 +126,10 @@ the address. Each workspace's and project's page has the same table in
 its **Reports** tab.
 
 A report's page frames the document, full height, with its abstract and
-facts in a drawer (`▣`), **Download** (the HTML file, to send on by
-hand), **Open in a new tab**, **Load again**; a new version published
-while the page is open reloads it; **Archive** takes a report out of the
+facts in a drawer (`▣`) and **Download** (the HTML file, to send on by
+hand). Under **Actions** are **Open the report by itself**, **Load
+again** (a new version published while the page is open reloads it by
+itself) and **Archive**, which takes a report out of the
 lists (the file stays; the **Archived** switch of a Reports table lists
 them, **Restore** brings one back). The Projects overview counts them;
 `Ctrl k` finds them (kind `report`) and opens the viewer; the note itself

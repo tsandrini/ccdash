@@ -1,0 +1,73 @@
+# The bar above a page and what every page is narrowed to: "Actions", the page's views, the tiles of the workspaces with any number of workspaces and machines
+viewports laptop
+
+# A click on a line ticks it and leaves the others alone; the chip beside
+# the page's name says what is picked, and its cross shows everything.
+scene pick /worktrees
+	gone data-testid=scope-chip
+	click data-testid=scope-button
+	click data-testid=scope-panel >> role=checkbox[name="acme"]
+	click data-testid=scope-panel >> role=checkbox[name="desk"]
+	click data-testid=scope-panel >> role=checkbox[name="laptop"]
+	see data-testid=scope-chip "acme · 2 machines"
+	see data-testid=scope-button "2 machines"
+	shot open
+	hover data-testid=scope-panel >> role=checkbox[name="laptop"]
+	click role=button[name="Only laptop"]
+	see data-testid=scope-chip "acme · laptop"
+	press Escape
+	gone data-testid=scope-panel
+	click data-testid=scope-chip >> role=button >> nth=0
+	click data-testid=scope-panel >> role=button[name="Show everything"]
+	see data-testid=scope-panel >> role=checkbox[name="All workspaces"][checked]
+	press Escape
+	gone data-testid=scope-chip
+	click data-testid=scope-button
+	click data-testid=scope-panel >> role=checkbox[name="acme"]
+	press Escape
+	click role=button[name="Show everything again"]
+	gone data-testid=scope-chip
+
+# Each of them ticked hides nothing: the ticks stay while it is open, and
+# are gone the next time.
+scene all /reports
+	click data-testid=scope-button
+	click data-testid=scope-panel >> role=checkbox[name="acme"]
+	click data-testid=scope-panel >> role=checkbox[name="Personal things"]
+	see data-testid=scope-panel >> role=checkbox[name="acme"][checked]
+	see data-testid=scope-panel >> role=checkbox[name="All workspaces"][checked]
+	gone data-testid=scope-chip
+	press Escape
+	click data-testid=scope-button
+	see data-testid=scope-panel >> role=checkbox[name="acme"][checked=false]
+
+# "Actions" is on every page: with what can be done there, or with the
+# page's address alone. `a` opens it, but not from a field.
+scene actions /projects/acme/billing
+	click data-testid=actions
+	see data-testid=context-menu "New issue"
+	shot project
+	press Escape
+	gone data-testid=context-menu
+	click role=navigation[name="Areas"] >> role=link[name="Reports"]
+	see data-testid=page-bar "Reports"
+	press a
+	see data-testid=context-menu "Copy link"
+	press Escape
+	click main >> role=searchbox
+	press a
+	gone data-testid=context-menu
+
+# A chat has its whole list there
+scene chat /
+	click data-testid=side-row >> nth=0
+	click data-testid=actions
+	see data-testid=context-menu "Rename…"
+	see data-testid=context-menu "Layout…"
+	see data-testid=context-menu "Kill…"
+	shot open
+
+# What a page is stands behind the "i"
+scene about /harness
+	click role=button[name="What this page is"]
+	see data-testid=page-about "A file ccdash did not write is never touched"

@@ -6,6 +6,12 @@
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import type { Session } from '#lib/api/types.js';
 	import SessionActions from '#lib/components/app/SessionActions.svelte';
+	import SlidersIcon from '@lucide/svelte/icons/sliders-horizontal';
+	import { ACTIONS } from '#lib/actions.js';
+	import type { Menu } from '#lib/menu.js';
+	import { pageMenu } from '#lib/page-menu.js';
+	import { topbar } from '#lib/topbar.svelte.js';
+	import InBar from '#lib/components/shell/InBar.svelte';
 	import Mark from '#lib/components/shell/side/Mark.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { contextMenu } from '#lib/context-menu.svelte.js';
@@ -13,7 +19,7 @@
 	import { fmtDuration, fmtUsd, known, place } from '#lib/format.js';
 	import { layout } from '#lib/layout.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
-	import { sessionMenu } from '#lib/session-menu.js';
+	import { sessionItems, sessionMenu } from '#lib/session-menu.js';
 	import { label, shown } from '#lib/session.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { dock } from '#lib/dock.svelte.js';
@@ -48,6 +54,18 @@
 	);
 	const pct = $derived(known(s.context_pct) ? Math.round(s.context_pct) : null);
 	const has = (piece: string) => !layout.now.bare.includes(piece);
+	const href = $derived(`/sessions/${s.id}`);
+	const menu = (): Menu =>
+		pageMenu(
+			label(s),
+			[
+				...sessionItems(s, ['continue']).slice(0, 1),
+				[{ id: 'layout', label: 'Layout…', icon: SlidersIcon, run: () => (layout.open = true) }],
+				...sessionItems(s, ['continue']).slice(1)
+			],
+			href
+		);
+	$effect.pre(() => topbar.offer(menu));
 	const R = 6;
 	const ring = 2 * Math.PI * R;
 	const facts = $derived(
@@ -66,7 +84,7 @@
 </script>
 
 <div
-	class="flex min-w-0 flex-1 items-center gap-2"
+	class="flex min-h-8 min-w-0 flex-1 items-center gap-2"
 	data-testid="head-line"
 	{@attach contextMenu(() => sessionMenu(s))}
 >
@@ -145,19 +163,18 @@
 				onclick={() => find.show()}><SearchIcon /></Button
 			>
 		{/if}
-		<SessionActions
-			session={s}
-			pin={turn === 'your_turn' && !shell.phone ? ['resolve'] : []}
-			omit={['continue']}
-			page
-		/>
-		{#if layout.now.dock !== 'classic' && shell.aside === 'over'}
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				aria-label="Show the dock"
-				onclick={() => (dock.open = !dock.open)}><PanelRightIcon /></Button
-			>
+		{#if turn === 'your_turn' && !shell.phone}
+			<SessionActions session={s} pin={['resolve']} omit={ACTIONS.map((a) => a.id)} />
 		{/if}
 	</span>
 </div>
+{#if layout.now.dock !== 'classic' && shell.aside === 'over'}
+	<InBar place="end">
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			aria-label="Show the dock"
+			onclick={() => (dock.open = !dock.open)}><PanelRightIcon /></Button
+		>
+	</InBar>
+{/if}

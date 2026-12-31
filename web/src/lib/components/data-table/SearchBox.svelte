@@ -6,6 +6,8 @@
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import { MAX_Q } from '#lib/list.js';
 	import { cn } from '#lib/utils.js';
+	import { palette } from '#lib/palette.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 
 	const DEBOUNCE_MS = 200;
 
@@ -14,6 +16,7 @@
 		hint = 'Search',
 		onchange,
 		yields = false,
+		beyond = false,
 		class: className = ''
 	}: {
 		/** The search in effect. */
@@ -24,6 +27,8 @@
 		onchange?: (value: string) => void;
 		/** It stands beside the page: "/" goes into the page's own search, if it has one. */
 		yields?: boolean;
+		/** It has the way on to the search over everything, with what is typed. */
+		beyond?: boolean;
 		class?: string;
 	} = $props();
 
@@ -38,10 +43,13 @@
 		onchange?.(typed);
 	}
 
+	const further = $derived(beyond && !shell.phone);
 	const ofPage = () =>
-		[...document.querySelectorAll<HTMLInputElement>('main input[type=search]')].find(
-			(e) => e.checkVisibility() && !e.closest('[inert]')
-		);
+		[
+			...document.querySelectorAll<HTMLInputElement>(
+				'header input[type=search], main input[type=search]'
+			)
+		].find((e) => e.checkVisibility() && !e.closest('[inert]'));
 
 	// a search changed from outside (a reset, a link)
 	$effect(() => {
@@ -76,7 +84,9 @@
 	<input
 		bind:this={field}
 		type="search"
-		class="h-8 w-full rounded-md border border-input bg-background pr-2 pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+		class="h-8 w-full rounded-md border border-input bg-background {further
+			? 'pr-14'
+			: 'pr-2'} pl-8 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
 		maxlength={MAX_Q}
 		placeholder={hint}
 		aria-label={hint}
@@ -95,4 +105,13 @@
 		}}
 		data-testid="table-search"
 	/>
+	{#if further}
+		<button
+			type="button"
+			class="absolute top-1/2 right-1 h-6 -translate-y-1/2 rounded px-1.5 font-mono text-[10px] text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
+			title={typed ? `Search everything for “${typed}” (Ctrl k)` : 'Search everything (Ctrl k)'}
+			aria-label="Search everything (Ctrl k)"
+			onclick={() => palette.show({ query: typed })}>ctrl k</button
+		>
+	{/if}
 </div>

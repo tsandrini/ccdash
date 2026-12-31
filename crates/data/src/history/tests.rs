@@ -9,7 +9,7 @@ fn scope(since: i64, until: i64) -> Scope {
         until,
         now: until,
         workspaces: None,
-        host: None,
+        hosts: None,
     }
 }
 
@@ -157,7 +157,7 @@ fn totals_split_by_host() {
     let one = history(
         &conn,
         &Scope {
-            host: Some("other".into()),
+            hosts: Some(vec!["other".into()]),
             ..scope(0, 1_000)
         },
         &[],
@@ -166,4 +166,10 @@ fn totals_split_by_host() {
     assert_eq!(one.lanes.len(), 1);
     assert_eq!(one.lanes[0].host, "other");
     assert_eq!(one.hosts.len(), 1);
+    let both = Scope {
+        hosts: Some(vec!["h".into(), "other".into()]),
+        ..scope(0, 1_000)
+    };
+    let both = history(&conn, &both, &[]).unwrap();
+    assert_eq!((both.lanes.len(), both.hosts.len()), (2, 2));
 }

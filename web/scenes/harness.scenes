@@ -55,7 +55,8 @@ scene hidden /harness
 # entry as it was.
 scene remove /harness
 	click data-testid=data-table >> role=link[name=/release-checklist/]
-	click data-testid=harness-remove
+	click data-testid=actions
+	click data-testid=menu-remove
 	see data-testid=harness-remove-dialog "publishing a draft of it brings it back"
 	shot open
 	click data-testid=harness-remove-dialog >> role=button[name="Cancel"]
@@ -82,7 +83,6 @@ scene new /harness
 # machine made says what publishing and rejecting do to its copy, and the
 # publish dialog which machine it does not reach. Nothing is decided.
 scene machines /harness
-	see data-testid=harness-writes "A file ccdash did not write is never touched"
 	see data-testid=harness-row-on "name taken"
 	see data-testid=harness-row-on "changed there"
 	see data-testid=harness-row-on "2 of 2"
@@ -173,7 +173,8 @@ scene reader /harness
 	see [data-testid=harness-publish][data-denied]
 	see [data-testid=harness-reject][data-denied]
 	see [data-testid=harness-edit][data-denied]
-	see [data-testid=harness-remove][data-denied]
+	click data-testid=actions
+	see [data-testid=menu-remove]:is([aria-disabled=true],[disabled])
 	shot off
 
 # A key held to one workspace sees that workspace's entries and makes
