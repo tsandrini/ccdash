@@ -32,7 +32,10 @@ export const KEY_GROUPS: KeyGroup[] = [
 		keys: [
 			['j k', 'The next file and the one before'],
 			['v', 'Seen, and on to the next'],
+			['n p', 'The next change and the one before'],
 			['o', 'Open or fold it'],
+			['/', 'Filter the files'],
+			['Ctrl f', 'Find in all of the changes'],
 			['r', 'Say something about the file; a click on a line’s number, about the line'],
 			['Esc', 'Back beside the chat']
 		]

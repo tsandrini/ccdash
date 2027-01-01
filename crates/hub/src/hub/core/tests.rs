@@ -1555,6 +1555,17 @@ async fn launches_link_their_session_and_stops_answer() {
         .await
         .unwrap();
     assert!(no_desktop.unwrap_err().contains("opens no directory"));
+    let older = hub
+        .worktree_ask(
+            "navi",
+            "/w/p/.claude/worktrees/fix",
+            WorktreeAsk::File {
+                file: "src/a.rs".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(older.unwrap_err().contains("its ccdash is older"));
     let asking = {
         let hub = hub.clone();
         tokio::spawn(async move {

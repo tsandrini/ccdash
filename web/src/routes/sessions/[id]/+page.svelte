@@ -231,6 +231,7 @@
 		if (!at || !convo.loaded || convo.session?.id !== session?.id) return;
 		const here = convo;
 		untrack(async () => {
+			dock.wide = false;
 			goto(page.url.pathname, { replace: true, reset: false });
 			// NOTE: after the chat went to its end
 			await tick();
@@ -274,6 +275,10 @@
 		});
 	});
 
+	/** The review has the page where the dock is a sheet over it. */
+	const reviewing = $derived(
+		hasDock && shell.aside === 'over' && dock.wide && dock.pinned === 'changes'
+	);
 	/** The dock has the page: the chat stays as it is behind it. */
 	const behind = $derived(
 		hasDock && dock.wide && dock.open === true && !large && shell.aside !== 'over'
@@ -306,10 +311,14 @@
 		pane.instead = (tab) => dock.show(tab as Kind);
 		return () => (pane.instead = null);
 	});
-	$effect(() => {
+	// NOTE: before the page is drawn, or the last session's module is for a moment
+	$effect.pre(() => {
 		const now = id;
 		untrack(() => {
-			dock.enter(now);
+			dock.enter(now, {
+				sheet: shell.aside === 'over',
+				asks: Boolean(session?.asks.length)
+			});
 			find.close();
 			find.text = '';
 		});
@@ -318,6 +327,8 @@
 
 <svelte:window
 	onkeydown={(e) => {
+		// NOTE: a review that has the page finds in its changes
+		if (e.defaultPrevented) return;
 		if (e.key === 'f' && (e.ctrlKey || e.metaKey) && !e.shiftKey && layout.now.find !== 'classic') {
 			// NOTE: a second Ctrl F is the browser's own
 			if ((e.target as HTMLElement | null)?.closest?.('[data-testid=find], .xterm')) return;
@@ -745,7 +756,9 @@
 		>
 			<Sheet.Content
 				side="right"
-				class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+				class="gap-0 p-0 data-[side=right]:w-full {reviewing
+					? 'data-[side=right]:sm:max-w-none'
+					: 'data-[side=right]:sm:max-w-xl'}"
 				showCloseButton={false}
 				onCloseAutoFocus={(event) => {
 					if (!large) return;

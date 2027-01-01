@@ -2091,6 +2091,14 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
         ),
         (
             post.clone(),
+            "/worktrees/show",
+            Box::new(
+                move |ws| json!({ "host": HOST, "path": wt.replace("{ws}", ws), "file": "a.rs" }),
+            ),
+            404,
+        ),
+        (
+            post.clone(),
             "/workspace/desk/resync",
             Box::new(|ws| json!({ "unit": unit(ws) })),
             404,

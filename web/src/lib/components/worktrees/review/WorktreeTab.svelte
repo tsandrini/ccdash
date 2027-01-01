@@ -29,6 +29,7 @@
 	import { useRunner } from '#lib/run.svelte.js';
 	import { busy } from '#lib/session.js';
 	import { dock } from '#lib/dock.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { told } from '#lib/told.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
@@ -91,6 +92,18 @@
 				? `${c.host} cannot open folders yet: its ccdash is older, or it has no desktop`
 				: undefined;
 	const manage = $derived(access.why('worktrees:manage'));
+	const reveal = $derived(
+		near && {
+			about: `In the file manager of ${near.host}`,
+			why:
+				manage ??
+				cannotShow(near) ??
+				(live.features(near.host).worktree_files
+					? undefined
+					: `${near.host} cannot show a single file yet: its ccdash is older`),
+			run: (file: string) => void ask(() => showWorktree(near.host, near.path, file), false)
+		}
+	);
 
 	function land() {
 		if (!commands.length) return;
@@ -262,6 +275,12 @@
 			watch={busy(s)}
 			large={dock.wide}
 			session={s}
+			sheet={shell.aside === 'over'}
+			reveal={reveal ?? undefined}
+			onlarge={() => {
+				if (!dock.wide) dock.show('changes');
+				dock.wide = !dock.wide;
+			}}
 			onwords={() => {
 				dock.wide = false;
 				compose.focus();

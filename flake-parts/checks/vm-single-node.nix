@@ -147,7 +147,7 @@ in
             "edit": False, "attach": False, "launch": True,
             "channel": False, "sync": False, "workspace": False,
             "attachments": True, "transcribe": False, "worktrees": True,
-            "terminal": True, "folder": False,
+            "terminal": True, "folder": False, "worktree_files": True,
         }, host["features"]
         assert snap["hub"]["features"] == {
             "workspace": False, "worktree_sync": False, "attachments": True,

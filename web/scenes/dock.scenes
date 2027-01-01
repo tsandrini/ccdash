@@ -14,6 +14,26 @@ scene modules /sessions/5f1c2a90-
 	gone data-testid=dock
 	see data-testid=dock-bar
 
+# Each session keeps its dock: a module with the whole page, a closed one;
+# where Claude asks, the chat is in view
+scene kept /sessions/9c6e2a0b-4d8f-4b1c-d5e9-7a3f0c6b4e8a
+	click data-testid=dock-bar >> role=button[name="Everything it ran"]
+	click data-testid=dock-wide
+	gone css=[data-chat-scroller]:visible
+	click [data-testid=side-row]:has-text("Late fees: run the migration")
+	see css=[data-chat-scroller]:visible
+	click data-testid=dock-bar >> role=button[name="About"]
+	click data-testid=dock-wide
+	see data-testid=dock-asks "waits for your answer"
+	shot asks
+	click [data-testid=side-row]:has-text("Calibrate the moisture sensor")
+	gone css=[data-chat-scroller]:visible
+	see data-testid=dock "Everything it ran"
+	shot back
+	click [data-testid=side-row]:has-text("Late fees: run the migration")
+	see css=[data-chat-scroller]:visible
+	see data-testid=dock >> data-testid=where-it-runs "Workspace"
+
 # A step opens under its line, and beside the chat
 scene step /sessions/5f1c2a90-
 	click data-testid=step-lines >> css=button >> nth=3

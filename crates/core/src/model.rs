@@ -674,6 +674,9 @@ pub struct HostFeatures {
     /// Opens a worktree's directory in its file manager (`[folder]
     /// command`, on a machine with a desktop).
     pub folder: bool,
+    /// Gives one changed file of a worktree with all of its lines, and
+    /// with `folder` shows it in the file manager.
+    pub worktree_files: bool,
 }
 
 /// A prompt being written in the panel, kept on the hub so it survives a

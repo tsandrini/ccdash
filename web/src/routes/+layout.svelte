@@ -32,7 +32,6 @@
 	import Told from '#lib/components/app/Told.svelte';
 	import EndShell from '#lib/components/terminal/EndShell.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
-	import ThemeToggle from '#lib/components/app/ThemeToggle.svelte';
 	import Actions from '#lib/components/shell/Actions.svelte';
 	import PageBar from '#lib/components/shell/PageBar.svelte';
 	import PaneButton from '#lib/components/shell/PaneButton.svelte';
@@ -57,10 +56,9 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { pwa } from '#lib/pwa.svelte.js';
 	import { areas } from '#lib/nav.js';
-	import { showOnTab } from '#lib/favicon.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { wantsOwner } from '#lib/session.js';
-	import { keepMarked } from '#lib/live-mark.js';
+	import { badge, TabTitle } from '#lib/tab-title.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -132,9 +130,19 @@
 		if (live.ready && access.me) untrack(() => void proposals.load());
 	});
 
-	// The tab's icon has the number the Sessions entry has.
+	// The tab and the installed app say the number the Sessions entry has.
 	const waiting = $derived(live.list.filter((s) => scope.covers(s) && wantsOwner(s)).length);
-	$effect(() => void showOnTab(waiting));
+	let tab = $state.raw<TabTitle | null>(null);
+	$effect(() => {
+		const mine = new TabTitle(dev ? __CCDASH_LIVE__ : '');
+		tab = mine;
+		return () => mine.stop();
+	});
+	$effect(() => {
+		if (tab) tab.count = waiting;
+		// NOTE: a phone stops the app once it is away, and the badge would stay as it was
+		if (!shell.phone) badge(waiting);
+	});
 
 	const area = $derived(areas.find((a) => a.match(page.url.pathname)));
 	const title = $derived(area?.label ?? 'ccdash');
@@ -204,7 +212,6 @@
 
 	onMount(() => {
 		// NOTE: every page sets its own title; the dev servers of `just live` are marked here, once
-		if (dev && __CCDASH_LIVE__) keepMarked(__CCDASH_LIVE__);
 		prefs.applyTheme();
 		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => prefs.applyTheme());
 		takeHash();
@@ -292,7 +299,6 @@
 							>
 								<SearchIcon />
 							</Button>
-							{#if !shell.phone}<ThemeToggle />{/if}
 							{#if topbar.menu && shell.phone}<Actions menu={topbar.menu} />{/if}
 						</div>
 					{/if}

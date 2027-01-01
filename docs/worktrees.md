@@ -170,32 +170,62 @@ putting them back.
 
 ### 3.2 Reviewing with the session
 
-Beside the session that works in it, a worktree is reviewed as it grows: the
-dock's **Worktree** on the session's page ([the panel](panel.md#the-dock)).
-Each file it changed is a row with its lines and a box under **Seen**:
+The dock's **Worktree** on a session's page ([the panel](panel.md#the-dock))
+shows what the worktree it works in changed, in two ways.
 
-- Tick what you looked at. A file that changes after that comes back with a
-  dash, and shows only what is new in it until you ask for the whole change.
-  **To see**, **Changed since** and **Remarks** narrow the list.
+**Beside the chat** it is to glance at while the session works: each file with
+what became of it (a green plus is new, a yellow dot changed, a red minus
+deleted) and its lines, marked for a moment when it changes. A click opens the
+change. Nothing there asks to be ticked off.
+
+**Review** gives it the whole page, to go through before it lands:
+
+- The files stand on the left as a tree of directories that fold, in the
+  order of a file manager; the changes have the same order. The field above
+  filters both by words of the path (`/`), the three counts under it by what
+  became of the file.
+- Tick **Seen** on what you looked at (`v` does and goes on to the next). A
+  file that changes after that comes back with a dash, and shows only what is
+  new in it until you ask for the whole change. **To see**, **Changed since**
+  and **Remarks** narrow the list. Beside the chat such a file has a blue dot.
+- The tools at the top find a word in all of the changes (`ctrl f`), go from
+  change to change (`n`, `p`), put the two sides beside each other, wrap long
+  lines, leave out changes of spaces only, and fold every file.
+- `j` and `k` go from file to file, `o` opens and folds one, `r` says
+  something about it, `esc` leads back beside the chat.
+- Lock files and others that programs write are folded until you open them.
+
+**More of a file** than git's three lines around a change, in both: the bar
+between two changes shows 20 more lines down or up, its number all of them,
+the one at the end the rest of the file. **Show the whole file** in the file's
+menu shows every line, **Only the changes** goes back. The file is read from
+its machine at that moment and again when it changes, up to 1 MiB; so is one
+whose change did not fit into the 512 kB the review starts with.
+
+**Show it in its folder**, in the same menu, opens the file manager with the
+file picked, on the machine **Folder** would use (below). For a deleted file it
+opens the directory it was in.
+
+**Remarks** can be made in both:
+
 - A click on a line's number says something about that line, the row's menu
   (a right click) about the file. The field is the one you write messages in:
   its markdown, vim keys and pictures.
-- Your **remarks go with your next message** to the session, as one block
-  with the file, the line and the version of the file each was made on. They
-  show above the message field, where they can be held back or taken out, and
-  can go without a message of their own.
+- They **go with your next message** to the session, as one block with the
+  file, the line and the version of the file each was made on. They show
+  above the message field, where they can be held back or taken out, and can
+  go without a message of their own.
 - When the lines a remark is on have changed, it says that it may be
   settled. Once sent it is folded; **Ask again** sends it another time.
 
-The button in the dock's head gives the review the whole page, with the files
-on the left and room for two columns. There `j` and `k` go from file to file,
-`v` ticks one and goes on, `o` opens and folds it, `r` says something about
-it.
-
 **Folder** opens the worktree's directory in the file manager: on the machine
 you sit at when a copy of it is there, else on its own. That machine needs a
-desktop; what opens it is its `folder.command`
+desktop; what opens it is its `folder.command`, and for a file `folder.file`
 ([configuration](configuration.md#4-collector-keys)).
+
+A machine whose ccdash is older than protocol 43 gives no single file: there
+the bars only say how many lines are left out, and the menu's entry is greyed
+and says why.
 
 What you ticked and what you wrote stays with the browser for now: another
 device starts the review anew.

@@ -8,8 +8,13 @@
 	import { plural } from '#lib/format.js';
 	import { highlight, splitLines } from '#lib/highlight.js';
 	import type { Menu } from '#lib/menu.js';
+	import DownIcon from '@lucide/svelte/icons/chevrons-down';
+	import UpIcon from '@lucide/svelte/icons/chevrons-up';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import MessageSquareIcon from '@lucide/svelte/icons/message-square-plus';
+	import UnfoldIcon from '@lucide/svelte/icons/unfold-vertical';
+	import { gapsOf, mayGoOn, restOf, STEP, type Range } from '#lib/review-around.js';
+	import { standingOf } from '#lib/review-message.js';
 	import {
 		hunksOf,
 		inside,
@@ -17,7 +22,9 @@
 		placeOf,
 		rowKey,
 		sideBySide,
+		withoutBlanks,
 		type Hunk,
+		type Remark,
 		type Row,
 		type Since
 	} from '#lib/review.js';
@@ -29,14 +36,22 @@
 	let {
 		path,
 		diff,
+		version,
+		more = false,
 		review,
 		since = null,
 		only = false,
 		split = false,
-		wrap = true
+		wrap = true,
+		blanks = true
 	}: {
 		path: string;
+		/** Its changes; empty for a file whose part was cut off. */
 		diff: string;
+		/** Another one when the file changed. */
+		version: string;
+		/** Lines around the changes can be asked for. */
+		more?: boolean;
 		review: Review;
 		/** What is new in it since you looked. */
 		since?: Since | null;
@@ -44,12 +59,22 @@
 		only?: boolean;
 		split?: boolean;
 		wrap?: boolean;
+		/** A line that only differs in its spaces counts as changed. */
+		blanks?: boolean;
 	} = $props();
 
 	const field = remarkField();
-	const all = $derived(hunksOf(diff));
+	const shown = $derived(review.hunks(path, diff));
+	const all = $derived(blanks ? shown.hunks : withoutBlanks(shown.hunks));
+	const gaps = $derived(new Map(gapsOf(all).map((gap, i) => [all[i], gap])));
+	$effect(() => {
+		if (more && (!diff || review.around.shown(path).length || review.said(path).length))
+			void review.around.want(path, version);
+	});
+	const why = $derived(review.around.why(path));
+	const show = (range: Range) => review.around.show(path, range);
 	const rows = $derived(all.flatMap((h) => h.rows));
-	const isFresh = (r: Row | null) => Boolean(r && since?.fresh.has(rowKey(r)));
+	const isFresh = (r: Row | null) => Boolean(r && r.kind !== 'same' && since?.fresh.has(rowKey(r)));
 	const hunks = $derived(only && since ? all.filter((h) => h.rows.some(isFresh)) : all);
 	const spans = $derived(new Map(all.flatMap((h) => [...inside(h.rows)])));
 
@@ -63,7 +88,9 @@
 		const tags = h.rows.filter((r) => /^\s*(<|\/?>|\{[#:/@]|[\w:-]+="|[\w:-]+=\{)/.test(r.text));
 		return tags.length * 6 > h.rows.length ? ext : 'ts';
 	}
-	let coloured = $state.raw(new Map<Row, string>());
+	// NOTE: by number and text, so what stays keeps its colours when more comes
+	const named = (r: Row) => `${rowKey(r)} ${r.text}`;
+	let coloured = $state.raw(new Map<string, string>());
 	$effect(() => {
 		let stale = false;
 		const [now, of] = [all, langOf];
@@ -73,7 +100,9 @@
 					const lines = h.rows.filter((r) => r[side] !== null);
 					const html = await highlight(lines.map((r) => r.text).join('\n'), of(h));
 					const cut = html === null ? [] : splitLines(html);
-					return cut.length === lines.length ? lines.map((r, i): [Row, string] => [r, cut[i]]) : [];
+					return cut.length === lines.length
+						? lines.map((r, i): [string, string] => [named(r), cut[i]])
+						: [];
 				})
 			)
 		).then((found) => {
@@ -83,11 +112,16 @@
 	});
 	const plain = (text: string) =>
 		text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-	const html = (r: Row) => marked(coloured.get(r) ?? plain(r.text), spans.get(r) ?? []);
+	const html = (r: Row) => marked(coloured.get(named(r)) ?? plain(r.text), spans.get(r) ?? []);
 
 	// Remarks, by the line they stand under.
 	const mine = $derived(review.remarks.filter((r) => r.path === path));
-	const placed = $derived(mine.map((r) => ({ r, at: placeOf(r, rows) })));
+	const placeIn = (r: Omit<Remark, 'id' | 'at' | 'sent'>) => {
+		if (r.old === undefined) return placeOf(r, rows);
+		const last = r.old + r.code.split('\n').length - 1;
+		return rows.find((x) => x.kind === 'same' && x.old === last)?.now ?? null;
+	};
+	const placed = $derived(mine.map((r) => ({ r, at: placeIn(r) })));
 	const above = $derived(placed.filter((p) => p.at === null));
 	const under = (r: Row | null) =>
 		r
@@ -98,7 +132,7 @@
 
 	/** The remark being written here; the review keeps it. */
 	const draft = $derived(review.writing[path] ?? null);
-	const draftAt = $derived(draft ? placeOf({ ...draft, id: '', at: 0, sent: null }, rows) : null);
+	const draftAt = $derived(draft ? placeIn(draft) : null);
 	const draftUnder = (r: Row | null) =>
 		Boolean(
 			r &&
@@ -129,8 +163,20 @@
 			old.findLastIndex((r) => r.now === null) + 1
 		);
 	});
+	/** The first line of a change: one that did not change is before it. */
+	const begins = (r: Row | null, before: { left: Row | null; right: Row | null } | undefined) =>
+		r !== null && r.kind !== 'same' && (!before || (before.left ?? before.right)?.kind === 'same');
 	const isPicked = (r: Row | null) => Boolean(r && picked.includes(r));
-	function remarkOn(lines: Row[]) {
+	const inGit = $derived(new Set(hunksOf(diff).flatMap((h) => h.rows.map(rowKey))));
+	function remarkOn(picked: Row[]) {
+		const outside = picked.some((r) => !inGit.has(rowKey(r)));
+		if (diff && outside && picked.every((r) => r.kind === 'same')) {
+			const [{ now, old }] = picked;
+			const code = picked.map((r) => r.text).join('\n');
+			return review.write({ path, line: now, side: 'now', old: old!, code });
+		}
+		// NOTE: with changed lines among them it is found again by what the diff has
+		const lines = diff ? picked.filter((r) => inGit.has(rowKey(r))) : picked;
 		if (!lines.length) return;
 		const side = lines[0].now === null ? 'old' : 'now';
 		review.write({ path, line: lines[0][side], side, code: lines.map((r) => r.text).join('\n') });
@@ -189,6 +235,44 @@
 
 <svelte:window onpointerup={done} />
 
+<!-- What is left out between two parts, and the buttons that bring it. -->
+{#snippet bar(gap: Range | null, n: number | null, about: string, down: boolean, up = true)}
+	<div class="gap" title={about || undefined}>
+		{#if more && gap}
+			<span class="steps">
+				{#if n !== null && n <= STEP}
+					<button
+						type="button"
+						aria-label="Show {plural(n, 'line')}"
+						title="Show {plural(n, 'line')}"
+						onclick={() => show(gap)}><UnfoldIcon class="size-3.5" /></button
+					>
+				{:else}
+					{#if down}<button
+							type="button"
+							aria-label="{STEP} more lines down"
+							title="{STEP} more lines after what is above"
+							onclick={() => show([gap[0], gap[0] + STEP - 1])}
+							><DownIcon class="size-3.5" /></button
+						>{/if}
+					{#if up}<button
+							type="button"
+							aria-label="{STEP} more lines up"
+							title="{STEP} more lines before what is below"
+							onclick={() => show([gap[1] - STEP + 1, gap[1]])}><UpIcon class="size-3.5" /></button
+						>{/if}
+				{/if}
+			</span>
+			<button type="button" class="count" title="Show all of them" onclick={() => show(gap)}
+				>{n === null ? 'The rest of the file' : plural(n, 'line')}</button
+			>
+		{:else}
+			<span class="shrink-0">{n ? plural(n, 'line') : '⋯'}</span>
+		{/if}
+		<span class="min-w-0 truncate font-mono">{about}</span>
+	</div>
+{/snippet}
+
 {#snippet code(r: Row)}
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 	<code>{@html html(r)}</code>
@@ -234,20 +318,28 @@
 >
 	{#if above.length || (draft && draftAt === null)}
 		<div class="flex flex-col gap-1.5 border-b bg-muted/40 px-2 py-2">
-			{#each above as p (p.r.id)}<RemarkCard remark={p.r} {review} moved />{/each}
+			{#each above as p (p.r.id)}<RemarkCard
+					remark={p.r}
+					{review}
+					moved={p.r.old === undefined || standingOf(p.r, review.now).is === 'gone'}
+				/>{/each}
 			{#if draftAt === null}{@render box()}{/if}
 		</div>
 	{/if}
+	{#if why}<p class="gap text-critical" role="status">{why}</p>
+	{:else if !diff && !hunks.length}<p class="gap" role="status">Reading it…</p>
+	{:else if !hunks.length && !blanks}<p class="gap">Only spaces changed.</p>{/if}
 	{#each hunks as h, i (i)}
-		{#if h.skipped || h.about || i}
-			<p class="gap" title={h.about}>
-				<span class="shrink-0">{h.skipped ? plural(h.skipped, 'line') : '⋯'}</span>
-				<span class="min-w-0 truncate font-mono">{h.about}</span>
-			</p>
-		{/if}
+		{#if h.skipped || h.about || i}{@render bar(
+				gaps.get(h) ?? null,
+				h.skipped,
+				h.about,
+				h !== all[0]
+			)}{/if}
 		{#if split}
-			{#each sideBySide(h.rows) as p, n (n)}
-				<div class="pair">
+			{@const pairs = sideBySide(h.rows)}
+			{#each pairs as p, n (n)}
+				<div class="pair" data-change={begins(p.left ?? p.right, pairs[n - 1]) || undefined}>
 					{#each [p.left, p.right] as r, half (half)}
 						<div
 							class="line"
@@ -264,11 +356,13 @@
 				{@render below(p.left, p.right)}
 			{/each}
 		{:else}
-			{#each h.rows as r (rowKey(r))}
+			{#each h.rows as r, n (rowKey(r))}
 				<div
 					class="line"
 					data-kind={r.kind}
 					data-key={rowKey(r)}
+					data-change={(r.kind !== 'same' && (h.rows[n - 1]?.kind ?? 'same') === 'same') ||
+						undefined}
 					data-fresh={isFresh(r) || undefined}
 					data-picked={isPicked(r) || undefined}
 				>
@@ -278,6 +372,9 @@
 			{/each}
 		{/if}
 	{/each}
+	{#if more && diff && hunks.length && hunks.at(-1) === all.at(-1) && (shown.rest ?? mayGoOn(all))}
+		{@render bar(restOf(all), shown.rest, '', true, false)}
+	{/if}
 </div>
 
 <style>
@@ -299,6 +396,40 @@
 		color: var(--muted-foreground);
 		background: color-mix(in oklab, var(--foreground) 4%, transparent);
 		user-select: none;
+	}
+	.gap:has(.steps) {
+		align-items: center;
+		gap: 0.5rem;
+		padding-left: 0;
+	}
+	.steps {
+		display: flex;
+		flex: none;
+		justify-content: center;
+		width: 3.1rem;
+	}
+	.gap button {
+		flex: none;
+		border-radius: 0.25rem;
+		cursor: pointer;
+	}
+	.gap button:hover {
+		color: var(--foreground);
+	}
+	.steps button {
+		padding: 0.0625rem 0.1875rem;
+	}
+	.steps button:hover {
+		background: color-mix(in oklab, var(--foreground) 10%, transparent);
+	}
+	.count:hover {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	@media (pointer: coarse) {
+		.steps button {
+			padding-block: 0.375rem;
+		}
 	}
 	.pair {
 		display: grid;

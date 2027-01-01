@@ -277,9 +277,24 @@ impl Core {
                 Some(format!("{host} is not connected"))
             }
             Some(_) if !reported => Some(format!("{host} reports no worktree at {path}")),
-            Some(s) if what == WorktreeAsk::Show && !s.features.folder => Some(format!(
-                "{host} opens no directory from the panel (no desktop, or `[folder] command` is off)"
-            )),
+            Some(s)
+                if matches!(
+                    what,
+                    WorktreeAsk::File { .. } | WorktreeAsk::ShowFile { .. }
+                ) && !s.features.worktree_files =>
+            {
+                Some(format!(
+                    "{host} gives no single file of a worktree yet: its ccdash is older"
+                ))
+            }
+            Some(s)
+                if matches!(what, WorktreeAsk::Show | WorktreeAsk::ShowFile { .. })
+                    && !s.features.folder =>
+            {
+                Some(format!(
+                    "{host} opens no directory from the panel (no desktop, or `[folder] command` is off)"
+                ))
+            }
             Some(_) => None,
         };
         if let Some(why) = refusal {
@@ -288,12 +303,13 @@ impl Core {
         }
         self.next_worktree_ask += 1;
         let id = format!("worktree-{}", self.next_worktree_ask);
-        match what {
+        match &what {
             WorktreeAsk::Remove => info!("{id}: removing {path} on {host}, for the panel"),
             WorktreeAsk::Try => info!("{id}: trying {path} in its repository on {host}"),
             WorktreeAsk::Back => info!("{id}: putting {path} back on {host}"),
             WorktreeAsk::Show => info!("{id}: opening {path} on {host}"),
-            WorktreeAsk::Changes | WorktreeAsk::Summary => {}
+            WorktreeAsk::ShowFile { file } => info!("{id}: showing {file} of {path} on {host}"),
+            WorktreeAsk::Changes | WorktreeAsk::Summary | WorktreeAsk::File { .. } => {}
         }
         self.worktree_waits
             .insert(id.clone(), (host.to_owned(), reply));

@@ -191,6 +191,11 @@ export const fetchWorktrees = () => getJson<{ hosts: HostWorktrees[] }>('worktre
 export const fetchWorktreeChanges = (host: string, path: string, diff = true) =>
 	getJson<Changes>(`worktrees/changes${query({ host, path, diff: diff ? undefined : 'false' })}`);
 
+/** One file a worktree changed, with every line of it in its diff. Refused
+ * (409) for a file that is not among the changes. */
+export const fetchWorktreeFile = (host: string, path: string, file: string) =>
+	getJson<Changes>(`worktrees/changes${query({ host, path, file })}`);
+
 /** Removes a worktree on its machine. Refused (409) while it holds work. */
 export const removeWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/remove', { host, path });
@@ -205,10 +210,10 @@ export const tryWorktree = (host: string, path: string) =>
 export const putBackWorktree = (host: string, path: string) =>
 	postJson<{ message: string }>('worktrees/back', { host, path });
 
-/** Opens a worktree's directory in the file manager of its machine. Refused
- * (409) where that has no desktop. */
-export const showWorktree = (host: string, path: string) =>
-	postJson<{ message: string }>('worktrees/show', { host, path });
+/** Opens a worktree's directory in the file manager of its machine, or shows
+ * a file of it there. Refused (409) where that has no desktop. */
+export const showWorktree = (host: string, path: string, file?: string) =>
+	postJson<{ message: string }>('worktrees/show', { host, path, file });
 
 /** A workspace, or a project of one, whose own settings are meant; neither is everywhere. */
 export interface SettingsOf {

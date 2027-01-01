@@ -4,6 +4,7 @@
 // with the version you read (git's id of its content), so Claude can tell
 // whether it changed since. Plain functions, no DOM.
 
+import { nowOf } from './review-around.ts';
 import { hunksOf, placeOf, type Remark } from './review.ts';
 
 /** What a remark is about, against the file as it is now. */
@@ -45,10 +46,16 @@ export function standingOf(r: Remark, now: Now | null): { is: Standing; line: nu
 		const same = !r.version || (is && (is.startsWith(r.version) || r.version.startsWith(is)));
 		return { is: same ? 'holds' : 'changed', line: null };
 	}
-	const last = placeOf(
-		r,
-		hunksOf(diff ?? '').flatMap((h) => h.rows)
-	);
+	const rows = hunksOf(diff ?? '').flatMap((h) => h.rows);
+	if (r.old !== undefined) {
+		const end = r.old + lengthOf(r) - 1;
+		const [from, to] = [nowOf(r.old, rows), nowOf(end, rows)];
+		const went = rows.some((x) => x.kind === 'del' && x.old! >= r.old! && x.old! <= end);
+		return went || to - from !== end - r.old
+			? { is: 'gone', line: r.line }
+			: { is: 'holds', line: from };
+	}
+	const last = placeOf(r, rows);
 	return last === null
 		? { is: 'gone', line: r.line }
 		: { is: 'holds', line: last - lengthOf(r) + 1 };

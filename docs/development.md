@@ -298,8 +298,10 @@ What is decided once and then the same everywhere:
   its title, why it is shown and how much it matters now (0 to 100; from 40
   on the dock opens for it by itself), and its component in `DockModule`. Its
   strip of icons, the stack of cards and the choice to leave it out come with
-  that. `dock.show(kind)` opens it from anywhere. The Classic layout still has
-  the tabs of `lib/pane.svelte.ts`.
+  that. `dock.show(kind)` opens it from anywhere. What is open is kept per
+  session by `dock`; which thing a module shows belongs in `pane.aim`
+  (`lib/pane.svelte.ts`), kept the same way. The Classic layout still has the
+  tabs of that file.
 - **How a session's page is laid out is a choice** (`lib/layout.svelte.ts`):
   a part with its options, what each preset has for it, and the component
   that reads `layout.now`. It is kept by the browser until it settles; then a
@@ -409,8 +411,8 @@ just live up real -- --host      # what follows `--` goes to Vite
 - **A tab says which server it is**: in a dev server of `just live` every
   title starts with a mark, the checkout's directory and the data
   (`◆ ccdash real · Sessions · ccdash`), so two worktrees' tabs and the
-  deployed panel's are told apart. Only there: `web/src/lib/live-mark.ts`,
-  and nothing of it in the build.
+  deployed panel's are told apart. The build has no mark; what puts it
+  there (`web/src/lib/tab-title.ts`) also says how many sessions wait.
 - **`open`** starts `$BROWSER` when that names a command, else the
   desktop's default browser (`xdg-settings`, else `xdg-mime`, its entry's
   `Exec`). Firefox and Chromium and what is built on them get one new
@@ -1236,7 +1238,9 @@ up --push`, `restart --push`): the hub then makes a key pair of its
   another origin). The played sessions notify like real ones.
 - **The collector** is a real one, called `rig`, with everything that
   looks at this machine or starts something on it turned off (niri, the
-  process poll, `/usage`, launches); it never calls `claude`. Its
+  process poll, `/usage`, launches); it never calls `claude`. What the
+  panel shows in the file manager is a line in `target/rig/folder.log`
+  instead of a window. Its
   Claude directory is an empty one of the rig's own
   (`target/rig/claude`, as `CLAUDE_CONFIG_DIR`), so nothing of your
   `~/.claude` reaches the rig's hub: put a `CLAUDE.md`, a rule or a

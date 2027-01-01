@@ -95,6 +95,17 @@ end_sessions() {
 	rm -rf "$dir/procs" "$dir/agents" "$dir/session"
 }
 
+# What a machine of the rig takes for its file manager: no window opens
+# here, folder.log says what was asked for. It needs no display, which the
+# collector looks for: DISPLAY names one where there is none.
+write_folder() {
+	cat >"$dir/folder.sh" <<-EOF
+		#!/bin/sh
+		printf '%s\n' "\$1" >>"$dir/folder.log"
+	EOF
+	chmod +x "$dir/folder.sh"
+}
+
 # The collector reports nothing of this machine, starts nothing on it and
 # never calls `claude`: its sessions are the ones `emit` plays, listed by
 # agents.sh.
@@ -126,6 +137,9 @@ write_collector() {
 		command = []
 		stop = ["true"]
 		remove = []
+		[folder]
+		command = ["$dir/folder.sh", "{dir}"]
+		file = ["$dir/folder.sh", "{file}"]
 	EOF
 }
 
@@ -169,6 +183,9 @@ write_machine() {
 		stop = ["$at/claude.sh", "stop", "{id}"]
 		remove = ["$at/claude.sh", "rm", "{id}"]
 		direnv = []
+		[folder]
+		command = ["$dir/folder.sh", "{dir}"]
+		file = ["$dir/folder.sh", "{file}"]
 		[sync]
 		enable = true
 		[workspace]
@@ -235,7 +252,7 @@ start_machine() {
 	local at=$dir/pair/$1 rundir=$run
 	[ "$1" = rig ] || rundir=$run/2
 	CLAUDE_CONFIG_DIR=$at/claude CCDASH_RUNTIME_DIR=$rundir XDG_STATE_HOME=$at/state \
-		setsid "$bin" collector --config "$at/collector.toml" >"$dir/$2.log" 2>&1 &
+		DISPLAY=${DISPLAY:-rig} setsid "$bin" collector --config "$at/collector.toml" >"$dir/$2.log" 2>&1 &
 	echo $! >"$dir/$2.pid"
 	within 15 grep -q "collector $1 connected" "$dir/hub.log" || {
 		tail_of "$dir/$2.log"
@@ -336,6 +353,7 @@ up() {
 	chmod 700 "$run"
 	printf '%s' "$dir" >"$run/owner"
 	printf '%s' "$slot" >"$dir/slot"
+	write_folder
 	end_sessions
 	end_pair
 	write_collector
@@ -376,7 +394,7 @@ up() {
 	else
 		# NOTE: the developer's own ~/.claude is not the rig's: what the collector finds there goes to the hub
 		mkdir -p "$dir/claude"
-		CLAUDE_CONFIG_DIR="$dir/claude" setsid "$bin" collector --config "$dir/collector.toml" \
+		CLAUDE_CONFIG_DIR="$dir/claude" DISPLAY=${DISPLAY:-rig} setsid "$bin" collector --config "$dir/collector.toml" \
 			>"$dir/collector.log" 2>&1 &
 		echo $! >"$dir/collector.pid"
 		within 15 grep -q "collector $host connected" "$dir/hub.log" || {

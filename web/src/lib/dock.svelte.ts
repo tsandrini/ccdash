@@ -3,6 +3,7 @@
 // matters most is shown until you pick another.
 
 import type { Component } from 'svelte';
+import { browser } from '$app/env';
 import ActivityIcon from '@lucide/svelte/icons/activity';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BotIcon from '@lucide/svelte/icons/bot';
@@ -244,32 +245,79 @@ export function modules(
 }
 
 /** What you did with the Dock of the session on the page. */
+/** The dock of a session as you left it. */
+type Left = {
+	/** Opened or closed by you; null leaves it to what there is to show. */
+	open: boolean | null;
+	/** The one you picked, until you let it follow again. */
+	pinned: Kind | null;
+	/** It has the whole page, the chat waits behind it. */
+	wide: boolean;
+};
+const KEY = 'ccdash.dock';
+/** Sessions whose dock is remembered; the longest untouched go first. */
+const KEPT = 40;
+const FRESH: Left = { open: null, pinned: null, wide: false };
+
+function kept(): Record<string, Left & { at: number }> {
+	try {
+		return JSON.parse((browser && localStorage.getItem(KEY)) || '{}') ?? {};
+	} catch {
+		return {};
+	}
+}
+
 class DockState {
 	session = $state('');
-	/** Opened or closed by you; null leaves it to what there is to show. */
-	open = $state<boolean | null>(null);
-	/** The one you picked, until you let it follow again. */
-	pinned = $state<Kind | null>(null);
+	#now = $state<Left>({ ...FRESH });
 	/** Goes up each time something is asked for by name. */
 	asked = $state(0);
 	/** What is in view there now: the chat does not say it a second time. */
 	shown = $state<Kind[]>([]);
 	/** The step whose output is shown. */
 	step = $state<Tool | null>(null);
-	/** It has the whole page, the chat waits behind it. */
-	wide = $state(false);
 
-	enter(session: string) {
+	get open() {
+		return this.#now.open;
+	}
+	set open(open) {
+		this.#put({ open });
+	}
+	get pinned() {
+		return this.#now.pinned;
+	}
+	set pinned(pinned) {
+		this.#put({ pinned });
+	}
+	get wide() {
+		return this.#now.wide;
+	}
+	set wide(wide) {
+		this.#put({ wide });
+	}
+
+	/**
+	 * Comes to a session: its dock is as you left it on this device. One that
+	 * follows goes on following, so it shows what matters now.
+	 *
+	 * @param session - The session's id.
+	 * @param chat - The chat has to be in view: a sheet stays closed, and a
+	 *   module that had the page is beside it.
+	 */
+	enter(session: string, chat: { sheet: boolean; asks: boolean }) {
 		if (session === this.session) return;
 		this.session = session;
-		this.open = null;
-		this.pinned = null;
 		this.step = null;
-		this.wide = false;
+		const { open, pinned, wide } = { ...FRESH, ...kept()[session] };
+		Object.assign(this.#now, {
+			open: chat.sheet ? null : open,
+			// NOTE: these two are about what was in the chat at that moment
+			pinned: pinned === 'step' || pinned === 'find' ? null : pinned,
+			wide: wide && !chat.asks && !chat.sheet
+		});
 	}
 	show(kind: Kind) {
-		this.pinned = kind;
-		this.open = true;
+		this.#put({ pinned: kind, open: true });
 		this.asked += 1;
 	}
 	showStep(step: Tool | null) {
@@ -278,9 +326,16 @@ class DockState {
 		else if (this.pinned === 'step') this.pinned = null;
 	}
 	follow() {
-		this.pinned = null;
 		this.step = null;
-		this.open = true;
+		this.#put({ pinned: null, open: true });
+	}
+
+	#put(changes: Partial<Left>) {
+		Object.assign(this.#now, changes);
+		if (!browser || !this.session) return;
+		const all = { ...kept(), [this.session]: { ...this.#now, at: Date.now() } };
+		const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
+		localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(newest.slice(0, KEPT))));
 	}
 }
 export const dock = new DockState();

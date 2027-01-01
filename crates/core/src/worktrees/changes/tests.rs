@@ -95,3 +95,67 @@ async fn the_changes_of_a_worktree_hold_committed_uncommitted_and_new_files() {
     assert!(of(&root, true).await.is_err(), "no repository there");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[tokio::test]
+async fn one_changed_file_comes_with_all_of_its_lines_and_no_other_comes() {
+    let root = std::env::temp_dir().join(format!("ccdash-change-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    fixture_git(&app, &["init", "-q", "-b", "main"]);
+    let lines = |n: u32| (1..=n).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(app.join("src/[id].rs"), lines(60)).unwrap();
+    std::fs::write(app.join("src/i.rs"), "other\n").unwrap();
+    std::fs::write(app.join("same.txt"), "as it was\n").unwrap();
+    std::fs::write(app.join(".gitignore"), ".env\n").unwrap();
+    fixture_commit(&app, "base");
+    let add = [
+        "worktree",
+        "add",
+        "-q",
+        ".claude/worktrees/fix",
+        "-b",
+        "fix",
+    ];
+    fixture_git(&app, &add);
+    let fix = app.join(".claude/worktrees/fix");
+    let changed = lines(60).replace("line 30\n", "line thirty\n");
+    std::fs::write(fix.join("src/[id].rs"), changed).unwrap();
+    std::fs::write(fix.join("src/i.rs"), "changed\n").unwrap();
+    std::fs::write(fix.join("new.md"), "# new\n").unwrap();
+    std::fs::write(fix.join(".env"), "KEY=secret\n").unwrap();
+
+    let part = of(&fix, true).await.unwrap();
+    assert!(!part.diff.contains("line 1\n"), "only what is around it");
+    let one = file(&fix, "src/[id].rs").await.unwrap();
+    assert!(one.diff.contains(" line 1\n") && one.diff.contains(" line 60\n"));
+    assert!(one.diff.contains("-line 30\n+line thirty\n") && !one.truncated);
+    assert_eq!(one.files.len(), 1, "a name is no pattern");
+    assert!(part.files.contains(&one.files[0]) && one.base == part.base);
+
+    let new = file(&fix, "new.md").await.unwrap();
+    assert_eq!(
+        (new.files[0].status.as_str(), new.files[0].added),
+        ("new", Some(1))
+    );
+    assert!(new.diff.contains("+# new"));
+
+    for other in [
+        "same.txt",
+        ".env",
+        "src",
+        "",
+        "../../../same.txt",
+        "/etc/passwd",
+        "no",
+    ] {
+        let refused = file(&fix, other).await.unwrap_err();
+        assert!(
+            refused.contains("not among the changes"),
+            "{other}: {refused}"
+        );
+    }
+    std::fs::write(fix.join("new.md"), "x".repeat(FILE_MAX + 1)).unwrap();
+    assert!(file(&fix, "new.md").await.unwrap().truncated);
+    std::fs::remove_dir_all(&root).unwrap();
+}

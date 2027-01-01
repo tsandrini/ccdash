@@ -19,12 +19,16 @@ Start with [finding your way](#finding-your-way); then the areas:
 ## Finding your way
 
 The **rail** on the left holds the areas and never changes: your workspaces,
-**+**, the daily areas, then **Insights** (History and Analytics),
-**System** (Machines, Workspaces, Workspace sync, Claude state, Harness) and
-**Settings**. An orange number is what waits for you there; the one on
-**Sessions** is on the browser tab's icon as well. At its foot is **ccdash**
-itself: whether it is connected, every key (`?`), light or dark and the
-colours.
+**+**, the daily areas, then **Insights** (History and Analytics) and
+**System** (Machines, Workspaces, Workspace sync, Claude state, Harness). An
+orange number is what waits for you there. At its foot is **ccdash** itself:
+whether it is connected, the pages of **Settings**, light or dark, and every
+key (`?`). A phone has Settings under **More**.
+
+The number on **Sessions** is in the browser tab's title as well, "(3)", so
+Firefox puts its dot on a pinned tab when it changes. Installed as an app on
+Windows or a Mac, ccdash has it as the system's badge on its icon; Linux
+shows none.
 
 The **tiles** at the top of the rail are your workspaces, and what you pick
 behind them holds for every page: any number of workspaces, on any number
@@ -200,6 +204,13 @@ when one matters enough: agents at work, files that change, commands that
 wait for you. A click on an icon holds that module; **Follow** lets go of
 it. A second click on the icon closes the dock, and the button in its head
 gives it the whole page (Escape brings the chat back).
+
+Each session keeps its dock as you left it, on this device: closed or open,
+the module you picked, and whether it has the whole page. So a review in
+one session and a video in another are both there when you come back, the
+review at the line you were at. A dock that follows goes on following.
+Where Claude asks you something the chat comes first: a module that had the
+page is beside it.
 
 In **Files**, a click on the big picture, or a double click on any of them,
 opens it over the page; the arrow keys go through the others. The icon under
@@ -1026,10 +1037,10 @@ size under a web page's, and at Normal the panel's bars take the room the
 chat needs. A zoom set in the browser, or in an installed app's site
 settings, applies on top; set it back to 100 % before judging the sizes.
 
-The menu of **ccdash** at the rail's foot and Settings › Appearance pick the
-mode (system, light, dark) and the colour scheme, per device: Neutral,
-ccdash, Catppuccin, Gruvbox, Nord, Tokyo Night, Rosé Pine, Everforest,
-Kanagawa, Solarized, Dracula (dark only), or **Wallpaper**.
+The menu of **ccdash** at the rail's foot picks the mode (system, light,
+dark). Settings › Appearance has that and the colour scheme, per device:
+Neutral, ccdash, Catppuccin, Gruvbox, Nord, Tokyo Night, Rosé Pine,
+Everforest, Kanagawa, Solarized, Dracula (dark only), or **Wallpaper**.
 
 **Wallpaper** follows a machine's desktop colours, as they change. The
 collector reads them from the files the desktop already generates, on every

@@ -18,11 +18,12 @@
 	import { cn } from '#lib/utils.js';
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
 	import AppMenu from './AppMenu.svelte';
-	import HelpButton from './HelpButton.svelte';
 	import NewMenu from './NewMenu.svelte';
 	import Pane from './Pane.svelte';
 	import ScopeButton from './ScopeButton.svelte';
 
+	/** NOTE: Settings are in ccdash's own menu, at the foot. */
+	const places = views.filter((v) => v.id !== 'settings');
 	const path = $derived(page.url.pathname);
 	const view = $derived(viewOf(path));
 	/** ccdash's own things are here, and in the pane's head. */
@@ -67,17 +68,7 @@
 <div
 	class="z-30 flex h-full w-[4.5rem] shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-sidebar-border bg-sidebar px-1.5 pb-3 text-sidebar-foreground"
 >
-	{#if layout.now.scope === 'strip'}<span class="h-2 shrink-0"></span>
-	{:else if own}<ScopeButton />
-	{:else}
-		<a
-			href="/"
-			class="flex h-12 shrink-0 items-center"
-			title={live.host ? `ccdash on ${live.host}` : 'ccdash'}
-		>
-			<img src="/icon.svg" alt="ccdash" width="22" height="22" />
-		</a>
-	{/if}
+	{#if own}<ScopeButton />{:else}<span class="h-2 shrink-0"></span>{/if}
 	<NewMenu class="mb-2 shrink-0" />
 	<nav class="flex w-full flex-1 flex-col items-center gap-0.5" aria-label="Areas">
 		{#each daily.filter(isOffered) as item (item.href)}
@@ -90,12 +81,12 @@
 			)}
 		{/each}
 		<span class="min-h-2 flex-1"></span>
-		{#each views as v (v.id)}
+		{#each places as v (v.id)}
 			{@render spot(v.entry, v.label, v.icon, view?.id === v.id, wantsOf(v.groups))}
 		{/each}
 	</nav>
 	{#if own}<PrivateChip small />{/if}
-	{#if own}<AppMenu />{:else}<HelpButton class="mt-2" />{/if}
+	<AppMenu />
 </div>
 
 {#if shell.docked}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+	foundIn,
 	hunksOf,
 	inside,
 	marked,
@@ -9,6 +10,7 @@ import {
 	sideBySide,
 	sinceThen,
 	within,
+	withoutBlanks,
 	type Remark
 } from '../src/lib/review.ts';
 
@@ -113,4 +115,56 @@ test('a remark follows its line, and says when the line was changed', () => {
 	assert.equal(placeOf(remark({ line: 2, code: 'const two = 22;\nconst more = 1;' }), rows), 3);
 	assert.equal(placeOf(remark({ side: 'old', line: 2, code: 'const two = 2;' }), rows), 2);
 	assert.equal(placeOf(remark({ line: null }), rows), null);
+});
+
+const patch = (...lines: string[]) => ['--- a/a', '+++ b/a', ...lines].join('\n');
+
+test('without spaces a line that only moved in is one that stayed', () => {
+	const hunks = hunksOf(
+		patch(
+			'@@ -1,3 +1,4 @@',
+			' if (a) {',
+			'-b();',
+			'-old();',
+			'+  b();',
+			'+  fresh();',
+			'+  c();',
+			' }'
+		)
+	);
+	const [h] = withoutBlanks(hunks);
+	assert.deepEqual(
+		h.rows.map((r) => [r.kind, r.text, r.old, r.now]),
+		[
+			['same', 'if (a) {', 1, 1],
+			['same', '  b();', 2, 2],
+			['del', 'old();', 3, null],
+			['add', '  fresh();', null, 3],
+			['add', '  c();', null, 4],
+			['same', '}', 4, 5]
+		]
+	);
+});
+
+test('a part of nothing but spaces goes, and counts as skipped', () => {
+	const hunks = hunksOf(
+		patch('@@ -3,2 +3,2 @@', ' a', '-b', '+ b', '@@ -20,1 +20,2 @@', ' x', '+y')
+	);
+	const left = withoutBlanks(hunks);
+	assert.equal(left.length, 1);
+	assert.equal(left[0].skipped, 19);
+	assert.deepEqual(withoutBlanks(hunksOf(patch('@@ -1 +1 @@', '-a b', '+a  b'))), []);
+});
+
+test('a word is found each time it is in a line, with its place', () => {
+	const hunks = hunksOf(patch('@@ -1,2 +1,2 @@', ' Dock dock', '-gone', '+the docks'));
+	assert.deepEqual(
+		foundIn('a', hunks, 'dock').map((f) => [f.key, f.nth]),
+		[
+			[rowKey(hunks[0].rows[0]), 0],
+			[rowKey(hunks[0].rows[0]), 1],
+			[rowKey(hunks[0].rows[2]), 0]
+		]
+	);
+	assert.deepEqual(foundIn('a', hunks, 'nowhere'), []);
 });

@@ -39,6 +39,7 @@ use crate::{
     hub::core::{UNAWAITED, unsupported_answer},
     knowledge::Hit,
     model::{HostFeatures, HostModel},
+    worktrees::WorktreeAsk,
 };
 
 const DIR: &str = "src/protocol/fixtures";
@@ -323,6 +324,21 @@ fn fresh_to_collector() -> Vec<ToCollector> {
         ToCollector::Result {
             id: 42,
             result: Ok(Reply::Hits(vec![hit()])),
+        },
+        // one file of a worktree (43)
+        ToCollector::WorktreeAsk {
+            id: "w-3".into(),
+            path: "/home/demo/code/acme/storefront/.claude/worktrees/cart-badge".into(),
+            what: WorktreeAsk::File {
+                file: "src/lib/CartIcon.svelte".into(),
+            },
+        },
+        ToCollector::WorktreeAsk {
+            id: "w-4".into(),
+            path: "/home/demo/code/acme/storefront/.claude/worktrees/cart-badge".into(),
+            what: WorktreeAsk::ShowFile {
+                file: "src/lib/CartIcon.svelte".into(),
+            },
         },
         ToCollector::PathAsk {
             id: "path-3".into(),

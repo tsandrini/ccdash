@@ -90,7 +90,7 @@ scene agents-setting /settings/appearance
 	see data-testid=side-kids "Build our overlays on 26.05"
 	gone data-testid=side-squares
 	shot names
-	click role=navigation[name="Areas"] >> role=link[name="Settings"]
-	click data-testid=shell-pane >> role=link[name="Composer"]
+	click data-testid=app-menu
+	click role=menuitem[name="Composer"]
 	click [data-setting="agents.pane"] >> data-testid=setting-reset
 	see [data-setting="agents.pane"] >> role=button[name="Auto"][pressed]

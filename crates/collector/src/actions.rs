@@ -14,11 +14,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::process::Command;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     collector::Local,
-    config,
+    config::{self, Folder},
     fsx::{self, ModeExt},
     model::{Kind, Session},
     niri, paths, procs,
@@ -118,12 +118,73 @@ pub fn has_desktop() -> bool {
 /// In words for the panel: nothing is configured, the program could not
 /// start, or it said at once that it failed.
 pub async fn show_dir(command: &[String], dir: &Path) -> Result<String, String> {
-    let (program, args) = command
-        .split_first()
-        .ok_or("this machine opens no directory from the panel (`[folder] command` is empty)")?;
+    if command.is_empty() {
+        return Err(
+            "this machine opens no directory from the panel (`[folder] command` is empty)".into(),
+        );
+    }
     let path = dir.to_string_lossy();
+    run_shown(command, &path, |word| word.replace("{dir}", &path)).await
+}
+
+/// Shows `file` of the worktree at `root` in the machine's file manager,
+/// picked in its directory (`[folder] file`). Where that does not work,
+/// and for a file that is gone, the nearest directory of it that is there
+/// is opened instead.
+///
+/// # Errors
+///
+/// In words for the panel: `file` leads out of the worktree, or the
+/// directory could not be opened ([`show_dir`]).
+pub async fn show_file(folder: &Folder, root: &Path, file: &str) -> Result<String, String> {
+    let below: PathBuf = Path::new(file).components().collect();
+    let inside = |part| matches!(part, std::path::Component::Normal(_));
+    if below.as_os_str().is_empty() || !below.components().all(inside) {
+        return Err(format!("{file:?} is no file of the worktree"));
+    }
+    let whole = root.join(&below);
+    if !folder.file.is_empty() && whole.symlink_metadata().is_ok() {
+        let path = whole.to_string_lossy();
+        let uri = file_uri(&whole);
+        let fill = |word: &str| word.replace("{file}", &path).replace("{uri}", &uri);
+        match run_shown(&folder.file, &path, fill).await {
+            Ok(done) => return Ok(done),
+            Err(why) => debug!("{why}: opening its directory"),
+        }
+    }
+    let dir = whole
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+        .find(|dir| dir.is_dir())
+        .unwrap_or(root);
+    show_dir(&folder.command, dir).await
+}
+
+/// The `file://` address of an absolute path.
+fn file_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.to_string_lossy().bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'.' | b'_' | b'~' => {
+                uri.push(char::from(byte));
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri
+}
+
+/// Runs the file manager's `command`, its words as `fill` makes them, and
+/// says that `path` was opened unless it fails at once.
+async fn run_shown(
+    command: &[String],
+    path: &str,
+    fill: impl Fn(&str) -> String,
+) -> Result<String, String> {
+    let (program, args) = command.split_first().ok_or("no command is set")?;
     let mut run = Command::new(program);
-    run.args(args.iter().map(|a| a.replace("{dir}", &path)))
+    run.args(args.iter().map(|word| fill(word)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -1039,6 +1100,38 @@ mod tests {
         assert!(
             show_dir(&manager(&["sleep", "3"]), &dir).await.is_ok(),
             "one that stays open has opened"
+        );
+
+        let folder = |file: &[&str]| Folder {
+            command: manager(&["touch", "{dir}/opened too"]),
+            file: manager(file),
+        };
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a b.rs"), "").unwrap();
+        let done = show_file(
+            &folder(&["cp", "{file}", "{file}.shown"]),
+            &dir,
+            "src/a b.rs",
+        )
+        .await;
+        assert_eq!(done, Ok(format!("opened {}/src/a b.rs", dir.display())));
+        assert!(dir.join("src/a b.rs.shown").exists() && !dir.join("src/opened too").exists());
+        for (file, from) in [
+            (&["false"][..], "src/a b.rs"),
+            (&[], "src/a b.rs"),
+            (&["cp"], "src/gone/deep.rs"),
+        ] {
+            let done = show_file(&folder(file), &dir, from).await;
+            assert_eq!(done, Ok(format!("opened {}/src", dir.display())), "{from}");
+            std::fs::remove_file(dir.join("src/opened too")).unwrap();
+        }
+        for out in ["../x", "/etc/passwd", "src/../../x", ""] {
+            let refused = show_file(&folder(&["cp"]), &dir, out).await.unwrap_err();
+            assert!(refused.contains("is no file of the worktree"), "{refused}");
+        }
+        assert_eq!(
+            file_uri(Path::new("/w/a b/[id]/+page.svelte")),
+            "file:///w/a%20b/%5Bid%5D/%2Bpage.svelte"
         );
 
         let off = show_dir(&[], &dir).await.unwrap_err();

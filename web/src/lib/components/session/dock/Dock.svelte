@@ -364,6 +364,19 @@
 					{/key}
 				{/if}
 			{/if}
+			{#if wide && s.asks.length}
+				<footer
+					class="flex items-center gap-3 border-t bg-muted/40 px-3 py-2"
+					data-testid="dock-asks"
+				>
+					<p class="text-xs font-medium text-permission">
+						Claude waits for your answer in the chat.
+					</p>
+					<Button size="sm" class="ml-auto" onclick={() => (dock.wide = false)}
+						>Back to the chat</Button
+					>
+				</footer>
+			{/if}
 			<!-- NOTE: it measures the column against the page's row, so the column has to be -->
 			<!-- in that row itself. What the row keeps is the chat and the strip -->
 			{#if wide}

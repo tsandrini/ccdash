@@ -90,21 +90,25 @@ async fn worktree_ask(
 pub(super) struct ChangesQuery {
     /// False for the files alone, without the diff (default: with it).
     diff: Option<bool>,
+    /// Only this file of the changes, by its path in the worktree, with
+    /// every line of it in its diff.
+    file: Option<String>,
 }
 
 /// What a worktree holds that its base checkout lacks, computed on its
 /// machine now: the files and one diff, or with `diff=false` the files
-/// alone (`diff` is empty then).
+/// alone (`diff` is empty then), or with `file` that one alone, its diff
+/// with all of its lines. 409 for a file that is not among the changes.
 pub(super) async fn worktree_changes(
     State(app): State<App>,
     seen: Seen,
     Query(at): Query<WorktreeAt>,
     Query(query): Query<ChangesQuery>,
 ) -> Result<Json<Changes>, ApiError> {
-    let what = if query.diff == Some(false) {
-        WorktreeAsk::Summary
-    } else {
-        WorktreeAsk::Changes
+    let what = match query.file {
+        Some(file) => WorktreeAsk::File { file },
+        None if query.diff == Some(false) => WorktreeAsk::Summary,
+        None => WorktreeAsk::Changes,
     };
     match worktree_ask(&app, &seen, &at, what).await? {
         WorktreeReply::Changes(changes) => Ok(Json(*changes)),
@@ -163,12 +167,24 @@ pub(super) async fn worktree_back(
     worktree_done(&app, &seen, &at, WorktreeAsk::Back).await
 }
 
-/// Opens a worktree's directory in the file manager of its machine. 409
-/// with the machine's words when it has no desktop or could not.
+/// What of a worktree is shown on its machine.
+#[derive(Deserialize)]
+pub(super) struct ShowAt {
+    #[serde(flatten)]
+    at: WorktreeAt,
+    /// A file of it, by its path in the worktree (default: its
+    /// directory).
+    file: Option<String>,
+}
+
+/// Opens a worktree's directory in the file manager of its machine, or
+/// shows a `file` of it there. 409 with the machine's words when it has
+/// no desktop or could not.
 pub(super) async fn worktree_show(
     State(app): State<App>,
     seen: Seen,
-    Json(at): Json<WorktreeAt>,
+    Json(ShowAt { at, file }): Json<ShowAt>,
 ) -> Result<Json<Value>, ApiError> {
-    worktree_done(&app, &seen, &at, WorktreeAsk::Show).await
+    let what = file.map_or(WorktreeAsk::Show, |file| WorktreeAsk::ShowFile { file });
+    worktree_done(&app, &seen, &at, what).await
 }

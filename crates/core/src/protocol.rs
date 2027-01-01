@@ -142,7 +142,10 @@ use crate::{
 ///
 /// 42: a worktree's directory opened in the file manager of its machine
 /// (`WorktreeAsk::Show`, `HostFeatures::folder`).
-pub const VERSION: u32 = 42;
+///
+/// 43: one file of a worktree read whole, and shown in the file manager
+/// (`WorktreeAsk::File` and `ShowFile`, `HostFeatures::worktree_files`).
+pub const VERSION: u32 = 43;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

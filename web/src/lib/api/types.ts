@@ -1623,7 +1623,12 @@ terminal: boolean,
  * Opens a worktree's directory in its file manager (`[folder]
  * command`, on a machine with a desktop).
  */
-folder: boolean, };
+folder: boolean, 
+/**
+ * Gives one changed file of a worktree with all of its lines, and
+ * with `folder` shows it in the file manager.
+ */
+worktree_files: boolean, };
 
 /**
  * A model a session on a host can run on, as that host's Claude Code

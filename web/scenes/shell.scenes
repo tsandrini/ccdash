@@ -19,14 +19,17 @@ scene new-key /settings/composer
 	press Escape
 	gone data-testid=new-menu
 
-# The rail leads into a view, whose pages the pane lists; behind ccdash's
-# name at its foot are the connection, the keys and the theme
+# Behind ccdash's name at the rail's foot are the connection, the pages of
+# Settings, which the pane then lists, light or dark, and the keys
 scene views /
-	click role=navigation[name="Areas"] >> role=link[name="Settings"]
+	gone role=navigation[name="Areas"] >> role=link[name="Settings"]
 	click data-testid=app-menu
 	see data-testid=brand "live"
-	see role=menuitem[name="Colours"]
+	see role=menuitemradio[name="Dark"]
 	shot app
+	click role=menuitem[name="Appearance"]
+	see data-testid=shell-pane >> role=link[name="Composer"]
+	click data-testid=app-menu
 	click data-testid=app-help
 	see role=dialog "Keys"
 	shot help
@@ -36,7 +39,8 @@ scene search /settings/composer
 	fill data-testid=shell-pane >> role=searchbox "vim"
 	see data-testid=settings-found
 	click role=navigation[name="Areas"] >> role=link[name="Projects"]
-	click role=navigation[name="Areas"] >> role=link[name="Settings"]
+	click data-testid=app-menu
+	click role=menuitem[name="Composer"]
 	gone data-testid=settings-found
 
 # Now and Sessions are empty beside the list, an old link to the past

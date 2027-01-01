@@ -19,6 +19,12 @@ let sounding: { pause: () => void; tune: () => void } | null = null;
 /** The page's speed, and whether its sound is off: the same for every track. */
 const page = $state({ rate: 1, muted: false });
 
+/** Where each was left, in seconds, for the page's life. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const places = new Map<string, number>();
+/** So near its end it starts over. */
+const END_S = 1;
+
 let settable: boolean | undefined;
 /** Whether a page may set the volume: on an iPhone or iPad only the buttons do. */
 export function volumeSettable(): boolean {
@@ -209,12 +215,14 @@ export class Track {
 			this.#picture();
 			return;
 		}
+		this.#leave();
 		this.#key = key;
 		this.#halt();
 		this.#wants = false;
-		this.#resume = null;
+		this.#resume = places.get(key) ?? null;
 		this.playing = this.waiting = false;
-		this.position = this.duration = 0;
+		this.position = this.#resume ?? 0;
+		this.duration = 0;
 		this.problem = null;
 		this.wave = null;
 		this.buffered = [];
@@ -343,6 +351,7 @@ export class Track {
 
 	/** Stops it and lets the element and its connection go. */
 	destroy() {
+		this.#leave();
 		this.#halt();
 		for (const off of this.#off) off();
 		this.#off = [];
@@ -359,6 +368,14 @@ export class Track {
 			sounding = null;
 			silence();
 		}
+	}
+
+	/** Keeps where it is for the next time the recording is shown. */
+	#leave() {
+		if (!this.#key || !this.duration) return;
+		if (this.position > 0 && this.position < this.duration - END_S)
+			places.set(this.#key, this.position);
+		else places.delete(this.#key);
 	}
 
 	#jump(to: number) {

@@ -544,8 +544,8 @@ pub struct Edit {
     pub command: Vec<String>,
 }
 
-/// A worktree's directory opened in this machine's file manager from the
-/// panel.
+/// A worktree's directory, or a file of it, shown in this machine's file
+/// manager from the panel.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Folder {
@@ -554,19 +554,39 @@ pub struct Folder {
     /// `explorer`). Empty turns it off on this machine; without a desktop
     /// it is off by itself.
     pub command: Vec<String>,
+    /// Shows a file, picked in its directory; `{file}` is replaced with
+    /// its path and `{uri}` with its `file://` address. The default asks
+    /// the desktop's file manager (`org.freedesktop.FileManager1` over
+    /// D-Bus, `open -R`, `explorer /select,`). Where it is empty or does
+    /// not work, `command` opens the file's directory.
+    pub file: Vec<String>,
 }
 
 impl Default for Folder {
     fn default() -> Self {
-        let program = if cfg!(windows) {
-            "explorer"
+        let (program, file): (_, &[&str]) = if cfg!(windows) {
+            ("explorer", &["explorer", "/select,", "{file}"])
         } else if cfg!(target_os = "macos") {
-            "open"
+            ("open", &["open", "-R", "{file}"])
         } else {
-            "xdg-open"
+            const SHOW: &[&str] = &[
+                "busctl",
+                "--user",
+                "call",
+                "org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1",
+                "ShowItems",
+                "ass",
+                "1",
+                "{uri}",
+                "",
+            ];
+            ("xdg-open", SHOW)
         };
         Self {
             command: vec![program.to_owned(), "{dir}".to_owned()],
+            file: file.iter().map(|word| (*word).to_owned()).collect(),
         }
     }
 }

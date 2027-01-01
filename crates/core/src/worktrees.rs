@@ -106,7 +106,7 @@ pub struct Worktree {
 }
 
 /// What the panel asks a machine about one of its worktrees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorktreeAsk {
     /// What it holds that its base checkout lacks: the files and one diff.
@@ -123,6 +123,17 @@ pub enum WorktreeAsk {
     /// Open its directory in the machine's file manager (`[folder]
     /// command`).
     Show,
+    /// One file it changed, by its path in it: as `Changes` for that file
+    /// alone, its diff with every line of the file ([`changes::file`]).
+    // NOTE: `{"file": …}` on the wire, so another field can join it
+    #[serde(untagged)]
+    File { file: String },
+    /// Show one of its files there, by its path in it (`[folder] file`).
+    #[serde(untagged)]
+    ShowFile {
+        #[serde(rename = "show_file")]
+        file: String,
+    },
 }
 
 /// A machine's answer to a [`WorktreeAsk`].

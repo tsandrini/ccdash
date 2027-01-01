@@ -53,6 +53,57 @@ const row = (kind: Row['kind'], old: number | null, now: number | null, line: st
 	text: line.slice(1)
 });
 
+const solid = (text: string) => text.replace(/\s+/g, '');
+
+/**
+ * The hunks as they are when spaces do not count: a line that only moved in
+ * or out is one that stayed, and a hunk of nothing else is gone.
+ */
+export function withoutBlanks(hunks: Hunk[]): Hunk[] {
+	const out: Hunk[] = [];
+	let left = 0;
+	for (const h of hunks) {
+		const rows: Row[] = [];
+		for (let i = 0; i < h.rows.length;) {
+			if (h.rows[i].kind === 'same') {
+				rows.push(h.rows[i++]);
+				continue;
+			}
+			const [gone, came, next] = run(h.rows, i);
+			const lines = diffOf(
+				gone.map((r) => solid(r.text)),
+				came.map((r) => solid(r.text))
+			).lines;
+			let [a, b] = [0, 0];
+			for (const { kind } of lines) {
+				if (kind === 'del') rows.push(gone[a++]);
+				else if (kind === 'add') rows.push(came[b++]);
+				else rows.push({ ...came[b++], kind: 'same', old: gone[a++].old });
+			}
+			i = next;
+		}
+		if (rows.some((r) => r.kind !== 'same')) {
+			out.push({ ...h, skipped: h.skipped + left, rows });
+			left = 0;
+		} else left += h.skipped + rows.length;
+	}
+	return out;
+}
+
+/** A place a word is in: the line, and which of the times it is there. */
+export type Found = { path: string; key: string; nth: number };
+
+/** Every place `word` (lower case) is in the lines of a file's change. */
+export function foundIn(path: string, hunks: Hunk[], word: string): Found[] {
+	const out: Found[] = [];
+	for (const h of hunks)
+		for (const r of h.rows) {
+			const times = r.text.toLowerCase().split(word).length - 1;
+			for (let nth = 0; nth < times; nth++) out.push({ path, key: rowKey(r), nth });
+		}
+	return out;
+}
+
 /** Names a row within its file: `n12` for a line that is there now, `o12`
  * for one that is gone. */
 export const rowKey = (r: Row) => (r.now === null ? `o${r.old}` : `n${r.now}`);
@@ -222,6 +273,9 @@ export type Remark = {
 	line: number | null;
 	/** Which side the line's number is of. */
 	side: 'now' | 'old';
+	/** The first line's number before, for lines that nothing had changed and
+	 * the diff does not have: they were shown from around it. */
+	old?: number;
 	/** The lines it is about, as they were when you wrote it. */
 	code: string;
 	text: string;
@@ -238,7 +292,10 @@ export type Remark = {
  * @returns The number of the last of them, under which the remark stands;
  *   null when they are not in the diff any more, or were changed.
  */
-export function placeOf(remark: Remark, rows: Row[]): number | null {
+export function placeOf(
+	remark: Pick<Remark, 'line' | 'side' | 'code'>,
+	rows: Row[]
+): number | null {
 	if (remark.line === null) return null;
 	const side = rows.filter((r) => r[remark.side] !== null);
 	const code = remark.code.split('\n');

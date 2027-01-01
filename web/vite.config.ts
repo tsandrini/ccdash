@@ -36,7 +36,7 @@ const live = (['demo', 'real'] as const).find((name) => name === process.env.CCD
 const liveAs = live && (process.env.CCDASH_LIVE_AS || live);
 
 /** What a tab of that dev server starts its title with
- * (`src/lib/live-mark.ts`): a mark, the checkout's directory, the data.
+ * (`src/lib/tab-title.ts`): a mark, the checkout's directory, the data.
  * Empty for every other server and for the build. */
 const LIVE_MARK = liveAs ? `◆ ${basename(new URL('..', import.meta.url).pathname)} ${liveAs}` : '';
 

@@ -269,6 +269,7 @@ fn features(cfg: &CollectorConfig, terminal: bool) -> HostFeatures {
             && !cfg.transcribe.command.is_empty(),
         worktrees: cfg.worktrees.enable,
         folder: cfg.worktrees.enable && !cfg.folder.command.is_empty() && actions::has_desktop(),
+        worktree_files: cfg.worktrees.enable,
     }
 }
 
@@ -1392,7 +1393,7 @@ impl Actor {
     }
 
     /// Answers the hub about a worktree: what it holds, its removal, its
-    /// directory opened here.
+    /// directory or a file of it shown here.
     /// Only a worktree of the last report is looked at or touched, so the
     /// hub cannot point this machine at a path of its choosing.
     fn worktree_ask(&mut self, id: String, path: &str, what: WorktreeAsk) {
@@ -1408,7 +1409,7 @@ impl Actor {
             self.workspaces.entries(),
         );
         let sync = self.workspace.clone();
-        let folder = self.cfg.folder.command.clone();
+        let folder = self.cfg.folder.clone();
         let path = PathBuf::from(path);
         tokio::spawn(async move {
             let answer = |changes, done, error| ToHub::WorktreeAnswer {
@@ -1429,6 +1430,10 @@ impl Actor {
                         Err(why) => answer(None, None, Some(why)),
                     }
                 }
+                WorktreeAsk::File { file } => match worktrees::changes::file(&path, &file).await {
+                    Ok(changes) => answer(Some(Box::new(changes)), None, None),
+                    Err(why) => answer(None, None, Some(why)),
+                },
                 WorktreeAsk::Try | WorktreeAsk::Back => {
                     let dir = worktrees::tryout::dir();
                     let done = match what {
@@ -1451,10 +1456,18 @@ impl Actor {
                         Err(why) => answer(None, None, Some(why)),
                     }
                 }
-                WorktreeAsk::Show => match actions::show_dir(&folder, &path).await {
-                    Ok(done) => answer(None, Some(done), None),
-                    Err(why) => answer(None, None, Some(why)),
-                },
+                WorktreeAsk::Show | WorktreeAsk::ShowFile { .. } => {
+                    let done = match &what {
+                        WorktreeAsk::ShowFile { file } => {
+                            actions::show_file(&folder, &path, file).await
+                        }
+                        _ => actions::show_dir(&folder.command, &path).await,
+                    };
+                    match done {
+                        Ok(done) => answer(None, Some(done), None),
+                        Err(why) => answer(None, None, Some(why)),
+                    }
+                }
                 WorktreeAsk::Remove => {
                     match worktrees::door::remove_at(&repo, &path, How::default()).await {
                         Ok(done) => {

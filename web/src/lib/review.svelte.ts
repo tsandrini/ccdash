@@ -11,11 +11,13 @@ import { layout } from './layout.svelte';
 import { diffFiles } from './worktrees';
 import { reviewMessage, standingOf, versionOf, type Now } from './review-message';
 import { forget, keep, keptNames, recallKept } from './keep';
-import { sinceThen, type Remark, type Since } from './review';
+import { sinceThen, type Hunk, type Remark, type Since } from './review';
+import type { Range } from './review-around';
+import { Around } from './review-around.svelte';
 
 type Looked = { text: string; at: number };
 /** A remark being written: at most one in a file. */
-export type Writing = Pick<Remark, 'path' | 'line' | 'side' | 'code'> & { text: string };
+export type Writing = Pick<Remark, 'path' | 'line' | 'side' | 'old' | 'code'> & { text: string };
 type Kept = {
 	looked: Record<string, Looked>;
 	remarks: Remark[];
@@ -32,6 +34,19 @@ const SAVE_MS = 250;
 /** A message waits this long for the machine to say how the files are now. */
 const READ_MS = 5000;
 
+/** How the module was left: what is open, and the file at its top. */
+export type ReviewView = {
+	opened: Record<string, boolean>;
+	only: Record<string, boolean>;
+	near: Record<string, boolean>;
+	filter: string;
+	/** Directories folded in the tree. */
+	folds: Record<string, boolean>;
+	current: string | null;
+	/** `off` is how far above the top the file begins, in pixels. */
+	place: { file: string; off: number } | null;
+};
+
 /** What a file is to you: never seen, changed since you looked, or seen. */
 export type Look = 'new' | 'changed' | 'seen';
 
@@ -39,6 +54,8 @@ export class Review {
 	readonly name: string;
 	readonly host: string;
 	readonly path: string;
+	/** The lines around the changes, as far as you asked for them. */
+	readonly around: Around;
 	/** The changes as last read, by whoever read them. */
 	now = $state.raw<Now | null>(null);
 	#session = $state<string | null>(null);
@@ -51,12 +68,15 @@ export class Review {
 	remarks = $state<Remark[]>([]);
 	/** What was kept is here. */
 	ready = $state(false);
+	/** For the page's life, so a change of session loses no place. */
+	view: ReviewView | null = null;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(name: string, host: string, path: string) {
 		this.name = name;
 		this.host = host;
 		this.path = path;
+		this.around = new Around(host, path);
 		void recallKept<Kept>(START + name).then((kept) => {
 			if (kept) {
 				this.looked = { ...kept.looked, ...this.looked };
@@ -69,6 +89,17 @@ export class Review {
 		});
 	}
 
+	/** Lines that show because a remark is on them. */
+	said(path: string): Range[] {
+		const writing = this.writing[path];
+		return [...this.remarks, ...(writing ? [writing] : [])]
+			.filter((r) => r.path === path && r.old !== undefined)
+			.map((r) => [r.old! - 3, r.old! + r.code.split('\n').length + 2]);
+	}
+	/** What of a file shows: its changes, and what you asked for around them. */
+	hunks(path: string, diff: string): { hunks: Hunk[]; rest: number | null } {
+		return this.around.hunks(path, diff, this.said(path));
+	}
 	standing(path: string, diff: string): Look {
 		const seen = this.looked[path];
 		return !seen ? 'new' : seen.text === diff ? 'seen' : 'changed';
@@ -136,11 +167,11 @@ export class Review {
 	}
 	say(remark: Writing, session: string | null) {
 		const id = Math.random().toString(36).slice(2, 10);
-		const { path, line, side, code, text } = remark;
+		const { path, line, side, old, code, text } = remark;
 		const version = versionOf(this.now?.diffs[path]);
 		this.remarks = [
 			...this.remarks,
-			{ path, line, side, code, text, id, version, at: Date.now(), sent: null }
+			{ path, line, side, old, code, text, id, version, at: Date.now(), sent: null }
 		];
 		if (session) this.#session = session;
 		this.stop(path);
