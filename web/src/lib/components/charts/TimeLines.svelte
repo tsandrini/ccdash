@@ -87,7 +87,8 @@
 				const v = max === null ? raw : Math.min(raw, max);
 				const last = pts[pts.length - 1];
 				if (last && last.v !== null && ts - last.ts > maxGap) {
-					pts.push({ ts: last.ts + 1, v: null });
+					// NOTE: a moment of its own would be one the crosshair finds
+					pts.push({ ts: last.ts, v: null });
 					runs.push([]);
 				}
 				if (!runs.length) runs.push([]);
