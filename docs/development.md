@@ -116,6 +116,15 @@ What is decided once and then the same everywhere:
   of the layout. The colour of a mark is whose turn it is, its filling whether
   a process runs, and the order is when the owner last wrote: a new kind of
   row keeps to all three.
+- **Now has a part for each thing one can act on** (`components/now/`):
+  `Now.svelte` sorts what the stores know into them, `lib/now.ts` (plain,
+  with the tests) has the rules: what is fresh, what is old, what is
+  wrong with a machine. A part is a `Section` of `Item`s, is drawn only
+  when it has something, and does what it offers in place or opens the
+  sheet for it. A new one says what can be done, not only how much there
+  is of it.
+- **`/sessions` is a page on a phone alone**: elsewhere it leads on to the
+  chat this browser showed last (`lib/last-chat.ts`), else to the newest.
 - **Columns side by side are resizable** (`app/ResizeHandle.svelte`). A
   column takes the handle as its child and says how little it may have and
   how much the rest of the row keeps, in rem; its usual size stays in its
@@ -1139,6 +1148,7 @@ take a few seconds) before shooting.
 | File            | Page                                                             | Viewport  |
 | --------------- | ---------------------------------------------------------------- | --------- |
 | `panel.png`     | `/sessions/8b5d1f9a-…` (the late fees)                           | 1280×800  |
+| `now.png`       | `/`                                                              | 1400×760  |
 | `session.png`   | `/sessions/5f1c2a90-…` (the checkout session), its test run open | 1280×1000 |
 | `projects.png`  | `/projects`                                                      | 1280×800  |
 | `history.png`   | `/history?range=1h`                                              | 1280×800  |

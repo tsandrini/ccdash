@@ -19,7 +19,18 @@
 	import QuestionForm from './QuestionForm.svelte';
 	import StateBadge from './StateBadge.svelte';
 
-	let { session, ask, count = 1 }: { session: string; ask: Ask; count?: number } = $props();
+	let {
+		session,
+		ask,
+		count = 1,
+		bare = false
+	}: {
+		session: string;
+		ask: Ask;
+		count?: number;
+		/** It stands in a card that says whose it is, and since when. */
+		bare?: boolean;
+	} = $props();
 
 	const TITLES = {
 		tool: 'Needs permission',
@@ -52,17 +63,17 @@
 
 <div
 	data-ask
-	class="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm"
+	class={['flex flex-col gap-2 text-sm', !bare && 'rounded-lg border bg-card p-3']}
 	role="group"
 	aria-label={TITLES[ask.kind]}
 >
 	<div class="flex items-center gap-2">
-		{#if ask.kind === 'tool'}<StateBadge activity="permission" />{/if}
+		{#if ask.kind === 'tool' && !bare}<StateBadge activity="permission" />{/if}
 		<strong class={ask.kind === 'tool' ? 'font-mono' : ''}
 			>{ask.kind === 'tool' ? toolName(ask.tool) : TITLES[ask.kind]}</strong
 		>
 		{#if count > 1}<span class="text-xs text-muted-foreground">1 of {count}</span>{/if}
-		<Clock since={ask.at} class="ml-auto text-xs" />
+		{#if !bare}<Clock since={ask.at} class="ml-auto text-xs" />{/if}
 	</div>
 	{#if ask.kind === 'question'}
 		<QuestionForm

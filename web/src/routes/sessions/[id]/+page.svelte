@@ -59,6 +59,7 @@
 		signature,
 		shown
 	} from '#lib/session.js';
+	import { keepChat, lastChat } from '#lib/last-chat.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { sessionWorktrees, standing } from '#lib/worktrees.js';
@@ -126,6 +127,15 @@
 			arriving(opened.here);
 			atEnd = true;
 		});
+	});
+
+	// "Sessions" leads back here, as long as the hub has it.
+	const gone = $derived(!session && live.ready && convo.missing);
+	$effect(() => {
+		if (session) {
+			const { id, workspace, host } = session;
+			keepChat({ id, workspace, host });
+		} else if (gone && lastChat()?.id === id) keepChat(null);
 	});
 
 	// Live changes to the session refetch the newest exchanges.

@@ -43,15 +43,30 @@ scene search /settings/composer
 	click role=menuitem[name="Composer"]
 	gone data-testid=settings-found
 
-# Now and Sessions are empty beside the list, an old link to the past
-# sessions leads there, and Ctrl k hands its words to the list's search
-scene blank /sessions/past?q=x
-	see data-testid=blank "Pick a session in the list"
-	shot sessions
+# An old link to the past sessions leads on to a chat, Sessions back to the
+# one looked at last, and Ctrl k hands its words to the list's search
+scene sessions /sessions/past?q=x
+	see css=[data-dock-page]
+	click data-testid=side-row >> nth=3
+	see css=[data-testid=side-row][aria-current=page]
 	click role=navigation[name="Areas"] >> role=link[name="Now"]
-	see data-testid=blank "being made anew"
+	gone css=[data-testid=side-row][aria-current=page]
+	click role=navigation[name="Areas"] >> role=link[name=/^Sessions/]
+	see css=[data-testid=side-row][aria-current=page]
+	shot sessions
 	press Control+k
 	fill role=combobox "pg_trgm"
 	click role=option[name="Find “pg_trgm” in what was said"]
 	see data-testid=side-said "pg_trgm"
 	shot found
+
+# Where no session is, in what is picked, a large plus starts one
+scene first /
+	click data-testid=scope-button
+	click data-testid=scope-panel >> role=checkbox[name="workshop"]
+	press Escape
+	click role=navigation[name="Areas"] >> role=link[name=/^Sessions/]
+	see data-testid=first-session "No session in what is picked"
+	shot plus
+	click data-testid=first-session >> role=button[name="Start a session"]
+	see role=dialog "Start a session"

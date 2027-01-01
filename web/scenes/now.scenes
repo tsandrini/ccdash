@@ -1,0 +1,33 @@
+# Now: what waits, with its answer in place, what to start next, what to tidy up
+viewports laptop,upright,phone
+
+# What waits is answered where it stands; a reply is the session's own draft,
+# and what is asked can be refused with a note
+scene waiting /
+	see data-testid=now-headline "things wait for you"
+	see data-testid=now-waits "Claude asks for a project"
+	shot page
+	fill role=textbox[name="Reply to Calibrate the moisture sensor"] "1480 in dry soil"
+	see css=[data-testid=now-waiting]:has-text("Calibrate") >> role=button[name="Send"][disabled=false]
+	shot reply
+	fill role=textbox[name="Reply to Calibrate the moisture sensor"] ""
+	see css=[data-testid=now-waiting]:has-text("Calibrate") >> role=button[name="Send"][disabled]
+	click css=[data-testid=now-waiting]:has-text("Late fees") >> role=button[name="Deny with a note"]
+	see css=[data-testid=now-waiting]:has-text("Late fees") >> role=button[name="Send note"]
+
+# An issue opens beside the page, and a session on it is one click away
+scene issues /
+	click data-testid=now-issues >> role=button[name="Upgrade staging to NixOS 26.05"]
+	see role=dialog "Then production after a week on staging."
+	press Escape
+	gone role=dialog
+	click data-testid=now-issues >> role=button[name="Start a session on Upgrade staging to NixOS 26.05"]
+	see role=dialog "Work on this issue"
+	shot start
+
+# A place worked in lately starts a session there
+scene spot /
+	click role=group[name="Start a session in"] >> role=button[name="storefront"]
+	see role=dialog "Start a session"
+	see role=dialog "storefront"
+	shot start

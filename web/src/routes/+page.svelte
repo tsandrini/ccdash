@@ -1,8 +1,25 @@
 <script lang="ts">
-	// Now: empty until it is made anew.
+	// Now: how things stand and what to do about it.
+	import MessageSquarePlusIcon from '@lucide/svelte/icons/message-square-plus';
+	import { access } from '#lib/access.svelte.js';
+	import Now from '#lib/components/now/Now.svelte';
 	import PageHead from '#lib/components/shell/PageHead.svelte';
-	import Blank from '#lib/components/app/Blank.svelte';
+	import { noHost } from '#lib/issue-menu.js';
+	import { starter } from '#lib/starter.svelte.js';
 </script>
 
-<PageHead title="Now" />
-<Blank>Nothing is here yet: this page is being made anew.</Blank>
+<PageHead
+	title="Now"
+	actions={() => [
+		[
+			{
+				id: 'new',
+				label: 'New session…',
+				icon: MessageSquarePlusIcon,
+				why: access.why('sessions:launch') ?? noHost(),
+				run: () => starter.show()
+			}
+		]
+	]}
+/>
+<Now />

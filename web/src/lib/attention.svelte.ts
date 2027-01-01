@@ -9,7 +9,9 @@ import { ATTENTION } from './workspace';
 
 class Attention {
 	/** Units of the workspace sync that are stuck on a decision. */
-	workspace = $state(0);
+	units = $state.raw<string[]>([]);
+	/** How many those are. */
+	readonly workspace = $derived(this.units.length);
 	/** Conflicts in Claude's own state. */
 	state = $state(0);
 
@@ -20,9 +22,9 @@ class Attention {
 			live.anyHost('sync') && access.can('sync:read') ? fetchSync() : null
 		]);
 		const view = ws.status === 'fulfilled' && ws.value?.enabled ? ws.value : null;
-		this.workspace =
-			view?.units.filter((u) => Object.values(u.hosts).some((s) => ATTENTION.includes(s.state)))
-				.length ?? 0;
+		this.units = (view?.units ?? [])
+			.filter((u) => Object.values(u.hosts).some((s) => ATTENTION.includes(s.state)))
+			.map((u) => u.unit);
 		this.state = sync.status === 'fulfilled' ? (sync.value?.conflicts.length ?? 0) : 0;
 	}
 }

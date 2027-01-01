@@ -169,10 +169,37 @@ with `Shift` everywhere: over a picture in Files that is the way to copy it.
 
 ## 1. Now and Sessions
 
-- **Now** is empty: it is being made anew.
-- **Sessions** is [the session list](#the-session-list) as a page on a
-  phone. On a larger screen the list is beside every page, and this one is
-  empty.
+![Now: a sentence on what waits, then a permission prompt, a reply and a request for a project, each answered in place, and beside them the limits and the last 24 hours](images/now.png)
+
+**Now** says how things stand and what you can do about it. A part with
+nothing in it is not there.
+
+- **The first line** says what waits and what works. Under it, a button for
+  each project you worked in last starts a session there.
+- **Waiting for you**: every permission, question and reply, with the answer
+  given on the card. What you type is the same draft as in the chat. Then
+  what sessions propose, and what else is stuck: a directory in the
+  workspace sync, a message no session took.
+- **At work**: what each session does this moment, its tasks and agents.
+- **Pick up again**: the chats of the last three days, and older ones up to
+  a week with something left open: a message you began, work in a worktree,
+  an issue it claims.
+- **To land**: worktrees with work in them that no session is busy with, the
+  ones changed last first. The button copies the commands that land one.
+- **Next up**: issues nobody has claimed, high priority first. The button
+  starts a session on one.
+- **Tidy up**: sessions nobody wrote to for a week, messages begun in
+  sessions that are closed, worktrees with nothing of their own, notes the
+  hub wants looked at again.
+- Beside or below it: the limits, the last 24 hours, the machines (with what
+  is wrong with one, such as a full disk) and what was written down lately.
+
+The workspaces and machines you picked narrow all of it.
+
+**Sessions** leads to the chat you looked at last on this device, or the
+newest one. Where there is no session yet, a large plus starts the first. On
+a phone it is [the session list](#the-session-list) as a page.
+
 - A session left on your turn for an hour is **parked**: most likely done,
   it no longer counts as needing you.
 - A session's **Actions** menu has Rename, Wrap up, Keep open, Open on,
