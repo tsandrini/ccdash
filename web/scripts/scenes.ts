@@ -11,6 +11,7 @@ export const VIEWPORTS: Record<string, readonly [number, number, number, boolean
 	phone: [412, 915, 2.6, true],
 	'phone-landscape': [740, 360, 3, true],
 	tablet: [800, 1280, 2, true],
+	upright: [864, 1536, 1.25, false],
 	laptop: [1920, 1080, 1, false],
 	'desktop-4k': [2560, 1440, 1.5, false]
 };

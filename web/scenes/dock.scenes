@@ -96,3 +96,18 @@ scene about /sessions/5f1c2a90-
 	see data-testid=where-it-runs "Workspace"
 	see data-testid=where-it-runs >> role=link >> nth=0
 	shot open
+
+# Put over the chat it has no icons at the edge: a button in the bar shows it
+scene places /sessions/5f1c2a90-
+	click data-testid=dock-bar >> role=button[name="Everything it ran"]
+	click data-testid=dock-place
+	click data-testid=dock-place-over
+	see css=[data-testid=dock][data-place=over] >> data-testid=dock-bar
+	click data-testid=dock-button
+	gone data-testid=dock-bar
+	click data-testid=dock-button
+	shot over
+	click data-testid=dock-place
+	click data-testid=dock-place-right
+	see css=[data-testid=dock][data-place=right]
+	gone data-testid=dock-button

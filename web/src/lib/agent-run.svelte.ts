@@ -213,8 +213,8 @@ export function look(session: string, agent: string | null) {
 		else if (side.open && side.tab === 'agents') pane.show(session, 'agents', agent);
 		return goto(large(agent), { replace: true, reset: false, state: page.state });
 	}
-	// NOTE: a sheet would lie over the chat
-	if (shell.aside === 'over') {
+	// NOTE: it would lie over the chat
+	if (shell.dock === 'over') {
 		pane.close(session);
 		dock.open = false;
 	}

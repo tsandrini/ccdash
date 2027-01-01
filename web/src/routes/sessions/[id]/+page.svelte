@@ -276,12 +276,29 @@
 	});
 
 	/** The review has the page where the dock is a sheet over it. */
-	const reviewing = $derived(
-		hasDock && shell.aside === 'over' && dock.wide && dock.pinned === 'changes'
-	);
+	const reviewing = $derived(hasDock && shell.phone && dock.wide && dock.pinned === 'changes');
 	/** The dock has the page: the chat stays as it is behind it. */
 	const behind = $derived(
-		hasDock && dock.wide && dock.open === true && !large && shell.aside !== 'over'
+		hasDock &&
+			dock.wide &&
+			(shell.dock === 'over' ? dock.drawn : dock.open === true) &&
+			!large &&
+			!shell.phone
+	);
+
+	// A window turned on its side, or the sessions back beside the chat, may put
+	// the dock over the chat: not before it is asked for.
+	const fits = $derived(`${shell.shape} ${shell.dock === shell.places.dock}`);
+	let stood = untrack(() => fits);
+	$effect(() => {
+		if (stood === fits) return;
+		stood = fits;
+		untrack(() => (dock.drawn = false));
+	});
+
+	/** Classic's pane has no window of its own. */
+	const aside = $derived(
+		shell.dock !== 'float' ? shell.dock : shell.notThere('right') ? 'over' : 'right'
 	);
 
 	const store = useWorktrees();
@@ -316,7 +333,7 @@
 		const now = id;
 		untrack(() => {
 			dock.enter(now, {
-				sheet: shell.aside === 'over',
+				over: shell.dock === 'over',
 				asks: Boolean(session?.asks.length)
 			});
 			find.close();
@@ -339,6 +356,8 @@
 		if (e.key === 'Escape' && behind && !e.defaultPrevented && !shell.peek && !layout.open) {
 			// NOTE: in a terminal and in a field it is theirs
 			if ((e.target as HTMLElement | null)?.closest?.('.xterm, input, textarea')) return;
+			// NOTE: or the dock takes it as well, where it lies over the chat
+			e.preventDefault();
 			dock.wide = false;
 			return;
 		}
@@ -434,7 +453,12 @@
 	</div>
 {:else}
 	{@const s = session}
-	<div class="flex h-full min-w-0 {shell.aside === 'under' ? 'flex-col' : ''}">
+	<div
+		class="relative flex h-full min-w-0 {(hasDock ? shell.bar : aside) === 'bottom'
+			? 'flex-col'
+			: ''}"
+		data-dock-page
+	>
 		<div class="min-h-0 min-w-0 flex-1 flex-col {behind ? 'hidden' : 'flex'}">
 			{#if large}
 				<header class="border-t-2 border-b border-t-task/60 bg-muted/40 px-3 py-2 sm:px-4">
@@ -550,12 +574,12 @@
 										labelled
 										page
 									/>
-									{#if hasDock && shell.aside === 'over'}
+									{#if hasDock && shell.phone}
 										<Button
 											variant="outline"
 											size="xs"
 											aria-label="Show the dock"
-											onclick={() => (dock.open = !dock.open)}><PanelRightIcon /> Dock</Button
+											onclick={() => (dock.open = !dock.drawn)}><PanelRightIcon /> Dock</Button
 										>
 									{/if}
 								</div>
@@ -732,22 +756,22 @@
 				{/if}
 			</div>
 		</div>
-		{#if hasDock && !large && shell.aside !== 'over'}
-			<Dock session={s} {convo} {worktrees} place={shell.aside} />
-		{:else if !hasDock && side?.open && !large && shell.aside !== 'over'}
+		{#if hasDock && !large && !shell.phone}
+			<Dock session={s} {convo} {worktrees} />
+		{:else if !hasDock && side?.open && !large && aside !== 'over'}
 			<SidePane
 				session={s}
-				aside={shell.aside}
-				class={shell.aside === 'under'
+				{aside}
+				class={aside === 'bottom'
 					? 'h-[42%] shrink-0 border-t'
 					: 'w-[46%] max-w-3xl shrink-0 border-l'}
 			/>
 		{/if}
 	</div>
-	<LayoutPanel beside={hasDock && shell.aside !== 'over'} />
-	{#if shell.aside === 'over'}
+	<LayoutPanel beside={hasDock && !shell.phone && shell.bar === 'right'} />
+	{#if shell.phone || (!hasDock && aside === 'over')}
 		<Sheet.Root
-			open={((hasDock ? dock.open : side?.open) && !large) ?? false}
+			open={((hasDock ? dock.drawn : side?.open) && !large) ?? false}
 			onOpenChange={(open) => {
 				if (open) return;
 				if (hasDock) dock.open = false;
@@ -776,7 +800,7 @@
 						>What this session changes, its agents, and a shell on its machine</Sheet.Description
 					>
 				</Sheet.Header>
-				{#if hasDock}<Dock session={s} {convo} {worktrees} place="over" />
+				{#if hasDock}<Dock session={s} {convo} {worktrees} sheet />
 				{:else}<SidePane session={s} />{/if}
 			</Sheet.Content>
 		</Sheet.Root>

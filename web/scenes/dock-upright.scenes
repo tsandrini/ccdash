@@ -1,0 +1,54 @@
+# A session's dock in a window taller than wide: a tablet, a vertical monitor
+viewports tablet,upright
+
+# It comes over the chat when asked for, its icons in it, and goes the same way
+scene over /sessions/5f1c2a90-
+	gone data-testid=dock
+	gone data-testid=dock-bar
+	shot closed
+	click data-testid=dock-button
+	click data-testid=dock >> data-testid=dock-bar >> role=button[name="Everything it ran"]
+	see data-testid=dock "npm run test -- checkout"
+	shot open
+	press Escape
+	gone data-testid=dock
+	click data-testid=dock-button
+	click data-testid=dock-button
+	gone data-testid=dock
+
+# At the bottom its icons are the page's edge, and stay when it is closed
+scene bottom /sessions/5f1c2a90-
+	click data-testid=dock-button
+	click data-testid=dock-place
+	click data-testid=dock-place-bottom
+	gone data-testid=dock-button
+	click data-testid=dock-bar >> role=button[name="About"]
+	see data-testid=dock >> data-testid=where-it-runs "Workspace"
+	shot open
+	click data-testid=dock-bar >> role=button[name="About"]
+	gone data-testid=dock
+	see data-testid=dock-bar
+	click data-testid=dock-bar >> role=button[name="About"]
+	click data-testid=dock-place
+	click data-testid=dock-place-float
+	see css=[data-testid=dock][data-place=float] >> data-testid=dock-bar
+	shot floats
+
+# Too narrow for all three: the right is off until the sessions are away, and
+# Layout puts everything back
+scene right /sessions/5f1c2a90-
+	click data-testid=dock-button
+	click data-testid=dock-place
+	see css=[data-testid=dock-place-right][data-disabled] "put the sessions away"
+	press Escape
+	press Escape
+	click data-testid=pane-button
+	click data-testid=dock-button
+	click data-testid=dock-place
+	click data-testid=dock-place-right
+	see css=[data-testid=dock][data-place=right]
+	shot beside
+	click data-testid=layout-button
+	see data-testid=layout "This window"
+	click data-testid=layout >> role=button[name="As usual"]
+	see data-testid=shell-pane

@@ -95,13 +95,18 @@ npm run build                 # → web/build, what a hub started in the checkou
 What is decided once and then the same everywhere:
 
 - **The shell is a rail and a pane** (`web/src/lib/components/shell/`,
-  `lib/nav-views.ts`), one idea in four sizes that `lib/shell.svelte.ts`
-  decides: from 1024 px the pane stands beside the rail, below that it
-  slides over the page, under 768 px the rail is a tab bar and a view's
-  pages are one level in the sheet of its last tab (`MoreSheet`). That
-  sheet is a history entry (`page.state.more`), so the phone's Back
-  closes it. A session's dock goes beside the chat, under it on a
-  vertical monitor, or over it (`lib/shell-aside.ts`).
+  `lib/nav-views.ts`), one idea in two sizes. On a phone, and wherever
+  there is room for one thing at a time (`oneAtATime` in `lib/places.ts`,
+  asked as `shell.phone`), the rail is a tab bar and a view's pages are
+  one level in the sheet of its last tab (`MoreSheet`). That sheet is a
+  history entry (`page.state.more`), so the phone's Back closes it.
+  Everywhere else the pane stays beside the page or slides over it, and a
+  session's dock is on the right, at the bottom, floating or over the
+  chat: as you picked it for windows of this shape (`wide`, `small`,
+  `upright`), kept in the browser under `ccdash.places`. `lib/places.ts`
+  has what each shape starts with and what fits, as plain functions;
+  `lib/shell.svelte.ts` asks the window. Code asks `shell.docked` and
+  `shell.dock`, never a width of its own.
 - **What a page has decides its columns, not the window**: the pane takes
   288 px of it, so a grid goes by the page's own width (`@container` on
   the page's root and `@xl:`, `@5xl:` …), never by `sm:` or `lg:`.
@@ -299,7 +304,11 @@ What is decided once and then the same everywhere:
   on the dock opens for it by itself), and its component in `DockModule`. Its
   strip of icons, the stack of cards and the choice to leave it out come with
   that. `dock.show(kind)` opens it from anywhere. What is open is kept per
-  session by `dock`; which thing a module shows belongs in `pane.aim`
+  session by `dock`; `putDock` (`lib/dock-move.svelte.ts`, which also drags
+  it) changes where it is. The dock is one element in every place, moved by
+  CSS alone: made anew it would end the shell in it. Its icons have a fixed
+  order (`inPlace`), new kinds included: nothing may move under a pointer.
+  Which thing a module shows belongs in `pane.aim`
   (`lib/pane.svelte.ts`), kept the same way. The Classic layout still has the
   tabs of that file.
 - **How a session's page is laid out is a choice** (`lib/layout.svelte.ts`):
@@ -1082,7 +1091,8 @@ Keep a new one under about 20 kB.
 
 `web/scripts/viewports.mjs` opens the main pages of a running demo at the
 sizes the panel is used at (two phones, a phone on its side, a tablet, a
-laptop, a 4K desktop at 150 %), writes a screenshot of each and fails
+vertical monitor at 125 %, a laptop, a 4K desktop at 150 %), writes a
+screenshot of each and fails
 when a page is wider than its screen or scrolls sideways, a button runs
 off the edge, the composer's buttons take more than one row, the chat
 keeps under 40 % of a session page, or a page throws. What is open over

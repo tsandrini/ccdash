@@ -60,12 +60,21 @@ a document, a project, an instruction or a skill. On a project's or a
 session's page it is for that project. `c` opens it, and the letter beside
 a row picks it.
 
-| Screen                | What changes                                                                  |
-| --------------------- | ----------------------------------------------------------------------------- |
-| a desktop             | nothing: rail, pane, page; a session's dock is beside the chat                |
-| a vertical monitor    | the session's dock is under the chat                                          |
-| a tablet held upright | the pane slides over the page when you open it                                |
-| a phone               | a tab bar at the bottom; **More** has the other areas, the theme and the help |
+| Screen             | What changes                                                                  |
+| ------------------ | ----------------------------------------------------------------------------- |
+| a desktop          | nothing: rail, pane, page; a session's dock is beside the chat                |
+| a vertical monitor | a narrower pane; a session's dock comes over the chat when you ask for it     |
+| a tablet           | the same, held upright and on its side                                        |
+| a phone            | a tab bar at the bottom; **More** has the other areas, the theme and the help |
+
+A window too small for the sessions and a chat side by side is laid out as
+on a phone: a narrow one, a phone on its side, one with very large text.
+
+These are only what each starts with. The **pin** at the top of the pane
+says whether it stays beside the page or slides over it and goes again, and
+[the dock](#where-the-dock-is) goes where you put it. Wide windows, small
+ones and those taller than wide each keep their own, so a browser on two
+monitors can have both ways at once.
 
 Where two columns stand side by side (the pane, a session's dock, the
 graph's side panel) and between the columns of a table,
@@ -205,6 +214,9 @@ wait for you. A click on an icon holds that module; **Follow** lets go of
 it. A second click on the icon closes the dock, and the button in its head
 gives it the whole page (Escape brings the chat back).
 
+The icons keep their places: first those that are always there, then, after
+a line, what is there for the moment.
+
 Each session keeps its dock as you left it, on this device: closed or open,
 the module you picked, and whether it has the whole page. So a review in
 one session and a video in another are both there when you come back, the
@@ -225,10 +237,31 @@ at, where that machine's collector does it.
 projects of its workspace, the one its directory belongs to named, and what
 moves with it. Nothing changes until you confirm.
 
+### Where the dock is
+
+The icon in the dock's head that shows a window offers four places, and
+dragging the dock by its head does the same:
+
+| Place         | What it is                                                                  |
+| ------------- | --------------------------------------------------------------------------- |
+| On the right  | a column beside the chat; its icons are the page's right edge               |
+| At the bottom | a row under the chat; its icons are the page's lower edge                   |
+| Floating      | a window of its own over the page: move it by its head, size it at any edge |
+| Over the chat | it slides over the chat, and goes with a click beside it or `Esc`           |
+
+Dragged near the right or the lower edge, a dashed area shows where it will
+go; anywhere else it floats; `Esc` takes the drag back. On the right and at
+the bottom its icons stay when it is closed. Floating and over the chat they
+are in the dock itself, and the button at the end of the bar above the page
+shows it: with a number when something is going on, and never by itself.
+
+Where the window is too narrow for the sessions, the chat and the dock, **On
+the right** is off until you put the sessions away.
+
 ### Layout
 
-The button at the end of the dock's strip (in Classic, at the end of its
-tabs), or **Layout…** in the session's **…**, opens **Layout**: every part
+The button at the end of the dock's icons (in Classic, at the end of its
+tabs), or **Layout…** in **Actions**, opens **Layout**: every part
 of the page as a choice, seen at once behind it. A preset makes all of them:
 
 - **Calm**, the one it starts with: quiet lines, and a dock that follows the
@@ -236,6 +269,9 @@ of the page as a choice, seen at once behind it. A preset makes all of them:
 - **Workbench**: the dock as a stack of cards, a step opens in it.
 - **Terminal**: a wide, tight chat with the end of every output.
 - **Classic**: the page as it was, with tabs above the chat and a side pane.
+
+**This window** has the places of the sessions and of the dock, for windows
+of this shape; **As usual** puts both back. They are no part of a preset.
 
 What you change becomes your own mix, and **Save my mix…** keeps it under a
 name. A module you never use can be left out. **Minimap** is off at first:

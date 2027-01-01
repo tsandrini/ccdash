@@ -724,7 +724,10 @@
 {/snippet}
 
 {#snippet toolbar(big: boolean)}
-	<div data-composer-bar class="flex items-center gap-1 px-1.5 pb-1.5 {editing ? 'flex-wrap' : ''}">
+	<div
+		data-composer-bar
+		class="@container/tools flex items-center gap-1 px-1.5 pb-1.5 {editing ? 'flex-wrap' : ''}"
+	>
 		{#if editing}
 			<span class="flex items-center gap-2 px-1 text-xs text-muted-foreground" role="status">
 				<SquareTerminalIcon class="size-3.5 shrink-0 text-working" />
@@ -946,7 +949,7 @@
 					variant="ghost"
 					size="icon-sm"
 					type="button"
-					class={dictateHost && !slim ? 'max-sm:hidden' : ''}
+					class={dictateHost && !slim ? 'max-sm:hidden @max-xs/tools:hidden' : ''}
 					title={big ? 'Back to the page (Ctrl Shift f)' : 'Expand the field (Ctrl Shift f)'}
 					aria-label={big ? 'Shrink the field' : 'Expand the field'}
 					onclick={toggleExpand}
@@ -956,7 +959,7 @@
 			{/if}
 			{#if vimOn && mode}
 				<span
-					class="hidden min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-[0.65rem] tracking-wide text-muted-foreground sm:inline {mode ===
+					class="hidden min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-[0.65rem] tracking-wide text-muted-foreground @sm/tools:inline {mode ===
 					'insert'
 						? 'bg-working/15 text-working'
 						: 'bg-muted'}"

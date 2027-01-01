@@ -2,11 +2,14 @@
 	// What came of something done from a menu (`lib/told.svelte.ts`): over
 	// the foot of the page for a moment, a click takes it away.
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import { shell } from '#lib/shell.svelte.js';
 	import { told } from '#lib/told.svelte.js';
 </script>
 
 <div
-	class="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 flex justify-center px-4 max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
+	class="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-4 {shell.phone
+		? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))]'
+		: 'bottom-[max(1rem,env(safe-area-inset-bottom))]'}"
 	aria-live={told.failed ? 'assertive' : 'polite'}
 >
 	{#if told.text}

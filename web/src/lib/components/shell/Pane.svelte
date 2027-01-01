@@ -9,6 +9,7 @@
 	import { shell } from '#lib/shell.svelte.js';
 	import { layout } from '#lib/layout.svelte.js';
 	import PaneButton from './PaneButton.svelte';
+	import PanePin from './PanePin.svelte';
 	import SideLink from './SideLink.svelte';
 	import SideList from './side/SideList.svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -33,7 +34,7 @@
 				onclick={() => palette.show()}><SearchIcon /></Button
 			>
 		{/if}
-		{#if own}<PaneButton />{/if}
+		{#if own}<PanePin /><PaneButton />{/if}
 	</div>
 	<nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label={view.label}>
 		{#if view.id === 'settings' && shell.docked}

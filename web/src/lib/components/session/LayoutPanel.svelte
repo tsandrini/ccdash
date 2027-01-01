@@ -7,7 +7,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { dock } from '#lib/dock.svelte.js';
+	import { PLACE_NAMES, putDock } from '#lib/dock-move.svelte.js';
 	import { GROUPS, layout, PRESETS, type Choices, type Preset } from '#lib/layout.svelte.js';
+	import { DOCKS, type DockPlace } from '#lib/places.js';
+	import { shell } from '#lib/shell.svelte.js';
 
 	/** It stands beside the dock's strip. */
 	let { beside }: { beside: boolean } = $props();
@@ -15,6 +18,16 @@
 	let name = $state('');
 	let naming = $state(false);
 	let refused = $state<string | null>(null);
+	const SHAPES = { wide: 'Wide', small: 'Small', upright: 'Upright' };
+	const PANES = { stays: { says: 'Stay beside the page' }, over: { says: 'Slide over it' } };
+	const DOCK = $derived(
+		Object.fromEntries(
+			DOCKS.filter((d) => d !== 'float' || layout.now.dock !== 'classic').map((d) => [
+				d,
+				{ says: PLACE_NAMES[d], why: shell.notThere(d) }
+			])
+		)
+	);
 	const presets = $derived([...PRESETS, ...layout.mine]);
 </script>
 
@@ -105,6 +118,31 @@
 	</div>
 {/snippet}
 
+{#snippet row(
+	name: string,
+	options: Record<string, { says: string; why?: string }>,
+	now: string,
+	pick: (id: string) => void
+)}
+	<div class="flex items-start gap-2 py-1">
+		<span class="w-32 shrink-0 pt-0.5 text-xs text-muted-foreground">{name}</span>
+		<div class="flex min-w-0 flex-wrap gap-1">
+			{#each Object.entries(options) as [id, { says, why }] (id)}
+				<button
+					type="button"
+					class="rounded-md border px-2 py-0.5 text-xs disabled:opacity-40 {now === id
+						? 'border-foreground bg-foreground text-background'
+						: 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'}"
+					aria-pressed={now === id}
+					disabled={Boolean(why)}
+					title={why}
+					onclick={() => pick(id)}>{says}</button
+				>
+			{/each}
+		</div>
+	</div>
+{/snippet}
+
 {#if layout.open}
 	<section
 		class="soft-in fixed {beside
@@ -161,6 +199,25 @@
 			<div class="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
 				{#each presets as p (p.name)}{@render card(p)}{/each}
 			</div>
+			{#if !shell.phone}
+				<h3 class="mt-3 mb-1 flex items-baseline gap-2 border-t pt-3 text-xs font-semibold">
+					This window
+					<span class="font-normal text-muted-foreground"
+						>{SHAPES[shell.shape]}; windows of another shape keep their own</span
+					>
+					{#if !shell.usual}<button
+							type="button"
+							class="ml-auto font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground"
+							onclick={() => shell.reset()}>As usual</button
+						>{/if}
+				</h3>
+				{@render row('Sessions', PANES, shell.places.pane, (id) => shell.pinPane(id === 'stays'))}
+				{@render row('Dock', DOCK, shell.dock, (id) =>
+					layout.now.dock === 'classic'
+						? shell.place({ dock: id as DockPlace })
+						: putDock(id as DockPlace)
+				)}
+			{/if}
 			{#each GROUPS as g (g.name)}
 				<h3 class="mt-3 mb-1 border-t pt-3 text-xs font-semibold">{g.name}</h3>
 				{#each g.parts as d (d.key)}

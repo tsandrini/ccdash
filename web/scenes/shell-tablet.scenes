@@ -1,22 +1,28 @@
-# The shell on a tablet held upright: the pane slides over the page
+# The shell on a tablet held upright: the sessions beside the page, or over it
 viewports tablet
 
-# The button opens it and it takes the focus; Escape closes it, and so does
-# going somewhere
+# They stay, and the button puts them away. Unpinned they slide over the
+# page: Escape closes them, and so does going somewhere
 scene pane /
-	click data-testid=pane-button
 	see data-testid=shell-pane >> data-testid=side-row >> nth=0
-	shot open
+	shot beside
+	click data-testid=pane-button
+	gone data-testid=shell-pane
+	click data-testid=pane-button
+	click data-testid=pane-pin
+	see data-testid=shell-pane >> data-testid=side-row >> nth=0
+	shot over
 	press Escape
 	gone data-testid=shell-pane
 	click data-testid=pane-button
 	click data-testid=shell-pane >> role=link >> nth=0
 	gone data-testid=shell-pane
-
-# In a view the button opens its pages
-scene pages /settings/composer
 	click data-testid=pane-button
+	click data-testid=pane-pin
+	see data-testid=shell-pane
+
+# In a view the pane has its pages
+scene pages /settings/composer
 	click data-testid=shell-pane >> role=link[name="Devices"]
-	gone data-testid=shell-pane
 	see data-testid=page-bar "Devices"
 	shot picked

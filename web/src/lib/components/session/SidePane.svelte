@@ -7,6 +7,7 @@
 	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PANE_TABS, pane } from '#lib/pane.svelte.js';
+	import { shell } from '#lib/shell.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	let {
@@ -16,7 +17,7 @@
 	}: {
 		session: Session;
 		/** Where it is, when it shares the page with the chat; else it is a sheet. */
-		aside?: 'beside' | 'under';
+		aside?: 'right' | 'bottom';
 		class?: string;
 	} = $props();
 
@@ -66,9 +67,21 @@
 			ontarget={(target) => pane.show(s.id, tab.id, target)}
 		/>
 	</div>
-	{#if aside === 'beside'}
-		<ResizeHandle name="session-side" label="The side pane" edge="left" min={20} keep={24} />
-	{:else if aside === 'under'}
-		<ResizeHandle name="session-under" label="The side pane" edge="top" min={10} keep={20} />
+	{#if aside === 'right'}
+		<ResizeHandle
+			name={shell.sized('session-side')}
+			label="The side pane"
+			edge="left"
+			min={20}
+			keep={24}
+		/>
+	{:else if aside === 'bottom'}
+		<ResizeHandle
+			name={shell.sized('session-under')}
+			label="The side pane"
+			edge="top"
+			min={10}
+			keep={20}
+		/>
 	{/if}
 </aside>

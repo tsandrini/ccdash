@@ -73,7 +73,7 @@
 </script>
 
 <li
-	class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_auto] {line.tone ===
+	class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 text-sm @xl:grid-cols-[8rem_minmax(0,1fr)_auto] {line.tone ===
 	'asks'
 		? 'bg-warning/10'
 		: ''} data-menu-open:bg-muted"
@@ -92,7 +92,7 @@
 		>
 	</span>
 	<span
-		class="col-span-2 row-start-2 flex min-w-0 flex-col pl-4 sm:col-span-1 sm:row-start-auto sm:pl-0"
+		class="col-span-2 row-start-2 flex min-w-0 flex-col pl-4 @xl:col-span-1 @xl:row-start-auto @xl:pl-0"
 	>
 		{#if m.path && m.state !== 'left_out'}
 			<span
@@ -117,7 +117,7 @@
 	</span>
 	<span
 		class="flex flex-wrap items-center gap-1.5 {line.tone === 'asks'
-			? 'col-span-2 row-start-3 pt-1 pl-4 sm:col-span-1 sm:row-start-auto sm:p-0'
+			? 'col-span-2 row-start-3 pt-1 pl-4 @xl:col-span-1 @xl:row-start-auto @xl:p-0'
 			: ''}"
 	>
 		{#each shown as act, n (act)}

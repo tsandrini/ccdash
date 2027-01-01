@@ -249,11 +249,11 @@
 					{/if}
 					<div class="flex min-w-0 flex-col gap-0.5 p-2.5">
 						<span class="truncate text-sm font-medium" title={a.name}>{a.name}</span>
-						<span class="truncate text-xs text-muted-foreground">
-							{fmtBytes(a.bytes)} · {fmtDate(a.created_at)} ·
+						<span class="flex min-w-0 gap-1 text-xs text-muted-foreground">
+							<span class="shrink-0">{fmtBytes(a.bytes)} · {fmtDate(a.created_at)} ·</span>
 							{#if a.session && live.sessions.has(a.session)}
-								<a class="underline" href="/sessions/{a.session}">{from(a)}</a>
-							{:else}{from(a)}{/if}
+								<a class="truncate underline" href="/sessions/{a.session}">{from(a)}</a>
+							{:else}<span class="truncate">{from(a)}</span>{/if}
 						</span>
 						<span class="text-xs {a.pinned ? 'text-your-turn' : 'text-muted-foreground'}">
 							{a.source === 'shown' ? 'Shown by Claude' : a.fetched_at ? 'Sent' : 'Never sent'} · {fate(

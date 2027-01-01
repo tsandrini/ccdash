@@ -168,13 +168,13 @@
 		{/if}
 	</span>
 </div>
-{#if layout.now.dock !== 'classic' && shell.aside === 'over'}
+{#if layout.now.dock !== 'classic' && shell.phone}
 	<InBar place="end">
 		<Button
 			variant="ghost"
 			size="icon-sm"
 			aria-label="Show the dock"
-			onclick={() => (dock.open = !dock.open)}><PanelRightIcon /></Button
+			onclick={() => (dock.open = !dock.drawn)}><PanelRightIcon /></Button
 		>
 	</InBar>
 {/if}

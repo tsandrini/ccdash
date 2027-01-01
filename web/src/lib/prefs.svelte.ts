@@ -24,7 +24,6 @@ const THEME_KEY = 'ccdash.theme';
 const SCHEME_KEY = 'ccdash.scheme';
 const WALL_HOST_KEY = 'ccdash.wallhost';
 const PALETTE_KEY = 'ccdash.palette';
-const SIDEBAR_KEY = 'ccdash.sidebar';
 const CODE_WRAP_KEY = 'ccdash.codewrap';
 const MOTION_KEY = 'ccdash.motion';
 const DRAFT_KEY = 'ccdash.draft.';
@@ -211,9 +210,6 @@ class Prefs {
 	dictationHost = $state<string>(browser ? (localStorage.getItem(DICTATION_HOST_KEY) ?? '') : '');
 	/** The composer's formatting bar (the Aa button). */
 	formatBar = $state<boolean>(browser && localStorage.getItem(FORMAT_BAR_KEY) === 'on');
-	/** The shell's pane stands beside the rail from 1024 px on; below that
-	 * it opens over the page whatever this says. */
-	sidebar = $state<boolean>(!browser || localStorage.getItem(SIDEBAR_KEY) !== 'off');
 	/** How much moves; `motion.level` says what applies. */
 	motion = $state<Motion>(browser ? motionOf(localStorage.getItem(MOTION_KEY)) : 'normal');
 	/** Long lines of a code block wrap instead of scrolling sideways. */
@@ -329,11 +325,6 @@ class Prefs {
 		this.followed = next;
 		localStorage.setItem(PALETTE_KEY, JSON.stringify(next));
 		if (this.scheme === WALLPAPER) this.applyTheme();
-	}
-
-	setSidebar(on: boolean) {
-		this.sidebar = on;
-		localStorage.setItem(SIDEBAR_KEY, on ? 'on' : 'off');
 	}
 
 	setVolume(volume: number) {

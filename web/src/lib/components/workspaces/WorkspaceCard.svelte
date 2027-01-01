@@ -41,7 +41,7 @@
 			/></span
 		>
 	</header>
-	<ul class="divide-y">
+	<ul class="@container divide-y">
 		{#each card.machines as machine (machine.host)}
 			<MachineRow {card} {machine} />
 		{:else}

@@ -1,8 +1,8 @@
 <script lang="ts">
 	// The areas as a rail that never changes, and beside it the pane with
-	// what is in the area. On a tablet held upright the pane slides over
-	// the page instead, which is inert meanwhile (`+layout.svelte`); the
-	// rail stays in reach. On a screen of little height the rail drops its
+	// what is in the area. It stays there, or slides over the page, which is
+	// inert meanwhile (`+layout.svelte`), as you picked it for windows of
+	// this shape; the rail stays in reach. On a screen of little height the rail drops its
 	// names (they are on hover), so it never has to scroll.
 	import type { Component } from 'svelte';
 	import { motion } from '#lib/motion.svelte.js';
@@ -28,6 +28,8 @@
 	const view = $derived(viewOf(path));
 	/** ccdash's own things are here, and in the pane's head. */
 	const own = $derived(layout.now.scope === 'side');
+	/** NOTE: as `PANE` in `places.ts` */
+	const usual = $derived(shell.shape === 'upright' ? 'w-60' : 'w-72');
 	const inScope = $derived(live.list.filter((s) => scope.covers(s)));
 </script>
 
@@ -89,13 +91,24 @@
 	<AppMenu />
 </div>
 
+{#snippet edge(keep: number)}
+	{#key shell.sized('pane')}<ResizeHandle
+			name={shell.sized('pane')}
+			label="The pane"
+			edge="right"
+			min={11}
+			max={28}
+			{keep}
+		/>{/key}
+{/snippet}
+
 {#if shell.docked}
 	<div
-		class="@container/pane relative flex h-full w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+		class="@container/pane relative flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground {usual}"
 		data-testid="shell-pane"
 	>
 		<Pane />
-		<ResizeHandle name="pane" label="The pane" edge="right" min={11} max={28} keep={38} />
+		{@render edge(shell.shape === 'upright' ? 26 : 38)}
 	</div>
 {:else if shell.peek}
 	<button
@@ -107,7 +120,7 @@
 		onclick={() => shell.closePane()}
 	></button>
 	<div
-		class="@container/pane fixed inset-y-0 left-[4.5rem] z-20 flex w-72 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl outline-none"
+		class="@container/pane fixed inset-y-0 left-[4.5rem] z-20 flex {usual} flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl outline-none"
 		role="dialog"
 		aria-label={view?.label ?? 'Sessions'}
 		tabindex="-1"
@@ -116,5 +129,6 @@
 		{@attach (node) => node.focus()}
 	>
 		<Pane />
+		{@render edge(8)}
 	</div>
 {/if}

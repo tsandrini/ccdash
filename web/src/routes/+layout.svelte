@@ -99,7 +99,8 @@
 			};
 	});
 	$effect(() => {
-		void shell.size;
+		void shell.phone;
+		void shell.shape;
 		untrack(() => (shell.peek = false));
 	});
 	// NOTE: only a phone has that sheet: turned on its side, it may be none

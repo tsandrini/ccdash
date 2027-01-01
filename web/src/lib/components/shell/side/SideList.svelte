@@ -35,6 +35,7 @@
 	import View from './View.svelte';
 	import { shell } from '#lib/shell.svelte.js';
 	import PaneButton from '../PaneButton.svelte';
+	import PanePin from '../PanePin.svelte';
 
 	/** `page`: it is a phone's page, whose bar has the title already. */
 	let { page = false }: { page?: boolean } = $props();
@@ -170,6 +171,7 @@
 	const counts = $derived(
 		COUNTERS.map(([turn, does]) => ({ turn, does, n: countTurn(rows, turn) }))
 	);
+	const many = $derived(counts.filter((c) => c.n).length > 1);
 	// the last one in the state picked is gone: all of them again
 	$effect(() => {
 		if (only && !counts.some((c) => c.turn === only && c.n)) only = null;
@@ -194,8 +196,17 @@
 </script>
 
 <div class={cn('flex shrink-0 items-center gap-1 pr-1.5 pl-4', !page && 'h-11')}>
-	<h2 class={cn('min-w-0 truncate text-base font-semibold', page && 'sr-only')}>Sessions</h2>
-	<span class="flex-1"></span>
+	<h2
+		class={cn(
+			'min-w-0 truncate text-base font-semibold',
+			page && 'sr-only',
+			// NOTE: the rail says it too; the counts are worth more where both do not fit
+			many && '@max-[17rem]/pane:sr-only'
+		)}
+	>
+		Sessions
+	</h2>
+	<span class={cn('flex-1', many && '@max-[17rem]/pane:hidden')}></span>
 	{#each counts as { turn, does, n } (turn)}
 		{#if n}
 			<button
@@ -213,12 +224,15 @@
 			>
 		{/if}
 	{/each}
-	{#if own}<PaneButton />{/if}
+	{#if own}
+		<span class={cn('hidden flex-1', many && '@max-[17rem]/pane:block')}></span>
+		<PanePin /><PaneButton />
+	{/if}
 </div>
 <div class="flex shrink-0 px-2 pb-1.5">
 	<SearchBox
 		bind:value={side.query}
-		hint="Search titles and chats"
+		hint={own && shell.shape === 'upright' ? 'Search sessions' : 'Search titles and chats'}
 		beyond={own}
 		class="w-full sm:max-w-none"
 		yields

@@ -275,7 +275,7 @@
 			watch={busy(s)}
 			large={dock.wide}
 			session={s}
-			sheet={shell.aside === 'over'}
+			sheet={shell.phone}
 			reveal={reveal ?? undefined}
 			onlarge={() => {
 				if (!dock.wide) dock.show('changes');

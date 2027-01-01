@@ -1250,7 +1250,7 @@
 			</div>
 			{#if inspector}
 				<div class="relative grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] lg:w-76">
-					{#if shell.size === 'roomy'}
+					{#if shell.roomy}
 						<ResizeHandle
 							name="graph-side"
 							label="The side panel"

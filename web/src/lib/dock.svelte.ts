@@ -68,6 +68,29 @@ export const ICONS: Record<Kind, Component> = {
 	about: InfoIcon
 };
 export const OPENS_AT = 40;
+/** The buttons in the order they stand in: each keeps its place, and what is
+ * there for a while only comes last, so nothing moves when it comes and goes. */
+const STANDS = {
+	changes: 'always',
+	files: 'always',
+	terminal: 'always',
+	ran: 'always',
+	about: 'always',
+	agents: 'for now',
+	tasks: 'for now',
+	notes: 'for now',
+	commands: 'for now',
+	running: 'for now',
+	find: 'for now',
+	step: 'for now'
+} satisfies Record<Kind, 'always' | 'for now'>;
+/** The modules as the dock's buttons: those always there, and those of the moment. */
+export const inPlace = (all: Module[]): Module[][] =>
+	['always', 'for now'].map((when) =>
+		Object.entries(STANDS).flatMap(([kind, stands]) =>
+			stands === when ? all.filter((x) => x.kind === kind) : []
+		)
+	);
 
 export type NoteSeen = { slug: string; how: 'found' | 'read' | 'wrote'; title: string };
 const WROTE = /(issue_add|issue_update|remember|doc_write|progress)$/;
@@ -270,6 +293,8 @@ function kept(): Record<string, Left & { at: number }> {
 class DockState {
 	session = $state('');
 	#now = $state<Left>({ ...FRESH });
+	/** Opened here and now: what lies over the chat never comes back by itself. */
+	drawn = $state(false);
 	/** Goes up each time something is asked for by name. */
 	asked = $state(0);
 	/** What is in view there now: the chat does not say it a second time. */
@@ -301,19 +326,20 @@ class DockState {
 	 * follows goes on following, so it shows what matters now.
 	 *
 	 * @param session - The session's id.
-	 * @param chat - The chat has to be in view: a sheet stays closed, and a
-	 *   module that had the page is beside it.
+	 * @param chat - The chat has to be in view: where the dock lies `over` it
+	 *   or it `asks`, a module that had the page has it no more.
 	 */
-	enter(session: string, chat: { sheet: boolean; asks: boolean }) {
+	enter(session: string, chat: { over: boolean; asks: boolean }) {
 		if (session === this.session) return;
 		this.session = session;
 		this.step = null;
+		this.drawn = false;
 		const { open, pinned, wide } = { ...FRESH, ...kept()[session] };
 		Object.assign(this.#now, {
-			open: chat.sheet ? null : open,
+			open,
 			// NOTE: these two are about what was in the chat at that moment
 			pinned: pinned === 'step' || pinned === 'find' ? null : pinned,
-			wide: wide && !chat.asks && !chat.sheet
+			wide: wide && !chat.asks && !chat.over
 		});
 	}
 	show(kind: Kind) {
@@ -332,6 +358,7 @@ class DockState {
 
 	#put(changes: Partial<Left>) {
 		Object.assign(this.#now, changes);
+		if (changes.open !== undefined) this.drawn = changes.open === true;
 		if (!browser || !this.session) return;
 		const all = { ...kept(), [this.session]: { ...this.#now, at: Date.now() } };
 		const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
