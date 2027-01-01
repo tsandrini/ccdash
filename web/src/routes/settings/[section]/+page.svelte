@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Settings in sections: Composer and Appearance (what is shared between
-	// the devices, and what is this screen's), Notifications, Devices, and
+	// the devices, and what is this screen's), Notifications, Terminals,
+	// Knowledge, Devices, and
 	// Deployment (what the daemons' files say, shown only). A search over
 	// all of them finds a setting by its name and leads to its row.
 	import { goto } from '$app/navigation';
@@ -14,6 +15,7 @@
 	import Devices from '#lib/components/settings/Devices.svelte';
 	import Knowledge from '#lib/components/settings/Knowledge.svelte';
 	import Notifications from '#lib/components/settings/Notifications.svelte';
+	import Terminals from '#lib/components/settings/Terminals.svelte';
 	import Where from '#lib/components/settings/kit/Where.svelte';
 	import { searchWords } from '#lib/match.js';
 	import { findSettings, sectionLabel, type Found } from '#lib/settings-index.js';
@@ -29,6 +31,7 @@
 		composer: Composer,
 		appearance: Appearance,
 		notifications: Notifications,
+		terminals: Terminals,
 		knowledge: Knowledge,
 		devices: Devices,
 		deployment: Deployment

@@ -263,6 +263,14 @@ export const killTerminal = (id: string, host: string) =>
 export const renameTerminal = (id: string, host: string, title: string) =>
 	postJson<{ renamed: string }>(`terminals/${encodeURIComponent(id)}/title`, { host, title });
 
+/** Sets after how many idle minutes a shell is ended: 0 is never, null as
+ * the shared setting says. */
+export const setTerminalTimeout = (id: string, host: string, mins: number | null) =>
+	postJson<{ timeout_mins: number | null }>(`terminals/${encodeURIComponent(id)}/timeout`, {
+		host,
+		mins
+	});
+
 /** The skills a composer offers after `/`: the host's and the workspace's. */
 export const fetchSkills = (host: string, workspace: string | null) =>
 	getJson<{ skills: Skill[] }>(`skills${query({ host, workspace })}`);

@@ -26,6 +26,7 @@ const SHARED_IN: Record<string, Section> = {
 	appearance: 'appearance',
 	graph: 'appearance',
 	notify: 'notifications',
+	terminals: 'terminals',
 	knowledge: 'knowledge',
 	projects: 'knowledge',
 	private: 'devices'

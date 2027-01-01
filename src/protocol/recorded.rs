@@ -39,6 +39,7 @@ use crate::{
     hub::core::{UNAWAITED, unsupported_answer},
     knowledge::Hit,
     model::{HostFeatures, HostModel},
+    terminal::{Doing, Shell, TerminalAsk},
     worktrees::WorktreeAsk,
 };
 
@@ -109,6 +110,39 @@ fn fresh_to_hub() -> Vec<ToHub> {
             features: HostFeatures::default(),
             place: crate::workspace::Place::default(),
             unknown_keys: vec!["hub.tokn".into(), "shels".into()],
+        },
+        // what goes on in a shell, and a timeout of its own (44)
+        ToHub::Terminals {
+            shells: [
+                (
+                    "a1b2c3d4e5f6",
+                    "bash",
+                    Doing::Running {
+                        command: "cargo".into(),
+                    },
+                    None,
+                ),
+                (
+                    "b2c3d4e5f6a1",
+                    "fish",
+                    Doing::Idle {
+                        since: 1_797_428_010_000,
+                    },
+                    Some(90),
+                ),
+            ]
+            .map(|(id, command, doing, timeout_mins)| Shell {
+                id: id.into(),
+                cwd: "/home/demo/code/acme".into(),
+                command: command.into(),
+                title: None,
+                session: None,
+                created_at: 1_797_428_000_000,
+                attached: false,
+                doing,
+                timeout_mins,
+            })
+            .to_vec(),
         },
         ToHub::Unsupported {
             kind: "worktree_ask".into(),
@@ -339,6 +373,17 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             what: WorktreeAsk::ShowFile {
                 file: "src/lib/CartIcon.svelte".into(),
             },
+        },
+        // a shell's idle timeout, and its end (44)
+        ToCollector::Terminal {
+            ask: "a-3".into(),
+            id: "a1b2c3d4e5f6".into(),
+            what: TerminalAsk::Timeout { mins: Some(90) },
+        },
+        ToCollector::Terminal {
+            ask: "a-4".into(),
+            id: "a1b2c3d4e5f6".into(),
+            what: TerminalAsk::Expire { idle_ms: 5_400_000 },
         },
         ToCollector::PathAsk {
             id: "path-3".into(),

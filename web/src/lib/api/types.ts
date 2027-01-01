@@ -757,6 +757,11 @@ export type Doc = { hot: boolean, workspace: string, slug: string, kind: NoteKin
 issue: string | null, excerpt: string, };
 
 /**
+ * What goes on in a shell.
+ */
+export type Doing = { "is": "unknown" } | { "is": "running", command: string, } | { "is": "idle", since: number, };
+
+/**
  * A prompt being written in the panel, kept on the hub so it survives a
  * reload and follows the owner from one device to another. One per key:
  * `session:<id>` (a session's composer), `start`, `issue:<slug>` and
@@ -783,7 +788,7 @@ export type Editing = { id: string, host: string, since: number, };
 /**
  * Why a terminal's socket ended.
  */
-export type Ended = "exit" | "replaced" | "killed" | "error";
+export type Ended = "exit" | "replaced" | "killed" | "idle" | "error";
 
 /**
  * A progress entry with what the timeline shows around it.
@@ -3759,7 +3764,16 @@ created_at: number,
 /**
  * A browser is on it now.
  */
-attached: boolean, };
+attached: boolean, 
+/**
+ * Whether a command runs in it, or since when none does.
+ */
+doing: Doing, 
+/**
+ * The idle minutes after which it is ended, set for this shell alone;
+ * 0 is never, none is as the shared setting says.
+ */
+timeout_mins: number | null, };
 
 /**
  * Which side a conflict is resolved to.

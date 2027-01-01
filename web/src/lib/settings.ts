@@ -8,6 +8,7 @@ export const SECTIONS = [
 	['composer', 'Composer'],
 	['appearance', 'Appearance'],
 	['notifications', 'Notifications'],
+	['terminals', 'Terminals'],
 	['knowledge', 'Knowledge'],
 	['devices', 'Devices'],
 	['deployment', 'Deployment']

@@ -78,6 +78,7 @@ pub(super) async fn run(mut core: Core, mut rx: mpsc::Receiver<Cmd>) {
                 core.expire_waking(now);
                 core.expire_requests(now);
                 core.workspace_flush(now);
+                core.end_idle_shells(now);
                 let hosts: Vec<String> = core.states.keys().cloned().collect();
                 for host in hosts {
                     let mut fx = Effects::default();

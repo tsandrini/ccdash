@@ -145,7 +145,11 @@ use crate::{
 ///
 /// 43: one file of a worktree read whole, and shown in the file manager
 /// (`WorktreeAsk::File` and `ShowFile`, `HostFeatures::worktree_files`).
-pub const VERSION: u32 = 43;
+///
+/// 44: a shell says whether a command runs in it or since when it is idle,
+/// and after how long idle it is ended (`Shell::doing`, `::timeout_mins`;
+/// `TerminalAsk::Timeout` and `::Expire`).
+pub const VERSION: u32 = 44;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

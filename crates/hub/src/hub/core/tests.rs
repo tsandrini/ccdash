@@ -2991,3 +2991,125 @@ fn what_an_open_report_holds_is_bounded_whatever_a_machine_sends() {
     }
     assert_eq!(parts.held().0, MAX_FOUND_ITEMS);
 }
+
+#[tokio::test]
+async fn a_shell_idle_for_too_long_is_ended_by_its_machine() {
+    use crate::{
+        settings::{self, Scope},
+        terminal::{Doing, Shell, TerminalAsk},
+    };
+
+    const HOUR: i64 = 3_600_000;
+    let shell = |id: &str, doing, timeout_mins| Shell {
+        id: id.into(),
+        cwd: "/w".into(),
+        command: "fish".into(),
+        title: None,
+        session: None,
+        created_at: 0,
+        attached: true,
+        doing,
+        timeout_mins,
+    };
+    /// Whom a tick at `now` has ended, and for how long idle.
+    async fn ended(
+        hub: &Hub,
+        rx: &mut mpsc::Receiver<ToCollector>,
+        now: i64,
+    ) -> Vec<(String, i64)> {
+        hub.send(Cmd::Tick(now)).await.unwrap();
+        // NOTE: an answer after the tick: what it asked for is in the channel
+        hub.terminals().await.unwrap();
+        let mut ended = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            if let ToCollector::Terminal { id, what, .. } = message {
+                let TerminalAsk::Expire { idle_ms } = what else {
+                    panic!("{what:?}");
+                };
+                ended.push((id, idle_ms));
+            }
+        }
+        ended.sort();
+        ended
+    }
+
+    let (hub, _rx, dir) = hub_on_navi("idle-shells").await;
+    let (tx, mut rx) = mpsc::channel(64);
+    hub.send(Cmd::CollectorOpen {
+        protocol: VERSION,
+        unknown_keys: Vec::new(),
+        host: "navi".into(),
+        conn: 2,
+        terminals: Vec::new(),
+        features: HostFeatures {
+            terminal: true,
+            ..HostFeatures::default()
+        },
+        place: Place::default(),
+        addr: None,
+        tx,
+    })
+    .await
+    .unwrap();
+    let idle = Doing::Idle { since: 0 };
+    let shells = vec![
+        shell("asthesetting", idle.clone(), None),
+        shell("itsowntime00", idle.clone(), Some(90)),
+        shell("keptforgood0", idle, Some(0)),
+        shell(
+            "runsacommand",
+            Doing::Running {
+                command: "cargo".into(),
+            },
+            Some(1),
+        ),
+        shell("oldcollector", Doing::Unknown, None),
+    ];
+    hub.send(Cmd::Terminals {
+        host: "navi".into(),
+        shells: shells.clone(),
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(ended(&hub, &mut rx, HOUR).await, []);
+    let own = ("itsowntime00".to_owned(), 90 * 60_000);
+    assert_eq!(
+        ended(&hub, &mut rx, 2 * HOUR).await,
+        std::slice::from_ref(&own)
+    );
+    let default = |hours| ("asthesetting".to_owned(), hours * HOUR);
+    assert_eq!(
+        ended(&hub, &mut rx, 24 * HOUR).await,
+        [default(24), own.clone()],
+        "a day where nothing is set"
+    );
+
+    // the setting is acted on at once
+    let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+    for (hours, wanted) in [(3, vec![default(3), own.clone()]), (0, vec![own.clone()])] {
+        settings::set(
+            &conn,
+            "terminals.idle_hours",
+            &Scope::everywhere(),
+            json!(hours),
+            &Actor::Panel(None),
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        hub.settings_changed().await.unwrap();
+        assert_eq!(ended(&hub, &mut rx, 30 * HOUR).await, wanted, "{hours} h");
+    }
+
+    // a machine that is away is asked nothing; its shells run on
+    hub.send(Cmd::CollectorClosed {
+        host: "navi".into(),
+        conn: 2,
+    })
+    .await
+    .unwrap();
+    assert_eq!(ended(&hub, &mut rx, 99 * HOUR).await, []);
+    assert_eq!(hub.terminals().await.unwrap()[0].shells, shells);
+    let _ = std::fs::remove_dir_all(&dir);
+}

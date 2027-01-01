@@ -9,18 +9,23 @@
 
 use anyhow::Result;
 use tokio::sync::oneshot;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::{Cmd, Core, PathAnswer};
 use crate::{
     hub::removals,
     projects::{self, ProjectOp, ProjectReply},
     protocol::ToCollector,
+    settings::Scope,
     terminal::TerminalAsk,
     util::now_ms,
     workspace::setup,
     worktrees::{HostWorktrees, UnitSync, WorktreeAsk, WorktreeReply, WorktreeView},
 };
+
+/// The shared setting: the idle hours after which a shell is ended that has
+/// no time of its own; 0 is never.
+const IDLE_HOURS: &str = "terminals.idle_hours";
 
 impl Core {
     /// Carries out the removals of project directories that waited for
@@ -130,6 +135,40 @@ impl Core {
             info!("workspace: {unit} forgotten, its project removed everywhere");
             let _ = cmds.send(Cmd::WorkspaceSetupChanged).await;
         });
+    }
+
+    /// Has the shells ended that sat idle for as long as they may: as set
+    /// for the shell, else as the shared setting says. Worked out anew from
+    /// the last reports each time, so nothing is owed to a machine that is
+    /// away; the machine looks for itself first ([`TerminalAsk::Expire`]).
+    pub(super) fn end_idle_shells(&mut self, now: i64) {
+        let hours: u32 = self.settings.get(IDLE_HOURS, &Scope::everywhere());
+        let default_mins = hours.saturating_mul(60);
+        let due: Vec<(String, String, i64)> = self
+            .terminals
+            .iter()
+            .filter(|(host, _)| self.terminal_host(host).is_ok())
+            .flat_map(|(host, shells)| shells.iter().map(move |shell| (host, shell)))
+            .filter(|(_, shell)| shell.is_overdue(default_mins, now))
+            .filter_map(|(host, shell)| {
+                Some((
+                    host.clone(),
+                    shell.id.clone(),
+                    shell.may_idle(default_mins)?,
+                ))
+            })
+            .collect();
+        for (host, id, idle_ms) in due {
+            let (tx, answer) = oneshot::channel();
+            self.terminal_ask(&host, id.clone(), TerminalAsk::Expire { idle_ms }, tx);
+            tokio::spawn(async move {
+                match answer.await {
+                    Ok(Ok(())) => info!("terminal {id}: ended on {host}, idle for too long"),
+                    Ok(Err(why)) => debug!("terminal {id}: not ended on {host}: {why}"),
+                    Err(_) => {}
+                }
+            });
+        }
     }
 }
 

@@ -15,6 +15,7 @@ which puts them at the shell's prompt for you to read, change and send.
 7. [Configuration](#7-configuration)
 8. [Security](#8-security)
 9. [Limits](#9-limits)
+10. [Idle shells end by themselves](#10-idle-shells-end-by-themselves)
 
 ## 1. Turning it on
 
@@ -132,14 +133,24 @@ and shown on the Terminals page, with the same strip above it.
 ## 4. The Terminals page
 
 **Terminals** lists every shell your machines keep: its name, machine,
-directory, the program in its foreground, the session it was opened for
-and when it started. The dot is green while a browser is on it.
+directory, what it does, the session it was opened for and when it
+started. The dot is green while a browser is on it. What it does is one of
+two things:
+
+| State             | Means                                               | Ends                   |
+| ----------------- | --------------------------------------------------- | ---------------------- |
+| **Running** `npm` | a command runs in it, in front or in the background | not while it runs      |
+| **Idle** 3h       | it sits at its prompt, unused for that long         | after its idle timeout |
+
+**Ends** says when that is; a click on it sets the shell's own time
+([below](#10-idle-shells-end-by-themselves)).
 
 - **Open** shows it below the table. The link in the address bar names the
   shell, so it can be bookmarked.
 - **New shell** starts one on the chosen machine, in the directory you
   give (its home when the field is empty or names no directory there).
-- Its **…**, or a right click on its row, has **Rename…** and **End…**.
+- Its **…**, or a right click on its row, has **Rename…**,
+  **Idle timeout…** and **End…**.
 
 A machine that is offline keeps its rows: its shells run on and can be
 opened again when it is back.
@@ -153,8 +164,9 @@ passes the bytes on, the browser draws them.
 - **It keeps running** when nobody looks: through a closed tab, a lost
   connection, a restart of the hub or of the collector. Under systemd the
   tmux server runs in a scope of its own for that. It ends when you end
-  it, when its shell exits, or when your user's session on the machine
-  ends (a reboot, a logout without lingering).
+  it, when its shell exits, when it has been idle for too long
+  ([below](#10-idle-shells-end-by-themselves)), or when your user's
+  session on the machine ends (a reboot, a logout without lingering).
 - **Opening it again** draws the screen as it stands, with the last 2000
   lines of scrollback above it, rewrapped to the width of the terminal.
 - **One browser at a time.** Opening a shell that is open elsewhere takes
@@ -229,6 +241,36 @@ also trust with SSH, and keep the hub on your LAN or VPN
   of cutting a word (`Ctrl+Backspace` cuts it), `Ctrl+T` and `Ctrl+N` open
   a tab and a window.
 - One browser per shell at a time.
-- The name of the program in a shell's foreground, and its directory,
-  follow within half a minute.
+- What a shell does, and its directory, follow within half a minute.
 - A shell's scrollback is 5000 lines on the machine.
+
+## 10. Idle shells end by themselves
+
+A shell nobody uses any more is ended after a while, so that the list does
+not have to be cleaned by hand: after **24 hours** idle, unless you say
+otherwise.
+
+- **For every shell**: Settings › Terminals, **An idle shell is ended
+  after** (`terminals.idle_hours`, in hours; `0`: never). A change counts
+  at once, for the shells that are there too.
+- **For one shell**: **Idle timeout…** in its menu (on the Terminals page
+  and on its tab beside a session), or a click on its **Ends**: as for
+  every shell, a time of its own from a minute to a year, or never. It is
+  kept with the shell.
+
+The time is how long the shell has been idle, not how old it is:
+
+- It does not run while a command does: in front (a build, an editor,
+  `ssh`, a `claude`) or in the background (`npm run dev &`). It starts
+  when the last of them has ended.
+- It starts anew with every key, with everything printed, and when the
+  shell is opened. A browser that is merely left open on it does not keep
+  it; it says why the shell ended.
+- A shell started in the shell (`nix develop`, `bash`) that waits at its
+  own prompt is idle as well.
+
+Right before a shell is ended its machine looks once more, and leaves it
+when a command runs in it or it was used meanwhile. A machine that is
+offline keeps its shells until it is back. One whose ccdash is older than
+protocol 44 does not say what its shells do: they show no state, and are
+never ended by themselves.

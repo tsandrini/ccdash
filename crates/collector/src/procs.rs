@@ -570,6 +570,70 @@ pub fn children(pid: u32) -> Vec<(u32, String)> {
         .collect()
 }
 
+/// What a shell may be called. One that is not here counts as a command,
+/// so a terminal is never taken for idle by mistake.
+#[cfg(unix)]
+const UNIX_SHELLS: &[&str] = &[
+    "sh", "bash", "dash", "ash", "zsh", "fish", "ksh", "mksh", "csh", "tcsh", "nu", "elvish",
+];
+
+/// Whether a process called with `args` is a shell with nothing to do but
+/// read what is typed: no script and no `-c`, so no argument but flags.
+#[cfg(unix)]
+fn takes_commands(args: &[String]) -> bool {
+    let mut args = args.iter();
+    let Some(program) = args.next() else {
+        return false;
+    };
+    let name = program.rsplit('/').next().unwrap_or(program);
+    // NOTE: a login shell is called `-fish`, one wrapped by Nix `.fish-wrapped`
+    let name = name.trim_start_matches(['-', '.']);
+    let name = name.strip_suffix("-wrapped").unwrap_or(name);
+    if !UNIX_SHELLS.contains(&name) {
+        return false;
+    }
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            // NOTE: how `nix develop` starts its bash
+            "--rcfile" | "--init-file" => drop(args.next()),
+            flag if flag.starts_with('-') && flag != "-c" => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// For each of `roots`, the first process of a terminal, the name of the
+/// command that runs there, or none: anything at it or below it, in front
+/// or in the background, but a shell that waits for input. A shell started
+/// in the shell (`nix develop`) that waits is no command either. A root
+/// that cannot be read has no entry.
+#[cfg(unix)]
+pub fn commands_run(roots: &[u32]) -> HashMap<u32, Option<String>> {
+    let table = scan(roots);
+    let children = children_of(&table);
+    let waits = |pid: u32, root: u32| {
+        let own = args(pid);
+        takes_commands(&own)
+            // NOTE: one that reads a pipe or a file (`curl … | bash`) has no prompt
+            && fs::read_link(format!("/proc/{pid}/fd/0")).is_ok_and(|f| is_terminal(&f))
+            // NOTE: a subshell, `( … )`, is a copy of the shell above it down to its arguments
+            && (pid == root || table.get(&pid).is_some_and(|stat| args(stat.ppid) != own))
+    };
+    roots
+        .iter()
+        .filter(|root| table.contains_key(root))
+        .map(|&root| {
+            // NOTE: from the top: what was started in the shell, not what that started
+            let command = subtree(root, &children)
+                .into_iter()
+                .find(|&pid| !waits(pid, root))
+                .and_then(|pid| Some(display_name(&table.get(&pid)?.comm, &args(pid))));
+            (root, command)
+        })
+        .collect()
+}
+
 /// The process that started this one: on Windows the nearest one above it
 /// that is not a shell, since hooks and MCP servers may run under one
 /// there, and none when no parent can be told.
@@ -868,6 +932,36 @@ mod tests {
         );
         assert_eq!(display_name("cargo", &args(&["cargo", "build"])), "cargo");
         assert_eq!(display_name(".foo-wrapped", &[]), "foo");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_only_reads_what_is_typed_is_no_command() {
+        let takes =
+            |line: &str| takes_commands(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        for shell in [
+            "-bash",
+            "/bin/sh",
+            "/nix/store/n59-fish-4.10.0/bin/fish --login",
+            "/nix/store/n59-fish-4.10.0/bin/.fish-wrapped --private",
+            "bash --rcfile /tmp/nix-shell.kXGdnh",
+            "zsh -i",
+        ] {
+            assert!(takes(shell), "{shell}");
+        }
+        for command in [
+            "bash deploy.sh",
+            "sh -c exec",
+            "bash -lc make",
+            "bash --rcfile /tmp/rc deploy.sh",
+            "vim",
+            "python3",
+            "ssh pi",
+        ] {
+            assert!(!takes(command), "{command}");
+        }
+        // gone, or not this user's
+        assert!(!takes_commands(&[]));
     }
 
     #[cfg(unix)]

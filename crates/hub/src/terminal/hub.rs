@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tracing::{debug, info};
 
-use super::{Control, Ended, Shell, TerminalAsk, clamp, close, valid_id};
+use super::{Control, Ended, MOST_IDLE_MINS, Shell, TerminalAsk, clamp, close, valid_id};
 use crate::{
     TS,
     hub::{
@@ -558,6 +558,35 @@ async fn rename(
     Ok(Json(json!({ "renamed": id })))
 }
 
+#[derive(Deserialize)]
+struct Timeout {
+    host: String,
+    /// 0 is never; none is as the shared setting says.
+    #[serde(default)]
+    mins: Option<u32>,
+}
+
+/// `POST /terminals/{id}/timeout`: after how many idle minutes the shell
+/// is ended.
+async fn timeout(
+    State(app): State<App>,
+    seen: Seen,
+    Path(id): Path<String>,
+    Json(body): Json<Timeout>,
+) -> Result<Json<Value>, ApiError> {
+    known(&id)?;
+    in_sight(&app, &seen, &body.host, &id).await?;
+    if body.mins.is_some_and(|mins| mins > MOST_IDLE_MINS) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "a shell is kept idle for a year at most, or for good (0)".into(),
+        ));
+    }
+    let what = TerminalAsk::Timeout { mins: body.mins };
+    ask(&app, &body.host, &id, what).await?;
+    Ok(Json(json!({ "timeout_mins": body.mins })))
+}
+
 /// The API's routes, behind its token check. A ticket is handed out to
 /// who may use the shells, and is all its socket asks for.
 pub(crate) fn api() -> Routes {
@@ -567,6 +596,7 @@ pub(crate) fn api() -> Routes {
         .delete("/terminals/{id}", Permission::ShellsUse, kill)
         .post("/terminals/{id}/ticket", Permission::ShellsUse, attach)
         .post("/terminals/{id}/title", Permission::ShellsUse, rename)
+        .post("/terminals/{id}/timeout", Permission::ShellsUse, timeout)
 }
 
 #[cfg(test)]

@@ -3,6 +3,8 @@
 	// open below. A shell is a real one on its machine (tmux keeps it): it
 	// runs on when this page, or the browser, is closed, and is here again
 	// from any device. Open takes it over from wherever else it is open.
+	// One at its prompt is idle and ends by itself after a while; one that
+	// runs a command does not.
 	// Commands another page sends along (a worktree's Land) get a shell of
 	// their own here and wait above it, to be placed one at a time.
 	import { untrack } from 'svelte';
@@ -18,14 +20,16 @@
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { SmartSelect } from '#lib/components/ui/smart-select/index.js';
-	import { fmtDuration } from '#lib/format.js';
+	import { fmtDuration, plural } from '#lib/format.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { searchWords } from '#lib/match.js';
 	import { handoffs, Queue } from '#lib/run.svelte.js';
 	import { needs } from '#lib/access.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
 	import { label } from '#lib/session.js';
-	import { shellMenu } from '#lib/shell-menu.svelte.js';
+	import { shared } from '#lib/settings.svelte.js';
+	import { endsAt, IDLE_HOURS, timeoutOf, timeoutWords } from '#lib/shell-idle.js';
+	import { shellMenu, timer, whyNoTimeout, type ShellRef } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
 	import PageHead from '#lib/components/shell/PageHead.svelte';
@@ -61,6 +65,8 @@
 	const rows = $derived(
 		store.shells.filter((s) => !scope.current.hosts.length || scope.current.hosts.includes(s.host))
 	);
+	const running = $derived(rows.filter((s) => s.doing.is === 'running').length);
+	const idleHours = $derived(shared.get<number>(IDLE_HOURS));
 	const words = $derived(searchWords(view.value.q));
 	const opened = $derived.by(() => {
 		const [host, id] = view.value.open.split('/');
@@ -118,22 +124,31 @@
 	});
 
 	const show = (s: HostShell) => (view.value.open = `${s.host}/${s.id}`);
-	const menuOf = (s: HostShell) =>
-		shellMenu(
-			{
-				id: s.id,
-				host: s.host,
-				name: shellName(s),
-				cwd: s.cwd,
-				command: `${s.command || 'a shell'} in ${s.cwd}`,
-				ended: () => {
-					if (view.value.open === `${s.host}/${s.id}`) view.value.open = '';
-				}
-			},
-			() => show(s)
-		);
+	const refOf = (s: HostShell): ShellRef => ({
+		id: s.id,
+		host: s.host,
+		name: shellName(s),
+		cwd: s.cwd,
+		command: `${s.command || 'a shell'} in ${s.cwd}`,
+		kept: s,
+		ended: () => {
+			if (view.value.open === `${s.host}/${s.id}`) view.value.open = '';
+		}
+	});
+	const menuOf = (s: HostShell) => shellMenu(refOf(s), () => show(s));
 
-	const textOf = (s: HostShell) => [shellName(s), s.host, s.cwd, s.command].join(' ');
+	const textOf = (s: HostShell) =>
+		[
+			shellName(s),
+			s.host,
+			s.cwd,
+			s.command,
+			s.doing.is === 'unknown' ? '' : s.doing.is,
+			s.doing.is === 'running' ? s.doing.command : ''
+		].join(' ');
+	/** Sorts what runs before what is idle, and that by how long. */
+	const stateRank = (s: HostShell) =>
+		s.doing.is === 'running' ? -1 : s.doing.is === 'idle' ? live.now - s.doing.since : Infinity;
 	const columns: ColumnDef<HostShell>[] = [
 		{
 			id: 'name',
@@ -158,11 +173,18 @@
 			meta: { label: 'Directory', cellClass: 'max-w-96' }
 		},
 		{
-			id: 'command',
-			accessorFn: (s) => s.command,
-			header: 'Running',
-			cell: ({ row }) => renderSnippet(text, { text: row.original.command, mono: true }),
-			meta: { label: 'Running', title: 'The program in its foreground' }
+			id: 'state',
+			accessorFn: stateRank,
+			header: 'State',
+			cell: ({ row }) => renderSnippet(stateCell, row.original),
+			meta: { label: 'State', title: 'A command runs in it, or it sits at its prompt' }
+		},
+		{
+			id: 'ends',
+			accessorFn: (s) => endsAt(s, idleHours) ?? Infinity,
+			header: 'Ends',
+			cell: ({ row }) => renderSnippet(endsCell, row.original),
+			meta: { label: 'Ends', title: 'When it is ended for being idle, if nobody uses it' }
 		},
 		{
 			id: 'session',
@@ -225,6 +247,48 @@
 	</span>
 {/snippet}
 
+{#snippet stateCell(s: HostShell)}
+	<span class="flex min-w-0 items-center gap-1.5 text-xs" data-testid="shell-state">
+		{#if s.doing.is === 'running'}
+			<span class="font-medium text-working">Running</span>
+			<span class="truncate font-mono" title={s.doing.command}
+				><Highlight text={s.doing.command} {words} /></span
+			>
+		{:else if s.doing.is === 'idle'}
+			<span class="whitespace-nowrap text-muted-foreground tabular-nums"
+				>Idle {fmtDuration(Math.max(0, live.now - s.doing.since))}</span
+			>
+		{:else}
+			<span
+				class="truncate font-mono text-muted-foreground"
+				title="{s.host} does not say whether it is idle"
+				><Highlight text={s.command} {words} /></span
+			>
+		{/if}
+	</span>
+{/snippet}
+
+{#snippet endsCell(s: HostShell)}
+	{@const mins = timeoutOf(s, idleHours)}
+	{@const at = endsAt(s, idleHours)}
+	{@const whose = s.timeout_mins === null ? 'as for every shell' : 'set for this one'}
+	{#if s.doing.is === 'unknown'}
+		<span class="text-xs text-muted-foreground">—</span>
+	{:else}
+		<button
+			type="button"
+			class="text-xs whitespace-nowrap text-muted-foreground tabular-nums hover:underline disabled:no-underline"
+			title="{mins ? `After ${timeoutWords(mins)} idle` : 'Never by itself'}, {whose}"
+			disabled={whyNoTimeout(refOf(s)) !== undefined}
+			onclick={() => timer.ask(refOf(s))}
+			data-testid="shell-ends"
+			>{#if at !== null}{at > live.now
+					? `in ${fmtDuration(at - live.now)}`
+					: 'now'}{:else if mins}{timeoutWords(mins)} after it is done{:else}never{/if}</button
+		>
+	{/if}
+{/snippet}
+
 {#snippet sessionCell(s: HostShell)}
 	{@const session = s.session ? live.sessions.get(s.session) : undefined}
 	{#if s.session}
@@ -263,10 +327,12 @@
 		</span>
 		<span class="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
 			{@render machineCell(s)}
+			{@render stateCell(s)}
 			<span class="min-w-0 truncate font-mono" title={s.cwd}
 				><Highlight text={s.cwd} {words} /></span
 			>
-			{@render startedCell(s)}
+			<span>started {@render startedCell(s)}</span>
+			{#if s.doing.is !== 'unknown'}<span>ends {@render endsCell(s)}</span>{/if}
 		</span>
 		{#if s.session}{@render sessionCell(s)}{/if}
 	</div>
@@ -315,8 +381,10 @@
 <div class="mx-auto flex h-full w-full max-w-7xl flex-col gap-4 p-4">
 	<PageHead
 		title="Terminals"
-		figure={store.hosts === null ? undefined : `${rows.length} running`}
-		about="Shells on your machines, kept there: they run on when this page is closed."
+		figure={store.hosts === null
+			? undefined
+			: plural(rows.length, 'shell') + (running ? `, ${running} running` : '')}
+		about="Shells on your machines, kept there when this page is closed. An idle one ends by itself after a while."
 	/>
 
 	{#if able.length}<InBar place="main">{@render actions()}</InBar>{/if}

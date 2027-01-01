@@ -55,6 +55,26 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
+/// The most minutes a shell may be given to sit idle: a year.
+pub const MOST_IDLE_MINS: u32 = 365 * 24 * 60;
+
+/// What goes on in a shell.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Doing {
+    /// Its machine does not say: a collector below protocol 44, or one that
+    /// cannot read its processes. Such a shell is never ended by itself.
+    #[default]
+    Unknown,
+    /// A command runs in it, in front or in the background: its name.
+    Running { command: String },
+    /// It sits at its prompt since `since` (ms): when a key last came, a
+    /// byte was printed, a browser opened it or its last command ended,
+    /// whichever was latest.
+    Idle { since: i64 },
+}
+
 /// A shell tmux keeps on a machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
@@ -74,6 +94,31 @@ pub struct Shell {
     pub created_at: i64,
     /// A browser is on it now.
     pub attached: bool,
+    /// Whether a command runs in it, or since when none does.
+    #[serde(default)]
+    pub doing: Doing,
+    /// The idle minutes after which it is ended, set for this shell alone;
+    /// 0 is never, none is as the shared setting says.
+    #[serde(default)]
+    pub timeout_mins: Option<u32>,
+}
+
+impl Shell {
+    /// How long it may sit idle, in milliseconds, where shells are given
+    /// `default_mins`; none when it is kept for good.
+    pub fn may_idle(&self, default_mins: u32) -> Option<i64> {
+        let mins = self.timeout_mins.unwrap_or(default_mins);
+        (mins > 0).then(|| i64::from(mins) * 60_000)
+    }
+
+    /// Whether it has sat idle for as long as it may at `now`. Never while
+    /// a command runs in it, nor when its machine does not say.
+    pub fn is_overdue(&self, default_mins: u32, now: i64) -> bool {
+        match (&self.doing, self.may_idle(default_mins)) {
+            (Doing::Idle { since }, Some(may)) => now - since >= may,
+            _ => false,
+        }
+    }
 }
 
 /// What the hub asks a machine to do with the shell `id`.
@@ -96,6 +141,16 @@ pub enum TerminalAsk {
     Kill,
     /// Give it a name.
     Rename { title: String },
+    /// Set after how many idle minutes it is ended: 0 is never, none as
+    /// the shared setting says.
+    Timeout {
+        #[serde(default)]
+        mins: Option<u32>,
+    },
+    /// End it if it has sat idle for `idle_ms`. The machine looks for
+    /// itself, and refuses when a command runs in it or it was used since:
+    /// what the hub knows is up to half a minute old.
+    Expire { idle_ms: i64 },
 }
 
 /// A text frame on a terminal's socket. Unknown ones are ignored on both
@@ -140,6 +195,8 @@ pub enum Ended {
     Replaced,
     /// The shell was ended from the panel.
     Killed,
+    /// It sat idle for as long as it may, and was ended for that.
+    Idle,
     /// The machine could not start or reach it; `error` says why.
     Error,
 }

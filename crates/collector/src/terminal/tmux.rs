@@ -35,7 +35,7 @@ use tokio::{
 };
 use tracing::debug;
 
-use super::{Shell, replay};
+use super::{Doing, Shell, replay};
 use crate::util;
 
 /// A one-shot tmux command (list, kill, has) answers within this.
@@ -64,6 +64,51 @@ pub struct Tmux {
     /// Start the server in a systemd scope of its own, so it outlives the
     /// collector's unit.
     pub scope: bool,
+}
+
+/// A shell as tmux tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// What it does is for the processes to say: [`Doing::Unknown`] here.
+    pub shell: Shell,
+    /// The first process of each of its panes: one, unless it was given
+    /// more on the machine itself.
+    pub pids: Vec<u32>,
+    /// When something was last printed or typed in it, or a client came to
+    /// it (ms). One that only stays attached does not count.
+    pub used_at: i64,
+}
+
+/// A line of [`Tmux::list`], and whether it is the pane that shows.
+fn pane(line: &str) -> Option<(Kept, bool)> {
+    let mut fields = line.split(SEP);
+    let id = fields.next()?.strip_prefix("ccdash-")?.to_owned();
+    let pid = fields.next()?.parse().ok()?;
+    let in_session: i64 = fields.next()?.parse().ok()?;
+    let in_window: i64 = fields.next()?.parse().ok()?;
+    let shown = fields.next()? == "11";
+    let created: i64 = fields.next()?.parse().ok()?;
+    let attached = fields.next()? != "0";
+    let cwd = fields.next()?.to_owned();
+    let command = fields.next()?.to_owned();
+    let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let shell = Shell {
+        id,
+        cwd,
+        command,
+        title: fields.next().and_then(some),
+        session: fields.next().and_then(some),
+        created_at: created * 1000,
+        attached,
+        doing: Doing::Unknown,
+        timeout_mins: fields.next().and_then(|mins| mins.parse().ok()),
+    };
+    let kept = Kept {
+        shell,
+        pids: vec![pid],
+        used_at: in_session.max(in_window) * 1000,
+    };
+    Some((kept, shown))
 }
 
 /// What a client's reader hands on.
@@ -136,46 +181,50 @@ impl Tmux {
     }
 
     /// The shells the server keeps; none while it does not run.
-    pub async fn list(&self) -> Vec<Shell> {
+    pub async fn list(&self) -> Vec<Kept> {
         let format = [
             "#{session_name}",
+            "#{pane_pid}",
+            "#{session_activity}",
+            "#{window_activity}",
+            "#{window_active}#{pane_active}",
             "#{session_created}",
             "#{session_attached}",
             "#{pane_current_path}",
             "#{pane_current_command}",
             "#{@ccdash_title}",
             "#{@ccdash_session}",
+            "#{@ccdash_timeout}",
         ]
         .join(&SEP.to_string());
-        let Some(output) = self.one_shot(&["list-sessions", "-F", &format]).await else {
+        // NOTE: by pane: a shell attached on the machine itself can be given more of them
+        let Some(output) = self.one_shot(&["list-panes", "-a", "-F", &format]).await else {
             return Vec::new();
         };
         if !output.status.success() {
             return Vec::new();
         }
-        let mut shells: Vec<Shell> = String::from_utf8_lossy(&output.stdout)
+        let mut kept: Vec<Kept> = Vec::new();
+        for (pane, shown) in String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter_map(|line| {
-                let mut fields = line.split(SEP);
-                let id = fields.next()?.strip_prefix("ccdash-")?.to_owned();
-                let created: i64 = fields.next()?.parse().ok()?;
-                let attached = fields.next()? != "0";
-                let cwd = fields.next()?.to_owned();
-                let command = fields.next()?.to_owned();
-                let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-                Some(Shell {
-                    id,
-                    cwd,
-                    command,
-                    title: fields.next().and_then(some),
-                    session: fields.next().and_then(some),
-                    created_at: created * 1000,
-                    attached,
-                })
-            })
-            .collect();
-        shells.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-        shells
+            .filter_map(pane)
+        {
+            match kept.iter_mut().find(|k| k.shell.id == pane.shell.id) {
+                None => kept.push(pane),
+                Some(known) => {
+                    known.pids.extend(&pane.pids);
+                    known.used_at = known.used_at.max(pane.used_at);
+                    if shown {
+                        known.shell = pane.shell;
+                    }
+                }
+            }
+        }
+        kept.sort_by(|a, b| {
+            let (a, b) = (&a.shell, &b.shell);
+            a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))
+        });
+        kept
     }
 
     /// Ends the shell `id` with everything running in it.
@@ -193,17 +242,32 @@ impl Tmux {
 
     /// Names the shell `id`, and notes the Claude Code session it belongs to.
     pub async fn label(&self, id: &str, title: Option<&str>, session: Option<&str>) -> Result<()> {
+        for (option, value) in [("@ccdash_title", title), ("@ccdash_session", session)] {
+            if value.is_some() {
+                self.note(id, option, value).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes after how many idle minutes the shell `id` is ended; none
+    /// takes the note away.
+    pub async fn set_timeout(&self, id: &str, mins: Option<u32>) -> Result<()> {
+        let mins = mins.map(|mins| mins.to_string());
+        self.note(id, "@ccdash_timeout", mins.as_deref()).await
+    }
+
+    /// Sets an option of the shell `id`'s own, or with none unsets it.
+    async fn note(&self, id: &str, option: &str, value: Option<&str>) -> Result<()> {
         // NOTE: an option's target is a pane: the colon makes `=name` the session, exactly
         let target = format!("={}:", Self::name(id));
-        for (option, value) in [("@ccdash_title", title), ("@ccdash_session", session)] {
-            let Some(value) = value else { continue };
-            let output = self
-                .one_shot(&["set-option", "-t", &target, option, value])
-                .await
-                .context("tmux did not answer")?;
-            if !output.status.success() {
-                bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
-            }
+        let args = match value {
+            Some(value) => vec!["set-option", "-t", &target, option, value],
+            None => vec!["set-option", "-u", "-t", &target, option],
+        };
+        let output = self.one_shot(&args).await.context("tmux did not answer")?;
+        if !output.status.success() {
+            bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
         }
         Ok(())
     }
@@ -536,14 +600,14 @@ fn unescape(data: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A server of the test's own, gone with it.
-    struct Server(Tmux);
+    pub(in crate::terminal) struct Server(pub(in crate::terminal) Tmux);
 
     impl Server {
-        fn new(tag: &str) -> Self {
+        pub(in crate::terminal) fn new(tag: &str) -> Self {
             Self(Tmux {
                 program: "tmux".into(),
                 socket: format!("ccdash-test-{tag}-{}", std::process::id()),
@@ -631,11 +695,12 @@ mod tests {
             .unwrap();
         let shells = tmux.list().await;
         assert_eq!(shells.len(), 1, "{shells:?}");
-        assert_eq!(shells[0].id, "aaaaaaaa0001");
-        assert_eq!(shells[0].cwd, "/tmp");
-        assert_eq!(shells[0].title.as_deref(), Some("it's \"mine\""));
-        assert_eq!(shells[0].session.as_deref(), Some("s-1"));
-        assert!(shells[0].attached);
+        let shell = &shells[0].shell;
+        assert_eq!(shell.id, "aaaaaaaa0001");
+        assert_eq!(shell.cwd, "/tmp");
+        assert_eq!(shell.title.as_deref(), Some("it's \"mine\""));
+        assert_eq!(shell.session.as_deref(), Some("s-1"));
+        assert!(shell.attached);
 
         client.keys(b"exit\n").await.unwrap();
         until(&mut events, "\u{0}never").await;
@@ -655,15 +720,15 @@ mod tests {
         }
         // the client is gone, the shell is not
         for _ in 0..50 {
-            if tmux.list().await.first().is_some_and(|s| !s.attached) {
+            if tmux.list().await.first().is_some_and(|s| !s.shell.attached) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let shells = tmux.list().await;
         assert_eq!(shells.len(), 1, "{shells:?}");
-        assert!(!shells[0].attached);
-        assert_eq!(shells[0].cwd, "/");
+        assert!(!shells[0].shell.attached);
+        assert_eq!(shells[0].shell.cwd, "/");
 
         let mut client = tmux
             .open("bbbbbbbb0002", "/nowhere", 100, 30)

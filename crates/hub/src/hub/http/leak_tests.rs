@@ -801,6 +801,8 @@ pub(super) async fn world(name: &str) -> World {
         session: Some(session.into()),
         created_at: 5,
         attached: false,
+        doing: Default::default(),
+        timeout_mins: None,
     };
     hub.send(Cmd::Terminals {
         host: HOST.into(),
@@ -1969,6 +1971,11 @@ async fn a_limited_key_writes_nothing_in_another_workspace() {
                 "/terminals/{id}/title".to_owned(),
                 &post,
                 json!({ "host": HOST, "title": "x" }),
+            ),
+            (
+                "/terminals/{id}/timeout".to_owned(),
+                &post,
+                json!({ "host": HOST, "mins": 60 }),
             ),
         ]
         .into_iter()

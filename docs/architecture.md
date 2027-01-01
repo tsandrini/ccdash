@@ -328,4 +328,9 @@ control-mode client of a tmux server (`tmux -C`,
 `send-keys -H`, output comes back as `%output` lines, and a shell opened
 again is drawn from `capture-pane` before live output follows. The list of
 shells is tmux's own, reported to the hub when it changes; the hub stores
-none of it.
+none of it. With each shell the machine says what it does (protocol 44): a
+command runs under it, read from the processes, or it is idle since a time,
+read from tmux. At every tick the hub asks the machine to end the ones that
+were idle for longer than the shared setting, or the shell's own timeout (a
+tmux option), allows; the machine checks that against the processes again
+before it does (`TerminalAsk::Expire`).

@@ -1168,6 +1168,8 @@ The sections:
   browser, notified in the place of a desktop notification), the kinds
   it wants of those, a test; and every device the hub sends to with how
   the last one went.
+- **Terminals**: after how many idle hours a shell on a machine is ended
+  ([terminal](terminal.md#10-idle-shells-end-by-themselves)).
 - **Knowledge**: whether every starting session is told to work in
   worktrees; whether memories nobody looked at are marked stale, and
   after how many days without being verified or recalled.

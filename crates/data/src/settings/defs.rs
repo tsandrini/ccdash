@@ -456,6 +456,18 @@ pub fn all() -> Vec<Definition> {
         )
         .with_default(json!(false))
         .per_workspace(),
+        // --- Terminals: the shells the machines keep.
+        setting(
+            "terminals.idle_hours",
+            "An idle shell is ended after",
+            "A shell can be given a time of its own on the Terminals page. 0: never.",
+            Kind::Number {
+                min: 0,
+                max: 8760,
+                unit: "hours".into(),
+            },
+        )
+        .with_default(json!(24)),
         // --- Private projects: kept from other projects' sessions and, unless shown, from screens.
         setting(
             "private.project",

@@ -507,6 +507,23 @@
 			"workspaces": false
 		},
 		{
+			"default": 24,
+			"help": "A shell can be given a time of its own on the Terminals page. 0: never.",
+			"key": "terminals.idle_hours",
+			"kind": {
+				"max": 8760,
+				"min": 0,
+				"type": "number",
+				"unit": "hours"
+			},
+			"label": "An idle shell is ended after",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "terminals",
+			"workspaces": false
+		},
+		{
 			"default": false,
 			"help": "Other projects' sessions never see its notes or sessions, and a device shows it only when it shows private projects. Its own sessions still read the workspace; what they write stays in the project.",
 			"key": "private.project",

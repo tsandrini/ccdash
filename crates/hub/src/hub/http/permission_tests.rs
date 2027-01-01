@@ -825,6 +825,8 @@ async fn the_lists_name_a_session_only_to_a_token_that_reads_sessions() {
             session: Some("s1".into()),
             created_at: 5,
             attached: false,
+            doing: Default::default(),
+            timeout_mins: None,
         }],
     })
     .await

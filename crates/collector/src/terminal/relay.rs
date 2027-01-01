@@ -51,7 +51,8 @@ fn start_dir(cwd: &str) -> String {
 }
 
 /// Runs one attachment to its end. `attached` is called once the shell is
-/// up and the hub reached: the list of shells changed.
+/// up and the hub reached: the list of shells changed. `gone` is asked why
+/// a shell that is there no more ended.
 ///
 /// # Errors
 ///
@@ -63,11 +64,11 @@ pub async fn run(
     hub: &HubLink,
     id: &str,
     opening: Opening,
-    cols: u16,
-    rows: u16,
+    size: (u16, u16),
     attached: impl FnOnce(),
+    gone: impl FnOnce() -> Ended,
 ) -> Result<()> {
-    let (cols, rows) = clamp(cols, rows);
+    let (cols, rows) = clamp(size.0, size.1);
     let existed = tmux.has(id).await;
     let cwd = match &opening {
         Opening::New { cwd, .. } => start_dir(cwd),
@@ -150,7 +151,7 @@ pub async fn run(
             reason: if tmux.has(id).await {
                 Ended::Replaced
             } else {
-                Ended::Exit
+                gone()
             },
             error: None,
         }),

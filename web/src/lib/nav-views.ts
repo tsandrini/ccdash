@@ -23,6 +23,7 @@ import SettingsIcon from '@lucide/svelte/icons/settings';
 import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 import SmartphoneIcon from '@lucide/svelte/icons/smartphone';
 import SplitIcon from '@lucide/svelte/icons/split';
+import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 import {
 	SECTIONS as ANALYTICS,
 	sectionOf as analyticsSection,
@@ -74,6 +75,7 @@ const SETTINGS_ITEMS: Record<SettingsSection, [Component, string]> = {
 	composer: [PenLineIcon, 'The field you write prompts in: keys, editor, templates.'],
 	appearance: [PaletteIcon, 'Theme, colours and size, on this device and on all of them.'],
 	notifications: [BellIcon, 'What reaches you, on which device, and when.'],
+	terminals: [SquareTerminalIcon, 'The shells your machines keep, and for how long.'],
 	knowledge: [BookOpenIcon, 'What the notes keep and what sessions are given of them.'],
 	devices: [SmartphoneIcon, 'Phones, browsers and programs that may talk to the hub.'],
 	deployment: [ServerIcon, "What the daemons' files say. Shown here, changed there."]
@@ -149,7 +151,12 @@ export const views: NavView[] = [
 		groups: [
 			{
 				label: 'How you work',
-				items: [setting('composer'), setting('notifications'), setting('appearance')]
+				items: [
+					setting('composer'),
+					setting('notifications'),
+					setting('appearance'),
+					setting('terminals')
+				]
 			},
 			{
 				label: 'The hub',

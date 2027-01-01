@@ -106,6 +106,7 @@
 		host: s.host,
 		name: tab.name,
 		cwd: tab.at,
+		kept: kept.find((sh) => sh.id === tab.id),
 		ended: () => (started = started.filter((t) => t.key !== tab.key))
 	});
 </script>

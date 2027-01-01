@@ -227,6 +227,8 @@
 			if (leaving) return;
 			if (ended === 'exit') set('ended', 'The shell exited.');
 			else if (ended === 'killed') set('ended', 'The shell was ended.');
+			else if (ended === 'idle')
+				set('ended', 'The shell was ended: it had been idle for as long as it may be.');
 			else if (ended === 'replaced') set('ended', 'Opened on another device.');
 			// NOTE: "could not be brought up" may pass (the machine is restarting); "has ended" does not
 			else if (ended === 'error' && event.code !== CLOSE.failed)
