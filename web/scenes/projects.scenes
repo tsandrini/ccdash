@@ -158,3 +158,23 @@ scene background /projects
 	shot picker
 	click [data-setting="appearance.background"] >> role=button[name="Reset"]
 	see data-testid=background-picker >> role=button[name="Dots"][pressed]
+
+# A project's page is left by a click: what it put into the bar goes with it
+scene leave /projects/acme/storefront
+	wait data-testid=board-issue
+	click css=a[href="/"] >> visible=true >> nth=0
+	gone data-testid=board-issue
+	see css=main "wait for you"
+	shot now
+
+# The same from a workspace's own page, to another project's and back
+scene leave-workspace /projects/acme
+	wait data-testid=board-issue
+	click css=a[href="/projects"] >> visible=true >> nth=0
+	see data-testid=workspace-band-acme "acme"
+	gone data-testid=board-issue
+	click data-testid=workspace-band-acme >> role=link[name="acme"]
+	wait data-testid=board-issue
+	click css=a[href="/"] >> visible=true >> nth=0
+	gone data-testid=board-issue
+	see css=main "wait for you"

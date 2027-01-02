@@ -1,7 +1,10 @@
 <script lang="ts">
 	// One project of a workspace, with its tabs.
-	import { page } from '$app/state';
 	import ProjectPage from '#lib/components/projects/ProjectPage.svelte';
+	import { ownParam } from '#lib/own-param.svelte.js';
+
+	const ws = ownParam('ws');
+	const project = ownParam('project');
 </script>
 
-<ProjectPage ws={page.params.ws!} project={page.params.project!} />
+<ProjectPage ws={ws.now} project={project.now} />
