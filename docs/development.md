@@ -194,6 +194,23 @@ What is decided once and then the same everywhere:
   is bounded by what a person set up (Worktrees, Workspace sync › Units) hands
   it every row, and the table searches, sorts and pages them itself. A new
   list starts there, never with a hand-made table.
+- **A table shows all its columns on a PC**: opened as it is, at 1280 px
+  and wider and with the pane open, no table scrolls sideways or is cut
+  off. The sweep fails one that is ([Viewports](#viewports)). What gives
+  way is the text, never a figure or a control:
+  - a column of text says how narrow it may get and wraps down to that
+    (`cellClass: 'min-w-40 whitespace-normal'`). What stays on one line is
+    cut with `line-clamp-1 break-all`, not `truncate`, which keeps the
+    column as wide as its longest text;
+  - where that is not enough, a column that says little goes under its
+    neighbour below a width of the table's own (`bind:width`, `shed`:
+    Worktrees, Harness), or starts hidden in the column picker;
+  - a chart's table of more than five columns gets the whole row while it
+    is open (`charts/Pair.svelte`).
+
+  Columns the reader made wider, or added in the picker, may scroll, and
+  so may a table on a phone that has no cards.
+
 - **When something is from is a `TimeRangePicker`**
   (`components/time-range/`): quick ranges that move with the clock,
   calendar spans, or two moments. The hub resolves it.
@@ -1114,9 +1131,10 @@ Keep a new one under about 20 kB.
 
 `web/scripts/viewports.mjs` opens the main pages of a running demo at the
 sizes the panel is used at (two phones, a phone on its side, a tablet, a
-vertical monitor at 125 %, a laptop, a 4K desktop at 150 %), writes a
-screenshot of each and fails
-when a page is wider than its screen or scrolls sideways, a button runs
+vertical monitor at 125 %, a small laptop, a laptop, a 4K desktop at
+150 %), writes a screenshot of each and fails
+when a page is wider than its screen or scrolls sideways, a table on a PC
+does not show all its columns, a button runs
 off the edge, the composer's buttons take more than one row, the chat
 keeps under 40 % of a session page, or a page throws. What is open over
 a page (a dialog, a menu) is checked the same way: its box within the
@@ -1145,6 +1163,16 @@ click and so run on the rig alone:
 export PLAYWRIGHT_CORE=$(nix build nixpkgs#playwright-driver --no-link --print-out-paths)
 export PLAYWRIGHT_BROWSERS_PATH=$(nix build nixpkgs#playwright-driver.browsers --no-link --print-out-paths)
 node web/scripts/viewports.mjs --out /tmp/ccdash-viewports
+```
+
+The same on real data, for what the demo has none of (worktrees, units,
+shells, token telemetry) and for texts as long as they really are, with
+[`just live up real`](#the-live-stack) running and the two variables above:
+
+```sh
+node web/scripts/viewports.mjs --base "$(just live where | cut -f2)" --out target/shots \
+  --only laptop-small,laptop --route /worktrees --route '/worktrees?view=machines' \
+  --route /workspace/units --route /terminals --route /analytics/tokens
 ```
 
 A phone here is a

@@ -70,6 +70,7 @@
 		page = $bindable(1),
 		size = $bindable(PAGE_SIZES[0]),
 		hidden = $bindable([]),
+		shed = [],
 		selected = $bindable([]),
 		width = $bindable(0),
 		total,
@@ -111,6 +112,9 @@
 		size?: number;
 		/** The ids of the columns not shown. */
 		hidden?: string[];
+		/** Columns without room at this `width`, whose content the page shows
+		 * under their neighbours: not drawn, and not offered in the picker. */
+		shed?: string[];
 		/** The ids of the ticked rows. */
 		selected?: string[];
 		/** Out only: the table's own width in pixels, for a page that sheds
@@ -156,7 +160,9 @@
 	/** Rows that match, over every page. */
 	const count = $derived(total ?? found.length);
 	const sorting = $derived<SortingState>(decodeSort(sort));
-	const visibility = $derived<VisibilityState>(Object.fromEntries(hidden.map((id) => [id, false])));
+	const visibility = $derived<VisibilityState>(
+		Object.fromEntries([...hidden, ...shed].map((id) => [id, false]))
+	);
 	const selection = $derived<RowSelectionState>(
 		Object.fromEntries(selected.map((id) => [id, true]))
 	);
@@ -224,7 +230,10 @@
 		},
 		onColumnVisibilityChange: (updater) => {
 			const next = apply(updater, visibility);
-			hidden = Object.keys(next).filter((id) => next[id] === false);
+			// NOTE: a shed one stays what the reader made it
+			hidden = Object.keys(next).filter(
+				(id) => next[id] === false && (!shed.includes(id) || hidden.includes(id))
+			);
 		},
 		onRowSelectionChange: (updater) => {
 			const next = apply(updater, selection);
@@ -408,7 +417,7 @@
 					<DropdownMenu.Content align="end" class="max-h-96 min-w-52 overflow-y-auto">
 						{#each table
 							.getAllLeafColumns()
-							.filter((column) => column.getCanHide()) as column (column.id)}
+							.filter((column) => column.getCanHide() && !shed.includes(column.id)) as column (column.id)}
 							<DropdownMenu.CheckboxItem
 								checked={column.getIsVisible()}
 								onCheckedChange={(on) => column.toggleVisibility(on)}

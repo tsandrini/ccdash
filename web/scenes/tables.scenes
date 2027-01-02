@@ -1,0 +1,30 @@
+# The tables on a PC: each shows all its columns, nothing scrolls sideways. The sweep checks it at every picture; a scene is there so that the rows are, and what is folded is open. The demo has no worktrees, units or shells: theirs are checked on real data (docs/development.md, Viewports)
+viewports laptop-small,laptop
+
+scene reports /reports
+	wait main tbody [data-row] >> nth=0
+	shot table
+
+# On the small one the kind and the drafts are under their neighbours
+scene harness /harness
+	wait main tbody [data-row] >> nth=0
+	shot table
+
+scene harness-disk /harness?tab=disk
+	wait main tbody [data-row] >> nth=0
+	shot table
+
+scene hosts /analytics/overview
+	wait main tbody tr >> nth=0
+	shot table
+
+scene projects /analytics/projects
+	wait main tbody tr >> nth=0
+	shot table
+
+# A table of many columns in half a page: the pair goes one under the other
+# while it is open
+scene tools /analytics/turns
+	click details[data-wide] > summary >> nth=0
+	see details[data-wide][open] th "Longest"
+	shot open

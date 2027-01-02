@@ -93,6 +93,13 @@
 		where: string;
 	};
 	const REACH_ORDER: Reach[] = ['project', 'workspace', 'everywhere'];
+	/** The table's own width from which every column has room. */
+	const WIDE = 1060;
+	/** Below it the rows are cards. */
+	const CARDS = 640;
+	let width = $state(0);
+	// NOTE: between the two these show under their neighbours, not as columns
+	const shed = $derived(width >= CARDS && width < WIDE ? ['kind', 'drafts'] : []);
 	let selected = $state<string[]>([]);
 	let removing = $state.raw<HarnessEntry[] | null>(null);
 	const onOf = $derived(Map.groupBy(machines, (on) => on.entry));
@@ -195,7 +202,7 @@
 			header: 'Name',
 			cell: ({ row }) => renderSnippet(nameCell, row.original),
 			enableHiding: false,
-			meta: { label: 'Name' }
+			meta: { label: 'Name', cellClass: 'min-w-48 whitespace-normal' }
 		},
 		{
 			id: 'kind',
@@ -215,6 +222,7 @@
 			cell: ({ row }) => renderSnippet(plainCell, { text: row.original.where }),
 			meta: {
 				label: 'For',
+				cellClass: 'min-w-28 whitespace-normal',
 				title: 'Everywhere, a workspace, or one project of it (by the paths of its frontmatter)'
 			}
 		},
@@ -225,6 +233,7 @@
 			cell: ({ row }) => renderSnippet(whenCell, row.original),
 			meta: {
 				label: 'Claude has it',
+				cellClass: 'whitespace-normal',
 				title: 'Always, or when it touches files that match the paths of the frontmatter'
 			}
 		},
@@ -233,7 +242,7 @@
 			accessorFn: (r) => r.e.published?.decided_at ?? 0,
 			header: 'Published',
 			cell: ({ row }) => renderSnippet(publishedCell, row.original),
-			meta: { label: 'Published' }
+			meta: { label: 'Published', cellClass: 'whitespace-normal' }
 		},
 		{
 			id: 'machines',
@@ -272,20 +281,22 @@
 {#snippet nameCell(r: Row)}
 	<a href="/harness/{r.e.id}" class="flex min-w-0 flex-col hover:underline">
 		<span class="font-mono text-sm"><Highlight text={r.e.name} {words} /></span>
-		<span class="truncate font-mono text-[11px] text-muted-foreground"
-			><Highlight text={placeOf(r.e)} {words} /></span
+		<span class="line-clamp-1 text-[11px] break-all text-muted-foreground" title={placeOf(r.e)}
+			>{#if shed.length}<Highlight text={KIND_LABEL[r.e.kind]} {words} />&nbsp;·&nbsp;{/if}<span
+				class="font-mono"><Highlight text={placeOf(r.e)} {words} /></span
+			></span
 		>
 	</a>
 {/snippet}
 
 {#snippet plainCell({ text }: { text: string })}
-	<span class="text-xs whitespace-nowrap text-muted-foreground"><Highlight {text} {words} /></span>
+	<span class="text-xs text-muted-foreground"><Highlight {text} {words} /></span>
 {/snippet}
 
 {#snippet whenCell(r: Row)}
 	{@const applies = appliesOf(r.e)}
 	<span
-		class="block max-w-40 truncate text-xs text-muted-foreground {applies.when === 'paths'
+		class="line-clamp-1 max-w-40 text-xs break-all text-muted-foreground {applies.when === 'paths'
 			? 'font-mono'
 			: ''}"
 		title={applies.when === 'paths'
@@ -314,7 +325,7 @@
 				></span
 			>
 			{#if r.e.published.note}
-				<span class="max-w-48 truncate text-muted-foreground"
+				<span class="line-clamp-1 max-w-48 break-all text-muted-foreground"
 					><Highlight text={r.e.published.note} {words} /></span
 				>
 			{/if}
@@ -322,13 +333,16 @@
 	{:else}
 		<StateBadge state={r.stands} />
 	{/if}
+	{#if shed.length && r.e.drafts.length}
+		<span class="mt-1 block">{@render draftsCell(r)}</span>
+	{/if}
 {/snippet}
 
 {#snippet machinesCell(r: Row)}
 	{#if r.on}
 		<a
 			href="/harness/{r.e.id}"
-			class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap hover:underline"
+			class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs hover:underline"
 			title={r.on.title}
 			data-testid="harness-row-on"
 		>
@@ -435,7 +449,9 @@
 	bind:page
 	bind:size
 	bind:hidden
+	{shed}
 	bind:selected
+	bind:width
 	selectable
 	{loading}
 	label="Instructions and skills"
@@ -449,4 +465,5 @@
 	{filters}
 	{bulk}
 	{card}
+	cardBelow={CARDS}
 />

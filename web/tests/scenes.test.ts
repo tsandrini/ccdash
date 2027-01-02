@@ -393,13 +393,14 @@ test('a line the sweep prints leaves out what a page shows one time', () => {
 	assert.equal(unsecret('missing tokens:manage'), 'missing tokens:manage');
 });
 
-test('the standard viewports are the seven the docs name', () => {
+test('the standard viewports are the eight the docs name', () => {
 	assert.deepEqual(Object.keys(VIEWPORTS), [
 		'phone-small',
 		'phone',
 		'phone-landscape',
 		'tablet',
 		'upright',
+		'laptop-small',
 		'laptop',
 		'desktop-4k'
 	]);

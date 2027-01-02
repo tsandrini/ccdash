@@ -173,7 +173,7 @@
 
 	const tier = $derived(width >= WIDE ? 'wide' : width >= CARDS ? 'middle' : 'cards');
 	// NOTE: on a middle width these three show under their neighbours, not as columns
-	const folded = $derived(tier === 'middle' ? ['repo', 'sessions', 'size'] : []);
+	const shed = $derived(tier === 'middle' ? ['repo', 'sessions', 'size'] : []);
 	const everyRepo = $derived(project === undefined);
 
 	const columns = $derived.by((): ColumnDef<Row>[] => [
@@ -183,7 +183,7 @@
 			header: 'Worktree',
 			cell: ({ row }) => renderSnippet(nameCell, row.original),
 			enableHiding: false,
-			meta: { label: 'Worktree', cellClass: 'max-w-72' }
+			meta: { label: 'Worktree', cellClass: 'max-w-72 min-w-40 whitespace-normal' }
 		},
 		...(everyRepo
 			? [
@@ -192,8 +192,7 @@
 						accessorFn: (r) => r.repo,
 						header: 'Repository',
 						cell: ({ row }) => renderSnippet(repoCell, row.original),
-						enableHiding: tier === 'wide',
-						meta: { label: 'Repository' }
+						meta: { label: 'Repository', cellClass: 'min-w-32 whitespace-normal' }
 					} satisfies ColumnDef<Row>
 				]
 			: []),
@@ -203,7 +202,11 @@
 			header: 'Holds',
 			cell: ({ row }) => renderSnippet(holdsCell, row.original),
 			sortDescFirst: true,
-			meta: { label: 'Holds', title: 'Changed and new files, commits to land' }
+			meta: {
+				label: 'Holds',
+				title: 'Changed and new files, commits to land',
+				cellClass: 'min-w-36 whitespace-normal'
+			}
 		},
 		{
 			id: 'sessions',
@@ -211,8 +214,7 @@
 			header: 'Sessions',
 			cell: ({ row }) => renderSnippet(sessionsCell, row.original),
 			sortDescFirst: true,
-			enableHiding: tier === 'wide',
-			meta: { label: 'Sessions', cellClass: 'max-w-56' }
+			meta: { label: 'Sessions', cellClass: 'max-w-56 min-w-32 whitespace-normal' }
 		},
 		{
 			id: 'machines',
@@ -235,7 +237,6 @@
 			header: 'Size',
 			cell: ({ row }) => renderSnippet(sizeCell, row.original),
 			sortDescFirst: true,
-			enableHiding: tier === 'wide',
 			meta: {
 				label: 'Size',
 				title: 'Bytes on disk, dependencies and build output included',
@@ -451,7 +452,7 @@
 {#snippet branch(r: Row)}
 	<span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
 		<GitBranchIcon class="size-3 shrink-0" aria-label="branch" />
-		<span class="truncate font-mono"
+		<span class="line-clamp-1 font-mono break-all"
 			><Highlight text={r.w.branch ?? `${r.w.head} (detached)`} {words} /></span
 		>
 		{#if r.w.behind}<span class="shrink-0">· {r.w.behind} behind</span>{/if}
@@ -460,7 +461,7 @@
 
 {#snippet repoLink(r: Row)}
 	<a
-		class="truncate text-xs hover:underline"
+		class="line-clamp-1 text-xs break-all hover:underline"
 		href="/projects/{encodeURIComponent(r.t.workspace)}{r.t.project
 			? `/${encodeURIComponent(r.t.project)}`
 			: ''}?tab=worktrees"
@@ -478,7 +479,7 @@
 			title={r.w.path}
 		>
 			<FolderGitIcon class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-			<span class="truncate"><Highlight text={r.t.name} {words} /></span>
+			<span class="line-clamp-1 break-all"><Highlight text={r.t.name} {words} /></span>
 		</a>
 		{@render branch(r)}
 		{#if tier === 'middle' && everyRepo}{@render repoLink(r)}{/if}
@@ -499,7 +500,7 @@
 				>
 					<i class="inline-block size-1.5 shrink-0 rounded-full {DOT[shown(s)]}" aria-hidden="true"
 					></i>
-					<span class="truncate"><Highlight text={label(s)} {words} /></span>
+					<span class="line-clamp-1 break-all"><Highlight text={label(s)} {words} /></span>
 				</a>
 			{/each}
 			{#if r.sessions.length > 3}
@@ -661,10 +662,8 @@
 		bind:sort
 		bind:page
 		bind:size
-		bind:hidden={
-			() => [...new Set([...hidden, ...folded])],
-			(ids) => (hidden = ids.filter((id) => !folded.includes(id)))
-		}
+		bind:hidden
+		{shed}
 		bind:selected={picked}
 		bind:width
 		loading={store.hosts === null && !store.failed}

@@ -170,6 +170,13 @@
 		].join(' ');
 	const ago = (at: number) => `${fmtDuration(Math.max(0, live.now - at))} ago`;
 	const rowId = (r: Row) => String(r.copy.id);
+	/** The table's own width from which every column has room. */
+	const WIDE = 1060;
+	/** Below it the rows are cards. */
+	const CARDS = 860;
+	let width = $state(0);
+	// NOTE: between the two it shows under the file, not as a column
+	const shed = $derived(width >= CARDS && width < WIDE ? ['place'] : []);
 	/** The copies an import of the ticked rows takes. */
 	const picksOf = (ticked: Row[]): Pick[] => ticked.flatMap((r) => (r.pick ? [r.pick] : []));
 
@@ -180,7 +187,7 @@
 			header: 'File',
 			cell: ({ row }) => renderSnippet(pathCell, row.original),
 			enableHiding: false,
-			meta: { label: 'File' }
+			meta: { label: 'File', cellClass: 'min-w-64 whitespace-normal' }
 		},
 		{
 			id: 'place',
@@ -193,6 +200,7 @@
 			cell: ({ row }) => renderSnippet(plainCell, { text: row.original.where }),
 			meta: {
 				label: 'For',
+				cellClass: 'min-w-28 whitespace-normal',
 				title:
 					'A machine’s Claude directory is for everywhere; else the workspace or the project it lies in'
 			}
@@ -202,7 +210,11 @@
 			accessorFn: (r) => r.machines.join(' '),
 			header: 'On',
 			cell: ({ row }) => renderSnippet(machinesCell, row.original),
-			meta: { label: 'On', title: 'The machines that reported it' }
+			meta: {
+				label: 'On',
+				title: 'The machines that reported it',
+				cellClass: 'min-w-40 whitespace-normal'
+			}
 		},
 		{
 			id: 'when',
@@ -211,6 +223,7 @@
 			cell: ({ row }) => renderSnippet(whenCell, row.original),
 			meta: {
 				label: 'Claude has it',
+				cellClass: 'whitespace-normal',
 				title: 'Always, or when it touches files that match the paths of the frontmatter'
 			}
 		},
@@ -220,7 +233,11 @@
 			accessorFn: (r) => FOUND_STATES.indexOf(r.state),
 			header: 'In the hub',
 			cell: ({ row }) => renderSnippet(stateCell, row.original),
-			meta: { label: 'In the hub', title: 'How what lies on disk stands to the hub’s entries' }
+			meta: {
+				label: 'In the hub',
+				title: 'How what lies on disk stands to the hub’s entries',
+				cellClass: 'min-w-36 whitespace-normal'
+			}
 		},
 		{
 			id: 'size',
@@ -258,21 +275,28 @@
 		class="flex max-w-[26rem] min-w-0 flex-col hover:underline"
 		data-testid="found-row"
 	>
-		<span class="font-mono text-sm break-all"><Highlight text={foundPath(r.item)} {words} /></span>
-		<span class="truncate text-[11px] text-muted-foreground" title={r.copy.link ?? undefined}>
-			<Highlight text={FOUND_KIND_LABEL[r.item.kind]} {words} />{#if r.copy.link}, a link to
+		<span class="font-mono text-sm"><Highlight text={foundPath(r.item)} {words} /></span>
+		<span
+			class="line-clamp-1 text-[11px] break-all text-muted-foreground"
+			title={r.copy.link ?? undefined}
+		>
+			<Highlight
+				text={FOUND_KIND_LABEL[r.item.kind]}
+				{words}
+			/>{#if shed.length}&nbsp;·&nbsp;<Highlight text={r.where} {words} />{/if}{#if r.copy.link}, a
+				link to
 				<span class="font-mono"><Highlight text={r.copy.link} {words} /></span>{/if}
 		</span>
 	</a>
 {/snippet}
 
 {#snippet plainCell({ text }: { text: string })}
-	<span class="text-xs whitespace-nowrap text-muted-foreground"><Highlight {text} {words} /></span>
+	<span class="text-xs text-muted-foreground"><Highlight {text} {words} /></span>
 {/snippet}
 
 {#snippet machinesCell(r: Row)}
 	<span
-		class="text-xs whitespace-nowrap text-muted-foreground"
+		class="text-xs text-muted-foreground"
 		title={r.item.copies.length > 1
 			? r.item.copies.map((one) => `${one.machines.join(', ')}: ${sizeText(one)}`).join('\n')
 			: undefined}
@@ -284,7 +308,7 @@
 {#snippet whenCell(r: Row)}
 	{@const applies = r.copy.applies}
 	<span
-		class="block max-w-44 truncate text-xs text-muted-foreground {applies.when === 'paths'
+		class="line-clamp-1 max-w-44 text-xs break-all text-muted-foreground {applies.when === 'paths'
 			? 'font-mono'
 			: ''}"
 		title={applies.when === 'paths'
@@ -421,7 +445,9 @@
 	bind:page
 	bind:size
 	bind:hidden
+	{shed}
 	bind:selected
+	bind:width
 	selectable
 	{loading}
 	label="What the machines found on disk"
@@ -435,5 +461,5 @@
 	{filters}
 	{bulk}
 	{card}
-	cardBelow={860}
+	cardBelow={CARDS}
 />

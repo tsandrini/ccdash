@@ -326,6 +326,31 @@ async function problems(page, chat, landscape) {
 	return found;
 }
 
+/**
+ * The tables that do not show all their columns. On a PC that is a
+ * problem (docs/development.md, "Interface conventions"); on a phone or a
+ * tablet a table may scroll sideways in its own place.
+ */
+const wideTables = (page) =>
+	page.evaluate(() => {
+		const out = [];
+		for (const table of document.querySelectorAll('table')) {
+			// NOTE: a table somebody wrote is as wide as they made it
+			if (!table.checkVisibility() || table.matches('.prose-chat table')) continue;
+			for (let up = table; up && up.tagName !== 'MAIN'; up = up.parentElement) {
+				const more = up.scrollWidth - up.clientWidth;
+				if (more <= 1 || getComputedStyle(up).overflowX === 'visible') continue;
+				const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+				const name = table.getAttribute('aria-label') ?? heads.filter(Boolean).join(', ');
+				out.push(
+					`the table "${name.slice(0, 60)}" is ${more}px wider than its place (${up.clientWidth}px)`
+				);
+				break;
+			}
+		}
+		return out;
+	});
+
 /** The reason of every control the page shows switched off for its token (`data-denied`). */
 const deniedControls = (page) =>
 	page.evaluate(() =>
@@ -492,6 +517,8 @@ async function open(name, job) {
 		width,
 		height,
 		landscape: width > height && touch,
+		/** A screen on a desk or a lap: wide, with a mouse. */
+		pc: width > height && !touch,
 		errors: [],
 		/** While a key that may not reply types into the composer. */
 		typing: false,
@@ -716,6 +743,7 @@ async function shot(s, job, part, last) {
 	const chat = isChat(job.path);
 	await settled(page);
 	const found = await problems(page, chat, s.landscape);
+	if (s.pc) found.push(...(await wideTables(page)));
 	// NOTE: a taller window shows all of what scrolls; the checks were made at the viewport's own size
 	let more = args.full ? await hidden(page) : 0;
 	if (more > 0) {

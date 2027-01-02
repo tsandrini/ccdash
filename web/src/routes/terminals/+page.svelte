@@ -171,7 +171,7 @@
 			header: 'Shell',
 			cell: ({ row }) => renderSnippet(nameCell, row.original),
 			enableHiding: false,
-			meta: { label: 'Shell' }
+			meta: { label: 'Shell', cellClass: 'min-w-28 whitespace-normal' }
 		},
 		{
 			id: 'host',
@@ -185,7 +185,7 @@
 			accessorFn: (s) => s.cwd,
 			header: 'Directory',
 			cell: ({ row }) => renderSnippet(text, { text: row.original.cwd, mono: true }),
-			meta: { label: 'Directory', cellClass: 'max-w-96' }
+			meta: { label: 'Directory', cellClass: 'max-w-96 min-w-32 whitespace-normal' }
 		},
 		{
 			id: 'state',
@@ -209,7 +209,11 @@
 			header: 'Session',
 			cell: ({ row }) => renderSnippet(sessionCell, row.original),
 			enableSorting: false,
-			meta: { label: 'Session', title: 'The Claude Code session it was opened for' }
+			meta: {
+				label: 'Session',
+				title: 'The Claude Code session it was opened for',
+				cellClass: 'min-w-28 whitespace-normal'
+			}
 		},
 		{
 			id: 'started',
@@ -248,13 +252,14 @@
 			title={s.attached ? 'A browser is on it' : 'Nobody is on it; it runs on'}
 			aria-hidden="true"
 		></i>
-		<span class="truncate"><Highlight text={shellName(s)} {words} /></span>
+		<span class="line-clamp-1 break-all"><Highlight text={shellName(s)} {words} /></span>
 	</button>
 {/snippet}
 
 {#snippet text({ text, mono = false }: { text: string; mono?: boolean })}
-	<span class="block truncate text-xs text-muted-foreground {mono ? 'font-mono' : ''}" title={text}
-		><Highlight {text} {words} /></span
+	<span
+		class="line-clamp-1 text-xs break-all text-muted-foreground {mono ? 'font-mono' : ''}"
+		title={text}><Highlight {text} {words} /></span
 	>
 {/snippet}
 
@@ -282,7 +287,7 @@
 {#snippet sessionCell(s: HostShell)}
 	{@const session = s.session ? live.sessions.get(s.session) : undefined}
 	{#if s.session}
-		<a class="block max-w-56 truncate text-xs hover:underline" href="/sessions/{s.session}"
+		<a class="line-clamp-1 max-w-56 text-xs break-all hover:underline" href="/sessions/{s.session}"
 			>{session ? label(session) : s.session.slice(0, 8)}</a
 		>
 	{:else}

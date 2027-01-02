@@ -74,21 +74,25 @@
 			accessorFn: (v) => v.note,
 			header: 'Note',
 			cell: ({ row }) => renderSnippet(noteCell, row.original),
-			meta: { label: 'Note' }
+			meta: { label: 'Note', cellClass: 'whitespace-normal' }
 		},
 		{
 			id: 'made',
 			accessorFn: (v) => v.created_at,
 			header: 'Made',
 			cell: ({ row }) => renderSnippet(madeCell, row.original),
-			meta: { label: 'Made' }
+			meta: { label: 'Made', cellClass: 'min-w-28 whitespace-normal' }
 		},
 		{
 			id: 'decided',
 			accessorFn: (v) => v.decided_at ?? 0,
 			header: 'Decided',
 			cell: ({ row }) => renderSnippet(decidedCell, row.original),
-			meta: { label: 'Decided', title: 'Published, rejected or withdrawn: by whom and when' }
+			meta: {
+				label: 'Decided',
+				title: 'Published, rejected or withdrawn: by whom and when',
+				cellClass: 'min-w-28 whitespace-normal'
+			}
 		},
 		{
 			id: 'actions',
@@ -122,26 +126,27 @@
 			{#if v.note}<Highlight text={v.note} {words} />{:else}—{/if}
 		</span>
 		{#if v.found}
-			<span class="truncate font-mono text-[11px] text-muted-foreground" title={fromText(v.found)}
-				>from disk: <Highlight text={fromText(v.found)} {words} /></span
+			<span
+				class="line-clamp-1 font-mono text-[11px] break-all text-muted-foreground"
+				title={fromText(v.found)}>from disk: <Highlight text={fromText(v.found)} {words} /></span
 			>
 		{/if}
 	</span>
 {/snippet}
 
 {#snippet madeCell(v: HarnessVersion)}
-	<span class="text-xs whitespace-nowrap text-muted-foreground" title={fmtStamp(v.created_at)}>
-		<Who origin={v.origin} /> · {ago(v.created_at)}
+	<span class="text-xs text-muted-foreground" title={fmtStamp(v.created_at)}>
+		<Who origin={v.origin} /> · <span class="whitespace-nowrap">{ago(v.created_at)}</span>
 	</span>
 {/snippet}
 
 {#snippet decidedCell(v: HarnessVersion)}
 	<span
-		class="text-xs whitespace-nowrap text-muted-foreground"
+		class="text-xs text-muted-foreground"
 		title={v.decided_at ? fmtStamp(v.decided_at) : undefined}
 	>
 		{#if v.decided_at}
-			<Who origin={v.decided_by} /> · {ago(v.decided_at)}
+			<Who origin={v.decided_by} /> · <span class="whitespace-nowrap">{ago(v.decided_at)}</span>
 		{:else}
 			—
 		{/if}
@@ -184,11 +189,13 @@
 		{/if}
 		<span class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
 			<span title={fmtStamp(v.created_at)}
-				>made by <Who origin={v.origin} /> · {ago(v.created_at)}</span
+				>made by <Who origin={v.origin} /> ·
+				<span class="whitespace-nowrap">{ago(v.created_at)}</span></span
 			>
 			{#if v.decided_at}
 				<span title={fmtStamp(v.decided_at)}
-					>decided by <Who origin={v.decided_by} /> · {ago(v.decided_at)}</span
+					>decided by <Who origin={v.decided_by} /> ·
+					<span class="whitespace-nowrap">{ago(v.decided_at)}</span></span
 				>
 			{/if}
 		</span>

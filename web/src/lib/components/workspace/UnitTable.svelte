@@ -135,7 +135,7 @@
 			header: 'Unit',
 			cell: ({ row }) => renderSnippet(unitCell, row.original),
 			enableHiding: false,
-			meta: { label: 'Unit' }
+			meta: { label: 'Unit', cellClass: 'min-w-48 whitespace-normal' }
 		},
 		{
 			id: 'kind',
@@ -159,7 +159,7 @@
 						header: 'Machines',
 						cell: ({ row }) => renderSnippet(machinesCell, row.original),
 						enableSorting: false,
-						meta: { label: 'Machines' }
+						meta: { label: 'Machines', cellClass: 'min-w-28' }
 					} satisfies ColumnDef<Row>
 				]),
 		{
@@ -193,8 +193,10 @@
 
 {#snippet unitCell(r: Row)}
 	<a href={unitHref(r.u.unit)} class="flex items-baseline gap-1 hover:underline">
-		<span class="text-xs text-muted-foreground"><Highlight text="{r.bundle}/" {words} /></span>
-		<span class="font-mono text-xs"><Highlight text={r.name} {words} /></span>
+		<span class="shrink-0 text-xs text-muted-foreground"
+			><Highlight text="{r.bundle}/" {words} /></span
+		>
+		<span class="font-mono text-xs break-all"><Highlight text={r.name} {words} /></span>
 		{#if r.u.paused}
 			<span class="rounded bg-muted px-1 text-[10px] text-muted-foreground">paused</span>
 		{/if}
