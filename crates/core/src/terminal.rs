@@ -121,6 +121,30 @@ impl Shell {
     }
 }
 
+/// A browser on a shell. Several may be on one at once: each has an
+/// attachment, and a seat, of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seat {
+    /// What the machine names it by when it dials the hub for it, so that
+    /// each browser gets its own socket; empty from a hub below protocol 45.
+    #[serde(default)]
+    pub key: String,
+    /// What the others on the shell see it called.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Who is on a shell, as the browsers on it are told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "types.ts")]
+pub struct Viewer {
+    pub name: String,
+    /// It is the browser that reads this.
+    pub you: bool,
+    /// The shell has the size of its screen.
+    pub sizes: bool,
+}
+
 /// What the hub asks a machine to do with the shell `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -134,9 +158,23 @@ pub enum TerminalAsk {
         title: Option<String>,
         #[serde(default)]
         session: Option<String>,
+        /// As of `Timeout`.
+        #[serde(default)]
+        timeout_mins: Option<u32>,
+        #[serde(default)]
+        seat: Seat,
     },
-    /// Take it over from whoever is on it and dial the hub for its bytes.
-    Attach { cols: u16, rows: u16 },
+    /// Join whoever is on it and dial the hub for its bytes.
+    Attach {
+        cols: u16,
+        rows: u16,
+        /// It is used there from the start: the shell gets this size.
+        /// Otherwise it keeps the one it has while others are on it.
+        #[serde(default = "yes")]
+        take: bool,
+        #[serde(default)]
+        seat: Seat,
+    },
     /// End it, with everything running in it.
     Kill,
     /// Give it a name.
@@ -153,14 +191,25 @@ pub enum TerminalAsk {
     Expire { idle_ms: i64 },
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// A text frame on a terminal's socket. Unknown ones are ignored on both
 /// sides, so either may learn new ones first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export_to = "types.ts")]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Control {
-    /// Browser → machine: the screen changed size.
+    /// Browser → machine: its screen changed size. The shell's follows
+    /// while this browser sizes it.
     Resize {
+        cols: u16,
+        rows: u16,
+    },
+    /// Browser → machine: the shell is used here now (the keyboard came to
+    /// it). It gets this size, and the other browsers follow.
+    Take {
         cols: u16,
         rows: u16,
     },
@@ -175,6 +224,22 @@ pub enum Control {
         /// It was started just now; false for one that was kept, whose
         /// screen is replayed before live output.
         fresh: bool,
+        /// As of `Size`.
+        #[serde(default = "yes")]
+        yours: bool,
+    },
+    /// Machine → browser: the size the shell has now, ahead of what is
+    /// drawn for it.
+    Size {
+        cols: u16,
+        rows: u16,
+        /// This browser sizes it, and alone answers what a program asks of
+        /// its terminal: an answer of each would be typed into the shell.
+        yours: bool,
+    },
+    /// Machine → browser: who is on the shell, whenever that changes.
+    Viewers {
+        viewers: Vec<Viewer>,
     },
     /// Machine or hub → browser, last, before the socket closes.
     Closed {
@@ -191,7 +256,8 @@ pub enum Control {
 pub enum Ended {
     /// The shell exited.
     Exit,
-    /// Another browser took the shell over; it lives on there.
+    /// Another browser took the shell over; it lives on there. Only from a
+    /// machine below protocol 45, which lets one browser on a shell.
     Replaced,
     /// The shell was ended from the panel.
     Killed,

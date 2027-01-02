@@ -134,6 +134,8 @@
 		t.onend = (what) => {
 			const step = list.ended(what);
 			if (step?.state !== 'done' || step.code !== 0 || layout.now.carry !== 'itself') return;
+			// NOTE: several browsers may hear of it: the one it is used from goes on
+			if (!view?.seat.yours) return;
 			const next = list.next;
 			// NOTE: one you asked for meanwhile goes first
 			if (!next || list.owed) return;

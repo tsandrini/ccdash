@@ -63,6 +63,8 @@ pub mod terminal {
     pub mod replay;
     #[cfg(unix)]
     pub mod tmux;
+    #[cfg(unix)]
+    pub mod viewers;
 }
 
 #[cfg(test)]

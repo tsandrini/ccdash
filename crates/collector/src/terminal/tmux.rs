@@ -15,7 +15,9 @@
 //! - commands chained with `;` answer one block each;
 //! - `window-size` stays `latest` globally (`manual` crashes tmux 3.3a and
 //!   3.5a on the next session); `resize-window` sizes one window;
-//! - a pane is named by its `%id`, a window by its `@id`.
+//! - a pane is named by its `%id`, a window by its `@id`;
+//! - a window's new size (`%layout-change`) is told to every client on it,
+//!   ahead of what its program draws for that size.
 
 use std::{
     collections::VecDeque,
@@ -74,8 +76,9 @@ pub struct Kept {
     /// The first process of each of its panes: one, unless it was given
     /// more on the machine itself.
     pub pids: Vec<u32>,
-    /// When something was last printed or typed in it, or a client came to
-    /// it (ms). One that only stays attached does not count.
+    /// When something was last printed in it, what was typed included (ms).
+    /// A client that comes or goes does not count: a browser that only got
+    /// its connection back uses nothing.
     pub used_at: i64,
 }
 
@@ -84,8 +87,7 @@ fn pane(line: &str) -> Option<(Kept, bool)> {
     let mut fields = line.split(SEP);
     let id = fields.next()?.strip_prefix("ccdash-")?.to_owned();
     let pid = fields.next()?.parse().ok()?;
-    let in_session: i64 = fields.next()?.parse().ok()?;
-    let in_window: i64 = fields.next()?.parse().ok()?;
+    let used: i64 = fields.next()?.parse().ok()?;
     let shown = fields.next()? == "11";
     let created: i64 = fields.next()?.parse().ok()?;
     let attached = fields.next()? != "0";
@@ -106,7 +108,7 @@ fn pane(line: &str) -> Option<(Kept, bool)> {
     let kept = Kept {
         shell,
         pids: vec![pid],
-        used_at: in_session.max(in_window) * 1000,
+        used_at: used * 1000,
     };
     Some((kept, shown))
 }
@@ -116,8 +118,11 @@ fn pane(line: &str) -> Option<(Kept, bool)> {
 pub enum Event {
     /// Bytes the shell's program wrote.
     Output(Vec<u8>),
-    /// tmux let this client go: the shell ended, or another client took it
-    /// over. Nothing follows.
+    /// The shell has this size from here on (columns, rows), whoever gave
+    /// it: what follows is drawn for it.
+    Size(u16, u16),
+    /// tmux let this client go: the shell ended, or the client fell too
+    /// far behind. Nothing follows.
     Exit,
 }
 
@@ -185,7 +190,6 @@ impl Tmux {
         let format = [
             "#{session_name}",
             "#{pane_pid}",
-            "#{session_activity}",
             "#{window_activity}",
             "#{window_active}#{pane_active}",
             "#{session_created}",
@@ -273,7 +277,8 @@ impl Tmux {
     }
 
     /// Attaches a client to the shell `id`, starting the shell in `cwd`
-    /// when it is not there. Any other client on it is let go.
+    /// at this size when it is not there. Others on it stay, and a shell
+    /// that is there keeps its size.
     ///
     /// # Errors
     ///
@@ -307,7 +312,6 @@ impl Tmux {
             [
                 "new-session",
                 "-A",
-                "-D",
                 "-s",
                 &Self::name(id),
                 "-x",
@@ -444,6 +448,20 @@ impl Client {
         .await
     }
 
+    /// The size the shell's screen has now: columns, rows.
+    pub async fn size(&self) -> Result<(u16, u16)> {
+        let answer = self
+            .ask(&format!(
+                "display-message -p -t {} '#{{window_width}}x#{{window_height}}'",
+                self.window
+            ))
+            .await?;
+        answer
+            .first()
+            .and_then(|line| dimensions(line))
+            .context("tmux told no size")
+    }
+
     /// The bytes that draw a kept shell as it stands on an empty screen:
     /// its scrollback, its screen, the cursor and the terminal's modes.
     /// Output is handed on from the moment the screen was read, so nothing
@@ -489,6 +507,20 @@ async fn await_reply(rx: oneshot::Receiver<Result<Vec<Vec<u8>>, String>>) -> Res
         .context("tmux did not answer")?
         .context("tmux went away")?
         .map_err(|why| anyhow!("{why}"))
+}
+
+/// `120x40` → `(120, 40)`.
+fn dimensions(text: &[u8]) -> Option<(u16, u16)> {
+    let (cols, rows) = std::str::from_utf8(text).ok()?.split_once('x')?;
+    Some((cols.parse().ok()?, rows.parse().ok()?))
+}
+
+/// The window's size in what follows `%layout-change `: the window, then
+/// its layout, which starts with a checksum and the size
+/// (`@0 aafd,120x40,0,0,0 …`).
+fn laid_out(rest: &[u8]) -> Option<(u16, u16)> {
+    let layout = rest.split(|b| *b == b' ').nth(1)?;
+    dimensions(layout.split(|b| *b == b',').nth(1)?)
 }
 
 /// Whether this process runs as a systemd unit (which sets the variable).
@@ -566,6 +598,11 @@ async fn read(
             if events.send(Event::Output(unescape(data))).await.is_err() {
                 return;
             }
+        } else if let Some(rest) = line.strip_prefix(b"%layout-change ")
+            && let Some((cols, rows)) = laid_out(rest)
+            && events.send(Event::Size(cols, rows)).await.is_err()
+        {
+            return;
         }
     }
     // NOTE: whoever still waits hears that tmux went away, by its sender dropping
@@ -615,10 +652,16 @@ pub(super) mod tests {
                 scope: false,
             })
         }
+
+        /// Where a test puts the token of its machine; gone with the server.
+        pub(in crate::terminal) fn token_file(&self) -> std::path::PathBuf {
+            std::env::temp_dir().join(format!("{}.token", self.0.socket))
+        }
     }
 
     impl Drop for Server {
         fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.token_file());
             let tmux = |args: &[&str]| {
                 std::process::Command::new("tmux")
                     .args(["-L", &self.0.socket])
@@ -651,6 +694,7 @@ pub(super) mod tests {
             while let Some(event) = events.recv().await {
                 match event {
                     Event::Output(bytes) => seen.extend(bytes),
+                    Event::Size(..) => {}
                     Event::Exit => break,
                 }
                 if String::from_utf8_lossy(&seen).contains(needle) {
@@ -743,27 +787,75 @@ pub(super) mod tests {
         let seen = until(&mut events, "after-4").await;
         assert!(seen.contains("after-4"), "{seen:?}");
         assert!(!seen.contains("kept-2"), "{seen:?}");
-        let size = client
-            .ask(&format!(
-                "display-message -p -t {} '#{{pane_width}}x#{{pane_height}}'",
-                client.pane
-            ))
-            .await
-            .unwrap();
-        assert_eq!(size, vec![b"100x30".to_vec()]);
+        assert_eq!(client.size().await.unwrap(), (100, 30));
+    }
+
+    #[test]
+    fn a_windows_size_is_read_from_its_layout() {
+        let told = b"@0 aafd,120x40,0,0,0 aafd,120x40,0,0,0 *";
+        assert_eq!(laid_out(told), Some((120, 40)));
+        // split by someone on the machine itself
+        let split = b"@1 1f2c,90x30,0,0{45x30,0,0,1,44x30,46,0,2} x *";
+        assert_eq!(laid_out(split), Some((90, 30)));
+        for odd in [&b""[..], b"@0", b"@0 aafd", b"@0 aafd,wide,0"] {
+            assert_eq!(laid_out(odd), None);
+        }
     }
 
     #[tokio::test]
-    async fn a_second_client_takes_the_shell_over() {
-        let server = Server::new("take");
+    async fn several_clients_see_one_shell_and_its_size_ahead_of_what_is_drawn_for_it() {
+        const ID: &str = "cccccccc0003";
+        let server = Server::new("several");
         let tmux = &server.0;
-        let mut first = tmux.open("cccccccc0003", "/tmp", 80, 24).await.unwrap();
+        let mut first = tmux.open(ID, "/tmp", 80, 24).await.unwrap();
         first.forward();
-        let mut events = first.events();
-        let _second = tmux.open("cccccccc0003", "/tmp", 80, 24).await.unwrap();
-        // the first is let go, the shell is still there
+        let mut seen = first.events();
+        let used_at = tmux.list().await[0].used_at;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+
+        // the second joins: the shell keeps its size, and was not used
+        let mut second = tmux.open(ID, "/tmp", 120, 40).await.unwrap();
+        second.forward();
+        let mut also_seen = second.events();
+        assert_eq!(second.size().await.unwrap(), (80, 24));
+        let kept = tmux.list().await;
+        assert!(kept[0].shell.attached);
+        assert_eq!(kept[0].used_at, used_at);
+
+        // what either types both see
+        first.keys(b"echo from-$((1+0))\n").await.unwrap();
+        assert!(until(&mut also_seen, "from-1").await.contains("from-1"));
+        second.keys(b"echo from-$((1+1))\n").await.unwrap();
+        assert!(until(&mut seen, "from-2").await.contains("from-2"));
+
+        // a program draws anew when its size changes: told before it is drawn
+        // NOTE: a program of its own: a loop typed at the prompt is not told of the size
+        let draws = b"sh -c 'trap \"echo now-\\$((6*7))\" WINCH; echo up-$((1+1)); while :; do sleep 0.1; done'\n";
+        first.keys(draws).await.unwrap();
+        until(&mut seen, "up-2").await;
+        second.resize(120, 40).await.unwrap();
+        let sized = tokio::time::timeout(Duration::from_secs(10), async {
+            let (mut size, mut drawn) = (None, Vec::new());
+            while let Some(event) = seen.recv().await {
+                match event {
+                    Event::Size(cols, rows) => size = Some((cols, rows)),
+                    Event::Output(bytes) => drawn.extend(bytes),
+                    Event::Exit => break,
+                }
+                if String::from_utf8_lossy(&drawn).contains("now-42") {
+                    break;
+                }
+            }
+            size
+        })
+        .await;
+        assert_eq!(sized, Ok(Some((120, 40))));
+
+        // one goes, the other stays; the end is told to who is left
+        drop(second);
+        tmux.kill(ID).await.unwrap();
         let ended = tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(event) = events.recv().await {
+            while let Some(event) = seen.recv().await {
                 if event == Event::Exit {
                     return true;
                 }
@@ -772,9 +864,7 @@ pub(super) mod tests {
         })
         .await;
         assert_eq!(ended, Ok(true));
-        assert!(tmux.has("cccccccc0003").await);
-        tmux.kill("cccccccc0003").await.unwrap();
-        assert!(!tmux.has("cccccccc0003").await);
+        assert!(!tmux.has(ID).await);
     }
 
     #[tokio::test]

@@ -469,12 +469,21 @@ export type ContextSession = { id: string, label: string, host: string, cwd: str
  * A text frame on a terminal's socket. Unknown ones are ignored on both
  * sides, so either may learn new ones first.
  */
-export type Control = { "t": "resize", cols: number, rows: number, } | { "t": "ping" } | { "t": "pong" } | { "t": "ready", id: string, cols: number, rows: number, 
+export type Control = { "t": "resize", cols: number, rows: number, } | { "t": "take", cols: number, rows: number, } | { "t": "ping" } | { "t": "pong" } | { "t": "ready", id: string, cols: number, rows: number, 
 /**
  * It was started just now; false for one that was kept, whose
  * screen is replayed before live output.
  */
-fresh: boolean, } | { "t": "closed", reason: Ended, error: string | null, };
+fresh: boolean, 
+/**
+ * As of `Size`.
+ */
+yours: boolean, } | { "t": "size", cols: number, rows: number, 
+/**
+ * This browser sizes it, and alone answers what a program asks of
+ * its terminal: an answer of each would be typed into the shell.
+ */
+yours: boolean, } | { "t": "viewers", viewers: Array<Viewer>, } | { "t": "closed", reason: Ended, error: string | null, };
 
 export type Conversation = { exchanges: Array<Exchange>, 
 /**
@@ -4415,6 +4424,19 @@ created_at: number | null, updated_at: number | null,
 verified: boolean, };
 
 export type UsagePoint = { ts: number, five_hour: number | null, seven_day: number | null, };
+
+/**
+ * Who is on a shell, as the browsers on it are told.
+ */
+export type Viewer = { name: string, 
+/**
+ * It is the browser that reads this.
+ */
+you: boolean, 
+/**
+ * The shell has the size of its screen.
+ */
+sizes: boolean, };
 
 export type Wait = { 
 /**

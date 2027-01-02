@@ -250,11 +250,16 @@ export const openTerminal = (body: {
 	rows: number;
 	title?: string;
 	session?: string;
+	/** Its own idle timeout, as of `setTerminalTimeout`. */
+	timeout_mins?: number | null;
 }) => postJson<{ id: string; ticket: string }>('terminals', body);
 
-/** A ticket to attach the kept shell `id`: it is taken over from whoever is on it. */
-export const attachTerminal = (id: string, host: string, cols: number, rows: number) =>
-	postJson<{ ticket: string }>(`terminals/${encodeURIComponent(id)}/ticket`, { host, cols, rows });
+/** A ticket to join the kept shell `id`, beside whoever is on it. With
+ * `take` it is used here from the start, and gets this size. */
+export const attachTerminal = (
+	id: string,
+	body: { host: string; cols: number; rows: number; take: boolean }
+) => postJson<{ ticket: string }>(`terminals/${encodeURIComponent(id)}/ticket`, body);
 
 /** Ends a shell with everything running in it. */
 export const killTerminal = (id: string, host: string) =>

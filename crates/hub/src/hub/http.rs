@@ -238,6 +238,11 @@ impl Caller {
         Actor::Panel(self.token.as_deref().map(|token| token.id))
     }
 
+    /// What its token is called; none on the bootstrap token.
+    pub(crate) fn label(&self) -> Option<&str> {
+        self.token.as_deref().map(|token| token.label.as_str())
+    }
+
     /// How the log names it: its kind with its token's id and label,
     /// never the secret (`key 7 "dev panel"`).
     pub(crate) fn named(&self) -> String {

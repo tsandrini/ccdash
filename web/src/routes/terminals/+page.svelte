@@ -2,7 +2,7 @@
 	// The Terminals area: every shell the machines keep, and one of them
 	// open below. A shell is a real one on its machine (tmux keeps it): it
 	// runs on when this page, or the browser, is closed, and is here again
-	// from any device. Open takes it over from wherever else it is open.
+	// from any device, on several at once if need be.
 	// One at its prompt is idle and ends by itself after a while; one that
 	// runs a command does not.
 	// Commands another page sends along (a worktree's Land) get a shell of
@@ -14,8 +14,12 @@
 	import Highlight from '#lib/components/app/Highlight.svelte';
 	import MoreButton from '#lib/components/app/MoreButton.svelte';
 	import DataTable from '#lib/components/data-table/DataTable.svelte';
+	import IdleTimeout from '#lib/components/terminal/IdleTimeout.svelte';
 	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
+	import ShellBar from '#lib/components/terminal/ShellBar.svelte';
+	import ShellState from '#lib/components/terminal/ShellState.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
+	import TimeoutPick from '#lib/components/terminal/TimeoutPick.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -28,8 +32,8 @@
 	import { scope } from '#lib/scope.svelte.js';
 	import { label } from '#lib/session.js';
 	import { shared } from '#lib/settings.svelte.js';
-	import { endsAt, IDLE_HOURS, timeoutOf, timeoutWords } from '#lib/shell-idle.js';
-	import { shellMenu, timer, whyNoTimeout, type ShellRef } from '#lib/shell-menu.svelte.js';
+	import { endsAt, IDLE_HOURS } from '#lib/shell-idle.js';
+	import { shellMenu, type ShellRef } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals, type HostShell } from '#lib/terminals.svelte.js';
 	import { ViewState } from '#lib/view.svelte.js';
 	import PageHead from '#lib/components/shell/PageHead.svelte';
@@ -49,7 +53,14 @@
 
 	/** Shells started here, from before the machines list them. */
 	let fresh = $state<
-		{ key: string; host: string; cwd: string; id: string | null; title?: string }[]
+		{
+			key: string;
+			host: string;
+			cwd: string;
+			id: string | null;
+			title?: string;
+			timeout?: number | null;
+		}[]
 	>([]);
 	let counter = 0;
 	/** The commands a worktree's Land (or another page) sent along, for the shell opened for them. */
@@ -59,6 +70,7 @@
 	let newHost = $state('');
 	let making = $state(false);
 	let newCwd = $state('');
+	let newTimeout = $state<number | null>(null);
 	let error = $state('');
 
 	const able = $derived(live.hosts.filter((h) => h.connected && h.features.terminal));
@@ -78,6 +90,7 @@
 			key: started?.key ?? id,
 			cwd: started?.cwd ?? '',
 			title: started?.title,
+			timeout: started?.timeout,
 			fresh: Boolean(started)
 		};
 	});
@@ -95,14 +108,16 @@
 	});
 
 	/** Starts a shell on `host` in `cwd` and opens it below. */
-	function startOn(host: string, cwd: string, title?: string) {
+	function startOn(host: string, cwd: string, title?: string, timeout?: number | null) {
 		const key = `new-${++counter}`;
-		fresh = [...fresh, { key, host, cwd, id: null, title }];
+		fresh = [...fresh, { key, host, cwd, id: null, title, timeout }];
 		view.value.open = `${host}/${key}`;
 	}
 
 	function start() {
-		if (newHost) startOn(newHost, newCwd.trim());
+		if (!newHost) return;
+		startOn(newHost, newCwd.trim(), undefined, newTimeout);
+		newTimeout = null;
 	}
 
 	// Commands sent along from another page: a shell of their own, and the
@@ -182,9 +197,12 @@
 		{
 			id: 'ends',
 			accessorFn: (s) => endsAt(s, idleHours) ?? Infinity,
-			header: 'Ends',
+			header: 'Idle timeout',
 			cell: ({ row }) => renderSnippet(endsCell, row.original),
-			meta: { label: 'Ends', title: 'When it is ended for being idle, if nobody uses it' }
+			meta: {
+				label: 'Idle timeout',
+				title: 'After how long idle it is ended, and when that is if nobody uses it'
+			}
 		},
 		{
 			id: 'session',
@@ -247,46 +265,18 @@
 	</span>
 {/snippet}
 
-{#snippet stateCell(s: HostShell)}
-	<span class="flex min-w-0 items-center gap-1.5 text-xs" data-testid="shell-state">
-		{#if s.doing.is === 'running'}
-			<span class="font-medium text-working">Running</span>
-			<span class="truncate font-mono" title={s.doing.command}
-				><Highlight text={s.doing.command} {words} /></span
-			>
-		{:else if s.doing.is === 'idle'}
-			<span class="whitespace-nowrap text-muted-foreground tabular-nums"
-				>Idle {fmtDuration(Math.max(0, live.now - s.doing.since))}</span
-			>
-		{:else}
-			<span
-				class="truncate font-mono text-muted-foreground"
-				title="{s.host} does not say whether it is idle"
-				><Highlight text={s.command} {words} /></span
-			>
-		{/if}
-	</span>
-{/snippet}
+{#snippet stateCell(s: HostShell)}<ShellState shell={s} host={s.host} {words} />{/snippet}
 
 {#snippet endsCell(s: HostShell)}
-	{@const mins = timeoutOf(s, idleHours)}
 	{@const at = endsAt(s, idleHours)}
-	{@const whose = s.timeout_mins === null ? 'as for every shell' : 'set for this one'}
-	{#if s.doing.is === 'unknown'}
-		<span class="text-xs text-muted-foreground">—</span>
-	{:else}
-		<button
-			type="button"
-			class="text-xs whitespace-nowrap text-muted-foreground tabular-nums hover:underline disabled:no-underline"
-			title="{mins ? `After ${timeoutWords(mins)} idle` : 'Never by itself'}, {whose}"
-			disabled={whyNoTimeout(refOf(s)) !== undefined}
-			onclick={() => timer.ask(refOf(s))}
-			data-testid="shell-ends"
-			>{#if at !== null}{at > live.now
-					? `in ${fmtDuration(at - live.now)}`
-					: 'now'}{:else if mins}{timeoutWords(mins)} after it is done{:else}never{/if}</button
-		>
-	{/if}
+	<span
+		class="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+	>
+		<IdleTimeout shell={refOf(s)} />
+		{#if at !== null}<span data-testid="shell-ends"
+				>{at > live.now ? `in ${fmtDuration(at - live.now)}` : 'now'}</span
+			>{/if}
+	</span>
 {/snippet}
 
 {#snippet sessionCell(s: HostShell)}
@@ -332,7 +322,7 @@
 				><Highlight text={s.cwd} {words} /></span
 			>
 			<span>started {@render startedCell(s)}</span>
-			{#if s.doing.is !== 'unknown'}<span>ends {@render endsCell(s)}</span>{/if}
+			<span class="flex items-center gap-1.5">idle timeout {@render endsCell(s)}</span>
 		</span>
 		{#if s.session}{@render sessionCell(s)}{/if}
 	</div>
@@ -371,6 +361,10 @@
 						placeholder="Directory (home when empty)"
 						aria-label="Directory of the new shell"
 					/>
+					<div class="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+						Idle timeout
+						<TimeoutPick bind:value={newTimeout} class="h-8 w-auto min-w-28 text-sm" />
+					</div>
 					<Button type="submit" size="sm" class="h-8" data-testid="terminal-start">Start</Button>
 				</form>
 			</Popover.Content>
@@ -421,15 +415,21 @@
 		{#if opened}
 			{#key opened.key}
 				<section class="flex min-h-96 flex-1 flex-col gap-1" data-testid="terminal-open">
-					<span class="flex items-center gap-2 text-sm">
-						<span class="font-medium"
+					<span class="flex min-w-0 items-center gap-2 text-sm">
+						<span class="truncate font-medium"
 							>{openedShell ? shellName(openedShell) : opened.fresh ? 'new shell' : 'shell'}</span
 						>
-						<span class="text-muted-foreground">on {opened.host}</span>
+						<span class="shrink-0 text-muted-foreground">on {opened.host}</span>
 						<Button variant="ghost" size="xs" class="ml-auto" onclick={() => (view.value.open = '')}
 							>Close (it runs on)</Button
 						>
 					</span>
+					<ShellBar
+						shell={openedShell
+							? refOf(openedShell)
+							: { id: opened.id, host: opened.host, name: 'new shell' }}
+						view={terminal}
+					/>
 					<RunStrip {queue} view={terminal} ready={phase === 'ready'} fresh={opened.fresh} />
 					<TerminalView
 						bind:this={terminal}
@@ -437,6 +437,7 @@
 						id={opened.id}
 						cwd={opened.cwd}
 						title={opened.title}
+						timeout={opened.timeout}
 						class="min-h-0 flex-1"
 						onstate={(state) => (phase = state)}
 						onid={(id) => {

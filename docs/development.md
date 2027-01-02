@@ -331,8 +331,11 @@ What is decided once and then the same everywhere:
 - **A shell is a `TerminalView`** (`components/terminal/`): given a
   machine and a shell's id it attaches, given none it starts one. It owns
   the socket, the reconnecting, the size and the colours; a page only
-  places it. What is put at a prompt for the user goes through its
-  `place`, never as typed bytes, and never with a line break at its end.
+  places it, under a `ShellBar`, which has the state, the browsers on it
+  and the idle timeout. What is put at a prompt for the user goes through
+  its `place`, never as typed bytes, and never with a line break at its
+  end. What happens by itself on a shell (the next command placed) asks
+  its `seat.yours` first: several browsers may see the same.
 
 ### Lists
 
@@ -1199,6 +1202,12 @@ is. The settings that were set on the rig come along onto the new data
   of its three ports and keep it for the checkout, which changes slot
   only while nothing of it runs; `CCDASH_RIG_SLOT=3 just rig up` names
   one, and fails when it is taken. `CCDASH_RIG_DIR` moves the files.
+- **Shells.** `CCDASH_RIG_SHELLS=1 just rig up` (or `just live up`) has the
+  rig's machine keep shells, for work on the terminals. They are real
+  shells, yours on this computer, kept by a tmux server of the rig's own
+  (`ccdash-rig-<slot>`), so the rig's token is a random one then;
+  `just rig status` prints the address that signs in with it. A `restart`
+  leaves them running, `down` ends them.
 - **Two machines.** `just rig up --pair` starts the hub on an empty
   database with two collectors, `rig` and `rig-2`, which start sessions,
   sync Claude Code's state and sync the workspace `acme`, which `up` makes

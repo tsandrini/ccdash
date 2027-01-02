@@ -20,6 +20,9 @@
 #                          Unset: the one this checkout had last, else the lowest free one.
 #                          The checkout's dev servers (scripts/live.sh) share it: scripts/slot.sh.
 #   CCDASH_RIG_DIR         where it keeps its files (default: target/rig).
+#   CCDASH_RIG_SHELLS      1: the machine keeps shells, for work on the terminals. They are real ones, yours on this
+#                          computer, on a tmux server of the rig's own, so the demo's token is a random one then.
+#                          It holds until `down`, which ends them. Not with --pair.
 #   CCDASH_RIG_WORKSPACES  with --from a backup from before workspaces were kept in the database: the
 #                          directories the hub's configuration listed, `:` between them (taken over once).
 #
@@ -141,6 +144,18 @@ write_collector() {
 		command = ["$dir/folder.sh", "{dir}"]
 		file = ["$dir/folder.sh", "{file}"]
 	EOF
+	[ ! -f "$dir/shells" ] || cat >>"$dir/collector.toml" <<-EOF
+		[shells]
+		enable = true
+		socket = "$(shells_socket)"
+		shell = "$(getent passwd "$(id -u)" | cut -d: -f7)"
+		scope = false
+	EOF
+}
+
+# The tmux server that keeps the rig's shells (CCDASH_RIG_SHELLS).
+shells_socket() {
+	printf 'ccdash-rig-%s' "$slot"
 }
 
 # --- the pair: two machines that start sessions ---
@@ -356,9 +371,15 @@ up() {
 	write_folder
 	end_sessions
 	end_pair
+	# NOTE: with the token: the demo's is known to whoever reads this file, no lock in front of real shells
+	if [ "${CCDASH_RIG_SHELLS:-}" = 1 ] && [ ! -s "$dir/shells" ]; then
+		(umask 077 && od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$dir/shells")
+	fi
 	write_collector
 
 	rm -rf "$dir/token" "$dir/hub"
+	local demo_token=demo
+	[ ! -f "$dir/shells" ] || demo_token=$(cat "$dir/shells")
 	export CCDASH_WEB_DIR=$root/web/build XDG_STATE_HOME=$dir/state CCDASH_RUNTIME_DIR=$run
 	if [ "$pair" = true ]; then
 		write_pair
@@ -366,13 +387,13 @@ up() {
 		printf 'two machines, rig and rig-2, and the workspace acme' >"$dir/data"
 	elif [ -n "$from" ]; then
 		write_hub "$from"
-		printf 'rig' >"$dir/token"
+		printf '%s' "${demo_token/#demo/rig}" >"$dir/token"
 		setsid "$bin" hub --config "$dir/hub/hub.toml" >"$dir/hub.log" 2>&1 &
 		printf 'a copy of %s' "$from" >"$dir/data"
 	else
 		# NOTE: the demo fills $dir/hub itself, its token included
 		ln -sf hub/token "$dir/token"
-		setsid "$bin" demo --dir "$dir/hub" --listen "127.0.0.1:$port" --collector "$host" \
+		CCDASH_DEMO_TOKEN=$demo_token setsid "$bin" demo --dir "$dir/hub" --listen "127.0.0.1:$port" --collector "$host" \
 			"${demo_push[@]}" >"$dir/hub.log" 2>&1 &
 		printf "the demo's made-up workspaces" >"$dir/data"
 	fi
@@ -438,6 +459,10 @@ halt() {
 down() {
 	halt
 	rm -f "$dir/settings.kept"
+	if [ -f "$dir/shells" ]; then
+		tmux -L "$(shells_socket)" kill-server 2>/dev/null || true
+		rm -f "$dir/shells"
+	fi
 	! live_stop demo || echo "rig: stopped the dev server on it (just live: demo)"
 	echo "rig: down (its files stay in $dir)"
 }
@@ -462,8 +487,8 @@ status() {
 }
 
 # The running rig's address and its token, a line each, for what signs in
-# to it by itself (`just live`). The token is the demo's or `rig`:
-# well known, no secret.
+# to it by itself (`just live`). The token is the demo's or `rig`: well
+# known, no secret, but for a rig that keeps shells.
 where() {
 	[ -f "$dir/slot" ] || die "no rig here yet: just rig up"
 	slot_of

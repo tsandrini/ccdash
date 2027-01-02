@@ -39,7 +39,7 @@ use crate::{
     hub::core::{UNAWAITED, unsupported_answer},
     knowledge::Hit,
     model::{HostFeatures, HostModel},
-    terminal::{Doing, Shell, TerminalAsk},
+    terminal::{Doing, Seat, Shell, TerminalAsk},
     worktrees::WorktreeAsk,
 };
 
@@ -384,6 +384,20 @@ fn fresh_to_collector() -> Vec<ToCollector> {
             ask: "a-4".into(),
             id: "a1b2c3d4e5f6".into(),
             what: TerminalAsk::Expire { idle_ms: 5_400_000 },
+        },
+        // a browser that joins whoever is on a shell (45)
+        ToCollector::Terminal {
+            ask: "a-5".into(),
+            id: "a1b2c3d4e5f6".into(),
+            what: TerminalAsk::Attach {
+                cols: 120,
+                rows: 40,
+                take: false,
+                seat: Seat {
+                    key: "0f1e2d3c4b5a".into(),
+                    name: "phone".into(),
+                },
+            },
         },
         ToCollector::PathAsk {
             id: "path-3".into(),

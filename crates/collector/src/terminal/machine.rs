@@ -6,7 +6,7 @@
 //! looks again before it ends one.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,9 +17,10 @@ use tracing::{info, warn};
 
 use super::{
     Doing, Ended, Shell, TerminalAsk,
-    relay::{self, Opening},
+    relay::{self, Asked, Opening},
     tmux::{Kept, Tmux},
     valid_id,
+    viewers::Viewers,
 };
 use crate::{
     config::{CollectorConfig, HubLink},
@@ -38,28 +39,29 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_secs(2);
 
 pub struct Machine {
-    tmux: Tmux,
-    hub: HubLink,
+    pub(super) tmux: Tmux,
+    pub(super) hub: HubLink,
+    /// The browsers on each shell.
+    pub(super) viewers: Arc<Viewers>,
     to_hub: mpsc::UnboundedSender<ToHub>,
     /// The list last reported; none forces the next report.
     reported: Mutex<Option<Vec<Shell>>>,
-    /// When a command was last seen in each shell (ms).
-    // NOTE: one in the background may end without a word, which tmux has no time of
-    ran: Mutex<HashMap<String, i64>>,
-    /// Shells ended for being idle with a browser on them, until it is told.
-    expired: Mutex<HashSet<String>>,
+    /// When each shell was last seen in use (ms), where tmux has no time of
+    /// it: a command that ran behind the prompt and ended without a word, a
+    /// browser it was opened in, a key that was not echoed.
+    in_use: Mutex<HashMap<String, i64>>,
 }
 
 /// What `kept` does: `runs` names the command under each of its processes,
-/// `ran` is when one was last seen.
-fn doing(kept: &Kept, runs: &HashMap<u32, Option<String>>, ran: Option<i64>) -> Doing {
+/// `in_use` is when it was last seen in use.
+fn doing(kept: &Kept, runs: &HashMap<u32, Option<String>>, in_use: Option<i64>) -> Doing {
     if let Some(command) = kept.pids.iter().find_map(|pid| runs.get(pid)?.clone()) {
         Doing::Running { command }
     } else if kept.pids.iter().any(|pid| !runs.contains_key(pid)) {
         Doing::Unknown
     } else {
         Doing::Idle {
-            since: kept.used_at.max(ran.unwrap_or_default()),
+            since: kept.used_at.max(in_use.unwrap_or_default()),
         }
     }
 }
@@ -114,9 +116,9 @@ impl Machine {
             tmux,
             hub: cfg.hub.clone(),
             to_hub,
+            viewers: Arc::default(),
             reported: Mutex::new(None),
-            ran: Mutex::new(HashMap::new()),
-            expired: Mutex::new(HashSet::new()),
+            in_use: Mutex::new(HashMap::new()),
         });
         let looking = machine.clone();
         tokio::spawn(async move {
@@ -141,13 +143,13 @@ impl Machine {
             .await
             .unwrap_or_default();
         let now = now_ms();
-        let mut ran = self.ran.lock().expect("ran");
-        ran.retain(|id, _| kept.iter().any(|k| k.shell.id == *id));
+        let mut in_use = self.in_use.lock().expect("in_use");
+        in_use.retain(|id, _| kept.iter().any(|k| k.shell.id == *id));
         kept.into_iter()
             .map(|k| {
-                let doing = doing(&k, &runs, ran.get(&k.shell.id).copied());
+                let doing = doing(&k, &runs, in_use.get(&k.shell.id).copied());
                 if matches!(doing, Doing::Running { .. }) {
-                    ran.insert(k.shell.id.clone(), now);
+                    in_use.insert(k.shell.id.clone(), now);
                 }
                 Shell { doing, ..k.shell }
             })
@@ -172,15 +174,36 @@ impl Machine {
         if idle < idle_ms {
             bail!("it was used {} s ago", idle / 1000);
         }
-        if shell.attached {
-            self.expired.lock().expect("expired").insert(id.to_owned());
-        }
-        if let Err(e) = self.tmux.kill(id).await {
-            self.expired.lock().expect("expired").remove(id);
-            return Err(e);
-        }
+        self.end(id, Ended::Idle).await?;
         info!("terminal {id}: ended, idle for {} min", idle / 60_000);
         Ok(())
+    }
+
+    /// Ends the shell `id`; the browsers on it are told `why`.
+    async fn end(&self, id: &str, why: Ended) -> Result<()> {
+        self.viewers.ending(id, Some(why));
+        let done = self.tmux.kill(id).await;
+        if done.is_err() {
+            self.viewers.ending(id, None);
+        }
+        done
+    }
+
+    /// Takes note that the shell `id` is in use now.
+    pub(super) fn used(&self, id: &str) {
+        let mut in_use = self.in_use.lock().expect("in_use");
+        in_use.insert(id.to_owned(), now_ms());
+    }
+
+    /// Reports the shells now that one was opened, and again once it runs
+    /// more than tmux starting it.
+    pub(super) fn changed(self: &Arc<Self>) {
+        let machine = self.clone();
+        tokio::spawn(async move {
+            machine.look().await;
+            tokio::time::sleep(SETTLE).await;
+            machine.look().await;
+        });
     }
 
     /// Reports the shells when they differ from the last report.
@@ -224,9 +247,9 @@ impl Machine {
                 machine.look().await;
                 return;
             }
-            let (opening, cols, rows) = match what {
+            let asked = match what {
                 TerminalAsk::Kill => {
-                    let done = machine.tmux.kill(&id).await;
+                    let done = machine.end(&id, Ended::Killed).await;
                     if done.is_ok() {
                         info!("terminal {id}: ended from the panel");
                     }
@@ -258,47 +281,35 @@ impl Machine {
                     rows,
                     title,
                     session,
+                    timeout_mins,
+                    seat,
                 } => {
                     info!("terminal {id}: a shell in {cwd}, for the panel");
-                    (
-                        Opening::New {
+                    Asked {
+                        opening: Opening::New {
                             cwd,
                             title,
                             session,
+                            timeout_mins,
                         },
-                        cols,
-                        rows,
-                    )
-                }
-                TerminalAsk::Attach { cols, rows } => (Opening::Kept, cols, rows),
-            };
-            // NOTE: the list follows once the browser is on it, and again when it is off
-            let attached = {
-                let machine = machine.clone();
-                move || {
-                    tokio::spawn(async move {
-                        machine.look().await;
-                        tokio::time::sleep(SETTLE).await;
-                        machine.look().await;
-                    });
-                }
-            };
-            let served = relay::run(
-                &machine.tmux,
-                &machine.hub,
-                &id,
-                opening,
-                (cols, rows),
-                attached,
-                || {
-                    if machine.expired.lock().expect("expired").remove(&id) {
-                        Ended::Idle
-                    } else {
-                        Ended::Exit
+                        size: (cols, rows),
+                        take: true,
+                        seat,
                     }
+                }
+                TerminalAsk::Attach {
+                    cols,
+                    rows,
+                    take,
+                    seat,
+                } => Asked {
+                    opening: Opening::Kept,
+                    size: (cols, rows),
+                    take,
+                    seat,
                 },
-            )
-            .await;
+            };
+            let served = relay::run(&machine, &id, asked).await;
             if let Err(e) = served {
                 machine.answer(&ask, Some(format!("{e:#}")));
             }
@@ -308,23 +319,29 @@ impl Machine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::terminal::tmux::tests::Server;
 
-    /// A machine on a tmux server of the test's own, with what it reports.
-    fn machine(tag: &str) -> (Server, Machine) {
+    /// A machine on a tmux server of the test's own, whose hub is at `url`.
+    pub(in crate::terminal) fn machine(tag: &str, url: &str) -> (Server, Arc<Machine>) {
         let server = Server::new(tag);
         let (to_hub, _) = mpsc::unbounded_channel();
+        // NOTE: a test's hub asks for no token, the machine wants to have one
+        let token = server.token_file();
+        std::fs::write(&token, "token").unwrap();
         let machine = Machine {
             tmux: server.0.clone(),
-            hub: CollectorConfig::default().hub,
+            hub: HubLink {
+                url: url.to_owned(),
+                token_file: Some(token),
+            },
             to_hub,
+            viewers: Arc::default(),
             reported: Mutex::new(None),
-            ran: Mutex::new(HashMap::new()),
-            expired: Mutex::new(HashSet::new()),
+            in_use: Mutex::new(HashMap::new()),
         };
-        (server, machine)
+        (server, Arc::new(machine))
     }
 
     /// Looks at the one shell of `machine` until it does what is wanted.
@@ -346,7 +363,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_shell_is_idle_at_its_prompt_and_not_while_anything_runs() {
-        let (_server, machine) = machine("doing");
+        let (_server, machine) = machine("doing", "");
         let client = machine.tmux.open(ID, "/tmp", 80, 24).await.unwrap();
         until(&machine, IDLE).await;
         // in front
@@ -390,8 +407,9 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_shell_that_is_still_idle_is_ended() {
-        let (_server, machine) = machine("expire");
+        let (_server, machine) = machine("expire", "");
         let client = machine.tmux.open(ID, "/tmp", 80, 24).await.unwrap();
+        let browsers = ["desk", "phone"].map(|name| machine.viewers.join(ID, name, true));
         until(&machine, IDLE).await;
         let said = |done: Result<()>| done.unwrap_err().to_string();
 
@@ -402,20 +420,39 @@ mod tests {
         until(&machine, RUNS).await;
         assert_eq!(said(machine.expire(ID, 0).await), "sleep runs in it");
         assert!(machine.tmux.has(ID).await);
-        assert!(machine.expired.lock().unwrap().is_empty());
+        assert!(browsers.iter().all(|b| b.ending().is_none()));
 
         client.keys(b"\x03").await.unwrap();
         until(&machine, IDLE).await;
         machine.expire(ID, 0).await.unwrap();
         assert!(!machine.tmux.has(ID).await);
-        // the browser on it is told why
-        assert!(machine.expired.lock().unwrap().contains(ID));
+        // every browser on it is told why
+        assert!(browsers.iter().all(|b| b.ending() == Some(Ended::Idle)));
         assert_eq!(said(machine.expire(ID, 0).await), "that shell has ended");
     }
 
     #[tokio::test]
+    async fn a_browser_that_only_comes_back_does_not_use_the_shell() {
+        let (_server, machine) = machine("used", "");
+        let _client = machine.tmux.open(ID, "/tmp", 80, 24).await.unwrap();
+        let Doing::Idle { since } = until(&machine, IDLE).await else {
+            unreachable!()
+        };
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let _again = machine.tmux.open(ID, "/tmp", 120, 40).await.unwrap();
+        let idle = machine.shells().await.remove(0).doing;
+        assert_eq!(idle, Doing::Idle { since });
+        // one it is opened in, or typed in without an echo, does
+        machine.used(ID);
+        let Doing::Idle { since: used } = machine.shells().await.remove(0).doing else {
+            unreachable!()
+        };
+        assert!(used > since);
+    }
+
+    #[tokio::test]
     async fn a_timeout_of_its_own_is_kept_with_the_shell() {
-        let (_server, machine) = machine("timeout");
+        let (_server, machine) = machine("timeout", "");
         let _client = machine.tmux.open(ID, "/tmp", 80, 24).await.unwrap();
         let kept = async || machine.shells().await[0].timeout_mins;
         assert_eq!(kept().await, None);

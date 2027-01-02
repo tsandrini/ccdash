@@ -8,13 +8,16 @@ export const IDLE_HOURS = 'terminals.idle_hours';
 
 const MINUTE = 60_000;
 
-/** The units a time is given in, with their minutes, the largest last. */
+/** The units a time is said in, with their minutes, the largest last. */
 export const UNITS = [
 	{ id: 'minutes', mins: 1 },
 	{ id: 'hours', mins: 60 },
 	{ id: 'days', mins: 24 * 60 }
 ] as const;
-export type Unit = (typeof UNITS)[number]['id'];
+type Unit = (typeof UNITS)[number]['id'];
+
+/** The times offered for a shell, in minutes. */
+export const USUAL_MINS = [30, 60, 4 * 60, 12 * 60, 24 * 60, 3 * 24 * 60, 7 * 24 * 60];
 
 /** The longest a shell may be given: a year (`MOST_IDLE_MINS`). */
 export const MOST_MINS = 365 * 24 * 60;
@@ -59,12 +62,23 @@ export function inUnit(mins: number): { n: number; unit: Unit } {
 }
 
 /**
- * Minutes from a number and its unit.
+ * The minutes a typed time is: a number and the start of a unit's name,
+ * hours where there is none.
  *
+ * @param text - What was typed.
  * @returns The minutes; null for what is no time a shell can be given.
+ *
+ * @example
+ * parseTime('45m') // 45
+ * parseTime('1.5 h') // 90
+ * parseTime('2 days') // 2880
  */
-export function toMins(n: number, unit: Unit): number | null {
-	const mins = n * (UNITS.find((u) => u.id === unit)?.mins ?? 1);
+export function parseTime(text: string): number | null {
+	const [, n, name] = /^(\d+(?:[.,]\d+)?)\s*([a-z]*)$/i.exec(text.trim()) ?? [];
+	const word = (name || 'hours').toLowerCase().replace(/^(min|hr)s?$/, (w) => w[0]);
+	const unit = [...UNITS, { id: 'weeks', mins: 7 * 24 * 60 }].find((u) => u.id.startsWith(word));
+	if (!n || !unit) return null;
+	const mins = Number(n.replace(',', '.')) * unit.mins;
 	return Number.isInteger(mins) && mins >= 1 && mins <= MOST_MINS ? mins : null;
 }
 

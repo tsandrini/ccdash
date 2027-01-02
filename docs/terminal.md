@@ -45,9 +45,12 @@ The dock of a session's page has a **Terminal** module.
 - **New shell** starts one on the session's machine, in the session's
   directory. For a session that works in worktrees the button offers
   them too, so the shell starts where the work is.
-- Every shell opened for the session has a tab of its own. **Rename…** names
-  the one that is shown (so does a double click on its tab), **End it…**
-  ends it with everything running in it; a right click on any tab has both.
+- Every shell opened for the session has a tab of its own. A double click
+  on a tab names it; a right click has that and **End…**.
+- The bar over the terminal says what the shell does and when it ends, who
+  else is on it ([below](#several-browsers-on-one-shell)), and sets its
+  **Idle timeout** ([below](#10-idle-shells-end-by-themselves)). **End it…**
+  ends it with everything running in it.
 - Closing the dock, or the browser, leaves the shells running. They are
   there again when you open it, from any device.
 
@@ -142,15 +145,16 @@ two things:
 | **Running** `npm` | a command runs in it, in front or in the background | not while it runs      |
 | **Idle** 3h       | it sits at its prompt, unused for that long         | after its idle timeout |
 
-**Ends** says when that is; a click on it sets the shell's own time
+**Idle timeout** sets that time for the shell and says when it ends
 ([below](#10-idle-shells-end-by-themselves)).
 
-- **Open** shows it below the table. The link in the address bar names the
+- **Open** shows it below the table, under the same bar as beside a
+  session. The link in the address bar names the
   shell, so it can be bookmarked.
 - **New shell** starts one on the chosen machine, in the directory you
-  give (its home when the field is empty or names no directory there).
-- Its **…**, or a right click on its row, has **Rename…**,
-  **Idle timeout…** and **End…**.
+  give (its home when the field is empty or names no directory there), with
+  an idle timeout of its own if you pick one.
+- Its **…**, or a right click on its row, has **Rename…** and **End…**.
 
 A machine that is offline keeps its rows: its shells run on and can be
 opened again when it is back.
@@ -169,9 +173,8 @@ passes the bytes on, the browser draws them.
   session on the machine ends (a reboot, a logout without lingering).
 - **Opening it again** draws the screen as it stands, with the last 2000
   lines of scrollback above it, rewrapped to the width of the terminal.
-- **One browser at a time.** Opening a shell that is open elsewhere takes
-  it over; the other place says "Opened on another device" and offers
-  **Take it back**.
+- **Any number of browsers** may be on it at once
+  ([below](#several-browsers-on-one-shell)).
 - **A lost connection** is tried again by itself for ten minutes; the
   terminal says so meanwhile.
 - **From the machine itself** the shells are ordinary tmux sessions:
@@ -183,6 +186,31 @@ passes the bytes on, the browser draws them.
 
 A new shell is the one tmux picks: `$SHELL`, else your login shell,
 started as a login shell, so it has the environment an SSH login has.
+
+### Several browsers on one shell
+
+Open a shell on the desk, the laptop and the phone: all of them show it
+live, and each can type in it. The bar says how many are on it; a click on
+the number lists them.
+
+A shell has one size, and that is the size of the browser you **use it
+from**: the one you opened it in, clicked into or typed in last. The others
+show it at that size, with smaller text where it would not fit (and a
+sideways scroll where that would be too small to read), and say whose size
+it is. Click into one of them, or just type, and the shell takes its size.
+
+- A browser that only gets its connection back never takes the size from
+  the one you are at.
+- When the browser with the size closes the shell, the one before it has
+  the size again.
+- Only the browser with the size answers a program that asks the terminal
+  something (fish does, at every prompt): an answer from each would be
+  typed into the shell.
+- A slow browser slows only itself.
+
+A machine whose ccdash is older than protocol 45 still lets one browser on
+a shell: opening it elsewhere takes it over, and the first one offers
+**Take it back**.
 
 ## 6. Keys, the clipboard and a phone
 
@@ -240,7 +268,6 @@ also trust with SSH, and keep the hub on your LAN or VPN
 - The browser keeps a few keys to itself: `Ctrl+W` closes the tab instead
   of cutting a word (`Ctrl+Backspace` cuts it), `Ctrl+T` and `Ctrl+N` open
   a tab and a window.
-- One browser per shell at a time.
 - What a shell does, and its directory, follow within half a minute.
 - A shell's scrollback is 5000 lines on the machine.
 
@@ -253,9 +280,10 @@ otherwise.
 - **For every shell**: Settings › Terminals, **An idle shell is ended
   after** (`terminals.idle_hours`, in hours; `0`: never). A change counts
   at once, for the shells that are there too.
-- **For one shell**: **Idle timeout…** in its menu (on the Terminals page
-  and on its tab beside a session), or a click on its **Ends**: as for
-  every shell, a time of its own from a minute to a year, or never. It is
+- **For one shell**: **Idle timeout** in the bar over every open terminal,
+  in its row on the Terminals page, and in the form of a new shell: as for
+  every shell, one of the usual times, never, or any time you type, from a
+  minute to a year (`45m`, `3h`, `2 days`; a number alone is hours). It is
   kept with the shell.
 
 The time is how long the shell has been idle, not how old it is:
@@ -264,8 +292,9 @@ The time is how long the shell has been idle, not how old it is:
   `ssh`, a `claude`) or in the background (`npm run dev &`). It starts
   when the last of them has ended.
 - It starts anew with every key, with everything printed, and when the
-  shell is opened. A browser that is merely left open on it does not keep
-  it; it says why the shell ended.
+  shell is opened or clicked into. A browser that is merely left open on
+  it, or that gets its connection back, does not keep it; every one that is
+  on it says why the shell ended.
 - A shell started in the shell (`nix develop`, `bash`) that waits at its
   own prompt is idle as well.
 

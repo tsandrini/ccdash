@@ -31,7 +31,6 @@
 	import StartSheet from '#lib/components/app/StartSheet.svelte';
 	import Told from '#lib/components/app/Told.svelte';
 	import EndShell from '#lib/components/terminal/EndShell.svelte';
-	import ShellTimeout from '#lib/components/terminal/ShellTimeout.svelte';
 	import WorkspaceDialogs from '#lib/components/workspaces/WorkspaceDialogs.svelte';
 	import Actions from '#lib/components/shell/Actions.svelte';
 	import PageBar from '#lib/components/shell/PageBar.svelte';
@@ -351,6 +350,5 @@
 <RenameDialog />
 <ProjectDialog />
 <EndShell />
-<ShellTimeout />
 <ContextMenu />
 <Told />

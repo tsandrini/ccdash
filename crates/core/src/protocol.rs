@@ -149,7 +149,12 @@ use crate::{
 /// 44: a shell says whether a command runs in it or since when it is idle,
 /// and after how long idle it is ended (`Shell::doing`, `::timeout_mins`;
 /// `TerminalAsk::Timeout` and `::Expire`).
-pub const VERSION: u32 = 44;
+///
+/// 45: several browsers on one shell, which has the size of the one it is
+/// used from (`TerminalAsk::Attach::take`, `terminal::Seat`,
+/// `Control::Take`, `Size` and `Viewers`); a shell started with a timeout
+/// of its own (`TerminalAsk::Open::timeout_mins`).
+pub const VERSION: u32 = 45;
 
 /// What a session ran on, as `claude` takes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

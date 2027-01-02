@@ -26,12 +26,16 @@ use crate::{
 
 /// The bootstrap token: the demo is fictional and listens on loopback.
 const TOKEN: &str = "demo";
+/// Names another one, for a demo whose collector does something real: a
+/// well-known token on a loopback port is no lock.
+const TOKEN_VAR: &str = "CCDASH_DEMO_TOKEN";
 /// Marks a directory the demo made, the only kind it ever empties.
 const MARKER: &str = ".ccdash-demo";
 
 /// Runs the demo hub in `dir` (made, or emptied when it is the demo's own)
 /// on `listen` until a signal. With `collector`, a real collector of that
-/// host name may link beside the stand-ins, with the demo's token. With
+/// host name may link beside the stand-ins, with the demo's token
+/// (`demo`, or what `CCDASH_DEMO_TOKEN` says). With
 /// `push`, Web Push is on (its key pair in `dir`): a browser that turns
 /// push on is notified of the demo's sessions.
 pub fn run(
@@ -41,7 +45,8 @@ pub fn run(
     push: bool,
 ) -> Result<()> {
     let dir = dir.unwrap_or_else(|| std::env::temp_dir().join("ccdash-demo"));
-    fresh(&dir)?;
+    let token = std::env::var(TOKEN_VAR).unwrap_or_else(|_| TOKEN.to_owned());
+    fresh(&dir, &token)?;
     let cfg = Arc::new(config(&dir, listen, collector, push)?);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -69,7 +74,7 @@ pub fn run(
             }
             transcripts::write(&cfg.store_path(), &cfg.sync_dir(), now)?;
             info!("demo history written to {}", cfg.store_path().display());
-            println!("ccdash demo: http://{listen}/#token={TOKEN}");
+            println!("ccdash demo: http://{listen}/#token={token}");
             crate::hub::serve(
                 cfg.clone(),
                 Some(Box::new(move |hub| live::spawn(hub, limits))),
@@ -79,7 +84,7 @@ pub fn run(
 }
 
 /// Makes `dir`, or empties it when an earlier demo made it.
-fn fresh(dir: &Path) -> Result<()> {
+fn fresh(dir: &Path, token: &str) -> Result<()> {
     if dir.exists() {
         if !dir.join(MARKER).is_file() {
             bail!(
@@ -91,7 +96,7 @@ fn fresh(dir: &Path) -> Result<()> {
     }
     std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     std::fs::write(dir.join(MARKER), "")?;
-    std::fs::write(dir.join("token"), TOKEN)?;
+    std::fs::write(dir.join("token"), token)?;
     Ok(())
 }
 
@@ -138,7 +143,7 @@ mod tests {
     #[test]
     fn a_collector_links_with_the_demos_token() {
         let dir = std::env::temp_dir().join(format!("ccdash-demo-config-{}", std::process::id()));
-        fresh(&dir).unwrap();
+        fresh(&dir, TOKEN).unwrap();
         let listen: SocketAddr = "127.0.0.1:7840".parse().unwrap();
         let alone = config(&dir, listen, None, false).unwrap();
         assert!(alone.collect.tokens.is_empty() && !alone.push.enabled);

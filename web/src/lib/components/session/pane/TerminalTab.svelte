@@ -10,6 +10,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import Commands from '../dock/Commands.svelte';
 	import RunStrip from '#lib/components/terminal/RunStrip.svelte';
+	import ShellBar from '#lib/components/terminal/ShellBar.svelte';
 	import TerminalView, { type TerminalState } from '#lib/components/terminal/TerminalView.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -18,7 +19,7 @@
 	import type { Handed } from '#lib/handed.svelte.js';
 	import type { PaneProps } from '#lib/pane.svelte.js';
 	import { useRunner } from '#lib/run.svelte.js';
-	import { ender, renameShell, shellMenu, type ShellRef } from '#lib/shell-menu.svelte.js';
+	import { renameShell, shellMenu, type ShellRef } from '#lib/shell-menu.svelte.js';
 	import { shellName, useTerminals } from '#lib/terminals.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { sessionWorktrees } from '#lib/worktrees.js';
@@ -201,26 +202,11 @@
 					<PlusIcon /> New shell
 				</Button>
 			{/if}
-			{#if current}
-				<span class="ml-auto flex items-center gap-1 text-muted-foreground">
-					<Button
-						variant="ghost"
-						size="xs"
-						disabled={!current.id}
-						needs="shells:use"
-						onclick={() => renameShell(shellOf(current))}>Rename…</Button
-					>
-					<Button
-						variant="ghost"
-						size="xs"
-						data-testid="terminal-end"
-						needs="shells:use"
-						onclick={() => ender.ask(shellOf(current))}>End it…</Button
-					>
-				</span>
-			{/if}
 		</div>
 
+		{#if current}
+			<ShellBar shell={shellOf(current)} view={views[current.key]} />
+		{/if}
 		{#if list}
 			{#if list.steps.length}
 				{@const shell = kept.find((sh) => sh.id === current?.id)}

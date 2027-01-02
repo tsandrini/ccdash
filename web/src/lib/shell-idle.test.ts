@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { endsAt, inUnit, timeoutWords, toMins } from './shell-idle.ts';
+import { endsAt, inUnit, parseTime, timeoutWords } from './shell-idle.ts';
 
 const HOUR = 3_600_000;
 const idle = { is: 'idle', since: 10 * HOUR } as const;
@@ -27,11 +27,24 @@ test('a time is said in the largest unit that fits it', () => {
 	assert.equal(timeoutWords(3 * 1440), '3 days');
 });
 
+test('a typed time is a number and the start of a unit', () => {
+	for (const [text, mins] of [
+		['45m', 45],
+		['45 min', 45],
+		['30 mins', 30],
+		['3h', 180],
+		['2 hrs', 120],
+		['1.5 hours', 90],
+		['1,5h', 90],
+		['2d', 2880],
+		['1 Day', 1440],
+		['1w', 10080],
+		['12', 720]
+	] as const)
+		assert.equal(parseTime(text), mins, text);
+});
+
 test('only a whole time within a year is taken', () => {
-	assert.equal(toMins(2, 'days'), 2880);
-	assert.equal(toMins(1.5, 'hours'), 90);
-	assert.equal(toMins(0, 'hours'), null);
-	assert.equal(toMins(-1, 'days'), null);
-	assert.equal(toMins(Number.NaN, 'days'), null);
-	assert.equal(toMins(366, 'days'), null);
+	for (const text of ['', 'never', 'h', '0h', '-1d', '0.001h', '366 days', '3 moons', '1h 30m'])
+		assert.equal(parseTime(text), null, text);
 });
