@@ -234,6 +234,26 @@ class Prefs {
 			: 'normal'
 	);
 
+	/** Takes what another tab set: a setting holds in all of them at once. */
+	take(key: string | null) {
+		const get = (key: string) => localStorage.getItem(key) ?? '';
+		if (key === THEME_KEY) this.theme = (get(key) as Theme) || 'auto';
+		else if (key === SCHEME_KEY) this.scheme = schemeOf(get(key));
+		else if (key === WALL_HOST_KEY) this.wallHost = get(key);
+		else if (key === PALETTE_KEY) this.followed = load<Followed | null>(key, null);
+		else if (key === MOTION_KEY) this.motion = motionOf(get(key));
+		else if (key === CODE_WRAP_KEY) this.codeWrap = get(key) === 'on';
+		else if (key === FORMAT_BAR_KEY) this.formatBar = get(key) === 'on';
+		else if (key === DICTATION_HOST_KEY) this.dictationHost = get(key);
+		else if (key === EDIT_HOST_KEY) this.editHost = get(key);
+		else if (key === TEXT_SIZE_KEY) {
+			const size = load<unknown>(key, 'auto');
+			this.textSize = isTextSize(size) ? size : 'auto';
+			this.applyTextSize();
+		} else return;
+		this.applyTheme();
+	}
+
 	setTheme(theme: Theme) {
 		this.theme = theme;
 		localStorage.setItem(THEME_KEY, theme);
@@ -517,3 +537,4 @@ class Prefs {
 export const prefs = new Prefs();
 // NOTE: before the first render, so the page never draws at the wrong size
 prefs.applyTextSize();
+if (browser) addEventListener('storage', (e) => prefs.take(e.key));

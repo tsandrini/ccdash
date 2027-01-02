@@ -1,5 +1,7 @@
 // How a session's page is laid out: every part a choice of its own, and
-// presets that set all of them at once. Kept by this browser.
+// presets that set all of them at once. Settings of this browser: a change
+// is in every open tab at once. What is arranged in place, such as where
+// the dock is, is the monitor's (`monitor.svelte.ts`).
 import { browser } from '$app/env';
 
 export interface Choices {
@@ -300,17 +302,26 @@ const same = (a: Choices, b: Choices) =>
 			: a[key] === b[key]
 	);
 
+const ownPresets = () =>
+	(read(MINE, '[]') as Preset[]).map((p) => ({
+		...p,
+		mine: true,
+		layout: checked({ ...p.layout })
+	}));
+
 class LayoutState {
 	now = $state<Choices>(checked(read(KEY, '{}')));
-	mine = $state<Preset[]>(
-		(read(MINE, '[]') as Preset[]).map((p) => ({
-			...p,
-			mine: true,
-			layout: checked({ ...p.layout })
-		}))
-	);
+	mine = $state<Preset[]>(ownPresets());
 	/** The switches are in view. */
 	open = $state(false);
+
+	constructor() {
+		if (!browser) return;
+		addEventListener('storage', ({ key }) => {
+			if (key === KEY) this.now = checked(read(KEY, '{}'));
+			if (key === MINE) this.mine = ownPresets();
+		});
+	}
 
 	/** The preset that is on; none for a mix of your own. */
 	get preset(): Preset | undefined {

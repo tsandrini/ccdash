@@ -492,16 +492,10 @@
 					></div>
 				{/each}
 			{:else if place === 'bottom'}
-				{#key shell.shape}<ResizeHandle
-						name={shell.sized('session-dock-under')}
-						label="The dock"
-						edge="top"
-						min={10}
-						keep={22.5}
-					/>{/key}
+				<ResizeHandle name="session-dock-under" label="The dock" edge="top" min={10} keep={22.5} />
 			{:else}
-				{#key `${shell.shape} ${place}`}<ResizeHandle
-						name={shell.sized(drawer ? 'session-dock-over' : 'session-dock')}
+				{#key place}<ResizeHandle
+						name={drawer ? 'session-dock-over' : 'session-dock'}
 						label="The dock"
 						edge="left"
 						min={18}

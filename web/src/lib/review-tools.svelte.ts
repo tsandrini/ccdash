@@ -1,18 +1,13 @@
-// How you like the large view of a review: kept by this browser.
-import { browser } from '$app/env';
+// How you like the large view of a review, on this monitor.
+import { monitor } from './monitor.svelte';
 
-const KEY = 'ccdash.review';
 type Kept = { tree: boolean; blanks: boolean };
 const FIRST: Kept = { tree: true, blanks: true };
 
 class ReviewTools {
 	#now = $state<Kept>({ ...FIRST });
 	constructor() {
-		try {
-			Object.assign(this.#now, JSON.parse((browser && localStorage.getItem(KEY)) || '{}'));
-		} catch {
-			// NOTE: what cannot be read is as it comes
-		}
+		monitor.follow(() => Object.assign(this.#now, FIRST, monitor.of('review')));
 	}
 	/** The files stand beside their diffs. */
 	get tree() {
@@ -30,7 +25,7 @@ class ReviewTools {
 	}
 	#put(changes: Partial<Kept>) {
 		Object.assign(this.#now, changes);
-		if (browser) localStorage.setItem(KEY, JSON.stringify(this.#now));
+		monitor.keep('review', (was) => ({ ...(was as Partial<Kept>), ...changes }));
 	}
 }
 export const reviewTools = new ReviewTools();

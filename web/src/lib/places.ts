@@ -1,9 +1,9 @@
 // Where the two panels beside a page go: the sessions on its left, and a
-// session's dock. What fits is a matter of the window, so each shape of
-// window has its own answer. Plain functions, apart from `shell.svelte.ts`,
-// which asks the screen and keeps what you picked.
+// session's dock. Where you put them is the monitor's (`monitors.ts`), what
+// fits is the window's. Plain functions, apart from `shell.svelte.ts`, which
+// asks for both.
 
-/** The shapes of a window wider than a phone: `upright` is taller than wide. */
+/** The shapes of a monitor: `upright` is taller than wide. */
 export type Shape = 'wide' | 'small' | 'upright';
 /** The sessions stay beside the page, or slide over it when asked for. */
 export type PanePlace = 'stays' | 'over';
@@ -34,7 +34,7 @@ export const DOCKS = Object.keys({
 	over: 1
 } satisfies Record<DockPlace, 1>) as DockPlace[];
 
-/** A window's shape, from its size in pixels. */
+/** A monitor's shape, from its size in pixels. */
 export const shapeOf = (width: number, height: number): Shape =>
 	height > width ? 'upright' : width >= 1280 ? 'wide' : 'small';
 

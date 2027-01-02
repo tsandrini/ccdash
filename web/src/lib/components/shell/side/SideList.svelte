@@ -33,6 +33,7 @@
 	import type { Find } from './Said.svelte';
 	import Section from './Section.svelte';
 	import View from './View.svelte';
+	import { monitor } from '#lib/monitor.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import PaneButton from '../PaneButton.svelte';
 	import PanePin from '../PanePin.svelte';
@@ -232,7 +233,7 @@
 <div class="flex shrink-0 px-2 pb-1.5">
 	<SearchBox
 		bind:value={side.query}
-		hint={own && shell.shape === 'upright' ? 'Search sessions' : 'Search titles and chats'}
+		hint={own && monitor.shape === 'upright' ? 'Search sessions' : 'Search titles and chats'}
 		beyond={own}
 		class="w-full sm:max-w-none"
 		yields

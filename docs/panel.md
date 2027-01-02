@@ -72,9 +72,26 @@ on a phone: a narrow one, a phone on its side, one with very large text.
 
 These are only what each starts with. The **pin** at the top of the pane
 says whether it stays beside the page or slides over it and goes again, and
-[the dock](#where-the-dock-is) goes where you put it. Wide windows, small
-ones and those taller than wide each keep their own, so a browser on two
-monitors can have both ways at once.
+[the dock](#where-the-dock-is) goes where you put it.
+
+**Each monitor keeps its own arrangement**: where the sessions and the dock
+are, every size you dragged, how the session list is laid out and what is
+folded in it. So a vertical monitor to glance at and a large one to work on
+are arranged apart, in one browser:
+
+- It goes by the monitor's size, not the window's: a tiled window is
+  arranged as a full one, as far as it fits. Two monitors of one size count
+  as one.
+- A window does not change while you look at it. A tab you come back to has
+  what you last set on that monitor, and a window you move to another
+  monitor takes the arrangement of that one.
+- A monitor ccdash has not been on starts as the one you changed last, and
+  is its own from then on.
+
+What you pick as a setting is another matter: the theme, the size of the
+text and the choices in [Layout](#layout) hold on every monitor, in all open
+tabs at once. Firefox with `privacy.resistFingerprinting` hides the monitor;
+there it goes by whether the window is wide, small or taller than wide.
 
 Where two columns stand side by side (the pane, a session's dock, the
 graph's side panel) and between the columns of a table,
@@ -82,7 +99,7 @@ drag the edge to resize them. A double click on the edge brings the usual
 size back; for a whole table that is **Usual widths** under **Columns**.
 The edge of a pane can be focused too: the arrow keys move it, with Shift
 further, and `Enter` is the double click. `Esc` in the middle of a drag
-undoes it. Each browser keeps its own sizes.
+undoes it.
 
 On a phone, Settings, Insights and System open one level further in the
 sheet of **More**, as the list of their pages. While you are on one of
@@ -196,9 +213,10 @@ nothing in it is not there.
 
 The workspaces and machines you picked narrow all of it.
 
-**Sessions** leads to the chat you looked at last on this device, or the
-newest one. Where there is no session yet, a large plus starts the first. On
-a phone it is [the session list](#the-session-list) as a page.
+**Sessions** leads to the chat you looked at last in this tab, or on this
+device, or the newest one. Where there is no session yet, a large plus
+starts the first. On a phone it is [the session list](#the-session-list) as
+a page.
 
 - A session left on your turn for an hour is **parked**: most likely done,
   it no longer counts as needing you.
@@ -244,8 +262,10 @@ gives it the whole page (Escape brings the chat back).
 The icons keep their places: first those that are always there, then, after
 a line, what is there for the moment.
 
-Each session keeps its dock as you left it, on this device: closed or open,
-the module you picked, and whether it has the whole page. So a review in
+Each session keeps its dock as you left it in this tab: closed or open, the
+module you picked, and whether it has the whole page. A new tab starts with
+what you left open on that monitor, and two tabs of one session can show
+different modules. So a review in
 one session and a video in another are both there when you come back, the
 review at the line you were at. A dock that follows goes on following.
 Where Claude asks you something the chat comes first: a module that had the
@@ -297,8 +317,9 @@ of the page as a choice, seen at once behind it. A preset makes all of them:
 - **Terminal**: a wide, tight chat with the end of every output.
 - **Classic**: the page as it was, with tabs above the chat and a side pane.
 
-**This window** has the places of the sessions and of the dock, for windows
-of this shape; **As usual** puts both back. They are no part of a preset.
+**This screen** has the places of the sessions and of the dock, for the
+monitor the window is on; **As usual** puts both back. They are no part of a
+preset.
 
 What you change becomes your own mix, and **Save my mix…** keeps it under a
 name. A module you never use can be left out. **Minimap** is off at first:

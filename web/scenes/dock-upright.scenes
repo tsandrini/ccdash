@@ -49,6 +49,6 @@ scene right /sessions/5f1c2a90-
 	see css=[data-testid=dock][data-place=right]
 	shot beside
 	click data-testid=layout-button
-	see data-testid=layout "This window"
+	see data-testid=layout "others keep their own"
 	click data-testid=layout >> role=button[name="As usual"]
 	see data-testid=shell-pane

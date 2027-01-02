@@ -102,11 +102,21 @@ What is decided once and then the same everywhere:
   history entry (`page.state.more`), so the phone's Back closes it.
   Everywhere else the pane stays beside the page or slides over it, and a
   session's dock is on the right, at the bottom, floating or over the
-  chat: as you picked it for windows of this shape (`wide`, `small`,
-  `upright`), kept in the browser under `ccdash.places`. `lib/places.ts`
-  has what each shape starts with and what fits, as plain functions;
-  `lib/shell.svelte.ts` asks the window. Code asks `shell.docked` and
-  `shell.dock`, never a width of its own.
+  chat, as you left it on this monitor. `lib/places.ts` has what a
+  monitor of each shape (`wide`, `small`, `upright`) starts with and what
+  fits, as plain functions; `lib/shell.svelte.ts` asks the window. Code
+  asks `shell.docked` and `shell.dock`, never a width of its own.
+- **What is arranged in place is the monitor's, what is picked as a setting
+  is everyone's.** What you drag, pin, fold or toggle where it stands goes
+  through `lib/monitor.svelte.ts`: `monitor.keep(name, change)` writes it
+  for the monitor the window is on, and `monitor.follow(take)` reads it, at
+  once and again when a tab comes back or the window is on another monitor.
+  `lib/monitors.ts` (plain, with the tests) has the rules: which monitor it
+  is at any zoom, what a new one starts with. Never a `storage` listener
+  for these: a window does not change while it is looked at. What is open
+  in a session is the tab's (`lib/per-session.ts`), and the monitor's only
+  for a new tab. A setting of the browser (`prefs`, `layout`) is the
+  opposite: it listens, so that it holds in every open tab at once.
 - **What a page has decides its columns, not the window**: the pane takes
   288 px of it, so a grid goes by the page's own width (`@container` on
   the page's root and `@xl:`, `@5xl:` …), never by `sm:` or `lg:`.
@@ -124,13 +134,14 @@ What is decided once and then the same everywhere:
   sheet for it. A new one says what can be done, not only how much there
   is of it.
 - **`/sessions` is a page on a phone alone**: elsewhere it leads on to the
-  chat this browser showed last (`lib/last-chat.ts`), else to the newest.
+  chat this tab showed last, or any tab (`lib/last-chat.ts`), else to the
+  newest.
 - **Columns side by side are resizable** (`app/ResizeHandle.svelte`). A
   column takes the handle as its child and says how little it may have and
   how much the rest of the row keeps, in rem; its usual size stays in its
   CSS. The handle has the rest: the drag, the double click and Enter back
   to the usual size, the arrows, the touch grip, the glide. The size is
-  kept in the browser under the column's name (`lib/sizes.svelte.ts`),
+  kept for the monitor under the column's name (`lib/sizes.svelte.ts`),
   not on the hub, since what fits depends on the screen. The column is
   `relative` and no scroller itself: what scrolls goes into a box in it.
 - **A page's head is in the bar** (`lib/topbar.svelte.ts`), with the same

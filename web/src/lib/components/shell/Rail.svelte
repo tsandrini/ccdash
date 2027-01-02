@@ -14,6 +14,7 @@
 	import { daily, isOffered, viewOf, views, wantsOf } from '#lib/nav-views.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { scope } from '#lib/scope.svelte.js';
+	import { monitor } from '#lib/monitor.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import PrivateChip from '#lib/components/app/PrivateChip.svelte';
@@ -29,7 +30,7 @@
 	/** ccdash's own things are here, and in the pane's head. */
 	const own = $derived(layout.now.scope === 'side');
 	/** NOTE: as `PANE` in `places.ts` */
-	const usual = $derived(shell.shape === 'upright' ? 'w-60' : 'w-72');
+	const usual = $derived(monitor.shape === 'upright' ? 'w-60' : 'w-72');
 	const inScope = $derived(live.list.filter((s) => scope.covers(s)));
 </script>
 
@@ -92,14 +93,7 @@
 </div>
 
 {#snippet edge(keep: number)}
-	{#key shell.sized('pane')}<ResizeHandle
-			name={shell.sized('pane')}
-			label="The pane"
-			edge="right"
-			min={11}
-			max={28}
-			{keep}
-		/>{/key}
+	<ResizeHandle name="pane" label="The pane" edge="right" min={11} max={28} {keep} />
 {/snippet}
 
 {#if shell.docked}
@@ -108,7 +102,7 @@
 		data-testid="shell-pane"
 	>
 		<Pane />
-		{@render edge(shell.shape === 'upright' ? 26 : 38)}
+		{@render edge(shell.roomy ? 38 : 26)}
 	</div>
 {:else if shell.peek}
 	<button

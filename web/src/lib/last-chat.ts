@@ -1,5 +1,5 @@
-// The chat this device looked at last: what "Sessions" leads to. Kept in
-// the browser.
+// The chat looked at last: what "Sessions" leads to. This tab's own; a new
+// tab starts with the one any tab had.
 
 import { browser } from '$app/env';
 
@@ -12,7 +12,7 @@ export type LastChat = { id: string; workspace: string | null; host: string };
 export function lastChat(): LastChat | null {
 	if (!browser) return null;
 	try {
-		const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+		const raw = JSON.parse(sessionStorage.getItem(KEY) ?? localStorage.getItem(KEY) ?? 'null');
 		return typeof raw?.id === 'string' && typeof raw.host === 'string'
 			? { id: raw.id, workspace: raw.workspace ?? null, host: raw.host }
 			: null;
@@ -24,8 +24,9 @@ export function lastChat(): LastChat | null {
 /** Keeps which chat is looked at; null lets go of one that is no longer there. */
 export function keepChat(chat: LastChat | null) {
 	try {
-		if (chat) localStorage.setItem(KEY, JSON.stringify(chat));
-		else localStorage.removeItem(KEY);
+		for (const store of [sessionStorage, localStorage])
+			if (chat) store.setItem(KEY, JSON.stringify(chat));
+			else store.removeItem(KEY);
 	} catch {
 		// a full store: the newest chat is opened instead
 	}

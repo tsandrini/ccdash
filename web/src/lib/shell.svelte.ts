@@ -1,9 +1,8 @@
 // The shell's shape on this screen. The rail and its pane are one idea in
 // two sizes: on a phone the rail lies at the bottom as a tab bar, whose
 // sheet has the views' pages; everywhere else the pane stands beside the
-// rail or slides over the page, as you picked it for windows of this shape
-// (`places.ts`). So does a session's dock. Kept by this browser, whose
-// windows may be on screens of different shapes.
+// rail or slides over the page, as you left it on this monitor
+// (`monitor.svelte.ts`). So does a session's dock.
 
 import { tick } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
@@ -14,51 +13,31 @@ import {
 	PANE,
 	placesOf,
 	RAIL,
-	shapeOf,
 	USUAL,
 	type DockPlace,
-	type Places,
-	type Shape
+	type Places
 } from './places';
+import { monitor } from './monitor.svelte';
 import { prefs } from './prefs.svelte';
 import { sizes } from './sizes.svelte';
 
-const KEY = 'ccdash.places';
-/** Before each shape had its own: the pane was shown or not. */
-const WAS_KEY = 'ccdash.sidebar';
 /** Less of the height than this is left: a keyboard is on the screen. */
 const KEYBOARD = 0.75;
-
-function kept(): Partial<Record<Shape, unknown>> {
-	if (!browser) return {};
-	try {
-		const all = JSON.parse(localStorage.getItem(KEY) || 'null');
-		if (all && typeof all === 'object') return all;
-	} catch {
-		// NOTE: junk is as good as nothing
-	}
-	const away = { shown: false };
-	return localStorage.getItem(WAS_KEY) === 'off' ? { wide: away, small: away } : {};
-}
 
 class Shell {
 	#roomy = new MediaQuery('min-width: 1024px', true);
 	#touch = new MediaQuery('pointer: coarse', false);
 	/** `full`: the height without a keyboard on the screen. */
 	#window = $state.raw({ width: 1280, height: 800, full: 800 });
-	#places = $state.raw(
-		Object.fromEntries(
-			Object.entries(USUAL).map(([shape, usual]) => [
-				shape,
-				placesOf(kept()[shape as Shape], usual)
-			])
-		) as Record<Shape, Places>
-	);
+	#places = $state.raw<Places>(USUAL.wide);
 	#opener: Element | null = null;
 	/** The pane is over the page. */
 	peek = $state(false);
 
 	constructor() {
+		monitor.follow(() => {
+			this.#places = placesOf(monitor.of('places'), USUAL[monitor.shape]);
+		});
 		if (!browser) return;
 		this.#measure();
 		addEventListener('resize', () => this.#measure());
@@ -79,37 +58,25 @@ class Shell {
 	get roomy(): boolean {
 		return this.#roomy.current;
 	}
-	/** The shape of this window; a phone's is none of these. */
-	get shape(): Shape {
-		return shapeOf(this.#window.width, this.#window.full);
-	}
-	/** What is where in windows of this shape. */
+	/** What is where on this monitor. */
 	get places(): Places {
-		return this.#places[this.shape];
+		return this.#places;
 	}
-	/** Changes that, for this shape only. */
+	/** Changes that, for this monitor only. */
 	place(changes: Partial<Places>) {
-		const shape = this.shape;
-		const next = { ...this.#places[shape], ...changes };
-		this.#places = { ...this.#places, [shape]: next };
-		// NOTE: a window of another shape may have kept its own meanwhile
-		localStorage.setItem(KEY, JSON.stringify({ ...kept(), [shape]: next }));
+		this.#places = { ...this.#places, ...changes };
+		monitor.keep('places', (was) => ({ ...(was as Partial<Places>), ...changes }));
 	}
-	/** They are as they usually are in a window of this shape. */
+	/** They are as they usually are on a monitor of this shape. */
 	get usual(): boolean {
 		const { pane, dock } = this.places;
-		return pane === USUAL[this.shape].pane && dock === USUAL[this.shape].dock;
+		return pane === USUAL[monitor.shape].pane && dock === USUAL[monitor.shape].dock;
 	}
 
-	/** Puts both where they usually are in a window of this shape. */
+	/** Puts both where they usually are on a monitor of this shape. */
 	reset() {
-		const { pane, dock, box } = USUAL[this.shape];
+		const { pane, dock, box } = USUAL[monitor.shape];
 		this.place({ pane, dock, box, shown: true });
-	}
-
-	/** A column's name for its kept size: an upright window has sizes of its own. */
-	sized(name: string): string {
-		return this.shape === 'upright' ? `${name}-upright` : name;
 	}
 
 	/** The keyboard of a touch screen is up. */
@@ -129,7 +96,7 @@ class Shell {
 
 	/** What the rail and the pane leave the page, in rem. */
 	get room(): number {
-		const pane = sizes.of(this.sized('pane')) ?? PANE[this.shape];
+		const pane = sizes.of('pane') ?? PANE[monitor.shape];
 		return this.#window.width / this.rem - RAIL - (this.docked ? pane : 0);
 	}
 

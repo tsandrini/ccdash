@@ -60,6 +60,7 @@
 		shown
 	} from '#lib/session.js';
 	import { keepChat, lastChat } from '#lib/last-chat.js';
+	import { monitor } from '#lib/monitor.svelte.js';
 	import { resumableSession, starter } from '#lib/starter.svelte.js';
 	import { useWorktrees } from '#lib/worktrees.svelte.js';
 	import { sessionWorktrees, standing } from '#lib/worktrees.js';
@@ -298,7 +299,7 @@
 
 	// A window turned on its side, or the sessions back beside the chat, may put
 	// the dock over the chat: not before it is asked for.
-	const fits = $derived(`${shell.shape} ${shell.dock === shell.places.dock}`);
+	const fits = $derived(`${monitor.key} ${shell.dock === shell.places.dock}`);
 	let stood = untrack(() => fits);
 	$effect(() => {
 		if (stood === fits) return;

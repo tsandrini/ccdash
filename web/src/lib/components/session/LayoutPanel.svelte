@@ -9,6 +9,7 @@
 	import { dock } from '#lib/dock.svelte.js';
 	import { PLACE_NAMES, putDock } from '#lib/dock-move.svelte.js';
 	import { GROUPS, layout, PRESETS, type Choices, type Preset } from '#lib/layout.svelte.js';
+	import { monitor } from '#lib/monitor.svelte.js';
 	import { DOCKS, type DockPlace } from '#lib/places.js';
 	import { shell } from '#lib/shell.svelte.js';
 
@@ -18,7 +19,6 @@
 	let name = $state('');
 	let naming = $state(false);
 	let refused = $state<string | null>(null);
-	const SHAPES = { wide: 'Wide', small: 'Small', upright: 'Upright' };
 	const PANES = { stays: { says: 'Stay beside the page' }, over: { says: 'Slide over it' } };
 	const DOCK = $derived(
 		Object.fromEntries(
@@ -201,9 +201,9 @@
 			</div>
 			{#if !shell.phone}
 				<h3 class="mt-3 mb-1 flex items-baseline gap-2 border-t pt-3 text-xs font-semibold">
-					This window
+					This screen
 					<span class="font-normal text-muted-foreground"
-						>{SHAPES[shell.shape]}; windows of another shape keep their own</span
+						>{monitor.says ? `${monitor.says}; ` : ''}others keep their own</span
 					>
 					{#if !shell.usual}<button
 							type="button"

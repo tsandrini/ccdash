@@ -3,7 +3,6 @@
 // matters most is shown until you pick another.
 
 import type { Component } from 'svelte';
-import { browser } from '$app/env';
 import ActivityIcon from '@lucide/svelte/icons/activity';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import BotIcon from '@lucide/svelte/icons/bot';
@@ -21,6 +20,7 @@ import type { Convo } from './components/session/convo.svelte';
 import { fmtDuration, plural } from './format';
 import type { Handed } from './handed.svelte';
 import type { Tool } from './outcome';
+import { PerSession } from './per-session';
 import { seenIn } from './seen';
 import type { Kid } from './side-list';
 import type { Copy } from './worktrees';
@@ -277,18 +277,9 @@ type Left = {
 	/** It has the whole page, the chat waits behind it. */
 	wide: boolean;
 };
-const KEY = 'ccdash.dock';
-/** Sessions whose dock is remembered; the longest untouched go first. */
-const KEPT = 40;
 const FRESH: Left = { open: null, pinned: null, wide: false };
 
-function kept(): Record<string, Left & { at: number }> {
-	try {
-		return JSON.parse((browser && localStorage.getItem(KEY)) || '{}') ?? {};
-	} catch {
-		return {};
-	}
-}
+const left = new PerSession<Left>('docks');
 
 class DockState {
 	session = $state('');
@@ -322,8 +313,8 @@ class DockState {
 	}
 
 	/**
-	 * Comes to a session: its dock is as you left it on this device. One that
-	 * follows goes on following, so it shows what matters now.
+	 * Comes to a session: its dock is as you left it in this tab, or on this
+	 * monitor. One that follows goes on following, so it shows what matters now.
 	 *
 	 * @param session - The session's id.
 	 * @param chat - The chat has to be in view: where the dock lies `over` it
@@ -334,7 +325,7 @@ class DockState {
 		this.session = session;
 		this.step = null;
 		this.drawn = false;
-		const { open, pinned, wide } = { ...FRESH, ...kept()[session] };
+		const { open, pinned, wide } = { ...FRESH, ...left.of(session) };
 		Object.assign(this.#now, {
 			open,
 			// NOTE: these two are about what was in the chat at that moment
@@ -359,10 +350,7 @@ class DockState {
 	#put(changes: Partial<Left>) {
 		Object.assign(this.#now, changes);
 		if (changes.open !== undefined) this.drawn = changes.open === true;
-		if (!browser || !this.session) return;
-		const all = { ...kept(), [this.session]: { ...this.#now, at: Date.now() } };
-		const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
-		localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(newest.slice(0, KEPT))));
+		if (this.session) left.put(this.session, $state.snapshot(this.#now));
 	}
 }
 export const dock = new DockState();

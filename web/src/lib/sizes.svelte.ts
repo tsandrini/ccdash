@@ -1,24 +1,23 @@
-// The sizes columns were given, by the column's name: kept in this browser,
-// one key each, since what fits depends on the screen. A column that was
-// never resized has none and follows its CSS.
+// The sizes columns were given, by the column's name: kept for this monitor,
+// since what fits depends on it. A column that was never resized has none
+// and follows its CSS.
 
-import { browser } from '$app/env';
+import { monitor } from './monitor.svelte';
 import { sizeOf } from './sizes';
 
-const KEY = 'ccdash.size.';
+type Kept = Record<string, number>;
 
-function kept(): Record<string, number> {
-	if (!browser) return {};
-	const sizes: Record<string, number> = {};
-	for (const key of Object.keys(localStorage)) {
-		const size = key.startsWith(KEY) ? sizeOf(localStorage.getItem(key)) : undefined;
-		if (size !== undefined) sizes[key.slice(KEY.length)] = size;
-	}
-	return sizes;
+function kept(): Kept {
+	const all = Object.entries((monitor.of('sizes') as Kept | undefined) ?? {});
+	return Object.fromEntries(all.filter(([, size]) => sizeOf(String(size)) !== undefined));
 }
 
 class Sizes {
-	#rem = $state<Record<string, number>>(kept());
+	#rem = $state<Kept>({});
+
+	constructor() {
+		monitor.follow(() => (this.#rem = kept()));
+	}
 
 	/** A column's size in rem; undefined, it follows its CSS. */
 	of(name: string): number | undefined {
@@ -33,11 +32,15 @@ class Sizes {
 
 	/** Keeps what columns show now, a usual size as none. */
 	keep(...names: string[]) {
-		for (const name of names) {
-			const size = this.#rem[name];
-			if (size === undefined) localStorage.removeItem(KEY + name);
-			else localStorage.setItem(KEY + name, String(size));
-		}
+		monitor.keep('sizes', (was) => {
+			const next = { ...(was as Kept | undefined) };
+			for (const name of names) {
+				const size = this.#rem[name];
+				if (size === undefined) delete next[name];
+				else next[name] = size;
+			}
+			return next;
+		});
 	}
 }
 

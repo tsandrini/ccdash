@@ -44,6 +44,7 @@
 	import { itemOf, viewOf } from '#lib/nav-views.js';
 	import { rangeState } from '#lib/range.svelte.js';
 	import { settingsSearch } from '#lib/settings-search.svelte.js';
+	import { monitor } from '#lib/monitor.svelte.js';
 	import { shell } from '#lib/shell.svelte.js';
 	import { menus } from '#lib/context-menu.svelte.js';
 	import { motion, turnPage } from '#lib/motion.svelte.js';
@@ -100,7 +101,7 @@
 	});
 	$effect(() => {
 		void shell.phone;
-		void shell.shape;
+		void monitor.key;
 		untrack(() => (shell.peek = false));
 	});
 	// NOTE: only a phone has that sheet: turned on its side, it may be none

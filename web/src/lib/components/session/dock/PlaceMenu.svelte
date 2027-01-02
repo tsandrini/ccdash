@@ -1,6 +1,5 @@
 <script lang="ts">
-	// Where the dock goes in windows of this shape. Dragging its head does
-	// the same.
+	// Where the dock goes on this monitor. Dragging its head does the same.
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import PanelBottomIcon from '@lucide/svelte/icons/panel-bottom';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
@@ -18,7 +17,6 @@
 		float: FloatIcon,
 		over: PanelRightOpenIcon
 	};
-	const WINDOWS = { wide: 'wide', small: 'small', upright: 'upright' };
 	const Now = $derived(ICONS[shell.dock]);
 </script>
 
@@ -54,8 +52,6 @@
 			</DropdownMenu.Item>
 		{/each}
 		<DropdownMenu.Separator />
-		<p class="px-2 py-1 text-xs text-muted-foreground">
-			For {WINDOWS[shell.shape]} windows; others keep their own.
-		</p>
+		<p class="px-2 py-1 text-xs text-muted-foreground">For this screen; others keep their own.</p>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

@@ -7,7 +7,6 @@
 	import ResizeHandle from '#lib/components/app/ResizeHandle.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PANE_TABS, pane } from '#lib/pane.svelte.js';
-	import { shell } from '#lib/shell.svelte.js';
 	import { cn } from '#lib/utils.js';
 
 	let {
@@ -68,20 +67,8 @@
 		/>
 	</div>
 	{#if aside === 'right'}
-		<ResizeHandle
-			name={shell.sized('session-side')}
-			label="The side pane"
-			edge="left"
-			min={20}
-			keep={24}
-		/>
+		<ResizeHandle name="session-side" label="The side pane" edge="left" min={20} keep={24} />
 	{:else if aside === 'bottom'}
-		<ResizeHandle
-			name={shell.sized('session-under')}
-			label="The side pane"
-			edge="top"
-			min={10}
-			keep={20}
-		/>
+		<ResizeHandle name="session-under" label="The side pane" edge="top" min={10} keep={20} />
 	{/if}
 </aside>

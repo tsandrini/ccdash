@@ -118,7 +118,7 @@ export class DockMove {
 }
 
 /**
- * Puts the dock there in windows of this shape, and shows it: who moves it
+ * Puts the dock there on this monitor, and shows it: who moves it
  * wants to see it, also where it only comes when asked for.
  *
  * @param place - Where to.

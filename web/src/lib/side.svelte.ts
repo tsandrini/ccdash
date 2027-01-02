@@ -1,9 +1,9 @@
-// How this device lists the sessions in the pane: by project, by time or
+// How the pane lists the sessions on this monitor: by project, by time or
 // by what they want, with one line or two for a running one, and which
-// projects are folded. A choice of the screen, kept in the browser.
-import { browser } from '$app/env';
+// projects are folded.
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
+import { monitor } from './monitor.svelte';
 import { viewOf } from './nav-views';
 import { shell } from './shell.svelte';
 
@@ -13,40 +13,28 @@ export type Layout = (typeof LAYOUTS)[number];
 
 type Stored = { layout: Layout; lines: 1 | 2; folds: Record<string, boolean> };
 
-const KEY = 'ccdash.side';
-
-/** What was kept; anything malformed is as it comes. */
+/** What is kept for this monitor; anything malformed is as it comes. */
 function load(): Stored {
-	const first: Stored = { layout: 'projects', lines: 2, folds: {} };
-	if (!browser) return first;
-	try {
-		const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-		const folds = Object.entries(raw?.folds ?? {}).filter(
-			(e): e is [string, boolean] => typeof e[1] === 'boolean'
-		);
-		return {
-			layout: LAYOUTS.find((l) => l === raw?.layout) ?? first.layout,
-			lines: raw?.lines === 1 ? 1 : 2,
-			folds: Object.fromEntries(folds)
-		};
-	} catch {
-		return first;
-	}
+	const raw = (monitor.of('side') ?? {}) as Partial<Record<keyof Stored, unknown>>;
+	const folds = Object.entries(raw.folds ?? {}).filter(
+		(e): e is [string, boolean] => typeof e[1] === 'boolean'
+	);
+	return {
+		layout: LAYOUTS.find((l) => l === raw.layout) ?? 'projects',
+		lines: raw.lines === 1 ? 1 : 2,
+		folds: Object.fromEntries(folds)
+	};
 }
 
 class Side {
-	#s = $state<Stored>(load());
+	#s = $state<Stored>({ layout: 'projects', lines: 2, folds: {} });
 	/** What the list is searched for; not kept. */
 	query = $state('');
 	/** Where a phone's list was when a session was opened from it. */
 	top = 0;
 
 	constructor() {
-		// NOTE: else another tab's next change would overwrite this one's
-		if (browser)
-			addEventListener('storage', (e) => {
-				if (e.key === KEY) this.#s = load();
-			});
+		monitor.follow(() => (this.#s = load()));
 	}
 
 	get layout(): Layout {
@@ -64,12 +52,18 @@ class Side {
 	}
 
 	fold(key: string, folded: boolean) {
-		this.set({ folds: { ...this.#s.folds, [key]: folded } });
+		const folds = { ...this.#s.folds, [key]: folded };
+		this.#s = { ...this.#s, folds };
+		// NOTE: what another window folded meanwhile stays
+		this.#keep((was) => ({ ...was, folds: { ...was?.folds, [key]: folded } }));
 	}
 
-	set(changes: Partial<Stored>) {
+	set(changes: Partial<Omit<Stored, 'folds'>>) {
 		this.#s = { ...this.#s, ...changes };
-		if (browser) localStorage.setItem(KEY, JSON.stringify(this.#s));
+		this.#keep((was) => ({ ...was, ...changes }));
+	}
+	#keep(change: (was: Partial<Stored> | undefined) => Partial<Stored>) {
+		monitor.keep('side', (was) => change(was as Partial<Stored> | undefined));
 	}
 }
 

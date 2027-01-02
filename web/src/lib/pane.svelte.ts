@@ -1,14 +1,13 @@
 // The side pane of a session's page: a second column next to the chat (a
 // sheet over it on a narrow screen) with one tab per kind of thing a
 // session works on. Closed until asked for; whether it is open, its tab
-// and what the tab shows are kept per session on this device.
+// and what the tab shows are kept per session (`per-session.ts`).
 //
 // The kinds are a registry: a new one (commands, a report, a terminal) is
 // an entry in `PANE_TABS` and a component, and the chat opens it through
 // `pane.show` without knowing it.
 
 import type { Component } from 'svelte';
-import { browser } from '$app/env';
 import BotIcon from '@lucide/svelte/icons/bot';
 import FileDiffIcon from '@lucide/svelte/icons/file-diff';
 import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
@@ -16,6 +15,7 @@ import type { Session } from './api/types';
 import AgentsTab from './components/session/pane/AgentsTab.svelte';
 import ChangesTab from './components/session/pane/ChangesTab.svelte';
 import TerminalTab from './components/session/pane/TerminalTab.svelte';
+import { PerSession } from './per-session';
 
 /** What a tab's component is given. */
 export type PaneProps = {
@@ -52,28 +52,22 @@ type Stored = {
 /** A session's pane as its page reads it: `target` is the shown tab's. */
 export type PaneView = { open: boolean; tab: string; target: string | null };
 
-const PANE_KEY = 'ccdash.pane';
-/** Sessions whose pane is remembered; the longest untouched go first. */
-const KEPT = 40;
 const CLOSED: Stored = { open: false, tab: PANE_TABS[0].id, targets: {}, at: 0 };
 
-function load(): Record<string, Stored> {
-	if (!browser) return {};
-	try {
-		const raw = JSON.parse(localStorage.getItem(PANE_KEY) ?? '{}');
-		return raw && typeof raw === 'object' ? raw : {};
-	} catch {
-		return {};
-	}
-}
+const left = new PerSession<Stored>('panes');
 
 class Pane {
 	/** The dock takes over what the pane is asked to show. */
 	instead: ((tab: string) => void) | null = null;
-	#all = $state<Record<string, Stored>>(load());
+	/** What this tab has changed since it was opened. */
+	#all = $state.raw<Record<string, Stored>>({});
+
+	/** How sessions were left before this page, once read. */
+	#before = new Map<string, Stored | undefined>();
 
 	#stored(session: string): Stored {
-		const stored = this.#all[session];
+		if (!this.#before.has(session)) this.#before.set(session, left.of(session));
+		const stored = this.#all[session] ?? this.#before.get(session);
 		if (!stored) return CLOSED;
 		return {
 			...stored,
@@ -126,15 +120,9 @@ class Pane {
 	}
 
 	#put(session: string, changes: Partial<Stored>) {
-		const all = {
-			...this.#all,
-			[session]: { ...this.#stored(session), ...changes, at: Date.now() }
-		};
-		const kept = Object.entries(all)
-			.sort(([, a], [, b]) => b.at - a.at)
-			.slice(0, KEPT);
-		this.#all = Object.fromEntries(kept);
-		localStorage.setItem(PANE_KEY, JSON.stringify(this.#all));
+		const now = { ...this.#stored(session), ...changes, at: Date.now() };
+		this.#all = { ...this.#all, [session]: now };
+		left.put(session, now);
 	}
 }
 
