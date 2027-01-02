@@ -36,13 +36,14 @@
 	let trigger = $state<HTMLElement | null>(null);
 
 	/** What the page is about: its project, else the picked workspace. */
-	const here = $derived.by((): { ws: string; project: string | null } | null => {
+	const here = $derived.by((): { ws: string; project?: string | null } | null => {
 		const { ws, project, id } = page.params;
 		if (ws) return { ws, project: project ?? null };
 		const session =
 			id && page.route.id?.startsWith('/sessions') ? live.sessions.get(id) : undefined;
 		if (session?.workspace) return { ws: session.workspace, project: session.project ?? null };
-		return scope.current.ws.length === 1 ? { ws: scope.current.ws[0], project: null } : null;
+		// NOTE: a workspace alone in scope says nothing of a project: that is left to pick
+		return scope.current.ws.length === 1 ? { ws: scope.current.ws[0] } : null;
 	});
 	/** Machines that keep shells, this one first. */
 	const shells = $derived(
@@ -67,8 +68,7 @@
 		off?: boolean;
 	};
 
-	const session = () =>
-		starter.show(here ? { ws: here.ws, project: here.project ?? undefined } : {});
+	const session = () => starter.show(here ?? {});
 	const shell = (host: string) => runOn({ host, cwd: '', commands: [], title: '' });
 
 	const rows = $derived<Row[]>([

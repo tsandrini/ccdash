@@ -204,8 +204,8 @@
 		})),
 		{
 			value: ROOT,
-			label: '(no project)',
-			hint: 'The workspace itself',
+			label: 'Workspace root',
+			hint: 'In no single project',
 			meta: open(running.filter((s) => s.workspace === ws && !s.project).length)
 		}
 	]);

@@ -85,13 +85,6 @@ const OWN: Record<string, { from: string; read: () => unknown }> = {
 		from: 'ccdash.attachprefs',
 		read: () => part('ccdash.attachprefs', 'edge')
 	},
-	'appearance.grid': {
-		from: 'ccdash.grid',
-		read: () => {
-			const grid = text('ccdash.grid');
-			return grid === undefined ? undefined : grid === 'on';
-		}
-	},
 	'graph.view': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'view') },
 	'graph.colour': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'colour') },
 	'graph.size': { from: 'ccdash.graph', read: () => part('ccdash.graph', 'size') },

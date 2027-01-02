@@ -8,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{ApiError, App, Caller, Seen};
 use crate::{TS, settings, util::now_ms};
@@ -89,6 +89,11 @@ pub(super) async fn settings_all(
         places.retain(|p| seen.sight.sees(&p.workspace, p.project.as_deref()));
     }
     all.lower.retain(|_, places| !places.is_empty());
+    for def in settings::definitions().filter(|d| d.projects) {
+        if let Some(held) = all.values.get_mut(def.key) {
+            def.in_sight(&mut held.value, &seen.sight);
+        }
+    }
     if seen.limited() {
         // NOTE: a value that lists workspaces is read without those out of sight
         for def in settings::definitions().filter(|d| d.workspaces) {
@@ -102,6 +107,15 @@ pub(super) async fn settings_all(
         }
     }
     Ok(Json(all))
+}
+
+/// What a write is answered with: a list of projects without those out of
+/// the device's sight.
+fn answer(key: &str, seen: &Seen, mut held: settings::Held) -> Response {
+    if let Some(def) = settings::definition(key) {
+        def.in_sight(&mut held.value, &seen.sight);
+    }
+    Json(held).into_response()
 }
 
 /// Refuses a token limited to some workspaces the write of a setting whose
@@ -137,11 +151,17 @@ pub(super) async fn setting_put(
     let now = now_ms();
     let held = app
         .store
-        .exec(move |conn| settings::set(conn, &key, &scope, body.value, &caller.actor(), now))
+        .exec({
+            let (key, sight) = (key.clone(), seen.sight.clone());
+            move |conn| {
+                let value = settings::with_unseen(conn, &key, &scope, body.value, &sight)?;
+                settings::set(conn, &key, &scope, value, &caller.actor(), now)
+            }
+        })
         .await??
         .map_err(setting_refused)?;
     app.hub.settings_changed().await?;
-    Ok(Json(held).into_response())
+    Ok(answer(&key, &seen, held))
 }
 
 /// Takes a shared setting's value at a scope away: the next one up, or
@@ -160,9 +180,19 @@ pub(super) async fn setting_reset(
     let scope = at.scope(&app)?;
     let held = app
         .store
-        .exec(move |conn| settings::unset(conn, &key, &scope))
+        .exec({
+            let (key, sight, by) = (key.clone(), seen.sight.clone(), caller.actor());
+            move |conn| {
+                // NOTE: a list keeps what the device was not shown, also when it is reset
+                let kept = settings::with_unseen(conn, &key, &scope, json!([]), &sight)?;
+                if kept.as_array().is_some_and(|kept| !kept.is_empty()) {
+                    return settings::set(conn, &key, &scope, kept, &by, now_ms());
+                }
+                settings::unset(conn, &key, &scope)
+            }
+        })
         .await??
         .map_err(setting_refused)?;
     app.hub.settings_changed().await?;
-    Ok(Json(held).into_response())
+    Ok(answer(&key, &seen, held))
 }

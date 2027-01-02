@@ -97,9 +97,9 @@ scene existing-removed /projects
 	see data-testid=new-project >> role=button[name="Restore it"]
 	shot restore-in-dialog
 
-# The board's Removed section and its Restore dialog
+# A workspace's removed projects and the Restore dialog
 scene removed /projects
-	click data-testid=removed-projects >> text=Removed
+	click role=button[name="1 removed"]
 	see data-testid=removed-projects "old-checkout"
 	shot removed
 	click data-testid=removed-projects >> role=button[name="Restore…"]
@@ -131,3 +131,30 @@ scene machines /projects/acme/storefront?tab=settings
 	see data-testid=project-on-desk "a git repository, github.com/acme/storefront"
 	hover data-testid=project-machines
 	shot machines
+
+# A project by hand: pinned and made small from its menu, and back
+scene by-hand /projects
+	menu css=[data-drop^="personal"] [data-drag="personal/dotfiles"] article
+	click data-testid=menu-pin
+	see data-testid=pinned-projects "dotfiles"
+	shot pinned
+	menu css=[data-drop="pinned"] [data-drag="personal/dotfiles"] article
+	click data-testid=menu-pin
+	gone data-testid=pinned-projects
+	menu css=[data-drop^="personal"] [data-drag="personal/dotfiles"] article
+	click data-testid=menu-size
+	see data-testid=small-projects "dotfiles"
+	shot small
+	click data-testid=actions
+	click data-testid=menu-latest-first
+	gone data-testid=small-projects
+
+# The background: from the page to its setting, which shows each pattern
+scene background /projects
+	click data-testid=actions
+	click data-testid=menu-background
+	see data-testid=background-picker "Blueprint"
+	click data-testid=background-picker >> role=button[name="Grid"]
+	shot picker
+	click [data-setting="appearance.background"] >> role=button[name="Reset"]
+	see data-testid=background-picker >> role=button[name="Dots"][pressed]

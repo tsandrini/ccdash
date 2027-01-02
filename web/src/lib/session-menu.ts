@@ -113,7 +113,7 @@ export function projectMenu(ws: string | null, project: string | null, name: str
 					label: 'New session…',
 					icon: MessageSquarePlusIcon,
 					why: access.why('sessions:launch'),
-					run: () => starter.show({ ws, project: project ?? undefined })
+					run: () => starter.show({ ws, project })
 				},
 				{
 					id: 'issue',

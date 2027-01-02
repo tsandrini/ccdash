@@ -114,8 +114,7 @@
 				class="absolute right-1 rounded-sm bg-sidebar p-1 text-muted-foreground opacity-0 group-hover/project:opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100 disabled:pointer-events-none pointer-coarse:static pointer-coarse:p-2 pointer-coarse:opacity-100"
 				aria-label="New session in {name}"
 				title="New session in {name}"
-				onclick={() =>
-					starter.show({ ws: p.workspace ?? undefined, project: p.project ?? undefined })}
+				onclick={() => starter.show({ ws: p.workspace, project: p.project })}
 				{...needs('sessions:launch')}><PlusIcon class="size-3.5" /></button
 			>
 		{/if}

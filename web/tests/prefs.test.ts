@@ -49,9 +49,16 @@ test('the looks and the editor are brought from another hub, what the hub does i
 		'composer.vim': 'auto',
 		'graph.view': { zoom: 2 }
 	});
-	assert.deepEqual(prefsOf({ 'appearance.grid': true, 'attachments.edge': 1, 'private.keep': 2 }), {
-		'appearance.grid': true
-	});
+	assert.deepEqual(
+		prefsOf({
+			'appearance.background': 'grid',
+			'attachments.edge': 1,
+			'private.keep': 2,
+			// NOTE: names of projects: no look, and nobody else's to see
+			'projects.pinned': ['ws/app']
+		}),
+		{ 'appearance.background': 'grid' }
+	);
 	// NOTE: a section is its whole first word: `composers.x` is not the composer's
 	assert.deepEqual(prefsOf({ 'composers.x': 1, graph: 2 }), {});
 });

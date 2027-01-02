@@ -58,7 +58,28 @@ fn setting(key: &'static str, label: &'static str, help: &'static str, kind: Kin
         scopes: EVERYWHERE,
         check: None,
         workspaces: false,
+        projects: false,
     }
+}
+
+/// A list of projects, each `<workspace>/<project>`.
+const PROJECTS: Kind = Kind::List {
+    max_items: 1000,
+    max: 300,
+};
+
+/// Each entry names a project of a workspace; one named twice counts once.
+fn projects_listed(value: Value) -> Result<Value, String> {
+    let mut kept: Vec<Value> = Vec::new();
+    for entry in value.as_array().into_iter().flatten() {
+        if super::project_in(entry).is_none() {
+            return Err(format!("{entry} is no project: \"<workspace>/<project>\"."));
+        }
+        if !kept.contains(entry) {
+            kept.push(entry.clone());
+        }
+    }
+    Ok(Value::Array(kept))
 }
 
 impl Definition {
@@ -90,6 +111,12 @@ impl Definition {
     fn names_workspaces(mut self) -> Self {
         self.workspaces = true;
         self
+    }
+
+    /// Its value lists projects ([`Definition::projects`]).
+    fn names_projects(mut self) -> Self {
+        self.projects = true;
+        self.with_default(json!([])).with_check(projects_listed)
     }
 
     /// Only a project can set it: a fact about that one project.
@@ -489,14 +516,65 @@ pub fn all() -> Vec<Definition> {
             },
         )
         .with_default(json!([])),
+        // --- The Projects page as a hand arranged it: set there, no row in Settings.
+        setting(
+            "projects.pinned",
+            "Pinned projects",
+            "On top of the Projects page, in this order.",
+            PROJECTS,
+        )
+        .names_projects(),
+        setting(
+            "projects.order",
+            "Projects in an order of your own",
+            "Before the others of their workspace, which come the latest first.",
+            PROJECTS,
+        )
+        .names_projects(),
+        setting(
+            "projects.small",
+            "Projects shown small",
+            "Until something goes on there.",
+            PROJECTS,
+        )
+        .names_projects(),
         // --- Appearance: what looks the same wherever it is looked at.
         setting(
-            "appearance.grid",
-            "A light grid behind the project pages",
-            "",
-            Kind::Switch,
+            "appearance.background",
+            "Background",
+            "A pattern behind the page. It stays in its place while the page scrolls.",
+            choice(&[
+                (json!("none"), "None"),
+                (json!("dots"), "Dots"),
+                (json!("grid"), "Grid"),
+                (json!("blueprint"), "Blueprint"),
+                (json!("lines"), "Lines"),
+                (json!("diagonal"), "Diagonal"),
+                (json!("glow"), "Glow"),
+            ]),
         )
-        .with_default(json!(false)),
+        .with_default(json!("dots")),
+        setting(
+            "appearance.background_strength",
+            "How strong the background is",
+            "",
+            choice(&[
+                (json!("faint"), "Faint"),
+                (json!("normal"), "Normal"),
+                (json!("strong"), "Strong"),
+            ]),
+        )
+        .with_default(json!("faint")),
+        setting(
+            "appearance.background_pages",
+            "Pages with the background",
+            "",
+            choice(&[
+                (json!("projects"), "Projects"),
+                (json!("all"), "Every page"),
+            ]),
+        )
+        .with_default(json!("projects")),
         // --- What runs under a session: its subagents and the sessions it started.
         setting(
             "agents.pane",

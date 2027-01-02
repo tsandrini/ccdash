@@ -1,7 +1,7 @@
 // What the panel derives from notes: labels, colours, links, slugs.
 
 import type { Card, NoteKind, Priority, Status } from './api/types';
-import { fmtDate } from './format';
+import { fmtDate } from './format.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -92,11 +92,32 @@ export function dayName(ts: number, now: number): string {
 	return fmtDate(ts);
 }
 
-/** A progress entry's excerpt without the title it starts with. */
-export function entryRest(e: { title: string; excerpt: string }): string {
-	const head = e.title.replace(/…$/, '');
-	const text = e.excerpt.replace(/^[-*\s]+/, '');
-	if (!text.startsWith(head)) return text;
-	const rest = text.slice(head.length).trim();
-	return rest && e.title.endsWith('…') ? `…${rest}` : rest;
+/** The start of a note as plain text on one line: a list's dashes as dots. */
+const said = (text: string) =>
+	text
+		.replace(/\[\[([^\]]+)\]\]/g, '$1')
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+		.replace(/`|\*\*/g, '')
+		.replace(/\s[-*]\s/g, ' · ')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+/**
+ * A progress entry as its first line, whole where the title is cut short,
+ * and what follows it, both as plain text.
+ *
+ * @example
+ * entryParts({ title: 'Pins lan…', excerpt: 'Pins landed - each device has them' })
+ * // { head: 'Pins landed', rest: 'each device has them' }
+ */
+export function entryParts(e: { title: string; excerpt: string }): { head: string; rest: string } {
+	const cut = e.title.endsWith('…');
+	const start = e.title.replace(/…$/, '').trim();
+	const text = e.excerpt.replace(/^[-*#\s]+/, '');
+	if (!text.startsWith(start)) return { head: said(e.title), rest: said(text) };
+	const after = text.slice(start.length);
+	// NOTE: the hub puts an excerpt on one line: a list's dash or a full stop ends the first
+	const end = cut ? after.search(/\s[-*]\s|[.;]\s|\s#+\s/) : 0;
+	const [more, rest] = end < 0 ? [after, ''] : [after.slice(0, end), after.slice(end)];
+	return { head: said(start + more), rest: said(rest.replace(/^[\s.;:#*-]+/, '')) };
 }

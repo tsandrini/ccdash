@@ -18,6 +18,7 @@ fn def(kind: Kind, default: Value, scopes: &'static [ScopeKind]) -> Definition {
         scopes,
         check: None,
         workspaces: false,
+        projects: false,
     }
 }
 
@@ -424,4 +425,74 @@ fn the_places_a_switch_is_set_at_are_listed() {
             ("acme".to_owned(), Some("shop".to_owned()), false),
         ]
     );
+}
+
+#[test]
+fn a_list_of_projects_keeps_what_the_writer_did_not_see() {
+    use crate::visibility::Viewer;
+
+    let conn = db();
+    let (key, everywhere) = ("projects.pinned", Scope::everywhere());
+    let put = |value: Value| {
+        set(&conn, key, &everywhere, value, &Actor::Panel(None), 1)
+            .unwrap()
+            .map(|held| held.value)
+    };
+    assert_eq!(
+        put(json!(["a/one", "b/two", "a/one", "a/secret"])),
+        Ok(json!(["a/one", "b/two", "a/secret"]))
+    );
+    for bad in ["one", "a/", "/one", "a/b/c"] {
+        assert!(put(json!([bad])).is_err(), "{bad}");
+    }
+    let secret = Scope::project("a", "secret");
+    let private = set(
+        &conn,
+        visibility::SETTING,
+        &secret,
+        json!(true),
+        &Actor::Panel(None),
+        1,
+    );
+    private.unwrap().unwrap();
+    let private = Effective::load(&conn).unwrap().private();
+    let plain = Viewer::Screen {
+        shows: false,
+        only: None,
+    }
+    .sight(&private);
+    let mut shown = held(&conn, definition(key).unwrap(), &everywhere)
+        .unwrap()
+        .value;
+    definition(key).unwrap().in_sight(&mut shown, &plain);
+    assert_eq!(shown, json!(["a/one", "b/two"]));
+    // what it writes back leaves the one it did not see where it is kept
+    let kept =
+        |value: Value, sight: &Sight| with_unseen(&conn, key, &everywhere, value, sight).unwrap();
+    assert_eq!(kept(json!(["b/two"]), &plain), json!(["b/two", "a/secret"]));
+    assert_eq!(
+        kept(json!(["b/two"]), &Sight::everything()),
+        json!(["b/two"])
+    );
+    // any other setting is written as it is given
+    let other = with_unseen(&conn, "graph.view", &everywhere, json!("3d"), &plain);
+    assert_eq!(other.unwrap(), json!("3d"));
+}
+
+#[test]
+fn a_renamed_project_keeps_its_place_in_the_lists() {
+    let conn = db();
+    let by = Actor::Panel(None);
+    let everywhere = Scope::everywhere();
+    let pinned = json!(["a/one", "b/one", "a/gone", "a/two"]);
+    let _ = set(&conn, "projects.pinned", &everywhere, pinned, &by, 1).unwrap();
+    let list = || {
+        held(&conn, definition("projects.pinned").unwrap(), &everywhere)
+            .unwrap()
+            .value
+    };
+    rename_project(&conn, "a", "one", "gone").unwrap();
+    assert_eq!(list(), json!(["a/gone", "b/one", "a/two"]));
+    forget_workspace(&conn, "a").unwrap();
+    assert_eq!(list(), json!(["b/one"]));
 }

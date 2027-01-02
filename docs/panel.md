@@ -172,7 +172,7 @@ a touch screen a finger that rests on it (on a phone it is a sheet).
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | an open session: in the pane, on a card, under another | open in a new tab, **Rename**, **Wrap up**, **Interrupt**, **Open on**, **Move or switch**, **Change project**, copy its link, **Kill**, and **Keep open** or **Forget** where they apply ([sessions](sessions.md)) |
 | an earlier session                                     | open in a new tab, **Resume**, copy its link                                                                                                                                                                        |
-| a project: its heading in the pane, its card           | a new session, a new issue, its page, copy its link                                                                                                                                                                 |
+| a project: its heading in the pane, its tile           | a new session, a new issue, its page, copy its link                                                                                                                                                                 |
 | a workspace's heading                                  | open in a new tab, **Rename**, its settings, copy its link, **Archive**, **Delete**; on a machine under it, what can be said of it there, and copy its path                                                         |
 | a worktree's row in the list                           | the worktree, its session, **Try it here**, **Land it**, the sync, copy its link or its path, **Remove** ([worktrees](worktrees.md))                                                                                |
 | a shell: its tab, its row on Terminals                 | **Rename**, copy its path, **End**; on Terminals **Open**, too                                                                                                                                                      |
@@ -591,7 +591,7 @@ One that ran before the hub kept what subagents do, or longer ago than
 
 ## 3. Projects
 
-![Projects: two requests from Claude for a project, then a workspace's projects with their open issues, the sessions working on it, the last progress and the documents](images/projects.png)
+![Projects: two requests from Claude for a project, two pinned projects, then a workspace's own band with its projects under it](images/projects.png)
 
 Each workspace's projects with their board (open issues), live sessions,
 progress, documents, memories and the note graph, and a reader and editor
@@ -599,12 +599,33 @@ for every note ([knowledge](knowledge.md)). The worktrees of every
 repository and machine have a page of their own, **Worktrees**
 ([worktrees](worktrees.md#5-where-it-shows)).
 
-Each workspace is a frame: its name with a **⋯** menu (rename, settings,
-archive, delete), under it a line for what belongs to the whole workspace
-and to no single project (its own notes, the sessions at its root), and in
-it a card per project. Its name opens the workspace's own page, whose tabs
-are about all of its projects together. Workspaces are managed on a page
-of their own, **Manage** or System › [Workspaces](#51-workspaces).
+**A workspace** is a band in its own colour, above its projects. It stands
+for what belongs to the whole workspace and to no single project: the
+sessions at its root, its own open issues, memories to check. It starts a
+session at the root, opens the workspace's settings, makes a project or a
+note (**New**), and has the rest under **⋯** (rename, archive, delete). Its
+name opens the workspace's own page, whose tabs are about all of its
+projects together. Workspaces are managed on a page of their own, **Manage
+workspaces** under **Actions** or System › [Workspaces](#51-workspaces).
+
+**A project** is a tile: the sessions at work there or what was done last,
+its open issues, and when it was last touched. The latest come first, and
+one nobody touched for three weeks is a small tile below the others. Under
+the pointer are a new session, a new issue, the pin and **⋯**.
+
+**An order of your own.** Drag a tile (with a mouse or a pen) to another
+place, to the small ones and back, or to the top, where the **pinned**
+projects stand. The tile's menu has the same, for a finger too: **Pin to the
+top**, **Show it small**, **Show it large**, **Move up**, **Move down**. A
+project you made small is large while a session works there. **Actions ›
+Latest first again** forgets the order and keeps the pins. All of it is the
+same on every device.
+
+**The board** of a project has the sessions working there on top, then
+what is in progress, and the other open issues in a column per priority.
+Drag a card to another column to change its priority. What was closed this
+week is folded at the end. On a phone the priorities are under each other,
+each to fold, and **⋯** on a card has its priority.
 
 **Settings of a workspace and of a project** have the same three parts:
 what it is (a workspace's name, identifier and machines; a project's name
@@ -767,12 +788,12 @@ workspace) only; **Reset** gives it back to the place above. The same rows
 under [Settings](#7-settings) name the workspaces and projects that have
 their own value, each a link to this tab.
 
-**Progress** is a timeline, newest day first (with its entries, issues and
-sessions counted), 50 entries at a time (**Show older**), with a search
-over all of them and a range: each entry with its time, title and first lines, the
-issue it is on and whether that is open or closed now, the session that
-logged it (a link, with its host) and the project. **All of it** unfolds
-the whole entry in place.
+**Progress** is a timeline, newest day first, 50 entries at a time
+(**Show older**), with a search over all of them and a range. A day has a
+chapter per session that logged something (a link to it), with its entries
+under each other: the first line, what follows it, and the issue it is on
+with whether that is open or closed now. **All of it** unfolds the whole
+entry in place.
 
 ## 4. History and Analytics
 
@@ -1179,8 +1200,11 @@ The sections:
   sessions and in the chat. This device's own: which machine
   puts dictation into words and which opens the external editor.
 - **Appearance**: this device's theme, colours, size, whether code wraps
-  and how much moves. Shared: the grid behind the project pages and how the knowledge
-  graph is drawn (the same choices as under Display on the graph itself).
+  and how much moves. Shared: the background (none, dots, a grid and
+  others, how strong it is, and whether it is behind the project pages or
+  every page; **Actions › Background…** on Projects leads here) and how the
+  knowledge graph is drawn (the same choices as under Display on the graph
+  itself).
 - **Notifications**: what notifies at all and after how long, shared
   (permission prompts, questions, plans, finished turns; the wait before
   a notification, the short one of a device at the desk and the longer

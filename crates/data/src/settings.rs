@@ -40,7 +40,7 @@ use crate::{
     },
     nested, record,
     util::now_ms,
-    visibility,
+    visibility::{self, Sight},
 };
 
 pub mod defs;
@@ -282,6 +282,22 @@ pub struct Definition {
     /// workspaces reads it without the others, and does not write it (the
     /// panel shows it read-only to such a token).
     pub workspaces: bool,
+    /// Its value is a list of projects, each `<workspace>/<project>`: it is
+    /// read without those out of sight ([`Definition::in_sight`]), a write
+    /// keeps them ([`with_unseen`]), and a renamed one keeps its place.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub projects: bool,
+}
+
+/// The workspace and the project an entry of a list of projects names.
+fn project_in(entry: &Value) -> Option<(&str, &str)> {
+    entry
+        .as_str()?
+        .split_once('/')
+        .filter(|(workspace, project)| {
+            !workspace.is_empty() && !project.is_empty() && !project.contains('/')
+        })
 }
 
 impl Definition {
@@ -347,6 +363,93 @@ impl Definition {
             None => Ok(value),
         }
     }
+}
+
+impl Definition {
+    /// Leaves the projects `sight` does not see out of a list of projects;
+    /// any other value stays as it is.
+    pub fn in_sight(&self, value: &mut Value, sight: &Sight) {
+        if let (true, Value::Array(entries)) = (self.projects, value) {
+            entries.retain(|entry| {
+                project_in(entry).is_some_and(|(ws, project)| sight.sees(ws, Some(project)))
+            });
+        }
+    }
+}
+
+/// `value` as a viewer writes it, with what it was not shown: a list of
+/// projects keeps those out of its sight, after the ones it gives. Any
+/// other value stays as it is.
+pub fn with_unseen(
+    conn: &Connection,
+    key: &str,
+    scope: &Scope,
+    mut value: Value,
+    sight: &Sight,
+) -> Result<Value> {
+    let Some(def) = definition(key).filter(|def| def.projects) else {
+        return Ok(value);
+    };
+    if let (Value::Array(entries), Value::Array(had)) = (&mut value, held(conn, def, scope)?.value)
+    {
+        entries.extend(had.into_iter().filter(|entry| {
+            project_in(entry).is_some_and(|(ws, project)| !sight.sees(ws, Some(project)))
+        }));
+    }
+    Ok(value)
+}
+
+/// Goes through every list of projects and writes the ones `change`
+/// changed: it gives an entry's new name, or none to take it out.
+fn each_project_list(
+    conn: &Connection,
+    change: impl Fn(&str, &str) -> Option<String>,
+) -> Result<()> {
+    for def in definitions().filter(|def| def.projects) {
+        let rows: Vec<(i64, String)> = conn
+            .prepare("SELECT id, value FROM settings WHERE key = ?1")?
+            .query_map([def.key], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, text) in rows {
+            let Ok(had) = serde_json::from_str::<Vec<Value>>(&text) else {
+                continue;
+            };
+            let now: Vec<Value> = had
+                .iter()
+                .filter_map(|entry| {
+                    let (ws, project) = project_in(entry)?;
+                    change(ws, project).map(Value::String)
+                })
+                .collect();
+            if now != had {
+                conn.execute(
+                    "UPDATE settings SET value = ?2 WHERE id = ?1",
+                    params![id, serde_json::to_string(&now)?],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A renamed project keeps its place in the lists of projects.
+pub fn rename_project(conn: &Connection, workspace: &str, from: &str, to: &str) -> Result<()> {
+    each_project_list(conn, |ws, project| {
+        let name = if (ws, project) == (workspace, from) {
+            to
+        } else {
+            project
+        };
+        // NOTE: what was under the new name before is gone: its place too
+        ((ws, project) != (workspace, to)).then(|| format!("{ws}/{name}"))
+    })
+}
+
+/// A deleted workspace's projects leave the lists of projects.
+pub fn forget_workspace(conn: &Connection, workspace: &str) -> Result<()> {
+    each_project_list(conn, |ws, project| {
+        (ws != workspace).then(|| format!("{ws}/{project}"))
+    })
 }
 
 static ALL: LazyLock<Vec<Definition>> = LazyLock::new(defs::all);

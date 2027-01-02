@@ -32,7 +32,13 @@ const SHARED_IN: Record<string, Section> = {
 	private: 'devices'
 };
 /** Shared settings set where they are used, with no row in Settings. */
-const ELSEWHERE = new Set(['graph.physics', 'private.project']);
+const ELSEWHERE = new Set([
+	'graph.physics',
+	'private.project',
+	'projects.pinned',
+	'projects.order',
+	'projects.small'
+]);
 
 /** What the deployment's files say, as Settings › Deployment lists it. */
 const DEPLOYMENT: [string, string, string][] = [

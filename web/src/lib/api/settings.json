@@ -554,13 +554,143 @@
 			"workspaces": false
 		},
 		{
-			"default": false,
-			"help": "",
-			"key": "appearance.grid",
+			"default": [],
+			"help": "On top of the Projects page, in this order.",
+			"key": "projects.pinned",
 			"kind": {
-				"type": "switch"
+				"max": 300,
+				"max_items": 1000,
+				"type": "list"
 			},
-			"label": "A light grid behind the project pages",
+			"label": "Pinned projects",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "projects",
+			"workspaces": false
+		},
+		{
+			"default": [],
+			"help": "Before the others of their workspace, which come the latest first.",
+			"key": "projects.order",
+			"kind": {
+				"max": 300,
+				"max_items": 1000,
+				"type": "list"
+			},
+			"label": "Projects in an order of your own",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "projects",
+			"workspaces": false
+		},
+		{
+			"default": [],
+			"help": "Until something goes on there.",
+			"key": "projects.small",
+			"kind": {
+				"max": 300,
+				"max_items": 1000,
+				"type": "list"
+			},
+			"label": "Projects shown small",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "projects",
+			"workspaces": false
+		},
+		{
+			"default": "dots",
+			"help": "A pattern behind the page. It stays in its place while the page scrolls.",
+			"key": "appearance.background",
+			"kind": {
+				"options": [
+					{
+						"label": "None",
+						"value": "none"
+					},
+					{
+						"label": "Dots",
+						"value": "dots"
+					},
+					{
+						"label": "Grid",
+						"value": "grid"
+					},
+					{
+						"label": "Blueprint",
+						"value": "blueprint"
+					},
+					{
+						"label": "Lines",
+						"value": "lines"
+					},
+					{
+						"label": "Diagonal",
+						"value": "diagonal"
+					},
+					{
+						"label": "Glow",
+						"value": "glow"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Background",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "appearance",
+			"workspaces": false
+		},
+		{
+			"default": "faint",
+			"help": "",
+			"key": "appearance.background_strength",
+			"kind": {
+				"options": [
+					{
+						"label": "Faint",
+						"value": "faint"
+					},
+					{
+						"label": "Normal",
+						"value": "normal"
+					},
+					{
+						"label": "Strong",
+						"value": "strong"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "How strong the background is",
+			"scopes": [
+				"everywhere"
+			],
+			"section": "appearance",
+			"workspaces": false
+		},
+		{
+			"default": "projects",
+			"help": "",
+			"key": "appearance.background_pages",
+			"kind": {
+				"options": [
+					{
+						"label": "Projects",
+						"value": "projects"
+					},
+					{
+						"label": "Every page",
+						"value": "all"
+					}
+				],
+				"type": "choice"
+			},
+			"label": "Pages with the background",
 			"scopes": [
 				"everywhere"
 			],

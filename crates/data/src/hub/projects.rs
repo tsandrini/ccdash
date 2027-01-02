@@ -456,6 +456,7 @@ pub fn rename(
         params![project, from, to, now],
     )?;
     take_in(conn, project, to, now)?;
+    crate::settings::rename_project(conn, workspace, from, to)?;
     Ok(project)
 }
 

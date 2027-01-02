@@ -697,6 +697,7 @@ pub fn delete(conn: &Connection, id: &str, now: i64) -> Result<()> {
         params![of, now],
     )?;
     each_list(&tx, |names| names.retain(|n| n != id), now)?;
+    crate::settings::forget_workspace(&tx, id)?;
     if private.is_empty() {
         tx.execute("DELETE FROM workspaces WHERE id = ?1", [of])?;
         tx.commit()?;

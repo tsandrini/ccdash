@@ -34,12 +34,13 @@ export const noHost = () =>
  * of the page.
  *
  * @param change - Its new status or priority; what is left out stays.
+ * @returns Whether the hub took it.
  */
 export async function changeIssue(
 	ws: string,
 	issue: Pick<Issue, 'slug' | 'title'>,
 	change: { status?: 'open' | 'closed'; priority?: Priority }
-) {
+): Promise<boolean> {
 	try {
 		await noteOp(ws, issue.slug, {
 			op: 'issue_update',
@@ -51,9 +52,11 @@ export async function changeIssue(
 			comment: null
 		});
 		projects.schedule(ws);
+		return true;
 	} catch (e) {
 		if (e instanceof Unauthorized) live.needToken = true;
 		else told.say(`${issue.title}: ${(e as Error).message}`, true);
+		return false;
 	}
 }
 

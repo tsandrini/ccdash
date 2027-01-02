@@ -65,6 +65,15 @@
 	let { children }: LayoutProps = $props();
 	let mainEl = $state<HTMLElement | null>(null);
 
+	/** The pattern behind the page, where Settings › Appearance has one. */
+	const behind = $derived.by(() => {
+		const pattern = shared.get<string>('appearance.background');
+		const here =
+			shared.get<string>('appearance.background_pages') === 'all' ||
+			page.url.pathname.startsWith('/projects');
+		return here && pattern !== 'none' ? pattern : undefined;
+	});
+
 	$effect.pre(() => {
 		document.documentElement.dataset.motion = motion.level;
 	});
@@ -91,7 +100,8 @@
 		// NOTE: what was settled there no longer wants anyone
 		if (viewOf(left.pathname)?.id === 'system') background(() => attention.load());
 		if (type === 'popstate') return;
-		mainEl?.scrollTo(0, 0);
+		// NOTE: what the address points at brings itself into view
+		if (!document.getElementById(to?.url?.hash.slice(1) ?? '')) mainEl?.scrollTo(0, 0);
 		// NOTE: not on the way back to a session (popstate): the arrow would lead in a circle
 		if (to?.route.id === '/sessions/[id]' && from?.route.id !== '/sessions/[id]')
 			back = {
@@ -309,7 +319,13 @@
 					<div class="flex items-center border-b px-2 py-1.5"><RangePicker /></div>
 				{/if}
 				<!-- NOTE: the page scrolls here, not the window: the rail and the bar stay put -->
-				<main class="min-h-0 flex-1 overflow-y-auto" bind:this={mainEl}>
+				<!-- NOTE: `relative`, or what is absolute in a page stretches the window -->
+				<main
+					class="relative min-h-0 flex-1 overflow-y-auto"
+					bind:this={mainEl}
+					data-back={behind}
+					data-back-strength={shared.get<string>('appearance.background_strength')}
+				>
 					{#if Object.keys(shared.differing).length && !page.url.pathname.startsWith('/settings')}
 						<p
 							class="border-b bg-warning/10 px-3 py-1.5 text-sm"

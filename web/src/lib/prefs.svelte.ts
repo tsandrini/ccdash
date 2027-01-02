@@ -450,15 +450,6 @@ class Prefs {
 		return browser && !matchMedia('(pointer: coarse)').matches;
 	}
 
-	/** A light grid behind the project pages. */
-	get grid(): boolean {
-		return shared.get<boolean>('appearance.grid');
-	}
-
-	setGrid(on: boolean) {
-		void shared.set('appearance.grid', on);
-	}
-
 	/** The graph's look as this device keeps it: the parts that are no
 	 * shared setting yet, and all of it where the device's key may not set
 	 * settings (a look is no one else's business, so it is not refused). */

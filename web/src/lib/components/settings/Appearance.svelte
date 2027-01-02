@@ -1,13 +1,15 @@
 <script lang="ts">
 	// Settings › Appearance: how the panel looks on this device (theme,
 	// colours, size, whether code wraps), and what looks the same on every
-	// device (the grid behind the project pages, how the graph is drawn).
+	// device (the background of the pages, how the graph is drawn).
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { layout, PRESETS } from '#lib/layout.svelte.js';
 	import { live } from '#lib/live/store.svelte.js';
 	import { prefs, TEXT_SIZES, type Motion, type Theme } from '#lib/prefs.svelte.js';
 	import { paletteSwatch, SCHEMES, swatch, WALLPAPER } from '#lib/theme.js';
+	import { shared } from '#lib/settings.svelte.js';
+	import BackgroundPicker from './BackgroundPicker.svelte';
 	import DeviceRow from './kit/DeviceRow.svelte';
 	import SettingsGroup from './kit/SettingsGroup.svelte';
 	import SharedSetting from './kit/SharedSetting.svelte';
@@ -31,6 +33,9 @@
 	const autoLabel = $derived(
 		TEXT_SIZES.find((s) => s.value === prefs.autoTextSize)?.label.toLowerCase() ?? 'normal'
 	);
+
+	/** No pattern: how strong it is and where says nothing. */
+	const plain = $derived(shared.get<string>('appearance.background') === 'none');
 </script>
 
 {#snippet choice(id: string, name: string, sub: string, colours: string[])}
@@ -158,8 +163,10 @@
 	</DeviceRow>
 </SettingsGroup>
 
-<SettingsGroup id="appearance-pages" title="Project pages" where="shared">
-	<SharedSetting key="appearance.grid" />
+<SettingsGroup id="appearance-background" title="Background" where="shared">
+	<SharedSetting key="appearance.background" wide><BackgroundPicker /></SharedSetting>
+	<SharedSetting key="appearance.background_strength" disabled={plain} />
+	<SharedSetting key="appearance.background_pages" disabled={plain} />
 </SettingsGroup>
 
 <SettingsGroup id="appearance-graph" title="Knowledge graph" where="shared">

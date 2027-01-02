@@ -73,10 +73,10 @@ scene issue /projects/acme/storefront
 	see data-testid=context-menu "Priority: low"
 	shot open
 	click data-testid=menu-priority-low
-	see [data-testid=board-issue]:has-text("Cart badge") "low"
+	see [data-testid=board-low]:has([data-testid=board-issue]) "Cart badge"
 	menu [data-testid=board-issue]:has-text("Cart badge")
 	click data-testid=menu-priority-high
-	see [data-testid=board-issue]:has-text("Cart badge") "high"
+	see [data-testid=board-high]:has([data-testid=board-issue]) "Cart badge"
 
 # A file: deleting it asks on its tile; the link to its session keeps the browser's menu
 scene file /files

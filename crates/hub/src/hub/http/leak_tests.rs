@@ -3681,3 +3681,53 @@ async fn a_path_is_completed_only_within_sight() {
         assert_eq!(status, refused, "{path}: {body}");
     }
 }
+
+#[tokio::test]
+async fn the_lists_of_projects_name_only_those_in_sight() {
+    let world = world("lists-of-projects").await;
+    let minted = world
+        .owner_puts(
+            Method::POST,
+            "/tokens",
+            json!({ "label": "plain", "kind": "key", "preset": "owner" }),
+        )
+        .await;
+    let plain = minted["secret"].as_str().unwrap().to_owned();
+    let secret = |ws: &str| format!("{ws}/{ws}-secret");
+    let open = |ws: &str| format!("{ws}/{}", app(ws));
+    let path = "/settings/projects.pinned";
+    let pinned = json!([secret(MINE), open(THEIRS), open(MINE), secret(THEIRS)]);
+    world
+        .owner_puts(Method::PUT, path, json!({ "value": pinned }))
+        .await;
+    let reads = async |key: &str| -> Value {
+        let (_, all) = world.get(key, "/settings").await;
+        let all: Value = serde_json::from_str(&all).unwrap();
+        all["values"]["projects.pinned"]["value"].clone()
+    };
+    assert_eq!(reads(&world.owner).await, pinned);
+    assert_eq!(reads(&plain).await, json!([open(THEIRS), open(MINE)]));
+    assert_eq!(
+        reads(&world.limited).await,
+        json!([secret(MINE), open(MINE)])
+    );
+    // a write and a reset answer with what is in sight, and keep the rest
+    let (status, held) = world
+        .send(
+            &world.limited,
+            Method::PUT,
+            path,
+            json!({ "value": [open(MINE)] }),
+        )
+        .await;
+    assert_eq!(status, 200, "{held}");
+    assert_eq!(world.leak(&held), None);
+    assert_eq!(
+        reads(&world.owner).await,
+        json!([open(MINE), open(THEIRS), secret(THEIRS)])
+    );
+    let (status, held) = world.send(&plain, Method::DELETE, path, json!({})).await;
+    assert_eq!(status, 200, "{held}");
+    assert!(!held.contains("-secret"), "{held}");
+    assert_eq!(reads(&world.owner).await, json!([secret(THEIRS)]));
+}

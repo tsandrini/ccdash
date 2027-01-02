@@ -468,22 +468,6 @@ pointer goes through to the line beneath. */
 		inset -1px 0 0 var(--working);
 }
 
-/* The project pages' optional grid (Settings-free: the button on the page). */
-.board-grid {
-	background-image:
-		linear-gradient(
-			to right,
-			color-mix(in oklab, var(--border) 50%, transparent) 1px,
-			transparent 1px
-		),
-		linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--border) 50%, transparent) 1px,
-			transparent 1px
-		);
-	background-size: 24px 24px;
-}
-
 /* Folded text with a fade, unfolded by a button. */
 .clamp {
 	max-height: 14rem;
@@ -589,4 +573,80 @@ pointer goes through to the line beneath. */
 }
 [data-density='compact'] [data-chat] :is(p, ul, ol, pre, figure) {
 	margin-block: 0.3em;
+}
+
+/* What a hand drags (`lib/drag-list.svelte.ts`): a copy under the pointer,
+ * its place kept open. */
+.drag-ghost {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: 60;
+	pointer-events: none;
+	margin: 0;
+	list-style: none;
+	opacity: 0.95;
+	border-radius: var(--radius-lg);
+	background: var(--card);
+	box-shadow:
+		0 0 0 1px var(--ring),
+		0 12px 32px rgb(0 0 0 / 0.35);
+}
+.dragging,
+.dragging * {
+	cursor: grabbing !important;
+	user-select: none;
+}
+
+/* What is behind a page (`appearance.background`): it stays put while the page scrolls. */
+[data-back] {
+	--back-by: 45%;
+	--back: color-mix(in oklab, var(--border) var(--back-by), transparent);
+}
+[data-back-strength='faint'] {
+	--back-by: 22%;
+}
+[data-back-strength='strong'] {
+	--back-by: 90%;
+}
+[data-back='dots'] {
+	background-image: radial-gradient(
+		circle,
+		color-mix(in oklab, var(--foreground) calc(var(--back-by) / 2.6), transparent) 1px,
+		transparent 1.2px
+	);
+	background-size: 22px 22px;
+}
+[data-back='grid'],
+[data-back='blueprint'] {
+	background-image:
+		linear-gradient(to right, var(--back) 1px, transparent 1px),
+		linear-gradient(to bottom, var(--back) 1px, transparent 1px);
+	background-size: 24px 24px;
+}
+[data-back='blueprint'] {
+	background-image:
+		linear-gradient(to right, var(--back) 1px, transparent 1px),
+		linear-gradient(to bottom, var(--back) 1px, transparent 1px),
+		linear-gradient(to right, var(--back) 1px, transparent 1px),
+		linear-gradient(to bottom, var(--back) 1px, transparent 1px);
+	background-size:
+		20px 20px,
+		20px 20px,
+		100px 100px,
+		100px 100px;
+}
+[data-back='lines'] {
+	background-image: linear-gradient(to bottom, var(--back) 1px, transparent 1px);
+	background-size: 100% 28px;
+}
+[data-back='diagonal'] {
+	background-image: repeating-linear-gradient(-45deg, var(--back) 0 1px, transparent 1px 11px);
+}
+[data-back='glow'] {
+	background-image: radial-gradient(
+		70rem 32rem at 50% -8rem,
+		color-mix(in oklab, var(--working) calc(var(--back-by) / 2.5), transparent),
+		transparent
+	);
 }

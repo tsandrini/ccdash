@@ -17,7 +17,6 @@
 	import SearchFilters from '#lib/components/notes/SearchFilters.svelte';
 	import NewProjectDialog from '#lib/components/projects/NewProjectDialog.svelte';
 	import RestoreProjectDialog from '#lib/components/projects/RestoreProjectDialog.svelte';
-	import WorkspaceGroup from '#lib/components/projects/WorkspaceGroup.svelte';
 	import NewWorkspaceDialog from '#lib/components/workspaces/NewWorkspaceDialog.svelte';
 	import NoWorkspaces from '#lib/components/workspaces/NoWorkspaces.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -29,14 +28,18 @@
 	import { label } from '#lib/session.js';
 	import { NoteSearch } from '#lib/notesearch.svelte.js';
 	import { projects } from '#lib/projects.svelte.js';
+	import { shelf } from '#lib/shelf.svelte.js';
+	import Overview from '#lib/components/projects/overview/Overview.svelte';
 	import { scope } from '#lib/scope.svelte.js';
 	import { workspaces as managed } from '#lib/workspaces.svelte.js';
 	import InBar from '#lib/components/shell/InBar.svelte';
 	import PageHead from '#lib/components/shell/PageHead.svelte';
 	import { shell } from '#lib/shell.svelte.js';
 	import type { MenuItem } from '#lib/menu.js';
+	import ArrowDownWideNarrowIcon from '@lucide/svelte/icons/arrow-down-wide-narrow';
 	import FoldersIcon from '@lucide/svelte/icons/folders';
 	import { goto } from '$app/navigation';
+	import { backgroundItem } from '#lib/background-menu.js';
 
 	let query = $state('');
 	const search = new NoteSearch(
@@ -170,6 +173,21 @@
 						}
 					]
 				: [])
+		],
+		[
+			...(shelf.sorted
+				? [
+						{
+							id: 'latest-first',
+							label: 'Latest first again',
+							about: 'Forgets the order you gave the projects',
+							icon: ArrowDownWideNarrowIcon,
+							why: shelf.why,
+							run: () => shelf.forget()
+						}
+					]
+				: []),
+			backgroundItem()
 		]
 	];
 </script>
@@ -303,8 +321,6 @@
 				</div>
 			</section>
 		{/if}
-		{#each workspaces as w (w.name)}
-			<WorkspaceGroup {w} onnew={() => newProject(w.name)} onrestore={(r) => restore(w.name, r)} />
-		{/each}
+		<Overview {workspaces} onnew={newProject} onrestore={restore} />
 	{/if}
 </div>

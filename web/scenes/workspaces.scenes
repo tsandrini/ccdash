@@ -121,14 +121,18 @@ scene delete-archived /workspaces
 	see data-testid=delete-workspace >> role=button[name="Delete freelance"]
 	shot typed
 
-# A workspace is no project: a frame of its own on Projects, a header of its
-# own, and settings that say whose they are, beside a project's
+# A workspace is no project: a band of its own on Projects, whose session
+# starts at the root, and settings that say whose they are, beside a project's
 scene projects /projects
 	click data-testid=actions
 	see data-testid=menu-workspaces "Manage workspaces"
 	press Escape
-	see data-testid=workspace-own-acme "For the whole workspace"
+	see data-testid=workspace-band-acme >> role=link[name="Settings of acme"]
 	shot projects
+	click role=button[name="More for acme"]
+	click data-testid=menu-session
+	see role=combobox[name="Project"] "Workspace root"
+	shot session-at-the-root
 
 scene settings /projects/personal?tab=settings
 	see data-testid=settings-part-sessions "Sessions in all of its projects"
