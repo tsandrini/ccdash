@@ -3088,6 +3088,8 @@ async fn a_shell_idle_for_too_long_is_ended_by_its_machine() {
     // the setting is acted on at once
     let conn = rusqlite::Connection::open(dir.join("t.db")).unwrap();
     for (hours, wanted) in [(3, vec![default(3), own.clone()]), (0, vec![own.clone()])] {
+        // NOTE: a write beside the hub's own is refused at once, not waited for
+        written(&hub).await;
         settings::set(
             &conn,
             "terminals.idle_hours",
